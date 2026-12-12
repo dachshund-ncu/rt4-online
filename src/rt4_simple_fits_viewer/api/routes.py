@@ -117,7 +117,7 @@ def dataset(dataset_id, revision):
             details = observation(data, observation_id)
             details["spectrum_url"] = url_for("api.spectrum", observation_id=observation_id, **links)
             observations.append(details)
-        return dict(observations=observations,
+        return dict(observations=observations, **data.noise_provenance(),
                     dynamic_url=url_for("api.dynamic_spectrum", **links),
                     light_curve_url=url_for("api.light_curve", **links),
                     average_url=url_for("api.average", **links),
@@ -214,6 +214,16 @@ def export_data(dataset_id, revision, kind):
         try:
             response = send_file(body, mimetype=mime, as_attachment=True, download_name=name, conditional=False)
             response.content_length = stream.getbuffer().nbytes
+            if kind != "tsys":
+                common = kind in ("light", "spectrum-preview") or (
+                    kind == "spectrum" and any(isinstance(entry, str) for entry in ids))
+                native = kind not in ("light", "spectrum-preview") and (
+                    kind != "spectrum" or any(not isinstance(entry, str) for entry in ids))
+                provenance = dataset.noise_provenance(common_width=common)
+                response.headers["RT4-Noise-Estimator"] = provenance["noise_estimator"]
+                response.headers["RT4-Noise-Region-Policy"] = provenance["noise_region_policy"]
+                response.headers["RT4-Noise-Window-Reference"] = (
+                    "common_width,native_width" if common and native else provenance["noise_window_reference"])
             return response
         except BaseException:
             body.close()

@@ -8,7 +8,9 @@ import tempfile
 from zipfile import ZipFile
 
 from astropy.io import fits
+import numpy as np
 from ncu_salsa_rt4 import FitsSpectrum
+from ncu_salsa_rt4.noise import LEGACY_DESKTOP_RMS, POOLED_NOISE
 import pytest
 
 from rt4_simple_fits_viewer import create_app
@@ -29,7 +31,7 @@ def dataset_url(client):
     return re.search(r'data-dataset-url="([^"]*)"', page)[1]
 
 
-def mutation(client, url, files=(), revision=None, csrf=None):
+def mutation(client, url, files=(), revision=None, csrf=None, **extra):
     if revision is None:
         revision = dataset_url(client).rsplit("/", 1)[-1]
     with client.session_transaction() as session:
@@ -37,12 +39,13 @@ def mutation(client, url, files=(), revision=None, csrf=None):
     return client.post(url, data={
         "csrf": token,
         "revision": revision,
+        **extra,
         "fits_spectral_file": [(BytesIO(payload), name) for name, payload in files],
     })
 
 
-def upload(client, *paths):
-    return mutation(client, "/load_fits_file", [(p.name, p.read_bytes()) for p in paths])
+def upload(client, *paths, **options):
+    return mutation(client, "/load_fits_file", [(p.name, p.read_bytes()) for p in paths], **options)
 
 
 def amended(tmp_path, name="changed.fits", **cards):
@@ -92,7 +95,7 @@ def test_science_matches_salsa_and_uses_explicit_units(app):
     url = dataset_url(client)
     dataset = client.get(url).json
     first = read_science(client, dataset["observations"][0]["spectrum_url"])
-    expected = FitsSpectrum(str(SAMPLES[0]))
+    expected = FitsSpectrum(str(SAMPLES[0]), noise_estimator=POOLED_NOISE)
     assert first["dataset_id"] == dataset["dataset_id"]
     assert first["revision"] == dataset["revision"]
     assert first["amplitude"]["LHC"] == expected.lhc_tab.tolist()
@@ -148,7 +151,12 @@ def test_desktop_export_tables_keep_salsa_samples(app):
     row = lines[7 + channel - 1].split()
     assert row[:2] == [str(channel), f'{science["velocity"][channel - 1]:.7f}']
     assert row[2::2] == [f'{science["amplitude"][pol][channel - 1]:.7f}' for pol in ("I", "V", "LHC", "RHC")]
-    assert row[3::2] == ["0.2172871", "0.2235451", "0.2594278", "0.3564679"]
+    assert txt.headers["RT4-Noise-Estimator"] == POOLED_NOISE
+    assert txt.headers["RT4-Noise-Window-Reference"] == "common_width"
+    for pol, error in zip(("I", "V", "LHC", "RHC"), row[3::2]):
+        samples = np.asarray(science["amplitude"][pol], dtype=np.float64)
+        residual_variance = sum(np.var(window, ddof=1) for window in (samples[99:400], samples[1647:1948])) / 2
+        assert error == f"{np.sqrt(residual_variance):.7f}"
     assert lines[7].split()[2::2] == ["0.0000000"] * 4
 
     csv = download("spectrum", [item["id"]], "csv", separator=";")
@@ -210,7 +218,7 @@ def test_export_collections_validate_revision_and_selection(app, tmp_path):
 
 def test_exports_match_phase_1e_bytes(app):
     client = app.test_client()
-    assert upload(client, *SAMPLES).status_code == 303
+    assert upload(client, *SAMPLES, noise_estimator=LEGACY_DESKTOP_RMS).status_code == 303
     dataset = client.get(dataset_url(client)).json
     first, second = [item["id"] for item in dataset["observations"][:2]]
     light_csv = "531b004c69fdb7594b01b06bd2ae170e76d893f7f8ba23252c4ad72f2429c157"

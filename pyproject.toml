@@ -9,7 +9,7 @@ dependencies = [
     "fitsio>=1.3",
     "numpy>=2.0",
     "psutil>=6.0",
-    "ncu-salsa-rt4 @ git+https://github.com/dachshund-ncu/ncu-salsa-rt4.git@4be8bd2bdfc1f549493a51cc616b4959abb8ff22",
+    "ncu-salsa-rt4 @ git+https://github.com/dachshund-ncu/ncu-salsa-rt4.git@f4bac30279d120b29acb9d840cd32f215eccd5a5",
     "waitress"
 ]
 

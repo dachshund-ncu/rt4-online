@@ -6,7 +6,6 @@ from ncu_salsa_rt4 import SpectralGridError
 import numpy as np
 
 from ..datasets import ViewerError
-from .desktop import spectral_rms
 
 POLARIZATIONS = ("I", "V", "LHC", "RHC")
 SAMPLE_ARRAYS = dict(zip(POLARIZATIONS, ("i_tab", "v_tab", "lhc_tab", "rhc_tab")))
@@ -38,6 +37,7 @@ def spectrum_data(dataset, observation_id):
         "observation": observation(dataset, observation_id),
         "metadata": {"FILE NAME": spectrum.fits_original_fname, **spectrum.get_header_data(),
                      **getattr(spectrum, "viewer_properties", {})},
+        **dataset.noise_provenance(salsa=True),
         "velocity": spectrum.velocity_table,
         "amplitude": {pol: getattr(spectrum, SAMPLE_ARRAYS[pol]) for pol in POLARIZATIONS},
         "amplitude_unit": unit_contract(spectrum),
@@ -84,13 +84,15 @@ def matrix_data(dataset, polarization):
     # SALSA's matrix is Float64 even when every input contains Float32 values.
     if all(array.dtype.kind == "f" and array.dtype.itemsize <= 4 for array in samples):
         matrix = matrix.astype("<f4")
-    rms = np.fromiter((spectral_rms(array) for array in samples), dtype="<f8", count=len(samples))
+    rms = np.fromiter((dataset.desktop_noise(spectrum, field) for spectrum in cube.spectra), dtype="<f8", count=len(samples))
+    provenance = dataset.noise_provenance()
     return {
         **shared_result(dataset, cube, warnings, cube.get_mjd_array()),
+        **provenance,
         "polarization": polarization, "velocity": cube.get_vel_array(),
         "amplitude": matrix,
         "color_rms": rms,
-        "color_rms_method": "RT4SV++ default RMS windows, full spectrum",
+        "color_rms_method": provenance["rms_method"],
         "dimensions": ["velocity", "observation"],
     }
 
@@ -119,5 +121,5 @@ def light_curve_data(dataset, velocity):
         "channel": channel + 1,
         "amplitude": {pol: frame[pol].to_numpy() for pol in POLARIZATIONS},
         "rms": {pol: frame[f"{pol}_rms"].to_numpy() for pol in POLARIZATIONS},
-        "rms_method": "SALSA full-spectrum fixed edge windows",
+        **dataset.noise_provenance(salsa=True),
     }

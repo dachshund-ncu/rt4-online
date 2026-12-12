@@ -349,7 +349,8 @@ async function startViewer(url) {
         if (data) {
             const rmsUnit = data.mixed_units ? "RMS (mixed FITS units)" : amplitudeLabel(data).replace("Amplitude", "RMS");
             const temperature = diagnosticTrace(data, data.tsys, "Tsys", colors.I, "Tsys (K)", connect);
-            const rms = diagnosticTrace(data, data.rms[pol], `RMS · ${pol}`, colors[pol], rmsUnit, connect && !data.mixed_units);
+            const noiseLabel = data.noise_estimator === "pooled_within_region_std_v1" ? "Pooled noise" : "Legacy RMS";
+            const rms = diagnosticTrace(data, data.rms[pol], `${noiseLabel} · ${pol}`, colors[pol], rmsUnit, connect && !data.mixed_units);
             drawDiagnostic(diagnostics.rms, rms, rmsUnit);
             drawDiagnostic(diagnostics.tsys, temperature, "Tsys (K)");
         }
@@ -358,7 +359,7 @@ async function startViewer(url) {
             const unit = integrated.integrated_unit ?? "amplitude unit undeclared × km/s";
             const label = `Integrated intensity (${unit})`;
             const trace = diagnosticTrace(integrated, integrated.amplitude[pol], `Integrated · ${pol}`, colors[pol], label, connect);
-            drawDiagnostic(diagnostics.integrated, {...trace, error: integrated.rms[pol], errorLabel: "Integrated RMS"}, label);
+            drawDiagnostic(diagnostics.integrated, {...trace, error: integrated.rms[pol], errorLabel: "Integrated uncertainty"}, label);
         }
         updateDiagnosticMarkers();
     }
@@ -626,7 +627,9 @@ async function startViewer(url) {
             const row = table.insertRow();
             const label = document.createElement("th");
             label.scope = "row";
-            label.textContent = key;
+            label.textContent = key.startsWith("RMS ")
+                ? (data.noise_estimator === "pooled_within_region_std_v1" ? "Pooled noise " : "Legacy RMS ") + key.slice(4)
+                : key;
             row.append(label);
             const cell = row.insertCell();
             cell.textContent = value;

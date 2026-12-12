@@ -13,6 +13,10 @@ from uuid import uuid4
 
 from fitsio import FITS
 from ncu_salsa_rt4 import FitsCube, FitsLoadError, FitsSpectrum
+from ncu_salsa_rt4.noise import (
+    DESKTOP_WINDOW_POLICY, LEGACY_DESKTOP_RMS, LEGACY_SALSA_FITS_RMS, POOLED_NOISE,
+    SALSA_FITS_POLICY, desktop_noise,
+)
 
 
 STORAGE_FULL = (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC))
@@ -31,6 +35,8 @@ class Dataset:
     observation_ids: tuple[str, ...]
     _spectra: tuple[FitsSpectrum, ...]
     export_source_label: str
+    noise_estimator: str = POOLED_NOISE
+    _desktop_noise_cache: dict = field(default_factory=dict, init=False, repr=False, compare=False)
 
     common_channel_count: int = field(init=False)
     max_channel_count: int = field(init=False)
@@ -41,6 +47,29 @@ class Dataset:
         object.__setattr__(self, "common_channel_count", min(widths))
         object.__setattr__(self, "max_channel_count", max(widths))
         object.__setattr__(self, "_index", dict(zip(self.observation_ids, range(len(widths)))))
+
+    def noise_provenance(self, *, salsa=False, common_width=False):
+        estimator, policy = (self.noise_estimator, DESKTOP_WINDOW_POLICY)
+        if salsa:
+            estimator = POOLED_NOISE if estimator == POOLED_NOISE else LEGACY_SALSA_FITS_RMS
+            policy = SALSA_FITS_POLICY
+        label = "Pooled noise standard deviation" if estimator == POOLED_NOISE else "Legacy RMS"
+        domain = ("SALSA FITS edge windows" if salsa else
+                  "Desktop default windows at dataset common width" if common_width else
+                  "Desktop default windows at each observation's native width")
+        return {"noise_estimator": estimator, "noise_region_policy": policy,
+                "noise_window_reference": "common_width" if common_width else "native_width",
+                "rms_method": f"{label}, {domain}"}
+
+    def desktop_noise(self, spectrum, field, *, common_width=False):
+        samples = getattr(spectrum, field)
+        width = self.common_channel_count if common_width else len(samples)
+        key = (spectrum, field, width)
+        try:
+            return self._desktop_noise_cache[key]
+        except KeyError:
+            value = desktop_noise(samples, width, estimator=self.noise_estimator)
+            return self._desktop_noise_cache.setdefault(key, value)
 
     def observation_index(self, observation_id):
         try:
@@ -105,8 +134,11 @@ def original_properties(path):
                 for key, unit in fields.items() if key in header}
 
 
-def load_dataset(sources, *, max_files=None, max_bytes=None, max_samples=None, reservation=None):
+def load_dataset(sources, *, max_files=None, max_bytes=None, max_samples=None, reservation=None,
+                 noise_estimator=POOLED_NOISE):
     """Eagerly read paths or named uploads without retaining input handles."""
+    if noise_estimator not in (POOLED_NOISE, LEGACY_DESKTOP_RMS):
+        raise ViewerError("invalid_noise_estimator", "Choose pooled noise or the historical viewer estimates.", 400)
     if not sources:
         raise ViewerError("no_files", "Choose one or more reduced RT4 FITS files.", 400)
     if max_files is not None and len(sources) > max_files:
@@ -121,15 +153,16 @@ def load_dataset(sources, *, max_files=None, max_bytes=None, max_samples=None, r
     if max_bytes is not None and sum(sizes) > max_bytes:
         raise ViewerError("dataset_too_large", "The FITS files exceed the dataset byte limit.", 413)
     if reservation is None:
-        return _decode_dataset(sources, sizes, max_samples, None, None)
+        return _decode_dataset(sources, sizes, max_samples, None, None, noise_estimator)
     # Typical reduced RT4 tables retain their record array, Stokes arrays and velocity.
     pending = sum(size * 2 + 4096 for size in sizes)
     reservation.resize(memory=pending + 256 * 1024)
     with TemporaryDirectory() as directory:
-        return _decode_dataset(sources, sizes, max_samples, reservation, directory, pending)
+        return _decode_dataset(sources, sizes, max_samples, reservation, directory, noise_estimator, pending)
 
 
-def _decode_dataset(sources, sizes, max_samples, reservation, directory, pending=0):
+def _decode_dataset(sources, sizes, max_samples, reservation, directory, noise_estimator, pending=0):
+    salsa_estimator = POOLED_NOISE if noise_estimator == POOLED_NOISE else LEGACY_SALSA_FITS_RMS
     total_samples = 0
     spectra = []
     for source, size in zip(sources, sizes):
@@ -138,7 +171,7 @@ def _decode_dataset(sources, sizes, max_samples, reservation, directory, pending
         name = PureWindowsPath(filename).name
         try:
             if reservation is None:
-                spectrum = FitsSpectrum(str(source) if local else source)
+                spectrum = FitsSpectrum(str(source) if local else source, noise_estimator=salsa_estimator)
                 if local:
                     spectrum.viewer_properties = original_properties(source)
             else:
@@ -158,7 +191,7 @@ def _decode_dataset(sources, sizes, max_samples, reservation, directory, pending
                     if max_samples is not None and total_samples + rows > max_samples:
                         raise ViewerError("too_many_samples", "The series exceeds the decoded channel limit. Load fewer observations.", 413)
                     reservation.resize(memory=pending + max(decoded * 4, rows * (2 * fields + 96)) + 256 * 1024)
-                    spectrum = FitsSpectrum(str(path))
+                    spectrum = FitsSpectrum(str(path), noise_estimator=salsa_estimator)
                     spectrum.viewer_properties = original_properties(path)
                 reservation.resize(memory=pending + 256 * 1024)
         except EOFError:
@@ -185,4 +218,4 @@ def _decode_dataset(sources, sizes, max_samples, reservation, directory, pending
         spectra.append(spectrum)
     export_source_label = spectra[-1].sourcename
     spectra.sort(key=lambda spectrum: spectrum.mjd)
-    return Dataset(uuid4().hex, tuple(uuid4().hex for _ in spectra), tuple(spectra), export_source_label)
+    return Dataset(uuid4().hex, tuple(uuid4().hex for _ in spectra), tuple(spectra), export_source_label, noise_estimator)
