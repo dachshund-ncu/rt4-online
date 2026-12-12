@@ -6,11 +6,7 @@ from ncu_salsa_rt4 import SpectralGridError
 import numpy as np
 
 from ..datasets import ViewerError
-from .desktop import spectral_rms
 from .services import POLARIZATIONS, SAMPLE_ARRAYS, TIME, VELOCITY, observation, series, unit_contract
-
-
-DESKTOP_RMS = "RT4SV++ default RMS windows, full spectrum"
 
 
 def epoch_slice(dataset, first, last):
@@ -45,7 +41,7 @@ def averaged_spectrum(dataset, start, stop):
     count = stop - start
     errors = {}
     for pol in POLARIZATIONS:
-        values = [spectral_rms(getattr(spectrum, SAMPLE_ARRAYS[pol])) for spectrum in cube.spectra]
+        values = [dataset.desktop_noise(spectrum, SAMPLE_ARRAYS[pol]) for spectrum in cube.spectra]
         if all(value is not None and isfinite(value) for value in values):
             error = hypot(*(value / count for value in values))
         else:
@@ -56,7 +52,8 @@ def averaged_spectrum(dataset, start, stop):
         "epoch_range": epoch_range(dataset, start, stop),
         "observation_ids": list(dataset.observation_ids[start:stop]),
         "weighting": "equal observation weights",
-        "rms_method": f"{DESKTOP_RMS}, independent observation noise propagated through the mean",
+        **dataset.noise_provenance(),
+        "uncertainty_propagation": "independent observation noise propagated through the mean",
         "velocity": frame["Velocity"].to_numpy(),
         "amplitude": {pol: frame[pol].to_numpy() for pol in POLARIZATIONS},
         "rms": errors,
@@ -66,9 +63,9 @@ def averaged_spectrum(dataset, start, stop):
     }
 
 
-def rms_columns(spectra):
+def rms_columns(dataset, spectra):
     return {
-        pol: np.fromiter((spectral_rms(getattr(spectrum, field)) for spectrum in spectra),
+        pol: np.fromiter((dataset.desktop_noise(spectrum, field) for spectrum in spectra),
                          dtype=np.float64, count=len(spectra))
         for pol, field in SAMPLE_ARRAYS.items()
     }
@@ -97,8 +94,8 @@ def diagnostic_data(dataset, start, stop):
         "epoch_range": epoch_range(dataset, start, stop),
         "observation_ids": list(dataset.observation_ids[start:stop]),
         "mjd": cube.get_mjd_array(),
-        "rms": rms_columns(spectra),
-        "rms_method": DESKTOP_RMS,
+        "rms": rms_columns(dataset, spectra),
+        **dataset.noise_provenance(),
         "tsys": temperature,
         "tsys_method": "SALSA FITS system temperature from TSYS1/TSYS2 or TSYS",
         "amplitude_unit": declarations[0] if not mixed else {"unit": None, "declared": []},
@@ -149,10 +146,11 @@ def integrated_light_curve(dataset, start, stop, lower, upper):
         "velocity_start": sampled_spans[:, 0],
         "velocity_end": sampled_spans[:, 1],
         "integration_method": "SALSA trapezoidal integration on each observation's native radio velocity grid",
-        "rms_method": f"{DESKTOP_RMS}, independent sample noise propagated through trapezoid weights",
+        **dataset.noise_provenance(),
+        "uncertainty_propagation": "independent sample noise propagated through trapezoid weights",
         "mjd": table[:, 0],
         "amplitude": {pol: table[:, i] for i, pol in enumerate(POLARIZATIONS, 1)},
-        "rms": {pol: values * weights for pol, values in rms_columns(cube.spectra).items()},
+        "rms": {pol: values * weights for pol, values in rms_columns(dataset, cube.spectra).items()},
         "amplitude_unit": amplitude,
         "integrated_unit": f'{amplitude["unit"]} km/s' if amplitude["unit"] else None,
         "warnings": warnings,

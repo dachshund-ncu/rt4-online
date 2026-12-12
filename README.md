@@ -41,3 +41,22 @@ See the [Phase 1A implementation record](docs/architecture_audit.md#phase-1a-imp
 ```sh
 uv run --locked python -m pytest -q
 ```
+
+## Noise estimator
+
+New dataset revisions use the pooled standard deviation. Choose **Historical
+RMS** in the upload form or send `noise_estimator=desktop_about_zero_n_minus_1_v1`
+in the multipart request to reproduce historical response and download values.
+The selected mode lasts for the dataset revision. API packets expose
+`noise_estimator`, `noise_region_policy` and `noise_window_reference`. SALSA FITS
+metadata and live nearest-velocity previews use `salsa_fits_edges_25_300_v1`.
+Desktop-compatible color, diagnostics and exports use
+`rt4svpp_native_noise_windows_v1` with their established native or common-width
+domain. Download responses identify the estimator and domain in
+`RT4-Noise-Estimator`, `RT4-Noise-Region-Policy` and
+`RT4-Noise-Window-Reference` headers. These headers preserve existing TXT, CSV
+and ZIP table layouts. Automated clients can persist them with a download.
+
+The migration requires the coordinated NCU-SALSA development source with
+`ncu_salsa_rt4.noise` on `PYTHONPATH` alongside this application's `src`.
+The historical lock is recorded pending approval of a new release pin.

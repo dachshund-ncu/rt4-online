@@ -426,3 +426,14 @@ The rejected matrix needed an estimated 135.3 MiB. The competing reservation hel
 - **Focused verification:** tests/browser_renderer.py --box-zoom --device-pixel-ratio 1 and separately --device-pixel-ratio 2 passed in offline Firefox. Actual pointer clicks with no movement, 2×1, 7px and exactly 8px selected the release bin and painted no rectangle; activated 6×6, 40×9, 9×40 and returning drags were discarded. Exactly 10×10 applied both axis ranges. Escape, pointercancel and lostpointercapture left the camera and selection unchanged. The shared line frame rejected a thin box; a 2×2 middle-button drag still panned with no box or click. Tests instrumented the overlay draw and actual click callback rather than relying on the threshold flag alone.
 - **Relevant regressions:** node --check src/rt4_simple_fits_viewer/static/scripts/plot_frame.js and node --test tests/*.test.cjs passed. Offline Firefox browser_smoke.py, browser_renderer.py --ranges and browser_smoke.py --polish-only passed (existing box zoom/Escape, context selection, linked previews, wheel, middle pan, unrestricted camera and both full resets; zero matrix requests or intensity reuploads during range navigation). Repeat with uv run --locked python tests/browser_renderer.py --box-zoom --device-pixel-ratio 1/2 (run separately), uv run --locked python tests/browser_smoke.py, uv run --locked python tests/browser_renderer.py --ranges and uv run --locked python tests/browser_smoke.py --polish-only. No Python scientific/backend tests rerun for this shared-JS-only change.
 - All three benchmark artifacts retained their prior SHA-256 digests. No benchmark suites rerun; SALSA, scientific calculations, dependencies, version and existing lockfile untouched. No commit, push, tag or release. Next: manual acceptance; stop.
+
+## E.4.1 noise diagnostics
+
+Every new dataset revision uses SALSA's `pooled_within_region_std_v1` by
+default. Set `noise_estimator=desktop_about_zero_n_minus_1_v1` in the upload
+form to reproduce historical viewer values. This restores both historical
+consumer-specific estimators. Live spectrum metadata and nearest-velocity
+preview use SALSA FITS windows. Color, range diagnostics, AOT and integrated
+uncertainty use Desktop windows at native width. Individual and single-channel
+exports use the common width. The dataset owns the scalar cache and estimator.
+See [API provenance and development dependency](README.md#noise-estimator).

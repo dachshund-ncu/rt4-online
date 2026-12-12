@@ -147,6 +147,7 @@ def test_float64_integration_keeps_negative_flux_and_reports_units(tmp_path):
     assert result["amplitude"]["I"].dtype == np.dtype("<f8")
     for pol, value in [("I", -2), ("V", -0.75), ("LHC", -1.25), ("RHC", -2.75)]:
         np.testing.assert_allclose(result["amplitude"][pol], [value * width])
+        np.testing.assert_array_equal(result["rms"][pol], [0.])
     with client.get(dataset["average_url"], query_string=bounds(dataset, 0, 0)) as response:
         mean = decode(response)["data"]
     assert mean["amplitude"]["I"].dtype == np.dtype("<f8")
@@ -240,3 +241,21 @@ def test_new_binary_reservations_release_and_reject_stale_revisions():
     assert upload(client, SAMPLES[0]).status_code == 303
     for endpoint, query in operations:
         assert client.get(endpoint, query_string=query).status_code == 404
+
+
+def test_short_salsa_windows_report_unavailable_without_dropping_data(tmp_path):
+    output = tmp_path / "short.fits"
+    with fits.open(SAMPLES[0]) as hdus:
+        columns = [fits.Column(name=column.name, format=column.format, array=hdus[1].data[column.name][:128])
+                   for column in hdus[1].columns]
+        fits.HDUList([hdus[0], fits.BinTableHDU.from_columns(columns, header=hdus[1].header)]).writeto(output)
+    client = create_app([output], {"TESTING": True}).test_client()
+    dataset = manifest(client)
+    with client.get(dataset["observations"][0]["spectrum_url"]) as response:
+        spectrum = decode(response)["data"]
+    assert len(spectrum["velocity"]) == 128
+    with client.get(dataset["light_curve_url"], query_string={"velocity": spectrum["velocity"][64]}) as response:
+        series = decode(response)["data"]
+    assert series["noise_region_policy"] == "salsa_fits_edges_25_300_v1"
+    assert np.isnan(series["rms"]["I"][0])
+    assert np.isfinite(series["amplitude"]["I"][0])

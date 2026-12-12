@@ -1,5 +1,6 @@
 from astropy.io import fits
 from ncu_salsa_rt4 import FitsCube, FitsSpectrum
+from ncu_salsa_rt4.noise import POOLED_NOISE
 import numpy as np
 import pytest
 
@@ -47,7 +48,7 @@ def test_matrix_binary_native_equivalence(client, pol):
 def test_spectrum_and_light_binary_native_equivalence(client, tmp_path):
     manifest = client.get(dataset_url(client)).json
     cube = FitsCube(cat_with_source=tmp_path, fits_files=[], strict=True)
-    cube.spectra = [FitsSpectrum(str(path)) for path in SAMPLES]
+    cube.spectra = [FitsSpectrum(str(path), noise_estimator=POOLED_NOISE) for path in SAMPLES]
     observation = manifest["observations"][1]
     spectrum = read_science(client, observation["spectrum_url"], headers=ARRAYS)
     frame = cube.spectra[1].get_dataframe()

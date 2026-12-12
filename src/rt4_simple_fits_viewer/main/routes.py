@@ -4,6 +4,7 @@ from secrets import compare_digest, token_hex
 
 from flask import Blueprint, current_app, jsonify, redirect, render_template, request, session, url_for
 from werkzeug.exceptions import RequestEntityTooLarge
+from ncu_salsa_rt4.noise import POOLED_NOISE
 
 from ..datasets import STORAGE_FULL, ViewerError, load_dataset
 from ..flags import filter_uploads, FITS_NAME, MAX_FLAG_BYTES
@@ -35,14 +36,14 @@ def replace_revision(expected, dataset):
     )
 
 
-def admit(expected, sources):
+def admit(expected, sources, noise_estimator=POOLED_NOISE):
     with current_app.extensions["resources"].begin("load") as reservation:
         dataset = load_dataset(
             sources,
             max_files=current_app.config["FITS_MAX_FILES"],
             max_bytes=current_app.config["FITS_MAX_BYTES"],
             max_samples=current_app.config["FITS_MAX_SAMPLES"],
-            reservation=reservation,
+            reservation=reservation, noise_estimator=noise_estimator,
         )
         return replace_revision(expected, dataset)
 
@@ -140,7 +141,7 @@ def load_fits_file():
                     reservation.resize(memory=40 * size + 64 * 1024)
                 uploads, excluded = filter_uploads(uploads, flags[0] if flags else None)
                 reservation.materialized()
-                admit(expected, uploads)
+                admit(expected, uploads, request.form.get("noise_estimator", POOLED_NOISE))
             finally:
                 spool = request.environ.pop("rt4.upload_spool", None)
                 if spool is not None:

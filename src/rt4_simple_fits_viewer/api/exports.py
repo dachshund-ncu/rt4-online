@@ -10,7 +10,6 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from ..datasets import ViewerError
 from .analysis import (average_estimate, averaged_spectrum, diagnostic_data, diagnostic_estimate, epoch_slice,
                        integrated_light_curve, integration_estimate)
-from .desktop import spectral_rms
 from .services import POLARIZATIONS, SAMPLE_ARRAYS, native_light_curve, series
 
 RULE = "# ----------------------------------------------\n"
@@ -66,12 +65,12 @@ def flux_fields(samples, errors):
     return (value for pair in zip(samples, errors) for value in pair)
 
 
-def spectrum_table(dataset, observation_id, averaged, extension, separator, common_width):
+def spectrum_table(dataset, observation_id, averaged, extension, separator):
     spectrum = dataset.spectrum(observation_id)
     epoch = dataset.observation_index(observation_id) + 1
     frame = spectrum.get_dataframe()
     velocities = frame["Velocity"]
-    rms = [spectral_rms(getattr(spectrum, SAMPLE_ARRAYS[pol]), common_width) for pol in POLARIZATIONS]
+    rms = [dataset.desktop_noise(spectrum, SAMPLE_ARRAYS[pol], common_width=True) for pol in POLARIZATIONS]
     if averaged:
         name = f"{filename_label(dataset.export_source_label.replace(' ', ''))}_averaged_over_time_from_{epoch}_to_{epoch}"
         comments = (
@@ -267,15 +266,13 @@ def scientific_export(dataset, kind, selection, extension, separator=",", includ
     def files():
         if kind == "light":
             cube, _ = series(dataset)
-            width = min(len(s.velocity_table) for s in cube.spectra)
-            rms = [[spectral_rms(getattr(s, SAMPLE_ARRAYS[pol]), width) for pol in POLARIZATIONS] for s in cube.spectra]
+            rms = [[dataset.desktop_noise(s, SAMPLE_ARRAYS[pol], common_width=True) for pol in POLARIZATIONS] for s in cube.spectra]
             for channel in ids:
                 yield channel, light_curve_table(dataset, cube, channel, extension, separator, include_iso, rms)
             return
         for entry in ids:
             if isinstance(entry, str):
-                yield entry, spectrum_table(dataset, entry, kind == "spectrum-preview", extension, separator,
-                                            dataset.common_channel_count)
+                yield entry, spectrum_table(dataset, entry, kind == "spectrum-preview", extension, separator)
                 continue
             start, stop = epoch_slice(dataset, *entry[:2])
             if kind in ("average", "spectrum"):
