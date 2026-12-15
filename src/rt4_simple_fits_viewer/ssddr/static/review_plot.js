@@ -138,20 +138,41 @@ export class SpectrumPlot {
     }
 
     zoom(event) {
-        if (!this.data || this.pixel(event) < this.left || this.pixel(event) > this.right) return;
+        if (!this.data) return;
+        const rect = this.canvas.getBoundingClientRect();
+        const x = event.clientX - rect.left, y = event.clientY - rect.top;
+        if (x < 0 || y < 0 || x > rect.width || y > rect.height) return;
+        const withinX = x >= this.left && x <= this.right;
+        const withinY = y >= this.top && y <= this.bottom;
+        // The bottom and left strokes are one CSS pixel wide.
+        const xAxis = withinX && y >= this.bottom - 0.5;
+        const yAxis = withinY && x <= this.left + 0.5;
+        if (!xAxis && !yAxis && !(withinX && withinY)) return;
+
         event.preventDefault();
+        const zoomX = xAxis || (!yAxis && !event.shiftKey);
+        const zoomY = !xAxis && (yAxis || !event.altKey);
         const [first, last] = this.range();
-        const center = this.coordinate(this.pixel(event));
         const scale = Math.exp(Math.max(-150, Math.min(150, event.deltaY)) / 500);
-        if (!event.shiftKey && (last - first) * scale < (this.data.x[1] - this.data.x[0]) * 8) return;
-        if (!event.altKey && this.yView) {
+        if (zoomX && (last - first) * scale < (this.data.x[1] - this.data.x[0]) * 8) return;
+        if (zoomY && this.yView) {
             const [low, high] = this.vertical.get(this.key) || this.yView;
-            const fraction = Math.max(0, Math.min(1, (this.bottom - this.pixelY(event)) / (this.bottom - this.top)));
+            const fraction = Math.max(0, Math.min(1, (this.bottom - y) / (this.bottom - this.top)));
             const anchor = low + (high - low) * fraction;
             this.vertical.set(this.key, [anchor + (low - anchor) * scale, anchor + (high - anchor) * scale]);
         }
-        if (event.shiftKey) this.redraw();
-        else this.setRange(center + (first - center) * scale, center + (last - center) * scale);
+        if (xAxis) {
+            // Hold both displayed Y ranges before the new X window can autoscale them.
+            for (const plot of [this, this.peer]) {
+                if (plot?.data && plot.yView && !plot.vertical.has(plot.key)) {
+                    plot.vertical.set(plot.key, plot.yView);
+                }
+            }
+        }
+        if (zoomX) {
+            const center = this.coordinate(x);
+            this.setRange(center + (first - center) * scale, center + (last - center) * scale);
+        } else this.redraw();
     }
 
     start(event) {

@@ -49,6 +49,138 @@ def frozen_regression(root, astronomy, archive, capture, reference, compare):
     print("Frozen 2017-03-18 g111p25 numerical regression passed")
 
 
+def assert_axis_wheel_zoom(browser):
+    browser.js("""
+        const probe = document.createElement('script');
+        probe.type = 'module';
+        probe.textContent = `
+            import {SpectrumPlot} from '/static/review_plot.js';
+            const draw = SpectrumPlot.prototype.draw;
+            window.reviewPlots = {};
+            SpectrumPlot.prototype.draw = function () {
+                draw.call(this);
+                if (this.data) reviewPlots[this.canvas.id] = this;
+            };
+            const theme = document.documentElement.dataset.theme;
+            document.querySelector('[data-theme-choice="' + theme + '"]').click();
+            window.addEventListener('wheel', event => {
+                const rect = event.target.getBoundingClientRect();
+                window.reviewWheel = {target: event.target.id, handled: event.defaultPrevented,
+                    x: event.clientX - rect.left, y: event.clientY - rect.top, delta: event.deltaY};
+            });
+        `;
+        document.head.append(probe);
+    """)
+    browser.until("return !!window.reviewPlots?.primary && !!reviewPlots.overview", "scan plots did not draw")
+
+    def ranges():
+        return browser.js("""
+            return Object.fromEntries(['primary', 'overview'].map(id => {
+                const plot = reviewPlots[id];
+                return [id, {x: plot.range(), y: plot.yView}];
+            }));
+        """)
+
+    def wheel(target, region, delta=-140):
+        x, y = browser.js("""
+            const [id, region] = arguments;
+            const plot = reviewPlots[id], rect = plot.canvas.getBoundingClientRect();
+            const x = region === 'y' || region === 'outside' ? plot.left - 10 :
+                plot.left + 0.2 * (plot.right - plot.left);
+            const y = region === 'x' || region === 'outside' ? plot.bottom + 12 :
+                plot.top + 0.37 * (plot.bottom - plot.top);
+            window.reviewWheel = null;
+            return [Math.round(rect.left + x), Math.round(rect.top + y)];
+        """, target, region)
+        browser.command("WebDriver:PerformActions", actions=[
+            dict(type="wheel", id="scan-wheel", actions=[
+                dict(type="scroll", x=x, y=y, deltaX=0, deltaY=delta, duration=0, origin="viewport"),
+            ]),
+        ])
+        browser.until(f"""
+            return window.reviewWheel?.target === '{target}' &&
+                !reviewPlots.primary.frame && !reviewPlots.overview.frame;
+        """, f"wheel at {region} did not reach {target} and settle")
+        event = browser.js("return reviewWheel")
+        assert event["handled"] == (region != "outside"), event
+        return event
+
+    def check_anchor(target, axis, before, after, event):
+        fraction = browser.js("""
+            const [id, axis, event] = arguments;
+            const plot = reviewPlots[id];
+            return axis === 'x' ? (event.x - plot.left) / (plot.right - plot.left) :
+                (plot.bottom - event.y) / (plot.bottom - plot.top);
+        """, target, axis, event)
+        low, high = before
+        anchor = low + fraction * (high - low)
+        scale = np.exp(max(-150, min(150, event["delta"])) / 500)
+        assert after != before
+        np.testing.assert_allclose(after, [anchor + (value - anchor) * scale for value in before], rtol=1e-12)
+
+    def marker_channels():
+        return browser.js("""
+            return ['primary', 'overview'].map(id => {
+                const plot = reviewPlots[id], [first, last] = plot.range();
+                const ctx = plot.canvas.getContext('2d'), ratio = devicePixelRatio;
+                return plot.markers[0].bounds.map(channel => {
+                    const x = Math.round(ratio * (plot.left +
+                        (plot.right - plot.left) * (channel - first) / (last - first)));
+                    const pixels = ctx.getImageData(x - 1, 15, 2, 60).data;
+                    let green = 0;
+                    for (let i = 0; i < pixels.length; i += 4) {
+                        if (pixels[i] === 85 && pixels[i+1] === 212 && pixels[i+2] === 174) green++;
+                    }
+                    return green >= 90 ? channel : null;
+                });
+            });
+        """)
+
+    sent = browser.js("return scanRequests.length")
+    channels = marker_channels()
+    assert channels[0] == channels[1] and None not in channels[0], channels
+    initial = ranges()
+    for _ in range(3):
+        before = ranges()
+        event = wheel("primary", "x")
+        after = ranges()
+        check_anchor("primary", "x", before["primary"]["x"], after["primary"]["x"], event)
+        assert after["primary"]["x"] == after["overview"]["x"]
+        assert all(after[id]["y"] == initial[id]["y"] for id in initial)
+    assert marker_channels() == channels
+
+    before = after
+    event = wheel("overview", "y")
+    after = ranges()
+    check_anchor("overview", "y", before["overview"]["y"], after["overview"]["y"], event)
+    assert after["primary"] == before["primary"] and after["overview"]["x"] == before["overview"]["x"]
+    assert marker_channels() == channels
+
+    before = after
+    event = wheel("primary", "interior")
+    after = ranges()
+    for axis in ("x", "y"):
+        check_anchor("primary", axis, before["primary"][axis], after["primary"][axis], event)
+    assert after["primary"]["x"] == after["overview"]["x"]
+    assert after["overview"]["y"] == before["overview"]["y"]
+
+    browser.js("""
+        const spacer = document.createElement('div');
+        spacer.id = 'scroll-test';
+        spacer.style.flex = '0 0 400px';
+        document.body.append(spacer);
+    """)
+    wheel("primary", "outside", delta=140)
+    browser.until("return scrollY > 0", "outside-axis wheel did not scroll the page")
+    assert ranges() == after
+    browser.js("document.querySelector('#scroll-test').remove(); scrollTo(0, 0)")
+    browser.key("b")
+    browser.until("return !reviewPlots.primary.frame && !reviewPlots.overview.frame", "reset did not paint")
+    assert ranges() == initial
+    assert browser.js("return scanRequests.length") == sent
+    print("Firefox verified axis-only wheel zoom, linked bounds, native marker channels and page scrolling")
+
+
 def exercise_scan_review(browser, url, archive, mode, screenshots, scale):
     browser.command("WebDriver:Navigate", url=url)
     browser.js("""
@@ -220,6 +352,7 @@ def exercise_scan_review(browser, url, archive, mode, screenshots, scale):
         capture(name)
 
     interval("fit", "fit-markers", [85, 212, 174])
+    assert_axis_wheel_zoom(browser)
     interval("edit", "removal-markers", [255, 173, 101])
     browser.js("""
         const other = document.querySelector('#bbc-other');
