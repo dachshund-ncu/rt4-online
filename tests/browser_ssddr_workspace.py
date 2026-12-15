@@ -17,6 +17,7 @@ import json
 from pathlib import Path
 from sys import argv, stdin
 
+import numpy as np
 from ncu_salsa_rt4 import initialize_astronomy
 from simpleSingleDishDataReductor.data.calibration_cache import CalibrationCache
 from simpleSingleDishDataReductor.data.programmatic import load_session
@@ -31,13 +32,15 @@ pols = ("LHC", "RHC")
 rows = state["polarizations"]
 session = load_session(archive, False, False, tuple(rows[pol]["bbc"] for pol in pols))
 cache = CalibrationCache(directory=target.parent / "desktop-calibration")
-session.replace_calibration_tables(cache.publish_import(cache.prepare_import(tables)))
+session.replace_calibration_tables(cache.refresh() if tables.name == "remote"
+                                   else cache.publish_import(cache.prepare_import(tables)))
 indices = {pair["id"]: i for i, pair in enumerate(state["pairs"])}
+preview = {}
 for pol in pols:
     session.select_polarization(pol, fresh_scans=True)
     for i, pair in enumerate(state["pairs"]):
         assert [x.filename for x in session.prepared_observation.pairs[i].members] == [x["name"] for x in pair["members"]]
-        if rows[pol]["decisions"][pair["id"]]["status"] == "rejected":
+        if rows[pol]["decisions"].get(pair["id"], {}).get("status") == "rejected":
             session.discardFromStack(i)
     for key in rows[pol]["order"]:
         decision = rows[pol]["decisions"][key]
@@ -49,7 +52,11 @@ for pol in pols:
     session.prepare_table_calibration(pol == "LHC", use_nearest=True)
     session.calibrate(pol == "LHC")
     assert session.applied_coefficients[pol] == rows[pol]["factor"]
+    if tables.name == "remote":
+        preview[pol] = session.finalFitRes.copy()
     session.clearStack(pol, export=pol == "RHC", destination=target, overwrite=False)
+if preview:
+    np.savez(target.with_suffix(".npz"), **preview)
 '''
 
 

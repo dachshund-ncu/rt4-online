@@ -13,7 +13,7 @@ from ncu_salsa_rt4.programmatic import observation_diagnostics
 from ncu_salsa_rt4.reduced_product import ProductPolarization, ReducedProduct
 
 from .archive import MAX_REVIEW_BYTES, prepare_archive, write_product
-from .workspace import Fit, POLARIZATIONS, PairDecision, ReviewError
+from .workspace import FINAL_CONTINUUM_CHANNELS, Fit, POLARIZATIONS, PairDecision, ReviewError
 
 
 def pairs_metadata(prepared):
@@ -88,10 +88,13 @@ def finish_trace(axis, mean, operations):
     removed = np.zeros(axis.size, dtype=bool)
     for step in operations:
         if isinstance(step, Fit):
-            intervals = reduction.velocity_intervals(axis, step.bounds)
-            if not intervals:
-                raise ReviewError("The selected fit intervals contain no velocity samples.")
-            fit_mask = reduction.channel_mask(axis.size, [(first, last + 1) for first, last in intervals], inclusive=False)
+            bounds = FINAL_CONTINUUM_CHANNELS
+            if step.bounds is not None:
+                intervals = reduction.velocity_intervals(axis, step.bounds)
+                if not intervals:
+                    raise ReviewError("The selected fit intervals contain no velocity samples.")
+                bounds = [(first, last + 1) for first, last in intervals]
+            fit_mask = reduction.channel_mask(axis.size, bounds, inclusive=False)
             fit = reduction.fit_baseline(axis, corrected, fit_mask, step.degree, edge_fraction=step.edge)
             continuum = np.where(fit.mask, corrected, np.nan)
             baseline, corrected = fit.baseline, fit.residual

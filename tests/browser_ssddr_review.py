@@ -314,6 +314,10 @@ def exercise_scan_review(browser, url, archive, mode, screenshots, scale):
 
     def interval(tool, name, rgb):
         browser.click(f'[data-tool="{tool}"]')
+        browser.js("""
+            const method = document.querySelector('#channel-selection-method');
+            method.value = 'drag'; method.dispatchEvent(new Event('change'));
+        """)
         sent = browser.js("return scanRequests.length")
         coords = browser.js("""
             const r = document.querySelector('#primary').getBoundingClientRect();
@@ -473,6 +477,10 @@ def exercise_review(browser, url, archive, bad_archive, downloads, *, observing_
     def fit_scan(drag=False):
         browser.click('[data-tool="fit"]')
         if drag:
+            browser.js("""
+                const method = document.querySelector('#channel-selection-method');
+                method.value = 'drag'; method.dispatchEvent(new Event('change'));
+            """)
             x, y = browser.js("""
                 const chart = document.querySelector('#primary');
                 chart.scrollIntoView({block: 'center'});
@@ -606,7 +614,14 @@ def exercise_review(browser, url, archive, bad_archive, downloads, *, observing_
         update("#use-tables")
         assert "1.75 Jy/K · CALTAB_M" in browser.js("return document.querySelector('#calibration-status').textContent")
     else:
-        assert browser.js("return document.querySelector('#use-tables').disabled")
+        assert browser.js("return document.querySelector('#use-tables span:last-child').textContent") == "Get calibration tables"
+        if not 8000 < rest_mhz < 14000:
+            browser.click("#use-tables")
+            browser.until("""
+                return workspaceReplies.some(e => e.url.endsWith('/calibration/fetch') &&
+                    e.body?.kind === 'calibration_coverage') &&
+                    document.querySelector('#status').textContent.includes('No Desktop calibration table applies');
+            """, "uncovered BBC did not report a calibration coverage error")
     browser.click("#manual-factor")
     set_input("#factor", 1.15)
     update("#calibration-form button[type=submit]")

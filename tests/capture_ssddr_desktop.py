@@ -3,6 +3,8 @@
 import argparse
 from pathlib import Path
 
+import numpy as np
+from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
@@ -20,6 +22,7 @@ def main():
     parser.add_argument("--screenshots", required=True, type=Path)
     parser.add_argument("--on-off", action="store_true")
     parser.add_argument("--scan-review", action="store_true", help="capture matching manual scan states and plot markers")
+    parser.add_argument("--fit-shortcut", type=Path, help="save Desktop T results from scan and summary")
     args = parser.parse_args()
     args.scratch.mkdir(parents=True, exist_ok=True)
     args.screenshots.mkdir(parents=True, exist_ok=True)
@@ -29,7 +32,7 @@ def main():
                          leap_seconds=args.astronomy / "Leap_Second.dat", de430=args.de430)
     app = QApplication(["ssddr"])
     preferences = BbcPreferences(args.scratch / "preferences.ini")
-    if args.scan_review:
+    if args.scan_review or args.fit_shortcut:
         preferences.save("LHC", 3)
         preferences.save("RHC", 2)
     window = mainWindowWidget(calibrate=False, is_on_off=args.on_off, output_directory=args.scratch,
@@ -55,6 +58,11 @@ def main():
     window.startup_view.open.click()
     wait()
     assert window.data is not None
+    if args.fit_shortcut:
+        fit_shortcut(window, wait, capture, args.fit_shortcut)
+        window.close()
+        app.processEvents()
+        return
     if args.scan_review:
         scan_review(window, capture, wait)
         window.close()
@@ -146,6 +154,36 @@ def scan_review(window, capture, wait):
     panel.fitBoundsChannels = [[100, 650], [2800, 3700]]
     panel.performPolyFit.click()
     capture("review-rhc")
+
+
+def fit_shortcut(window, wait, capture, destination):
+    window.activateWindow()
+    window.setFocus()
+    wait()
+    panel = window.scanStacker
+    window.data.setFitOrder(1)
+    panel.fitBoundsChannels = [[100, 650], [2800, 3700]]
+    panel.performPolyFit.click()
+    panel.fitBoundsChannels = [[120, 670], [2850, 3720]]
+    QTest.keyClick(window, Qt.Key.Key_T)
+    wait()
+    assert window.data.fitOrder == 10 and window.data.fitBoundsChannels == [[120, 670], [2850, 3720]]
+    scan_fit = window._scan_preview.fit
+    capture("degree-10-scan")
+    panel.addToStack.click()
+    panel.finishPol.click()
+    wait()
+    assert window.polEnd.isVisible()
+    window.data.setFitOrder(1)
+    QTest.keyClick(window, Qt.Key.Key_T)
+    wait()
+    assert window.data.fitOrder == 10
+    final = window.data._final_fit_trace
+    assert final is not None
+    capture("degree-10-final")
+    np.savez(destination, scan_baseline=scan_fit.fit.baseline, scan_residual=scan_fit.contribution,
+             final_baseline=final.polynomial, final_residual=window.data.finalFitRes,
+             amplitude=window.data.totalFluxTab[2], velocity=window.data.velTab[2])
 
 
 if __name__ == "__main__":

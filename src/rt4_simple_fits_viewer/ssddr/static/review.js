@@ -19,7 +19,13 @@ let workspaceVisible = true;
 let defaultMode = 'frequency-switch';
 let defaultCalibration = true;
 let tool = 'fit';
+let selectionMethod = 'click';
+let firstBound = null;
 let pending = [];
+let finalFitPending = [];
+let finalSelectionKey;
+let selectionVersion = 0;
+let threshold = null;
 let requestNumber = 0;
 let busy = false;
 let lastPlots;
@@ -29,12 +35,13 @@ let displayedScan, displayedStack, displayedPair, diagnosticsKey;
 const scanCache = new Map();
 const stackCache = new Map();
 const views = new Map();
-const overview = new SpectrumPlot($('overview'), addRange);
-const plot = new SpectrumPlot($('primary'), addRange);
-const finalPlot = new SpectrumPlot($('final-plot'), addRange);
+const channelSelection = {range: addRange, bound: addBound};
+const overview = new SpectrumPlot($('overview'), channelSelection);
+const plot = new SpectrumPlot($('primary'), channelSelection);
+const finalPlot = new SpectrumPlot($('final-plot'), channelSelection);
 const stackPlot = new SpectrumPlot($('stack-plot'));
 const tsysPlot = new SpectrumPlot($('temperature'), null, locatePair);
-const amplitudePlot = new SpectrumPlot($('amplitude'), null, locatePair);
+const amplitudePlot = new SpectrumPlot($('amplitude'), null, inspectAmplitude);
 const epochPlot = new SpectrumPlot($('epoch-plot'));
 const combinedPlot = new SpectrumPlot($('combined-plot'));
 const membersPlot = new SpectrumPlot($('members-plot'));
@@ -77,9 +84,9 @@ function forgetEntry(id) {
     }
 }
 
-async function json(url, options, valid = () => true) {
+async function json(url, options, valid = () => true, send = fetch) {
     for (let attempt = 0; attempt < 30 && valid(); attempt++) {
-        const response = await fetch(url, options);
+        const response = await send(url, options);
         const body = await response.json().catch(() => ({}));
         if (response.ok) return body;
         if (body.kind === 'busy' && attempt < 29) {
@@ -134,6 +141,7 @@ function paintEntryActions() {
     const item = activeEntry();
     $('menu-properties').disabled = !item?.prepared;
     $('menu-tables').disabled = busy || !item?.prepared;
+    $('menu-fetch-tables').disabled = busy || !item?.prepared;
     $('menu-export').disabled = busy || !item?.completed;
 }
 
@@ -162,7 +170,7 @@ function paintArchive() {
 }
 
 function desktopValues() {
-    $('scan-mode').textContent = tool === 'fit' ? 'Polynomial fit' : tool === 'edit' ? 'Channel removal' : 'Zoom';
+    $('scan-mode').textContent = {fit: 'Polynomial fit', edit: 'Channel removal', pan: 'Zoom', threshold: 'Automatic mode'}[tool];
     $('scan-count').textContent = `${selected().number} / ${state.pairs.length}`;
     $('fit-order').textContent = fitStatus()?.degree ?? '—';
     $('rms').textContent = asNumber(lastPlots?.statistics?.rms);
@@ -268,10 +276,8 @@ function paintControls() {
     $('restore-scan').disabled = busy || !decision().edits.length;
     $('restore-final').disabled = busy || !settings.final.length;
     $('kelvin').disabled = busy || settings.factor === null;
-    const tableAvailable = bbc && Object.values(state.available_tables).some(([low, high]) =>
-        bbc.rest_mhz / 1000 > low && bbc.rest_mhz / 1000 < high);
-    $('use-tables').disabled = busy || !tableAvailable;
-    $('use-tables').title = tableAvailable ? '' : 'Import calibration tables covering this BBC in Advanced.';
+    $('use-tables').disabled = busy || !bbc;
+    $('use-tables').querySelector('span:last-child').textContent = tableAvailable() ? 'Use calibrations' : 'Get calibration tables';
     $('manual-factor').disabled = busy;
     $('factor').disabled = busy;
     $('calibration-form').querySelector('button[type="submit"]').disabled = busy;
@@ -281,8 +287,11 @@ function paintControls() {
     $('stack-order').textContent = settings.order.map(id => state.pairs.find(item => item.id === id).number).join(' → ') || 'No accepted pairs';
     document.querySelector('[data-tool="fit"] span:last-child').textContent = scan ? 'Fit polynomial mode' : 'Fit Polynomial';
     document.querySelector('[data-tool="pan"]').hidden = scan;
+    document.querySelector('[data-tool="threshold"]').hidden = !scan;
+    $('threshold-panel').hidden = !scan || tool !== 'threshold';
     $('reset-view').hidden = scan;
     for (const button of tools) button.disabled = busy || !bbc;
+    if (scan && tool === 'threshold') paintThreshold();
     desktopValues();
 }
 
@@ -297,13 +306,35 @@ function markers() {
     const marks = [];
     if (mode === 'scan') {
         for (const step of decision().edits) for (const bounds of step) marks.push({tool: 'edit', bounds});
-    } else {
-        for (const step of row().final) if (step.kind === 'edit') {
-            for (const bounds of step.bounds) marks.push({tool: 'edit', bounds});
-        }
+    } else if (tool !== 'fit') {
+        for (const bounds of finalFitPending) if (bounds.every(Number.isFinite)) marks.push({tool: 'fit', bounds});
     }
     for (const bounds of pending) if (bounds.every(Number.isFinite)) marks.push({tool, bounds});
+    if (firstBound) marks.push({tool, bounds: [firstBound.marker]});
     return marks;
+}
+
+function thresholdDecision(value) {
+    return Number.isFinite(value) && value < threshold ? 'accepted' : 'rejected';
+}
+
+function paintThreshold() {
+    const values = state.diagnostics?.amplitude[row().bbc - 1] || [];
+    const proposed = state.pairs.map((item, index) => {
+        const decision = row().decisions[item.id]?.status;
+        return decision && decision !== 'undecided' ? null : thresholdDecision(values[index]);
+    });
+    const undecided = proposed.filter(Boolean).length;
+    const accepted = proposed.filter(value => value === 'accepted').length;
+    $('threshold-preview').textContent = threshold === null ? 'Only undecided scans are eligible.' :
+        `${asNumber(threshold)} K · ${accepted} to accept · ${undecided - accepted} to reject. Earlier decisions are kept.`;
+    $('apply-threshold').disabled = busy || threshold === null || !undecided || !row().bbc;
+    for (const [index, button] of [...$('pair-list').children].entries()) {
+        const decision = row().decisions[button.dataset.pair]?.status;
+        button.lastElementChild.textContent = threshold !== null && proposed[index]
+            ? (proposed[index] === 'accepted' ? 'Would accept' : 'Would reject')
+            : decision || 'undecided';
+    }
 }
 
 function showDiagnostics(key) {
@@ -312,23 +343,31 @@ function showDiagnostics(key) {
     const slot = row().bbc - 1;
     const index = selected().number - 1;
     const temperature = data.tsys.map(item => item[slot]);
-    const styles = state.pairs.map(item => row().decisions[item.id]?.status);
-    const signature = JSON.stringify([key, pair, slot, styles]);
+    const thresholdMode = tool === 'threshold';
+    const cut = thresholdMode ? threshold : null;
+    const values = data.amplitude[slot];
+    const styles = state.pairs.map((item, i) => {
+        const status = row().decisions[item.id]?.status;
+        return cut !== null && (!status || status === 'undecided') ? thresholdDecision(values[i]) : status;
+    });
+    const signature = JSON.stringify([key, pair, slot, styles, thresholdMode, cut]);
     if (signature === diagnosticsKey) return;
     diagnosticsKey = signature;
     const cursor = data.pair_hours[index];
     const timeMargin = (data.scan_hours.at(-1) - data.scan_hours[0]) * 0.03;
     const domain = [data.scan_hours[0] - timeMargin, data.scan_hours.at(-1) + timeMargin];
     const active = {name: 'Current scan', points: true, color: '--cursor-color', size: 3.5};
-    tsysPlot.fill({x: data.scan_hours, axis: '', unit: 'Tsys (K)', cursor, domain, traces: [
+    const leftMargin = 62;
+    tsysPlot.fill({x: data.scan_hours, axis: '', unit: 'Tsys (K)', cursor, domain, leftMargin, traces: [
         ...state.bbcs.filter(bbc => bbc.slot !== row().bbc).map(bbc => ({
             name: `BBC ${bbc.slot}`, samples: data.tsys.map(item => item[bbc.slot - 1]), points: true, size: 2,
         })),
         {name: `BBC ${row().bbc}`, samples: temperature, points: true, color: '--accepted', size: 2},
         {...active, x: data.scan_hours.slice(index * 2, index * 2 + 2), samples: temperature.slice(index * 2, index * 2 + 2)},
     ]}, `${key}/tsys`);
-    amplitudePlot.fill({x: data.pair_hours, axis: 'Hours since start', unit: 'Original scan amplitude sum', cursor, domain, traces: [
-        {name: 'Amplitude', samples: data.amplitude[slot], points: true, colors: styles.map(value =>
+    amplitudePlot.fill({x: data.pair_hours, axis: 'Hours since start', unit: 'Original amplitude sum (K)',
+        cursor, domain, leftMargin, thresholdMode, threshold: cut, traces: [
+        {name: 'Amplitude', samples: values, points: true, colors: styles.map(value =>
             value === 'accepted' ? '--accepted' : value === 'rejected' ? '--rejected' : '--blue')},
         {...active, x: [cursor], samples: [data.amplitude[slot][index]]},
     ]}, `${key}/amplitude`);
@@ -399,6 +438,12 @@ function renderScan(inputs, scan, stack) {
     desktopValues();
 }
 
+function scanFeedback(text = '', retry = false) {
+    if ($('scan-preview-note').textContent !== text) $('scan-preview-note').textContent = text;
+    $('scan-preview-feedback').hidden = !text;
+    $('retry-scan-preview').hidden = !retry;
+}
+
 function failed(error, identifier = state?.id) {
     const replacement = error.result?.state || error.result?.entry;
     if (replacement && replacement.id === identifier) {
@@ -433,13 +478,17 @@ function preview() {
         if (!currentScan && row().bbc) parts.push('scan');
         if (!currentStack && row().order.length) parts.push('stack');
         $('scan-plots').setAttribute('aria-busy', String(Boolean(parts.length)));
+        scanFeedback(parts.includes('scan') ? `Loading scan… · ${pol} · Scan ${selected().number}` : '');
         if (!parts.length) {
             if (status.dataset.kind === 'preview') message('');
             return;
         }
         data.parts = parts;
-        message(parts.includes('scan') ? 'Loading scan…' : 'Updating stack…', 'preview');
-    } else if (mode !== 'combined' && !row().bbc) return;
+        if (!parts.includes('scan')) message('Updating stack…', 'preview');
+    } else {
+        scanFeedback();
+        if (mode !== 'combined' && !row().bbc) return;
+    }
     // Let one preview finish, then request only the latest selection still missing data.
     if (previewJob) return;
     const id = state.id, revision = state.revision;
@@ -455,7 +504,9 @@ function preview() {
         } catch (error) {
             if (valid()) {
                 $('scan-plots').setAttribute('aria-busy', 'false');
-                failed(error);
+                if (data.parts?.includes('scan') && !['gone', 'stale'].includes(error.result?.kind)) {
+                    scanFeedback(`${pol} · Scan ${selected().number} · ${error.message}`, true);
+                } else failed(error);
             }
         } finally {
             previewJob = null;
@@ -466,29 +517,51 @@ function preview() {
 
 function syncTools() {
     const marks = markers();
-    for (const graph of [overview, plot, finalPlot]) graph.setTool(tool, marks);
+    for (const graph of [overview, plot, finalPlot]) graph.setTool(tool === 'threshold' ? 'pan' : tool, marks, selectionMethod);
+    const boundStatus = $('channel-selection-status');
+    boundStatus.hidden = !firstBound || selectionMethod !== 'click';
+    if (firstBound) boundStatus.textContent = `First bound · Channel ${firstBound.channel}`;
 }
 
 function changeTool(value, open = false) {
+    const key = mode === 'final' ? `${state.id}/${pol}` : null;
+    if (key !== finalSelectionKey) {
+        finalSelectionKey = key;
+        finalFitPending = [];
+    }
+    if (tool === 'threshold' && value !== 'threshold') {
+        threshold = null;
+        if (mode === 'scan' && !workspaceVisible) paintThreshold();
+    }
     tool = value;
-    pending = [];
+    firstBound = null;
+    pending = mode === 'final' && tool === 'fit' ? finalFitPending : [];
     if (tool === 'fit' && state && mode !== 'combined') {
-        const saved = mode === 'scan' ? fitStatus() : row().final.find(step => step.kind === 'fit');
+        const saved = (mode === 'scan' ? fitStatus() : row().final.find(step => step.kind === 'fit')) || row().scan_fit;
         $('degree').value = saved?.degree ?? 10;
         $('edge').value = (saved?.edge ?? 0.01) * 100;
     }
     for (const button of tools) button.setAttribute('aria-pressed', String(button.dataset.tool === tool));
-    $('interval-editor').hidden = !open || tool === 'pan';
-    $('edit-bounds').hidden = tool === 'pan';
+    const editing = tool === 'fit' || tool === 'edit';
+    $('channel-selection').hidden = !editing;
+    $('interval-editor').hidden = !open || !editing;
+    $('edit-bounds').hidden = !editing;
+    $('apply-tool').hidden = tool === 'threshold';
+    $('threshold-panel').hidden = tool !== 'threshold';
     $('fit-options').hidden = tool !== 'fit';
     $('apply-tool').querySelector('span:last-child').textContent = tool === 'edit' ? 'Perform Removal' : mode === 'scan' ? 'Perform Polyfit' : 'Perform Fit';
     $('tool-title').textContent = tool === 'fit' ? 'Continuum intervals' : 'Channel removal intervals';
     $('tool-hint').textContent = mode === 'scan' ? 'Select two channel bounds on the plot.' : 'Select two velocity bounds (km/s) on the plot.';
     renderIntervals();
-    if (state && mode === 'scan' && !workspaceVisible) desktopValues();
+    if (state && mode === 'scan' && !workspaceVisible) {
+        if (tool === 'threshold') paintThreshold();
+        if (row().bbc) showDiagnostics(`${state.id}/${pol}`);
+        desktopValues();
+    }
 }
 
 function renderIntervals() {
+    selectionVersion++;
     $('intervals').replaceChildren(...pending.map((bounds, index) => {
         const group = document.createElement('div'); group.className = 'interval-row';
         bounds.forEach((value, side) => {
@@ -496,6 +569,7 @@ function renderIntervals() {
             const input = document.createElement('input'); input.type = 'number';
             input.step = mode === 'scan' ? '1' : 'any'; input.value = Number.isFinite(value) ? String(value) : '';
             input.addEventListener('input', () => {
+                selectionVersion++;
                 pending[index][side] = input.value === '' ? NaN : Number(input.value);
                 syncTools();
                 updateApply();
@@ -513,9 +587,9 @@ function renderIntervals() {
 }
 
 function updateApply() {
-    $('apply-tool').disabled = busy || tool === 'pan' || !pending.every(interval => interval.every(Number.isFinite)) ||
-        (!pending.length && !(state && mode !== 'combined' && tool === 'fit' &&
-            (mode === 'scan' ? fitStatus() : row().final.find(step => step.kind === 'fit'))));
+    const savedFit = state && (mode === 'scan' ? fitStatus() : mode === 'final' && row().final.some(step => step.kind === 'fit'));
+    $('apply-tool').disabled = busy || !['fit', 'edit'].includes(tool) || !pending.every(interval => interval.every(Number.isFinite)) ||
+        (!pending.length && !(tool === 'fit' && savedFit));
 }
 
 function addRange(a, b) {
@@ -523,10 +597,31 @@ function addRange(a, b) {
     if (mode === 'scan') {
         a = Math.max(1, Math.ceil(a));
         b = Math.min(state.channels, Math.floor(b));
-        if (a > b) return;
+        if (a > b) { syncTools(); return; }
     }
     pending.push([a, b]);
     renderIntervals();
+}
+
+function addBound(value, axis) {
+    if (busy || pending.length >= 64) return;
+    if (!firstBound) {
+        const index = axis.reduce((nearest, channel, i) =>
+            Math.abs(channel - value) < Math.abs(axis[nearest] - value) ? i : nearest, 0);
+        firstBound = {value, marker: axis[index], channel: index + 1};
+        syncTools();
+        return;
+    }
+    const lower = Math.min(firstBound.value, value), upper = Math.max(firstBound.value, value);
+    firstBound = null;
+    if (mode === 'scan') {
+        addRange(lower, upper);
+    } else {
+        // Desktop includes the native channel centers inside the closed velocity interval.
+        const channels = axis.filter(channel => channel >= lower && channel <= upper);
+        if (channels.length) addRange(channels[0], channels.at(-1));
+        else syncTools();
+    }
 }
 
 function navigate(stage, view = 'scan') {
@@ -579,15 +674,28 @@ function locatePair(hour) {
     selectPair(state.pairs[nearest].id);
 }
 
+function inspectAmplitude(hour, value, button) {
+    if (tool !== 'threshold') {
+        locatePair(hour);
+    } else if (!busy && button === 0 && Number.isFinite(value)) {
+        threshold = value;
+        paintThreshold();
+        showDiagnostics(`${state.id}/${pol}`);
+    }
+}
+
 async function command(action, fields = {}, advance = false) {
     if (busy) return;
+    const editVersion = selectionVersion;
     const accepted = mode === 'scan' && decision().status === 'accepted';
-    const resolvesScan = mode === 'scan' && (action === 'accept' || action === 'reject') && decision().status === 'undecided';
-    const parts = action === 'accept' || (action === 'reject' && accepted) ? ['stack'] :
+    const appliesThreshold = action === 'threshold_scan';
+    const resolvesScan = mode === 'scan' &&
+        (appliesThreshold || (action === 'accept' || action === 'reject') && decision().status === 'undecided');
+    const parts = action === 'accept' || appliesThreshold || (action === 'reject' && accepted) ? ['stack'] :
         ['fit_scan', 'edit_scan', 'reset_scan'].includes(action) ? ['scan'] : null;
     if (mode === 'scan') {
         const changesScan = parts?.includes('scan');
-        const changesStack = action === 'accept' ? !accepted : (action === 'reject' || changesScan) && accepted;
+        const changesStack = appliesThreshold || (action === 'accept' ? !accepted : (action === 'reject' || changesScan) && accepted);
         if (changesScan || changesStack) {
             renderScan(scanInputs(), changesScan ? undefined : displayedScan, changesStack ? undefined : displayedStack);
         }
@@ -615,6 +723,7 @@ async function command(action, fields = {}, advance = false) {
     if (action === 'confirm') { navigate(state.stage, 'scan'); return; }
     if (action === 'bbc' && fields.pol !== otherPol()) {
         pair = viewMemory().pairs[pol] = state.pairs[0].id;
+        threshold = null;
     }
     if (action === 'summary') { mode = 'final'; clearPlots(); }
     if (action === 'calibrate') $('calibration-dialog').close();
@@ -632,6 +741,22 @@ async function command(action, fields = {}, advance = false) {
         }
         return;
     }
+    if (action === 'edit_final' || action === 'fit_final') {
+        // A completed edit consumes only the draft it submitted.
+        if (selectionVersion === editVersion) {
+            if (action === 'fit_final') {
+                finalFitPending.length = 0;
+                $('degree').value = fields.degree;
+                $('edge').value = fields.edge * 100;
+            } else pending = [];
+            firstBound = null;
+            renderIntervals();
+        }
+        paintControls();
+        updateApply();
+        showPlots(result.plots);
+        return;
+    }
     if (advance && state.pairs.length > 1) { advancePair(1); return; }
     changeTool(tool);
     paintControls();
@@ -647,6 +772,7 @@ function backToWorkspace() {
     }
     ++requestNumber;
     workspaceVisible = true;
+    scanFeedback();
     if (status.dataset.kind === 'preview') message('');
     paintControls();
 }
@@ -678,39 +804,99 @@ form.addEventListener('submit', async event => {
     else paintControls();
 });
 
-$('archive').addEventListener('change', async () => {
-    const picker = $('archive');
-    const files = [...picker.files];
-    picker.value = '';
+function archiveTransfer(text, fraction) {
+    $('archive-transfer').hidden = false;
+    if ($('archive-transfer-stage').textContent !== text) $('archive-transfer-stage').textContent = text;
+    if (fraction === undefined) $('archive-progress').removeAttribute('value');
+    else $('archive-progress').value = fraction;
+    $('archive-transfer-percent').textContent = fraction === undefined ? '' : `${Math.floor(fraction * 100)}%`;
+}
+
+function sendArchive(url, options, label) {
+    return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        const uploading = `Uploading ${label}…`;
+        function transferred() { archiveTransfer(`Validating archives… · ${label}`); }
+        xhr.open(options.method, url);
+        xhr.responseType = 'json';
+        for (const [name, value] of Object.entries(options.headers)) xhr.setRequestHeader(name, value);
+        xhr.upload.addEventListener('progress', event => {
+            if (event.lengthComputable && event.total > 0) archiveTransfer(uploading, event.loaded / event.total);
+        });
+        xhr.upload.addEventListener('load', transferred);
+        xhr.addEventListener('load', () => resolve({
+            ok: xhr.status >= 200 && xhr.status < 300, json: async () => xhr.response || {},
+        }));
+        xhr.addEventListener('error', () => reject(new Error('The archive upload connection failed.')));
+        archiveTransfer(uploading);
+        xhr.send(options.body);
+    });
+}
+
+async function addArchives(files) {
     if (!files.length || busy) return;
     const mode = $('observing-mode').value;
     const enabled = defaultCalibration;
     busy = true;
-    $('archive-errors').replaceChildren();
-    $('archive-errors').hidden = true;
+    message('');
+    for (const id of ['archive-errors', 'archive-successes']) {
+        $(id).replaceChildren();
+        $(id).hidden = true;
+    }
     paintControls();
     let added = 0;
-    for (const file of files) {
-        message(`Checking ${file.name}…`);
+    for (const [index, file] of files.entries()) {
         const data = new FormData();
         data.set('archive', file);
         data.set('mode', mode);
         data.set('table_calibration', enabled ? 'on' : 'off');
+        const label = `file ${index + 1} of ${files.length} · ${file.name}`;
+        const line = document.createElement('li');
+        let list;
         try {
-            const {entry} = await json(form.action, {method: 'POST', headers, body: data});
+            const {entry} = await json(form.action, {method: 'POST', headers, body: data}, undefined,
+                (url, options) => sendArchive(url, options, label));
             entries.set(entry.id, entry);
             if (added === 0) selectedEntry = entry.id;
             added++;
+            line.textContent = `${file.name} · Added`;
+            list = $('archive-successes');
         } catch (error) {
-            const line = document.createElement('li');
             line.textContent = `${file.name} · ${error.message}`;
-            $('archive-errors').append(line);
-            $('archive-errors').hidden = false;
+            list = $('archive-errors');
         }
+        list.append(line);
+        list.hidden = false;
     }
+    $('archive-transfer').hidden = true;
     busy = false;
     paintControls();
     message(added ? `Added ${added} observation${added === 1 ? '' : 's'}.` : 'No observations were added.');
+}
+
+$('archive').addEventListener('change', event => {
+    const files = [...event.target.files];
+    event.target.value = '';
+    addArchives(files);
+});
+
+const dropZone = $('welcome');
+const isFileDrag = event => event.dataTransfer?.types.includes('Files');
+document.addEventListener('dragover', event => {
+    if (!isFileDrag(event)) return;
+    event.preventDefault();
+    const accepts = workspaceVisible && !busy && dropZone.contains(event.target);
+    dropZone.toggleAttribute('data-dragging', accepts);
+    event.dataTransfer.dropEffect = accepts ? 'copy' : 'none';
+});
+dropZone.addEventListener('dragleave', event => {
+    if (!dropZone.contains(event.relatedTarget)) dropZone.removeAttribute('data-dragging');
+});
+document.addEventListener('drop', event => {
+    if (!isFileDrag(event)) return;
+    event.preventDefault();
+    dropZone.removeAttribute('data-dragging');
+    if (workspaceVisible && dropZone.contains(event.target)) addArchives([...event.dataTransfer.files]);
 });
 
 function selectEntry(event) {
@@ -761,6 +947,7 @@ $('summary-tab').addEventListener('click', () => row().summary ? navigate(pol, '
 $('pair-list').addEventListener('click', event => selectPair(event.target.closest('[data-pair]')?.dataset.pair));
 $('previous-pair').addEventListener('click', () => advancePair(-1));
 $('next-pair').addEventListener('click', () => advancePair(1));
+$('retry-scan-preview').addEventListener('click', preview);
 $('bbc').addEventListener('change', () => { if ($('bbc').value) command('bbc', {slot: Number($('bbc').value)}); else paintControls(); });
 $('bbc-other').addEventListener('change', () => {
     if ($('bbc-other').value) command('bbc', {slot: Number($('bbc-other').value), pol: otherPol()});
@@ -768,15 +955,30 @@ $('bbc-other').addEventListener('change', () => {
 });
 $('reset-view').addEventListener('click', () => { for (const item of plots) item.reset(); });
 $('edit-bounds').addEventListener('click', () => { $('interval-editor').hidden = !$('interval-editor').hidden; });
+$('channel-selection-method').addEventListener('change', event => {
+    selectionMethod = event.target.value;
+    syncTools();
+});
 $('menu-fit-settings').addEventListener('click', () => changeTool('fit', true));
 $('close-intervals').addEventListener('click', () => { $('interval-editor').hidden = true; });
 $('add-interval').addEventListener('click', () => { if (pending.length < 64) { pending.push([null, null]); renderIntervals(); } });
-$('apply-tool').addEventListener('click', () => {
+function applyFit(degree) {
     const fit = mode === 'scan' ? fitStatus() : row().final.find(step => step.kind === 'fit');
-    const fields = {bounds: pending.length ? pending : fit?.bounds};
-    if (tool === 'fit') Object.assign(fields, {degree: $('degree').valueAsNumber, edge: $('edge').valueAsNumber / 100});
-    command(`${tool}_${mode === 'scan' ? 'scan' : 'final'}`, fields);
+    const draft = mode === 'final' ? finalFitPending : tool === 'fit' ? pending : [];
+    const bounds = draft.filter(interval => interval.every(Number.isFinite)).map(interval => [...interval]);
+    if (!bounds.length && mode === 'scan' && !fit) {
+        message('Select continuum intervals before fitting this scan.', 'error');
+        return;
+    }
+    const edge = tool === 'fit' ? $('edge').valueAsNumber / 100 : fit?.edge ?? row().scan_fit?.edge ?? 0.01;
+    command(mode === 'scan' ? 'fit_scan' : 'fit_final', {degree, edge, bounds: bounds.length ? bounds : fit?.bounds});
+}
+$('apply-tool').addEventListener('click', () => {
+    if (tool === 'fit') applyFit($('degree').valueAsNumber);
+    else if (tool === 'edit') command(mode === 'scan' ? 'edit_scan' : 'edit_final',
+        {bounds: pending.map(interval => [...interval])});
 });
+$('apply-threshold').addEventListener('click', () => command('threshold_scan', {threshold}));
 for (const [id, action] of [['reject', 'reject'], ['restore-scan', 'reset_scan'], ['restore-final', 'reset_final'], ['confirm', 'confirm'], ['allow-grid', 'index_pairing']]) {
     $(id).addEventListener('click', () => command(action));
 }
@@ -791,7 +993,46 @@ $('calibration-form').addEventListener('submit', event => {
     command('calibrate', {factor: $('factor').valueAsNumber});
 });
 $('kelvin').addEventListener('click', () => command('calibrate', {factor: null}));
-$('use-tables').addEventListener('click', () => command('table_calibration'));
+function tableAvailable() {
+    const bbc = state.bbcs.find(item => item.slot === row().bbc);
+    return bbc && Object.values(state.available_tables).some(([low, high]) =>
+        bbc.rest_mhz / 1000 > low && bbc.rest_mhz / 1000 < high);
+}
+
+$('use-tables').addEventListener('click', () => tableAvailable() ? command('table_calibration') : fetchCalibration());
+$('menu-fetch-tables').addEventListener('click', fetchCalibration);
+async function fetchCalibration() {
+    const item = activeEntry();
+    if (busy || !item?.prepared) return;
+    const name = workspaceVisible ? (item.stage === 'Export' ? 'LHC' : item.stage) : pol;
+    const apply = !workspaceVisible && mode === 'final' && state.automatic_calibration && row().factor === null;
+    busy = true;
+    ++requestNumber;
+    paintControls();
+    message(`Checking Desktop calibration tables for ${name}…`);
+    let result;
+    try {
+        await previewJob;
+        result = await callEntry(item, 'calibration/fetch', {pol: name});
+        entries.set(item.id, result.state);
+        if (state?.id === item.id) rememberState(result.state);
+    } catch (error) {
+        failed(error, item.id);
+    } finally { busy = false; paintControls(); }
+    if (!result) {
+        if (!workspaceVisible && mode === 'scan') preview();
+        return;
+    }
+    const origin = result.source === 'cached' ? 'Found cached' : 'Fetched';
+    const found = `${origin} ${result.band} calibration tables.`;
+    if (apply) {
+        await command('table_calibration');
+        if (state?.id === item.id && pol === name && row().table === result.band) message(`${found} Applied to ${name}.`);
+    } else {
+        if (!workspaceVisible && mode === 'scan') preview();
+        message(found);
+    }
+}
 $('disable-tables').addEventListener('change', async event => {
     const enabled = !event.target.checked;
     const item = entries.get(selectedEntry);
@@ -972,7 +1213,8 @@ $('download-all').addEventListener('click', async () => {
     } finally { busy = false; paintControls(); }
 });
 document.addEventListener('keydown', event => {
-    if (workspaceVisible || busy || event.ctrlKey || event.altKey || event.metaKey || event.target.closest('input, select, dialog')) return;
+    if (workspaceVisible || busy || event.ctrlKey || event.altKey || event.metaKey ||
+            event.target.closest('input, select, textarea, dialog, [contenteditable="true"]')) return;
     const key = event.key.toLowerCase();
     if (key === 'arrowleft' && mode === 'scan') advancePair(-1);
     else if (key === 'arrowright' && mode === 'scan') advancePair(1);
@@ -981,10 +1223,9 @@ document.addEventListener('keydown', event => {
     else if (key === 'n' && mode === 'scan') $('summary-tab').click();
     else if (key === 'n' && mode === 'final') $('confirm').click();
     else if (key === 'p') backToWorkspace();
-    else if (mode === 'scan' && /^[1-9t]$/.test(key) && !busy) {
-        const fit = fitStatus();
-        if (fit) command('fit_scan', {bounds: fit.bounds, degree: key === 't' ? 10 : Number(key), edge: fit.edge});
-    }
+    else if (mode !== 'combined' && /^[1-9t]$/.test(key)) applyFit(key === 't' ? 10 : Number(key));
+    else if (key === 'i' && mode !== 'combined') changeTool(mode === 'scan' ? 'threshold' : 'pan');
+    else if (key === 'a' && mode === 'scan' && tool === 'threshold') $('apply-threshold').click();
     else if (mode !== 'combined' && ['f', 'r', 'z'].includes(key)) changeTool({f: 'fit', r: 'edit', z: 'pan'}[key]);
     else if (key === 'enter' && mode !== 'combined' && !event.target.closest('button, summary')) $('apply-tool').click();
     else if (key === 'b') $('reset-view').click();

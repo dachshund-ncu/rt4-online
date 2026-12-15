@@ -104,6 +104,8 @@ def main():
     parser.add_argument("--screenshots", type=Path)
     parser.add_argument("--scan-review-only", action="store_true", help="check scan colors, local inputs and rapid navigation")
     parser.add_argument("--workspace", action="store_true", help="exercise the multi-observation manual acceptance workflow")
+    parser.add_argument("--followups", action="store_true", help="exercise shortcuts, live calibration, preview and archive drop")
+    parser.add_argument("--acceptance-141", action="store_true", help="exercise live calibration and Desktop 1.41 plot controls")
     parser.add_argument("--scale", choices=("1", "1.5"), default="1", help="Firefox device pixel ratio")
     parser.add_argument("--desktop-source", type=Path, help="exact Desktop source snapshot for the comparison")
     parser.add_argument("--desktop-salsa", type=Path, help="exact SALSA source for the Desktop subprocess")
@@ -199,6 +201,22 @@ user_pref("browser.helperApps.neverAsk.saveToDisk", "application/fits");
                     exercise_workspace(browser, online_url, root, astronomy, downloads, bad_archive, salsa,
                                        args.ssddr_source.resolve(), args.desktop_python, args.desktop_source,
                                        args.desktop_salsa, compare, screenshots)
+                    browser.command("WebDriver:DeleteSession")
+                    return
+                if args.followups:
+                    from browser_ssddr_followups import exercise_followups
+
+                    exercise_followups(browser, online_port, root, astronomy, downloads, bad_archive, salsa,
+                                       args.ssddr_source.resolve(), args.desktop_python, args.desktop_source,
+                                       args.desktop_salsa, compare, screenshots)
+                    browser.command("WebDriver:DeleteSession")
+                    return
+                if args.acceptance_141:
+                    from browser_ssddr_141 import exercise_acceptance
+
+                    exercise_acceptance(browser, online_url, root, astronomy, downloads, candidate,
+                                        args.ssddr_source.resolve(), args.desktop_python, args.desktop_source,
+                                        args.desktop_salsa, compare, screenshots)
                     browser.command("WebDriver:DeleteSession")
                     return
                 frozen_regression(root, astronomy, archive, capture, reference, compare)

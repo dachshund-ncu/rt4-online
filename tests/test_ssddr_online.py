@@ -9,7 +9,7 @@ from zipfile import ZipFile
 import pytest
 
 from rt4_simple_fits_viewer import ssddr
-from rt4_simple_fits_viewer.ssddr import review_routes
+from rt4_simple_fits_viewer.ssddr import calibration_tables, review_routes
 
 
 META = dict(source="example", utc="2018-01-01T00:00:00", mjd=58119.0, channels=4096,
@@ -190,6 +190,44 @@ def test_local_calibration_tables_are_private_and_apply_to_the_selected_pol(onli
     assert state["polarizations"]["RHC"]["factor"] is None
     state = action(client, headers, state, "LHC", "calibrate", factor=1.5)
     assert (state["polarizations"]["LHC"]["factor"], state["polarizations"]["LHC"]["table"]) == (1.5, None)
+
+
+def test_remote_calibration_retries_a_partial_pair_before_caching(online, monkeypatch):
+    app, _, _, _ = online
+    client, headers = open_online(app)
+    state = prepare(client, headers, calibration=None).json["state"]
+    shares = calibration_tables.DESKTOP_SHARES["CALTAB_M"]
+    calls = []
+
+    def fetch(share):
+        calls.append(share)
+        if len(calls) == 2:
+            raise TimeoutError("RHC table unavailable")
+        return b"8118 2\n8120 4\n"
+
+    monkeypatch.setattr(calibration_tables, "fetch_table", fetch)
+    assert call(open_online(app)[0], headers, state, "calibration/fetch", pol="LHC").status_code == 403
+    response = call(client, headers, state, "calibration/fetch", pol="LHC")
+    assert response.status_code == 503
+    assert response.json["kind"] == "calibration_download"
+    assert call(client, headers, state, "calibration/fetch", pol="LHC").json["source"] == "fetched"
+    assert call(client, headers, state, "calibration/fetch", pol="LHC").status_code == 409
+    neighbor = prepare(client, headers, calibration=None).json["state"]
+    response = call(client, headers, neighbor, "calibration/fetch", pol="LHC")
+    assert response.json["source"] == "cached"
+    assert calls == list(shares) * 2
+
+
+def test_remote_calibration_distinguishes_invalid_tables_from_out_of_band(online, monkeypatch):
+    app, _, _, _ = online
+    client, headers = open_online(app)
+    state = prepare(client, headers, calibration=None).json["state"]
+    monkeypatch.setattr(calibration_tables, "fetch_table", lambda share: b"<html>not a table</html>")
+    response = call(client, headers, state, "calibration/fetch", pol="LHC")
+    assert response.status_code == 422 and response.json["kind"] == "calibration_invalid"
+    monkeypatch.setattr(review_routes, "rest_frequency", lambda workspace, pol: 7500)
+    response = call(client, headers, state, "calibration/fetch", pol="LHC")
+    assert response.status_code == 422 and response.json["kind"] == "calibration_coverage"
 
 
 def test_removing_entry_rejects_late_science_and_preserves_neighbors(online):

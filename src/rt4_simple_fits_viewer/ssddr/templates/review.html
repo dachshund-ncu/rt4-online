@@ -20,6 +20,7 @@
       <button id="menu-fit-settings" type="button">Change fit order and bounds…</button>
       <button id="menu-members" type="button">Inspect pair members…</button>
       <button id="menu-properties" type="button">Observation properties</button>
+      <button id="menu-fetch-tables" type="button">Get Desktop calibration tables</button>
       <button id="menu-tables" type="button">Load caltabs manually…</button>
       <button id="menu-scans" type="button">Save scans to json</button>
     </div></details>
@@ -37,6 +38,11 @@
           <label id="table-preference"><input id="disable-tables" type="checkbox">Turn calibration off</label>
           <p id="workspace-counts"></p>
           <table role="grid" aria-label="Observation entries"><thead><tr><th>Archive</th><th>Status</th><th>Mode</th><th>Source</th><th>Stage / FITS / Warning</th><th>Calibration</th></tr></thead><tbody id="archive-rows"></tbody></table>
+          <div id="archive-transfer" hidden>
+            <span id="archive-transfer-stage" role="status"></span> <span id="archive-transfer-percent" aria-hidden="true"></span>
+            <progress id="archive-progress" aria-labelledby="archive-transfer-stage" max="1"></progress>
+          </div>
+          <ul id="archive-successes" aria-live="polite" hidden></ul>
           <ul id="archive-errors" aria-live="polite" hidden></ul>
           <div class="workspace-bottom"><p id="archive-name"></p>
             <label for="observing-mode">Observing mode</label>
@@ -76,11 +82,16 @@
           <div class="plot-toolbar" role="group" aria-label="Plot tools">
             <button type="button" data-tool="fit" aria-pressed="false">{{ icon('chart-line-solid') }}<span>Fit polynomial mode</span></button>
             <button type="button" data-tool="edit" aria-pressed="false">{{ icon('eraser-solid') }}Remove channels</button>
+            <button type="button" data-tool="threshold" aria-pressed="false" title="Automatic mode (I)">{{ icon('robot-solid') }}Automatic mode</button>
             <button type="button" data-tool="pan" aria-pressed="true">{{ icon('magnifying-glass-plus-solid') }}Zoom</button>
           </div>
+          <section id="threshold-panel" hidden>
+            <p id="threshold-preview" aria-live="polite"></p>
+            <button type="button" id="apply-threshold" title="Apply threshold (A)">Apply threshold</button>
+          </section>
           <section id="calibration-panel" hidden>
             <p id="calibration-status"></p>
-            <button type="button" id="use-tables" disabled>{{ icon('weight-scale-solid-white') }}Use calibrations</button>
+            <button type="button" id="use-tables">{{ icon('weight-scale-solid-white') }}<span>Get calibration tables</span></button>
             <button type="button" id="kelvin" class="danger">{{ icon('weight-scale-solid-red') }}Cancel calibrations</button>
             <button type="button" id="manual-factor">{{ icon('gears-solid') }}Set cal coeff manually</button>
           </section>
@@ -90,6 +101,14 @@
             <button type="button" id="restore-final" class="danger" hidden>{{ icon('ban-solid') }}Abandon changes</button>
           </section>
           <section class="perform-actions">
+            <div id="channel-selection" hidden>
+              <label for="channel-selection-method">Channel selection</label>
+              <select id="channel-selection-method">
+                <option value="click">Click channel bounds</option>
+                <option value="drag">Drag range</option>
+              </select>
+              <output id="channel-selection-status" hidden></output>
+            </div>
             <button type="button" id="apply-tool">{{ icon('check-solid') }}<span>Perform Polyfit</span></button>
             <button type="button" id="edit-bounds" hidden>Interval bounds…</button>
           </section>
@@ -104,6 +123,9 @@
           <p id="default-note" hidden></p>
         </aside>
         <div class="desktop-plots">
+          <div id="scan-preview-feedback" hidden><span id="scan-preview-note" role="status"></span>
+            <button type="button" id="retry-scan-preview" hidden>Retry preview</button>
+          </div>
           <div id="scan-plots">
             <div class="plot-group spectral-pair">
               {{ plot('overview-panel', 'overview', 'Full scan spectrum') }}
@@ -111,7 +133,7 @@
             </div>
             <div class="plot-group diagnostics">
               {{ plot('temperature-panel', 'temperature', 'System temperature over time') }}
-              {{ plot('amplitude-panel', 'amplitude', 'Original scan amplitude sum over time') }}
+              {{ plot('amplitude-panel', 'amplitude', 'Original scan amplitude sum (K) over time') }}
             </div>
             <div class="plot-group stack-group">{{ plot('stack-panel', 'stack-plot', 'Current residual and running stack') }}</div>
             <div class="plot-group scan-information">
@@ -145,7 +167,7 @@
   </form></dialog>
   <dialog id="properties-dialog"><h2>Observation properties</h2><dl id="properties-data"></dl><button type="button" data-close="properties-dialog">Close</button></dialog>
   <dialog id="members-dialog"><h2 id="members-heading">Pair members</h2>{{ plot('members-panel', 'members-plot', 'Native pair members') }}<button type="button" data-close="members-dialog">Close</button></dialog>
-  <dialog id="help-dialog"><h2>Manual reduction shortcuts</h2><dl><dt>Left / Right</dt><dd>Previous / next scan</dd><dt>K / D</dt><dd>Add to stack / discard from stack</dd><dt>F / R / Z</dt><dd>Fit polynomial / remove channels / zoom</dd><dt>Enter</dt><dd>Apply active edit</dd><dt>B</dt><dd>Set default range</dd></dl><button type="button" data-close="help-dialog">Close</button></dialog>
+  <dialog id="help-dialog"><h2>Manual reduction shortcuts</h2><dl><dt>Left / Right</dt><dd>Previous / next scan</dd><dt>K / D</dt><dd>Add to stack / discard from stack</dd><dt>F / R / Z</dt><dd>Fit polynomial / remove channels / zoom</dd><dt>1–9 / T</dt><dd>Apply a polynomial fit of degree 1–9 / 10</dd><dt>I</dt><dd>Automatic mode in scan review / zoom in the summary</dd><dt>A</dt><dd>Apply the previewed threshold</dd><dt>Enter</dt><dd>Apply active edit</dd><dt>B</dt><dd>Set default range</dd></dl><button type="button" data-close="help-dialog">Close</button></dialog>
   <script type="application/json" id="initial">{{ initial | tojson }}</script>
 </body>
 </html>

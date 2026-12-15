@@ -17,12 +17,14 @@ from time import monotonic
 from zipfile import ZipFile
 
 from flask import jsonify, render_template, request, send_file, session, url_for
+from ncu_salsa_rt4.calibration import InvalidCalibrationError
 from werkzeug.utils import secure_filename
 
 from . import DOWNLOAD_NAME, run_worker, stage
 from .archive import MAX_ARCHIVE_BYTES, MAX_FITS_BYTES, MAX_REVIEW_BYTES, validate_archive
-from .calibration_tables import DESKTOP_BANDS, TABLE_LIMIT, TableFiles
-from .workspace import ReviewError, Workspace, transition
+from .calibration_tables import (CalibrationCache, CalibrationDownloadError, DESKTOP_BANDS, DESKTOP_SHARES,
+                                 TABLE_LIMIT, TableFiles, band_for, table_url)
+from .workspace import ReviewError, Workspace, rest_frequency, transition
 
 
 REVIEW_CAPACITY = 4
@@ -169,6 +171,7 @@ def request_data():
 
 def register_review(app, root, active, astronomy_dir, downloads, defaults, view_worker):
     reviews = Reviews(root, app.config.get("SSDDR_REVIEW_TTL", REVIEW_TTL), downloads)
+    calibration_cache = CalibrationCache()
 
     def authorized():
         owner = session.get("owner")
@@ -368,6 +371,46 @@ def register_review(app, root, active, astronomy_dir, downloads, defaults, view_
             reviews.commit(entry, candidate)
             return jsonify(state=entry.payload())
 
+    @app.post("/review/<identifier>/calibration/fetch")
+    def review_fetch_calibration(identifier):
+        owner = authorized()
+        if owner is None:
+            return failure("Reload SSDDR Online before retrieving calibration tables.", 403)
+        try:
+            body = request_data()
+            revision, pol = body["revision"], body.get("pol")
+            with reviews.current(owner, identifier) as entry:
+                if entry is None or entry.revision != revision:
+                    return stale(entry)
+                if entry.workspace is None:
+                    return failure("Open this observation before retrieving calibration tables.", 409)
+                frequency = rest_frequency(entry.workspace, pol)
+                if frequency is None:
+                    raise ReviewError(f"Select the {pol} BBC before retrieving calibration tables.")
+                band = band_for(frequency)
+                if band is None:
+                    return failure(f"No Desktop calibration table applies to {pol} at {frequency / 1000:g} GHz.",
+                                   422, kind="calibration_coverage")
+            # The public cache has its own lock. Network I/O leaves review operations available.
+            tables, source = calibration_cache.acquire(band)
+            with reviews.current(owner, identifier) as entry:
+                if entry is None or entry.revision != revision:
+                    return stale(entry)
+                candidate = deepcopy(entry.workspace)
+                candidate.tables[band] = tables
+                reviews.commit(entry, candidate)
+                urls = dict(zip(("LHC", "RHC"), map(table_url, DESKTOP_SHARES[band]), strict=True))
+                return jsonify(state=entry.payload(), band=band, source=source, urls=urls)
+        except ReviewError as exc:
+            return failure(str(exc), 422)
+        except CalibrationDownloadError as exc:
+            app.logger.warning("SSDDR calibration download failed: %s", exc)
+            return failure(f"Could not download the {band} calibration tables from PIONIER Box. Try again.",
+                           503, kind="calibration_download")
+        except InvalidCalibrationError as exc:
+            return failure(f"PIONIER Box returned an invalid calibration table. {exc}",
+                           422, kind="calibration_invalid")
+
     def scientific_request(owner, identifier, operation, body):
         revision, pol = body["revision"], body.get("pol")
         parts = body.get("parts")
@@ -390,7 +433,7 @@ def register_review(app, root, active, astronomy_dir, downloads, defaults, view_
                     if action == "reject" and parts == ["stack"]:
                         view = "scan"
                     if view == "scan" and parts is not None:
-                        required = "stack" if action in ("accept", "reject") else "scan"
+                        required = "stack" if action in ("accept", "reject", "threshold_scan") else "scan"
                         if parts != [required]:
                             raise ReviewError("The scan command must verify its changed result.")
                         if required == "stack" and workspace.pol(pol).order == entry.workspace.pol(pol).order:

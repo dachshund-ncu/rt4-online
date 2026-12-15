@@ -106,6 +106,9 @@ summary:hover { background: var(--hover); }
 .workspace-panel tbody tr:hover { background: var(--hover); }
 .workspace-panel tbody tr[aria-selected="true"] { background: var(--active); }
 #archive-errors { color: var(--danger); }
+.welcome[data-dragging] .workspace-panel { outline: 2px solid var(--accent); outline-offset: -2px; }
+#archive-transfer { padding: 8px 0; }
+#archive-progress { display: block; width: min(100%, 24rem); accent-color: var(--accent); }
 .workspace-panel td:first-child { border-radius: 6px 0 0 6px; }
 .workspace-panel td:last-child { border-radius: 0 6px 6px 0; }
 .workspace-bottom { margin-top: auto; padding-top: 12px; }
@@ -128,6 +131,7 @@ summary:hover { background: var(--hover); }
 .reduction-sidebar .arrows { display: flex; justify-content: space-between; margin-bottom: 4px; }
 .reduction-sidebar .arrows button { padding: 3px 5px; }
 .reduction-sidebar .arrows .icon { width: 25px; height: 25px; flex-basis: 25px; }
+#channel-selection { display: grid; gap: 4px; padding: 2px 4px; }
 .reduction-sidebar .interval-popover { position: absolute; z-index: 3; left: calc(100% + 5px); top: 44%; min-width: 240px; padding: 10px; border: 1px solid var(--outline); border-radius: 8px; background: var(--panel); box-shadow: 0 4px 12px #0006; }
 .popover-title { display: flex; align-items: center; justify-content: space-between; }
 .popover-title button { min-height: unset; }
@@ -136,7 +140,10 @@ summary:hover { background: var(--hover); }
 .interval-row button { padding-inline: 5px; }
 .interval-row label, #fit-options label { display: block; }
 #fit-options { display: flex; gap: 6px; }
-.desktop-plots { height: 100%; min-width: 0; min-height: 0; }
+.desktop-plots { position: relative; height: 100%; min-width: 0; min-height: 0; }
+#scan-preview-feedback { position: absolute; z-index: 1; inset: 12px auto auto 12px; display: flex; align-items: center;
+    gap: 8px; padding: 8px 10px; border: 1px solid var(--outline); border-radius: 8px; background: var(--panel); }
+#threshold-panel p { max-width: 12rem; }
 #scan-plots { height: 100%; display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); grid-template-rows: minmax(0, 2fr) minmax(0, 1fr); gap: 8px; }
 #summary-plots { height: 100%; display: grid; grid-template-rows: minmax(0, 3fr) minmax(0, 1fr); gap: 8px; }
 .plot-group { padding: 10px 12px 8px; min-height: 0; min-width: 0; }

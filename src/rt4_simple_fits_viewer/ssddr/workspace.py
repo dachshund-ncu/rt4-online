@@ -3,11 +3,12 @@
 from dataclasses import dataclass, field
 from math import isfinite
 
-from .calibration_tables import DESKTOP_BANDS, TableFiles
+from .calibration_tables import DESKTOP_BANDS, TableFiles, band_for
 
 
 POLARIZATIONS = ("LHC", "RHC")
 MAX_INTERVALS = 64
+FINAL_CONTINUUM_CHANNELS = ((10, 900), (1100, 2038))
 
 
 class ReviewError(ValueError):
@@ -17,7 +18,7 @@ class ReviewError(ValueError):
 @dataclass(frozen=True)
 class Fit:
     degree: int
-    bounds: tuple
+    bounds: tuple | None
     edge: float
 
 
@@ -170,7 +171,8 @@ def fit_settings(command, *, channels=None):
         raise ReviewError("Choose a polynomial order from 0 to 16.")
     if type(edge) not in (int, float) or not 0 <= edge < 0.5:
         raise ReviewError("Choose a baseline edge exclusion from 0% up to 50% per side.")
-    return Fit(degree, intervals(command.get("bounds"), channels=channels), edge)
+    bounds = command.get("bounds")
+    return Fit(degree, None if channels is None and bounds is None else intervals(bounds, channels=channels), edge)
 
 
 def select_pair(workspace, row, command):
@@ -216,17 +218,45 @@ def update_pair(workspace, row, command):
     return (None if action == "reject" else "scan"), index
 
 
+def rest_frequency(workspace, pol):
+    slot = workspace.pol(pol).bbc
+    return next((item["rest_mhz"] for item in workspace.metadata["bbcs"] if item["slot"] == slot), None)
+
+
 def apply_table(workspace, row, pol, *, required):
-    bbc = next(item for item in workspace.metadata["bbcs"] if item["slot"] == row.bbc)
-    rest_mhz = bbc["rest_mhz"]
-    table = next((files for name, files in workspace.tables.items()
-                  if DESKTOP_BANDS[name][0] < rest_mhz / 1000 < DESKTOP_BANDS[name][1]), None)
+    rest_mhz = rest_frequency(workspace, pol)
+    table = workspace.tables.get(band_for(rest_mhz))
     if table is None:
         if required:
             raise ReviewError(f"No imported calibration table covers BBC {row.bbc} at {rest_mhz:g} MHz.")
         return
     evaluated = table.evaluate(rest_mhz=rest_mhz, observation_mjd=workspace.metadata["mjd"], polarization=pol)
     row.set_calibration(evaluated.factor, table)
+
+
+def apply_threshold(workspace, row, command):
+    threshold = command.get("threshold")
+    if type(threshold) not in (int, float) or not isfinite(threshold):
+        raise ReviewError("Set a finite threshold on the original scan amplitude plot.")
+    index = workspace.pair_index(command.get("pair"))
+    amplitudes = workspace.metadata["diagnostics"]["amplitude"][row.bbc - 1]
+    accepted = []
+    for i, amplitude in enumerate(amplitudes):
+        decision = row.decisions.setdefault(i, PairDecision())
+        if decision.status != "undecided":
+            continue
+        if amplitude is not None and amplitude < threshold:
+            if row.scan_fit is None:
+                raise ReviewError("Set a continuum fit before accepting scans by threshold.")
+            decision.status = "accepted"
+            decision.fit = row.scan_fit
+            accepted.append(i)
+        else:
+            decision.status = "rejected"
+    if accepted:
+        row.order.extend(accepted)
+        row.invalidate_stack()
+    return "scan", index
 
 
 def transition(workspace, command):
@@ -269,6 +299,8 @@ def transition(workspace, command):
         raise ReviewError(f"Select the {pol} BBC before reviewing pairs.")
     if action in ("accept", "reject", "fit_scan", "edit_scan", "reset_scan"):
         return update_pair(workspace, row, command)
+    if action == "threshold_scan":
+        return apply_threshold(workspace, row, command)
     if action == "summary":
         if not row.order:
             raise ReviewError("Accept at least one fitted pair before opening the summary.")
