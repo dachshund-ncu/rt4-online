@@ -87,6 +87,7 @@ def run_worker(directory, astronomy_dir, *, operation):
 
 def create_app(*, astronomy_dir=None, config=None):
     app = Flask(__name__)
+    cache_home = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
     app.config.from_mapping(
         SECRET_KEY=token_hex(32), SESSION_COOKIE_NAME="ssddr_online_session",
         SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Strict",
@@ -94,6 +95,8 @@ def create_app(*, astronomy_dir=None, config=None):
         MAX_CONTENT_LENGTH=MAX_ARCHIVE_BYTES + 64 * 1024,
         MAX_FORM_MEMORY_SIZE=128 * 1024, MAX_FORM_PARTS=3,
         SSDDR_DOWNLOAD_TTL=DOWNLOAD_TTL, SSDDR_BBC_DEFAULTS=(3, 4),
+        SSDDR_CALIBRATION_CACHE_DIR=cache_home / "ssddr-online" / "calibration",
+        SSDDR_CALIBRATION_REFRESH=True,
     )
     if config:
         app.config.update(config)

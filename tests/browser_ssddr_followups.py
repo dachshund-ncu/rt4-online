@@ -249,10 +249,10 @@ def exercise_followups(browser, online_port, root, astronomy, downloads, invalid
         for index in (1, 3):
             assert any(f"Uploading file {index} of 3" in text and value is not None and 0 < value < 1
                        for text, value in progress), progress
-        assert any("Validating archives…" in text and value is None for text, value in progress), progress
+        assert any("Validating archives…" in text and value == 1 for text, value in progress), progress
         rows = browser.js("return [...document.querySelectorAll('#archive-rows tr')].map(row => row.children[0].textContent)")
         assert rows == [existing.name, archive.name, second.name]
-        assert browser.js("return document.querySelectorAll('#archive-successes li').length") == 2
+        assert browser.js("return document.querySelector('#archive-successes') === null && document.querySelector('#archive-transfer').hidden")
         assert invalid.name in browser.js("return document.querySelector('#archive-errors').textContent")
         assert not browser.js("return requests.some(x => x.url.endsWith('/open'))")
         capture("drop-results")
@@ -408,10 +408,11 @@ def exercise_followups(browser, online_port, root, astronomy, downloads, invalid
             return data.some((value, i) => i % 4 === 2 && value > 180 && value > data[i - 2] + 45);
         """, "the committed threshold line did not paint after the crosshair left")
         capture("threshold-preview")
+        summaries = browser.js("return requests.filter(x => x.request.action === 'summary').length")
         browser.key("a")
         review.idle()
-        browser.until("return document.querySelector('#work-title').textContent === 'LHC · Stack summary'",
-                      "threshold application did not finish the review")
+        assert browser.js("return document.querySelector('#work-title').textContent.startsWith('LHC · Pair ')")
+        assert browser.js("return requests.filter(x => x.request.action === 'summary').length") == summaries
         threshold_response = review.reply("threshold_scan")
         assert threshold_response
         changed = threshold_response["state"]["polarizations"]["LHC"]
@@ -425,6 +426,7 @@ def exercise_followups(browser, online_port, root, astronomy, downloads, invalid
         assert browser.js("return requests.filter(x => x.request.action === 'threshold_scan').length") == 1
         print("PASS actual Firefox I/A keys, native BBC amplitude threshold, ordering and manual decisions")
 
+        review.click("#summary-tab")
         dismiss_calibration_download(browser)
         browser.click("#back-workspace")
         browser.command("WebDriver:ElementSendKeys", id=browser.element("#archive"), text=str(archive))
@@ -432,7 +434,7 @@ def exercise_followups(browser, online_port, root, astronomy, downloads, invalid
         review.click("#open-archive")
         review.wait_scan(0)
         browser.js("""
-            const select = document.querySelector('#bbc-other');
+            const select = document.querySelector('#bbc-rhc');
             select.value = '2'; select.dispatchEvent(new Event('change'));
         """)
         review.idle()

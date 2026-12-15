@@ -366,7 +366,7 @@ def exercise_scan_review(browser, url, archive, mode, screenshots, scale):
     assert_axis_wheel_zoom(browser)
     interval("edit", "removal-markers", [255, 173, 101])
     browser.js("""
-        const other = document.querySelector('#bbc-other');
+        const other = document.querySelector('#bbc-rhc');
         other.value = '2'; other.dispatchEvent(new Event('change'));
     """)
     browser.until("return !document.querySelector('#accept').disabled", "BBC selection did not finish")
@@ -458,11 +458,11 @@ def exercise_review(browser, url, archive, bad_archive, downloads, *, observing_
 
     def choose_bbc(slot):
         browser.js("""
-            const select = document.querySelector('#bbc');
+            const select = document.querySelector('#bbc-rhc');
             select.value = String(arguments[0]);
             select.dispatchEvent(new Event('change', {bubbles: true}));
         """, slot)
-        browser.until(f"return document.querySelector('#bbc').value === '{slot}' && !document.querySelector('#bbc').disabled",
+        browser.until(f"return document.querySelector('#bbc-rhc').value === '{slot}' && !document.querySelector('#bbc-rhc').disabled",
                       "BBC override did not complete")
         view()
 
@@ -535,7 +535,7 @@ def exercise_review(browser, url, archive, bad_archive, downloads, *, observing_
     upload(archive)
     view(); view("#overview")
     snapshot("scan")
-    assert browser.js("return document.querySelector('#bbc').value") == "3"
+    assert browser.js("return document.querySelector('#bbc-lhc').value") == "3"
     assert browser.js("return document.querySelector('#summary-tab').disabled")
     assert browser.js("return document.querySelector('[data-stage=RHC]').hidden")
     assert "Baseline" in browser.js("return document.querySelector('#primary-panel .legend').textContent")
@@ -629,13 +629,14 @@ def exercise_review(browser, url, archive, bad_archive, downloads, *, observing_
                     e.body?.kind === 'calibration_coverage') &&
                     document.querySelector('#status').textContent.includes('No Desktop calibration table applies');
             """, "uncovered BBC did not report a calibration coverage error")
+            assert browser.js("return document.querySelector('#calibration-epoch-warning').hidden")
     browser.click("#manual-factor")
     set_input("#factor", 1.15)
     update("#calibration-form button[type=submit]")
     snapshot("calibrated")
     update("#confirm")
-    assert browser.js("return document.querySelector('#bbc').value") == "4"
-    if browser.js("return document.querySelector('#bbc').value") != "2":
+    assert browser.js("return document.querySelector('#bbc-rhc').value") == "4"
+    if browser.js("return document.querySelector('#bbc-rhc').value") != "2":
         choose_bbc(2)
     select_pair(2)
     fit_scan()

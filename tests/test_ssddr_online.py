@@ -7,6 +7,7 @@ from threading import Event
 from zipfile import ZipFile
 
 import pytest
+from ncu_salsa_rt4.calibration import InvalidCalibrationError
 
 from rt4_simple_fits_viewer import ssddr
 from rt4_simple_fits_viewer.ssddr import calibration_tables, review_routes
@@ -19,7 +20,7 @@ META = dict(source="example", utc="2018-01-01T00:00:00", mjd=58119.0, channels=4
 
 
 @pytest.fixture
-def online(monkeypatch):
+def online(monkeypatch, tmp_path):
     blocked, resume = Event(), Event()
 
     def worker(directory, _astronomy_dir, *, operation):
@@ -40,7 +41,8 @@ def online(monkeypatch):
     monkeypatch.setattr(review_routes, "run_worker", worker)
     monkeypatch.setattr(review_routes, "validate_archive", lambda _: None)
     monkeypatch.setattr(ssddr.ViewWorker, "run", lambda self, directory: worker(directory, None, operation="view"))
-    app = ssddr.create_app(config={"TESTING": True, "SSDDR_BBC_DEFAULTS": (2, 4)})
+    app = ssddr.create_app(config={"TESTING": True, "SSDDR_BBC_DEFAULTS": (2, 4),
+                                  "SSDDR_CALIBRATION_CACHE_DIR": tmp_path / "caltabs", "SSDDR_CALIBRATION_REFRESH": False})
     storage = app.extensions["ssddr_storage"]
     yield app, Path(storage.name), blocked, resume
     storage.cleanup()
@@ -157,6 +159,10 @@ def test_current_download_is_revoked_when_one_polarization_changes(online):
     assert open_online(app)[0].get(download).status_code == 404
     state = action(client, headers, state, "RHC", "reject", pair="prepared.1")
     assert client.get(download).status_code == 404
+    assert state["polarizations"]["RHC"]["summary"]
+    assert not state["polarizations"]["RHC"]["confirmed"]
+    assert call(client, headers, state, "export").status_code == 422
+    state = action(client, headers, state, "RHC", "confirm")
     download = call(client, headers, state, "export").json["download"]
     assert client.get(download).data == b"mock FITS"
     state = action(client, headers, state, "RHC", "reject", pair="prepared.0")
@@ -232,6 +238,85 @@ def test_remote_calibration_distinguishes_invalid_tables_from_out_of_band(online
     assert response.status_code == 422 and response.json["kind"] == "calibration_coverage"
 
 
+def test_due_calibration_pair_remains_usable_until_atomic_replacement(tmp_path, monkeypatch):
+    band = "CALTAB_M"
+    first_share, second_share = calibration_tables.DESKTOP_SHARES[band]
+    original = {first_share: b"8118 2\n8120 4\n", second_share: b"8118 6\n8120 8\n"}
+    replacement = {first_share: b"8118 4\n8120 8\n", second_share: b"8118 7\n8120 9\n"}
+    now = 1_760_000_000
+    monkeypatch.setattr(calibration_tables, "time", lambda: now)
+    monkeypatch.setattr(calibration_tables, "fetch_table", original.__getitem__)
+    cache = calibration_tables.CalibrationCache(tmp_path)
+    pinned, source = cache.acquire(band)
+    assert source == "fetched"
+    saved = tmp_path / f"{band}.json"
+    original_bytes = saved.read_bytes()
+
+    cache = calibration_tables.CalibrationCache(tmp_path)
+    assert cache.acquire(band, refresh=True) == (pinned, "cached")
+    now += calibration_tables.CACHE_SECONDS
+    started, release = Event(), Event()
+
+    def fetch(share):
+        if share == second_share:
+            started.set()
+            assert release.wait(5)
+        return replacement[share]
+
+    monkeypatch.setattr(calibration_tables, "fetch_table", fetch)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        refresh = pool.submit(cache.acquire, band, refresh=True)
+        try:
+            assert started.wait(5)
+            assert cache.acquire(band) == (pinned, "cached")
+            assert saved.read_bytes() == original_bytes
+        finally:
+            release.set()
+        published, source = refresh.result(timeout=5)
+
+    assert source == "fetched" and published != pinned
+    assert calibration_tables.CalibrationCache(tmp_path).available(band) == published
+    arguments = dict(rest_mhz=6668.5, observation_mjd=58119, polarization="LHC")
+    assert pinned.evaluate(**arguments).factor == 3
+    assert published.evaluate(**arguments).factor == 6
+
+    now += calibration_tables.CACHE_SECONDS
+    published_bytes = saved.read_bytes()
+    monkeypatch.setattr(calibration_tables, "fetch_table",
+                        lambda share: original[share] if share == first_share else b"invalid")
+    with pytest.raises(InvalidCalibrationError):
+        cache.acquire(band, refresh=True)
+    assert cache.available(band) == published
+    assert saved.read_bytes() == published_bytes
+    assert cache.acquire(band, refresh=True) == (published, "cached")
+
+
+def test_missing_calibration_pair_download_is_shared(tmp_path, monkeypatch):
+    band = "CALTAB_M"
+    cache = calibration_tables.CalibrationCache(tmp_path)
+    started, release = Event(), Event()
+    calls = []
+
+    def fetch(share):
+        calls.append(share)
+        started.set()
+        assert release.wait(5)
+        return b"8118 2\n8120 4\n"
+
+    monkeypatch.setattr(calibration_tables, "fetch_table", fetch)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        background = pool.submit(cache.acquire, band, refresh=True)
+        try:
+            assert started.wait(5)
+            requested = pool.submit(cache.acquire, band)
+        finally:
+            release.set()
+        tables, source = background.result(timeout=5)
+        assert source == "fetched"
+        assert requested.result(timeout=5) == (tables, "cached")
+    assert calls == list(calibration_tables.DESKTOP_SHARES[band])
+
+
 def test_removing_entry_rejects_late_science_and_preserves_neighbors(online):
     app, root, blocked, resume = online
     client, headers = open_online(app)
@@ -272,14 +357,17 @@ def test_zip_includes_only_completed_entries_and_resolves_filename_collisions(on
     add(client, headers)
     first, second = [call(client, headers, state, "export").json["download"] for state in completed]
 
-    def zip_names():
-        response = client.post("/review/fits.zip", headers=headers)
+    def zip_names(plan=None):
+        response = client.post("/review/fits.zip", headers=headers, json=plan)
         assert response.status_code == 200
         with ZipFile(BytesIO(response.data)) as archive:
             return archive.namelist()
 
-    assert zip_names() == ["example_581190000.fits", "example_581190000-2.fits"]
+    plan = client.get("/review/fits.zip", headers=headers).json
+    assert plan == {"total": 3, "ready": [{"id": item["id"], "revision": item["revision"]} for item in completed]}
+    assert zip_names(plan) == ["example_581190000.fits", "example_581190000-2.fits"]
     action(client, headers, completed[0], "LHC", "reject", pair="prepared.0")
     assert client.get(first).status_code == 404
     assert client.get(second).status_code == 200
+    assert client.post("/review/fits.zip", headers=headers, json=plan).status_code == 409
     assert zip_names() == ["example_581190000.fits"]

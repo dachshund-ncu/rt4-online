@@ -30,7 +30,7 @@ def exercise_acceptance(browser, url, root, astronomy, downloads, archive, deskt
     assert review.state()["automatic_calibration"]
     browser.click(".menubar details:nth-of-type(2) summary")
     browser.js("""
-        const select = document.querySelector('#bbc-other');
+        const select = document.querySelector('#bbc-rhc');
         select.value = '2'; select.dispatchEvent(new Event('change'));
     """)
     review.idle()

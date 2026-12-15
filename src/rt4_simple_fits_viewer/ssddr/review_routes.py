@@ -14,6 +14,7 @@ from subprocess import TimeoutExpired
 from tempfile import TemporaryDirectory
 from threading import Lock, Timer
 from time import monotonic
+from weakref import finalize
 from zipfile import ZipFile
 
 from flask import jsonify, render_template, request, send_file, session, url_for
@@ -56,6 +57,8 @@ class Review:
                     source=meta.get("source"), utc=meta.get("utc"), mjd=meta.get("mjd"),
                     bbcs=meta.get("bbcs", []), pair_count=len(meta.get("pairs", ())),
                     selected_bbc={name: row.bbc for name, row in state.polarizations.items()} if state else {},
+                    calibration_warnings={name: row.calibration_warning for name, row in state.polarizations.items()
+                                          if row.calibration_warning is not None} if state else {},
                     stage=state.stage if state else None,
                     summary=bool(state and state.stage != "Export" and state.pol(state.stage).summary),
                     completed=bool(state and state.export_block is None),
@@ -171,7 +174,9 @@ def request_data():
 
 def register_review(app, root, active, astronomy_dir, downloads, defaults, view_worker):
     reviews = Reviews(root, app.config.get("SSDDR_REVIEW_TTL", REVIEW_TTL), downloads)
-    calibration_cache = CalibrationCache()
+    calibration_cache = CalibrationCache(Path(app.config["SSDDR_CALIBRATION_CACHE_DIR"]).expanduser())
+    if app.config["SSDDR_CALIBRATION_REFRESH"]:
+        finalize(app, calibration_cache.start().set)
 
     def authorized():
         owner = session.get("owner")
@@ -392,7 +397,11 @@ def register_review(app, root, active, astronomy_dir, downloads, defaults, view_
                     return failure(f"No Desktop calibration table applies to {pol} at {frequency / 1000:g} GHz.",
                                    422, kind="calibration_coverage")
             # The public cache has its own lock. Network I/O leaves review operations available.
-            tables, source = calibration_cache.acquire(band)
+            try:
+                tables, source = calibration_cache.acquire(band)
+            except OSError as exc:
+                app.logger.warning("SSDDR calibration cache could not store %s: %s", band, exc)
+                return failure("Could not save the calibration tables to the configured cache.", 503, kind="calibration_storage")
             with reviews.current(owner, identifier) as entry:
                 if entry is None or entry.revision != revision:
                     return stale(entry)
@@ -511,36 +520,52 @@ def register_review(app, root, active, astronomy_dir, downloads, defaults, view_
         epoch = f"{metadata['mjd']:.4f}".replace(".", "")
         return secure_filename(f"{metadata['source']}_{epoch}")
 
+    def fits_collection(owner):
+        items = reviews.outlines(owner)
+        return dict(total=len(items), ready=[dict(id=item["id"], revision=item["revision"])
+                                            for item in items if item["completed"]])
+
+    @app.get("/review/fits.zip")
+    def review_fits_collection():
+        owner = authorized()
+        if owner is None:
+            return failure("Reload SSDDR Online before downloading FITS.", 403)
+        return jsonify(fits_collection(owner))
+
     @app.post("/review/fits.zip")
     def review_download_all():
         owner = authorized()
         if owner is None:
             return failure("Reload SSDDR Online before downloading FITS.", 403)
+        request.max_content_length = 64 * 1024
         if not active.acquire(blocking=False):
             return failure("A scientific operation is running. Try again when it finishes.", 409, kind="busy")
         try:
+            collection = fits_collection(owner)
+            changed = "The ready observations changed. Review the collection and try again."
+            if request.is_json and request.get_json(silent=True) != collection:
+                return failure(changed, 409)
+            if not collection["ready"]:
+                return failure("No observations are ready to export.", 409)
             ready = {}
-            for item in reviews.outlines(owner):
-                if not item["completed"]:
-                    continue
+            for item in collection["ready"]:
                 result = app.make_response(scientific_request(owner, item["id"], "export", {"revision": item["revision"]}))
-                if result.status_code == 409:
-                    continue
                 if result.status_code != 200:
                     return result
-                ready[item["id"]] = result.json["download"]
+                ready[item["id"]] = (item["revision"], result.json["download"])
 
             payload = BytesIO()
             used = set()
             with ZipFile(payload, "w") as archive, reviews.lock:
                 reviews._purge()
-                for identifier, url in ready.items():
+                for identifier, (revision, url) in ready.items():
                     entry = reviews.entries.get(identifier)
-                    if not entry or not entry.download or entry.workspace.export_block or download_url(entry) != url:
-                        continue
+                    if (not entry or entry.owner != owner or entry.revision != revision or not entry.download
+                            or entry.workspace.export_block or download_url(entry) != url):
+                        return failure(changed, 409)
                     product = downloads.read(entry.download, owner)
                     if product is None:
-                        continue
+                        return failure(changed, 409)
                     name = export_filename(entry)
                     suffix = 2
                     while name.casefold() in used:
@@ -548,8 +573,6 @@ def register_review(app, root, active, astronomy_dir, downloads, defaults, view_
                         suffix += 1
                     used.add(name.casefold())
                     archive.writestr(name, product.getvalue())
-            if not used:
-                return failure("No current completed FITS products are available.", 409)
             payload.seek(0)
             return send_file(payload, mimetype="application/zip", as_attachment=True, download_name="ssddr-fits.zip")
         except ReviewError as exc:

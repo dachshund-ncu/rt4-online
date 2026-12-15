@@ -8,6 +8,7 @@
   <script type="module" src="{{ url_for('static', filename='review.js') }}"></script>
 </head>
 {% macro icon(name) %}<span class="icon" aria-hidden="true" style="--glyph:url('{{ url_for('static', filename='desktop/' ~ name ~ '.svg') }}')"></span>{% endmacro %}
+{% macro warning_icon() %}<span class="warning-icon" aria-hidden="true">⚠</span>{% endmacro %}
 {% macro plot(id, canvas, label) %}
 <section id="{{ id }}" class="chart-panel"><div class="legend"></div><canvas id="{{ canvas }}" aria-label="{{ label }}" role="img"></canvas></section>
 {% endmacro %}
@@ -15,8 +16,8 @@
   <header class="menubar">
     <details><summary>File</summary><div class="menu"><button id="menu-open" type="button">Add observation archives…</button><button id="menu-workspace" type="button">Back to workspace</button><button id="menu-export" type="button">Download FITS…</button></div></details>
     <details><summary>Advanced</summary><div class="menu">
-      <label id="bbc-controls" hidden>BBC for <span id="bbc-polarization"></span><select id="bbc"></select></label>
-      <label id="bbc-other-controls" hidden>BBC for <span id="bbc-other-polarization"></span><select id="bbc-other"></select></label>
+      <label id="bbc-lhc-controls" hidden>BBC for LHC <select id="bbc-lhc"></select></label>
+      <label id="bbc-rhc-controls" hidden>BBC for RHC <select id="bbc-rhc"></select></label>
       <button id="menu-fit-settings" type="button">Change fit order and bounds…</button>
       <button id="menu-members" type="button">Inspect pair members…</button>
       <button id="menu-properties" type="button">Observation properties</button>
@@ -37,12 +38,17 @@
         <div class="workspace-panel">
           <label id="table-preference"><input id="disable-tables" type="checkbox">Turn calibration off</label>
           <p id="workspace-counts"></p>
-          <table role="grid" aria-label="Observation entries"><thead><tr><th>Archive</th><th>Status</th><th>Mode</th><th>Source</th><th>Stage / FITS / Warning</th><th>Calibration</th></tr></thead><tbody id="archive-rows"></tbody></table>
           <div id="archive-transfer" hidden>
-            <span id="archive-transfer-stage" role="status"></span> <span id="archive-transfer-percent" aria-hidden="true"></span>
+            <div class="archive-transfer-heading"><span id="archive-transfer-stage" role="status"></span><span id="archive-transfer-percent" aria-hidden="true"></span></div>
             <progress id="archive-progress" aria-labelledby="archive-transfer-stage" max="1"></progress>
           </div>
-          <ul id="archive-successes" aria-live="polite" hidden></ul>
+          <div id="observation-preparation" hidden>
+            <div class="archive-transfer-heading"><span id="preparation-stage" role="status">Preparing observation…</span><span id="preparation-archive"></span></div>
+            <progress aria-labelledby="preparation-stage preparation-archive"></progress>
+          </div>
+          <table role="grid" aria-label="Observation entries"><thead><tr><th>Archive</th><th>Status</th><th>Mode</th><th>Source</th><th>Stage / FITS / Warning</th><th>Calibration</th></tr></thead><tbody id="archive-rows"></tbody></table>
+          <template id="archive-status-icons">{{ icon('play-solid') }}{{ icon('chart-line-solid') }}{{ icon('check-solid') }}</template>
+          <template id="archive-calibration-warning"><div class="calibration-warning">{{ warning_icon() }}<span></span></div></template>
           <ul id="archive-errors" aria-live="polite" hidden></ul>
           <div class="workspace-bottom"><p id="archive-name"></p>
             <label for="observing-mode">Observing mode</label>
@@ -145,7 +151,10 @@
           </div>
           <div id="summary-plots" hidden>
             <div class="plot-group">{{ plot('final-panel', 'final-plot', 'Final spectrum') }}</div>
-            <div class="plot-group">{{ plot('calibration-epoch-panel', 'epoch-plot', 'Calibration coefficient at the observation epoch') }}</div>
+            <div class="plot-group" id="calibration-epoch-group">
+              <p id="calibration-epoch-warning" class="calibration-warning" role="status" hidden>{{ warning_icon() }}<span id="calibration-epoch-warning-text"></span></p>
+              {{ plot('calibration-epoch-panel', 'epoch-plot', 'Calibration coefficient at the observation epoch') }}
+            </div>
           </div>
         </div>
       </div>
@@ -157,6 +166,16 @@
     </section>
   </main>
   <footer id="status" role="status" aria-live="polite"></footer>
+  <dialog id="fits-collection-dialog" aria-labelledby="fits-collection-title" aria-describedby="fits-collection-note">
+    <form method="dialog">
+      <h2 id="fits-collection-title">Download all FITS</h2>
+      <p id="fits-collection-note"></p>
+      <div class="dialog-actions">
+        <button type="submit" id="cancel-fits-collection" value="cancel" autofocus>Cancel</button>
+        <button type="submit" id="confirm-fits-collection" class="primary" value="download"></button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="calibration-download-dialog" aria-labelledby="calibration-download-title">
     <h2 id="calibration-download-title">Calibration tables</h2>
     <p id="calibration-download-note" role="status"></p>

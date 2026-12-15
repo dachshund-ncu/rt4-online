@@ -271,8 +271,9 @@ def worker_output(directory, prepared, workspace, cache, view, pol, index, produ
                       ("Observation epoch", np.array([np.nan, row.factor if row.factor is not None else np.nan, np.nan])))
         epoch["traces"][0].update(points=True, size=5, color="--fit-color")
         calibration = scaled.calibration
-        if calibration.table is not None:
-            dates, factors = calibration.table.curve.samples
+        table = calibration.table
+        if table is not None:
+            dates, factors = table.curve.samples
             epoch["traces"].insert(0, dict(name="Calibration table", x=numbers(dates), samples=numbers(factors),
                                           color="--blue"))
         elif row.factor is None:
@@ -283,7 +284,9 @@ def worker_output(directory, prepared, workspace, cache, view, pol, index, produ
                                 ("Baseline", baseline), ("Corrected", corrected)),
                     calibrated=calibrated,
                     epoch=epoch, calibration=dict(method=calibration.method, factor=row.factor,
-                                                 epochs=list(calibration.table.epochs) if calibration.table else None))
+                                                 epochs=list(table.epochs) if table else None,
+                                                 coverage=table.curve.coverage_mjd if table else None,
+                                                 observation_mjd=table.observation_mjd if table else None))
     output = {"statistics": {}}
     if parts is None or "scan" in parts or "members" in parts:
         pair = prepared.pair(index)

@@ -40,6 +40,7 @@ class Polarization:
     confirmed: bool = False
     scan_fit: Fit | None = None
     table: TableFiles | None = None
+    calibration_warning: dict | None = None
 
     def invalidate_stack(self):
         # Final edits depend on the stack. The manual factor belongs to this BBC.
@@ -47,7 +48,8 @@ class Polarization:
         self.summary = False
         self.confirmed = False
 
-    def set_calibration(self, factor, table=None):
+    def set_calibration(self, factor, table=None, warning=None):
+        self.calibration_warning = warning
         if (self.factor, self.table) != (factor, table):
             self.factor, self.table = factor, table
             self.confirmed = False
@@ -185,6 +187,7 @@ def select_pair(workspace, row, command):
 def update_pair(workspace, row, command):
     action = command["action"]
     index, pair = select_pair(workspace, row, command)
+    previous_status = pair.status
     if action == "accept":
         if pair.fit is None:
             pair.fit = row.scan_fit
@@ -217,6 +220,8 @@ def update_pair(workspace, row, command):
         if index in row.order:
             row.order.remove(index)
             row.invalidate_stack()
+        elif pair.status != previous_status:
+            row.confirmed = False
     return (None if action == "reject" else "scan"), index
 
 
@@ -233,7 +238,12 @@ def apply_table(workspace, row, pol, *, required):
             raise ReviewError(f"No imported calibration table covers BBC {row.bbc} at {rest_mhz:g} MHz.")
         return
     evaluated = table.evaluate(rest_mhz=rest_mhz, observation_mjd=workspace.metadata["mjd"], polarization=pol)
-    row.set_calibration(evaluated.factor, table)
+    warning = None
+    if evaluated.method == "ENDPOINT":
+        source = evaluated.table
+        warning = dict(observation_mjd=source.observation_mjd, coverage=source.curve.coverage_mjd,
+                       endpoint_mjd=source.epochs[0])
+    row.set_calibration(evaluated.factor, table, warning)
 
 
 def apply_threshold(workspace, row, command):
@@ -243,6 +253,7 @@ def apply_threshold(workspace, row, command):
     index = workspace.pair_index(command.get("pair"))
     amplitudes = workspace.metadata["diagnostics"]["amplitude"][row.bbc - 1]
     accepted = []
+    rejected = False
     for i, amplitude in enumerate(amplitudes):
         decision = row.decisions.setdefault(i, PairDecision())
         if decision.status != "undecided":
@@ -255,9 +266,12 @@ def apply_threshold(workspace, row, command):
             accepted.append(i)
         else:
             decision.status = "rejected"
+            rejected = True
     if accepted:
         row.order.extend(accepted)
         row.invalidate_stack()
+    elif rejected:
+        row.confirmed = False
     return "scan", index
 
 

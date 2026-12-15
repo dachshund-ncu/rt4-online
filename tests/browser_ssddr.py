@@ -93,6 +93,8 @@ def compare(download, reference, *, table_imports=False):
 
 
 def main():
+    from contextlib import nullcontext
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--salsa-source", type=Path, default=Path("../ncu-salsa-rt4"))
     parser.add_argument("--ssddr-source", type=Path, default=Path("../simpleSingleDishDataReductor"))
@@ -106,6 +108,8 @@ def main():
     parser.add_argument("--workspace", action="store_true", help="exercise the multi-observation manual acceptance workflow")
     parser.add_argument("--followups", action="store_true", help="exercise shortcuts, live calibration, preview and archive drop")
     parser.add_argument("--acceptance-141", action="store_true", help="exercise live calibration and Desktop 1.41 plot controls")
+    parser.add_argument("--cache-workspace", action="store_true", help="verify archive UI and calibration across service restarts")
+    parser.add_argument("--summary-ux", action="store_true", help="verify preparation feedback, coverage warnings and repeated confirmation")
     parser.add_argument("--scale", choices=("1", "1.5"), default="1", help="Firefox device pixel ratio")
     parser.add_argument("--desktop-source", type=Path, help="exact Desktop source snapshot for the comparison")
     parser.add_argument("--desktop-salsa", type=Path, help="exact SALSA source for the Desktop subprocess")
@@ -176,8 +180,19 @@ user_pref("browser.helperApps.neverAsk.saveToDisk", "application/fits");
             assert b"RT4" in page and b"SSDDR Online" not in page
         print("Existing rt4fv command served its viewer page")
 
-        with process(online, root / "online.log", root), process(firefox, root / "firefox.log", root):
-            wait_for(lambda: ready(online_url), "SSDDR Online did not start")
+        # The existing workflows exercise a cold dialog or deliberate manual imports.
+        manual_launcher = """
+from rt4_simple_fits_viewer.ssddr import cli
+create_app = cli.create_app
+cli.create_app = lambda *, astronomy_dir, config: create_app(
+    astronomy_dir=astronomy_dir, config={**config, "SSDDR_CALIBRATION_REFRESH": False})
+cli.main()
+"""
+        online_process = nullcontext() if args.cache_workspace else process(
+            [sys.executable, "-c", manual_launcher, *online[1:]], root / "online.log", root)
+        with online_process, process(firefox, root / "firefox.log", root):
+            if not args.cache_workspace:
+                wait_for(lambda: ready(online_url), "SSDDR Online did not start")
             with wait_for(connect, "Firefox did not start") as channel:
                 channel.settimeout(45)
                 browser = Browser(channel)
@@ -191,6 +206,20 @@ user_pref("browser.helperApps.neverAsk.saveToDisk", "application/fits");
                     candidate = salsa / "tests/data/archives/g30p398_20160517.tar.bz2"
                 else:
                     candidate = archive.with_name("g111p25_20170205.tar.bz2")
+                if args.summary_ux:
+                    from browser_ssddr_summary import exercise_summary
+
+                    exercise_summary(browser, online_url, candidate, root, screenshots)
+                    browser.command("WebDriver:DeleteSession")
+                    return
+                if args.cache_workspace:
+                    from browser_ssddr_cache import exercise_cache_workspace
+
+                    exercise_cache_workspace(browser, online, online_url, online_port, root, candidate,
+                                             salsa / "tests/data/archives/g12p89_20160517.tar.bz2",
+                                             bad_archive, screenshots)
+                    browser.command("WebDriver:DeleteSession")
+                    return
                 if args.scan_review_only:
                     exercise_scan_review(browser, online_url, candidate, args.mode, screenshots, float(args.scale))
                     browser.command("WebDriver:DeleteSession")

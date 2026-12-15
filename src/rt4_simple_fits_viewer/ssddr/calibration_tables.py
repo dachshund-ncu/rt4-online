@@ -1,10 +1,18 @@
 """Desktop calibration tables, evaluated by SALSA."""
 
+from base64 import b64decode, b64encode
+from concurrent.futures import Future
 from dataclasses import dataclass
 from hashlib import sha256
 from http.client import HTTPException
-from threading import Lock
-from time import monotonic
+import json
+import logging
+from math import isfinite
+import os
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from threading import Event, Lock, Thread
+from time import monotonic, time
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -19,7 +27,11 @@ DESKTOP_SHARES = {
     "CALTAB_X": ("e496a685c022464a8eb2", "62c8d2e0bbbd4290a39e"),
 }
 REMOTE_TABLE_LIMIT = 2 * 1024 * 1024
+CACHE_FILE_LIMIT = 8 * ((REMOTE_TABLE_LIMIT + 2) // 3) + 1024
 CACHE_SECONDS = 24 * 60 * 60
+RETRY_SECONDS = 60 * 60
+
+LOGGER = logging.getLogger(__name__)
 
 
 class CalibrationDownloadError(ValueError):
@@ -62,36 +74,6 @@ def fetch_table(share):
     return bytes(content)
 
 
-class CalibrationCache:
-    """Cache only validated complete remote pairs for the lifetime of the app."""
-
-    def __init__(self):
-        self.tables = {}
-        self.locks = {band: Lock() for band in DESKTOP_BANDS}
-
-    def available(self, band):
-        # A complete pair is published at once. Readers need no download lock.
-        cached = self.tables.get(band)
-        if cached and monotonic() < cached[0]:
-            return cached[1]
-        return None
-
-    def acquire(self, band):
-        with self.locks[band]:
-            if cached := self.available(band):
-                return cached, "cached"
-            contents = []
-            for pol, share in zip(("LHC", "RHC"), DESKTOP_SHARES[band], strict=True):
-                try:
-                    contents.append(fetch_table(share))
-                except (OSError, ValueError, HTTPException, OverflowError) as exc:
-                    raise CalibrationDownloadError(f"{band} {pol} at {table_url(share)}: {exc}") from exc
-            tables = TableFiles(band, *contents)
-            tables.as_band()
-            self.tables[band] = (monotonic() + CACHE_SECONDS, tables)
-            return tables, "fetched"
-
-
 @dataclass(frozen=True)
 class TableFiles:
     band: str
@@ -106,3 +88,139 @@ class TableFiles:
     def evaluate(self, *, rest_mhz, observation_mjd, polarization):
         return table_calibration((self.as_band(),), rest_mhz=rest_mhz, observation_mjd=observation_mjd,
                                  polarization=polarization, use_nearest=True)
+
+
+@dataclass(frozen=True)
+class CachedPair:
+    downloaded_at: float
+    tables: TableFiles
+
+
+def download_pair(band):
+    contents = []
+    for pol, share in zip(("LHC", "RHC"), DESKTOP_SHARES[band], strict=True):
+        try:
+            contents.append(fetch_table(share))
+        except (OSError, ValueError, HTTPException, OverflowError) as exc:
+            raise CalibrationDownloadError(f"{band} {pol} at {table_url(share)}: {exc}") from exc
+    tables = TableFiles(band, *contents)
+    tables.as_band()
+    return tables
+
+
+class CalibrationCache:
+    """Keep immutable, validated table pairs and refresh them independently of reviews."""
+
+    def __init__(self, directory):
+        self.directory = Path(directory)
+        self.entries = {band: pair for band in DESKTOP_BANDS if (pair := self._load(band)) is not None}
+        self.lock = Lock()
+        self.in_flight = {}
+        self.retry_after = {}
+
+    def _path(self, band):
+        return self.directory / f"{band}.json"
+
+    def _load(self, band):
+        try:
+            with self._path(band).open("rb") as stream:
+                raw = stream.read(CACHE_FILE_LIMIT + 1)
+            if len(raw) > CACHE_FILE_LIMIT:
+                raise ValueError("Cache file exceeds the table pair size limit.")
+            record = json.loads(raw)
+            downloaded_at = record["downloaded_at"]
+            if (record["version"] != 1 or record["band"] != band or type(downloaded_at) not in (int, float)
+                    or not isfinite(downloaded_at) or downloaded_at <= 0):
+                raise ValueError("Invalid cache metadata.")
+            lhc, rhc = (b64decode(record[pol], validate=True) for pol in ("lhc", "rhc"))
+            if any(not 0 < len(table) <= REMOTE_TABLE_LIMIT for table in (lhc, rhc)):
+                raise ValueError("Invalid cached table size.")
+            tables = TableFiles(band, lhc, rhc)
+            tables.as_band()
+            return CachedPair(downloaded_at, tables)
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError) as exc:
+            LOGGER.warning("Could not load SSDDR calibration cache %s: %s", self._path(band), exc)
+            return None
+
+    def _publish(self, pair):
+        tables = pair.tables
+        self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        record = dict(version=1, band=tables.band, downloaded_at=pair.downloaded_at,
+                      lhc=b64encode(tables.lhc).decode("ascii"), rhc=b64encode(tables.rhc).decode("ascii"))
+        temporary = None
+        try:
+            with NamedTemporaryFile(mode="w", encoding="ascii", dir=self.directory, prefix=".caltab-", delete=False) as stream:
+                temporary = Path(stream.name)
+                json.dump(record, stream, allow_nan=False)
+                stream.flush()
+                os.fsync(stream.fileno())
+            temporary.replace(self._path(tables.band))
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+
+    def available(self, band):
+        # A complete pair is published at once. Readers need no download lock.
+        pair = self.entries.get(band)
+        return pair.tables if pair else None
+
+    def _due_at(self, band, now):
+        if band in self.retry_after:
+            return self.retry_after[band]
+        pair = self.entries.get(band)
+        return pair.downloaded_at + CACHE_SECONDS if pair and pair.downloaded_at <= now else 0
+
+    def acquire(self, band, *, refresh=False):
+        with self.lock:
+            cached = self.available(band)
+            now = time()
+            if (refresh and self._due_at(band, now) > now) or (not refresh and cached is not None):
+                return cached, "cached"
+            future = self.in_flight.get(band)
+            if future is None:
+                future = self.in_flight[band] = Future()
+                download = True
+            else:
+                download = False
+
+        if not download:
+            return future.result(), "cached"
+
+        try:
+            tables = download_pair(band)
+            pair = CachedPair(time(), tables)
+            self._publish(pair)
+        except Exception as exc:
+            with self.lock:
+                self.retry_after[band] = time() + RETRY_SECONDS
+                del self.in_flight[band]
+                future.set_exception(exc)
+            raise
+        with self.lock:
+            self.entries[band] = pair
+            self.retry_after.pop(band, None)
+            del self.in_flight[band]
+            future.set_result(tables)
+        return tables, "fetched"
+
+    def start(self):
+        stop = Event()
+
+        def refresh():
+            while not stop.is_set():
+                for band in DESKTOP_BANDS:
+                    if stop.is_set():
+                        return
+                    try:
+                        self.acquire(band, refresh=True)
+                    except (OSError, ValueError) as exc:
+                        LOGGER.warning("Could not refresh SSDDR calibration tables for %s: %s", band, exc)
+                with self.lock:
+                    now = time()
+                    next_refresh = min(self._due_at(band, now) for band in DESKTOP_BANDS)
+                stop.wait(max(0, next_refresh - now))
+
+        Thread(target=refresh, name="ssddr-calibration-refresh", daemon=True).start()
+        return stop

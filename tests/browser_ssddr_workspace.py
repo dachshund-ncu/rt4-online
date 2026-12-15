@@ -81,7 +81,7 @@ def exercise_workspace(browser, url, root, astronomy, downloads, invalid, salsa,
         const fetchReview = window.fetch;
         window.fetch = async (url, options) => {
             const request = typeof options?.body === 'string' ? JSON.parse(options.body) : {};
-            const entry = {url: new URL(url, location.href).pathname, request};
+            const entry = {url: new URL(url, location.href).pathname, method: options?.method || 'GET', request};
             requests.push(entry);
             const response = await fetchReview(url, options);
             if (response.headers.get('content-type')?.includes('application/json')) {
@@ -178,6 +178,9 @@ def exercise_workspace(browser, url, root, astronomy, downloads, invalid, salsa,
         return wait_for(lambda: path if path.is_file() and path.stat().st_size and not list(downloads.glob("*.part")) else None,
                         f"Firefox did not download {name}", timeout=40)
 
+    def zip_requests():
+        return browser.js("return requests.filter(x => x.url === '/review/fits.zip' && x.method === 'POST').length")
+
     assert browser.js("return document.querySelector('#archive').multiple")
     assert not browser.js("return document.querySelector('#disable-tables').checked")
     browser.command("WebDriver:ElementSendKeys", id=browser.element("#archive"),
@@ -191,6 +194,10 @@ def exercise_workspace(browser, url, root, astronomy, downloads, invalid, salsa,
     assert len({a, b, c}) == 3
     assert invalid.name in browser.js("return document.querySelector('#archive-errors').textContent")
     assert not browser.js("return requests.some(entry => entry.url.endsWith('/open'))")
+    browser.click("#download-all")
+    ready()
+    assert browser.js("return document.querySelector('#status').textContent") == "No observations are ready to export."
+    assert zip_requests() == 0 and not (downloads / "ssddr-fits.zip").exists()
     select_entry(b)
     capture("workspace-picker")
 
@@ -241,7 +248,7 @@ def exercise_workspace(browser, url, root, astronomy, downloads, invalid, salsa,
 
     def select_bbcs():
         browser.js("""
-            const select = document.querySelector('#bbc-other');
+            const select = document.querySelector('#bbc-rhc');
             select.value = '2';
             select.dispatchEvent(new Event('change'));
         """)
@@ -337,6 +344,8 @@ def exercise_workspace(browser, url, root, astronomy, downloads, invalid, salsa,
     capture("completed-workspace")
     browser.click("#download-all")
     ready()
+    assert not browser.js("return document.querySelector('#fits-collection-dialog').open")
+    assert zip_requests() == 1
     zipped = downloaded("ssddr-fits.zip").rename(downloads / "two-completed.zip")
     with ZipFile(zipped) as archive:
         assert len(archive.namelist()) == len(set(archive.namelist())) == 2
@@ -357,9 +366,23 @@ def exercise_workspace(browser, url, root, astronomy, downloads, invalid, salsa,
     browser.until("return window.oldFITS === 404", "the changed entry's old product was still available")
     browser.click("#back-workspace")
     browser.click("#download-all")
+    browser.until("return document.querySelector('#fits-collection-dialog').open", "partial ZIP confirmation did not open")
+    assert browser.js("return document.querySelector('#fits-collection-note').textContent") == (
+        "1 of 2 observations are ready. The ZIP will contain 1 FITS file. The 1 unfinished observation will be skipped."
+    )
+    assert browser.js("return document.querySelector('#confirm-fits-collection').textContent") == "Download 1 FITS file"
+    capture("partial-zip")
+    browser.click("#cancel-fits-collection")
     ready()
+    assert zip_requests() == 1 and not (downloads / "ssddr-fits.zip").exists()
+    browser.click("#download-all")
+    browser.until("return document.querySelector('#fits-collection-dialog').open", "partial ZIP confirmation did not reopen")
+    browser.click("#confirm-fits-collection")
+    ready()
+    assert zip_requests() == 2
     with ZipFile(downloaded("ssddr-fits.zip")) as archive:
         assert archive.namelist() == [other]
         assert archive.read(other) == other_bytes
     assert all(sha256(path.read_bytes()).digest() == digest for path, digest in originals.items())
     print("Firefox passed multi-file selection, independent review, removal, both automatic summaries, calibration and FITS ZIP")
+    print("PASS ZIP with no ready observations, all ready, partial cancellation and partial confirmation with exact FITS contents")

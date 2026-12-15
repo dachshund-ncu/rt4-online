@@ -35,6 +35,7 @@ let displayedScan, displayedStack, displayedPair, diagnosticsKey;
 const scanCache = new Map();
 const stackCache = new Map();
 const views = new Map();
+const bbcControls = [['bbc-lhc', 'LHC'], ['bbc-rhc', 'RHC']];
 const channelSelection = {range: addRange, bound: addBound};
 const overview = new SpectrumPlot($('overview'), channelSelection);
 const plot = new SpectrumPlot($('primary'), channelSelection);
@@ -64,7 +65,7 @@ function activeEntry() {
 }
 
 function viewMemory() {
-    if (!views.has(state.id)) views.set(state.id, {pairs: {}});
+    if (!views.has(state.id)) views.set(state.id, {pairs: {}, revisiting: new Set()});
     return views.get(state.id);
 }
 
@@ -110,7 +111,6 @@ function call(operation, data, valid) {
 }
 
 function row() { return state.polarizations[pol]; }
-function otherPol() { return pol === 'RHC' ? 'LHC' : 'RHC'; }
 function selected() { return state.pairs.find(item => item.id === pair); }
 function decision() { return row().decisions[pair] || {status: 'undecided', edits: [], fit: null}; }
 function observingLabel(mode) { return mode === 'on-off' ? 'On-off' : 'Frequency-switch'; }
@@ -133,7 +133,7 @@ function paintArchiveSelection() {
     $('observing-mode').disabled = busy || Boolean(item?.prepared);
     $('observing-mode').value = item?.observing_mode ?? defaultMode;
     $('disable-tables').checked = !(item?.automatic_calibration ?? defaultCalibration);
-    $('download-all').disabled = busy || ![...entries.values()].some(entry => entry.completed);
+    $('download-all').disabled = busy;
     paintEntryActions();
 }
 
@@ -148,7 +148,8 @@ function paintEntryActions() {
 function paintArchive() {
     const items = [...entries.values()];
     $('archive-rows').replaceChildren(...items.map(item => {
-        const cells = [item.filename, item.completed ? 'Completed' : item.prepared ? 'In progress' : 'Not started',
+        const statusIndex = item.completed ? 2 : item.prepared ? 1 : 0;
+        const cells = [item.filename, ['Not started', 'In progress', 'Completed'][statusIndex],
             observingLabel(item.observing_mode), item.source || '',
             item.stage === 'Export' ? 'Final spectra' : item.stage ?
                 `${item.stage} · ${item.summary ? 'Final-spectrum editing' : 'Scan selection'}` : '',
@@ -160,6 +161,15 @@ function paintArchive() {
             const element = document.createElement('td');
             element.textContent = cell;
             line.append(element);
+        }
+        const statusCell = line.cells[1];
+        statusCell.firstChild.before($('archive-status-icons').content.children[statusIndex].cloneNode());
+        const warnings = Object.keys(item.calibration_warnings || {});
+        if (warnings.length) {
+            const warning = $('archive-calibration-warning').content.firstElementChild.cloneNode(true);
+            warning.lastElementChild.textContent = `${warnings.join(' and ')} outside calibration coverage`;
+            warning.title = warnings.map(name => calibrationEpochMessage(item, name)).join('\n');
+            line.cells[4].append(warning);
         }
         return line;
     }));
@@ -196,7 +206,7 @@ function paintControls() {
     $('menu-scans').disabled = busy || workspaceVisible || mode !== 'scan';
     $('menu-fit-settings').disabled = workspaceVisible || mode === 'combined';
     $('menu-members').disabled = busy || workspaceVisible || mode !== 'scan' || !row().bbc;
-    $('bbc-controls').hidden = $('bbc-other-controls').hidden = workspaceVisible || mode !== 'scan';
+    $('bbc-lhc-controls').hidden = $('bbc-rhc-controls').hidden = workspaceVisible || mode !== 'scan';
     if (workspaceVisible) paintArchive();
     if (!state || workspaceVisible) return;
     const combined = mode === 'combined', scan = mode === 'scan', settings = row();
@@ -232,8 +242,7 @@ function paintControls() {
     $('polarization-label').textContent = `${pol} · BBC ${settings.bbc ?? '—'}`;
     $('default-note').textContent = settings.bbc ? '' : state.default_note || 'Select the BBC in Advanced.';
     $('default-note').hidden = Boolean(settings.bbc);
-    for (const [id, name] of [['bbc', pol], ['bbc-other', otherPol()]]) {
-        $(`${id}-polarization`).textContent = name;
+    for (const [id, name] of bbcControls) {
         if (renderedObservation !== state.id) {
             $(id).replaceChildren(new Option('Select BBC …', ''), ...state.bbcs.map(item =>
                 new Option(`BBC ${item.slot} · ${item.rest_mhz} MHz`, item.slot)));
@@ -283,7 +292,7 @@ function paintControls() {
     $('calibration-form').querySelector('button[type="submit"]').disabled = busy;
     $('calibration-status').hidden = !settings.calibration_block;
     $('calibration-status').textContent = settings.calibration_block || '';
-    $('confirm').disabled = busy || settings.confirmed || Boolean(settings.calibration_block);
+    paintConfirm();
     $('confirm').querySelector('span:last-child').textContent = pol === 'RHC' ? 'Finish reduction' : 'Finish polarization';
     $('stack-order').textContent = settings.order.map(id => state.pairs.find(item => item.id === id).number).join(' → ') || 'No accepted pairs';
     document.querySelector('[data-tool="fit"] span:last-child').textContent = scan ? 'Fit polynomial mode' : 'Fit Polynomial';
@@ -296,8 +305,15 @@ function paintControls() {
     desktopValues();
 }
 
+function paintConfirm() {
+    const settings = row();
+    $('confirm').disabled = mode !== 'final' || busy || !settings.summary || !settings.order.length ||
+        Boolean(settings.calibration_block) || !lastPlots?.calibrated;
+}
+
 function clearPlots() {
     lastPlots = null;
+    $('calibration-epoch-warning').hidden = true;
     displayedScan = displayedStack = displayedPair = diagnosticsKey = undefined;
     for (const item of plots) item.fill(null);
 }
@@ -389,8 +405,28 @@ function showPlots(data) {
         epochPlot.fill({...data.epoch, traces: data.epoch.traces.map(trace =>
             trace.name === 'Observation epoch' && label ? {...trace, legendLabel: `Observation epoch · ${label}`} : trace
         )}, `${state.id}/${pol}/mjd`);
+        const warning = calibrationEpochMessage(state, pol);
+        $('calibration-epoch-warning-text').textContent = warning;
+        $('calibration-epoch-warning').hidden = !warning;
+        paintConfirm();
     }
     syncTools();
+}
+
+function datedMjd(mjd) {
+    const date = new Date((mjd - 40587) * 86400000);
+    return Number.isNaN(date.getTime()) ? `MJD ${mjd}` : `${date.toISOString().slice(0, 10)} (MJD ${mjd})`;
+}
+
+function calibrationEpochMessage(item, name) {
+    const warning = item.calibration_warnings?.[name];
+    if (!warning) return '';
+    const {observation_mjd, coverage, endpoint_mjd} = warning;
+    const [first, last] = coverage;
+    const endpoint = observation_mjd < first ? 'first' : 'last';
+    const observed = item.utc.slice(0, 10);
+    return `${name} observation on ${observed} UTC (calibration MJD ${observation_mjd}) is outside the table range. ` +
+        `Coverage is ${datedMjd(first)} through ${datedMjd(last)}. SALSA used the ${endpoint} entry from ${datedMjd(endpoint_mjd)}.`;
 }
 
 function scanInputs() {
@@ -639,6 +675,7 @@ function navigate(stage, view = 'scan') {
     if (stage !== 'Export') {
         pol = stage;
         pair = viewMemory().pairs[pol] || state.pairs[0].id;
+        if (mode === 'scan' && row().summary) viewMemory().revisiting.add(pol);
     }
     if (previous !== mode || mode !== 'scan') clearPlots();
     changeTool(mode === 'combined' ? 'pan' : 'fit');
@@ -729,7 +766,7 @@ async function command(action, fields = {}, advance = false) {
     }
     if (!result) { paintControls(); updateApply(); preview(); return; }
     if (action === 'confirm') { navigate(state.stage, 'scan'); return; }
-    if (action === 'bbc' && fields.pol !== otherPol()) {
+    if (action === 'bbc' && fields.pol === pol) {
         pair = viewMemory().pairs[pol] = state.pairs[0].id;
         threshold = null;
     }
@@ -739,15 +776,17 @@ async function command(action, fields = {}, advance = false) {
         const status = row().decisions[item.id]?.status;
         return status === 'accepted' || status === 'rejected';
     })) {
-        if (row().order.length) {
-            await command('summary');
-        } else {
+        if (!row().order.length) {
             paintControls();
             updateApply();
             preview();
             message('All scans were rejected. Accept a scan to make a stack for this polarization.');
+            return;
         }
-        return;
+        if (!viewMemory().revisiting.has(pol)) {
+            await command('summary');
+            return;
+        }
     }
     if (action === 'edit_final' || action === 'fit_final') {
         // A completed edit consumes only the draft it submitted.
@@ -795,8 +834,12 @@ form.addEventListener('submit', async event => {
     if (busy || !item) return;
     busy = true;
     ++requestNumber;
+    if (!item.prepared) {
+        $('preparation-archive').textContent = item.filename;
+        $('observation-preparation').hidden = false;
+    }
     paintControls();
-    message(item.prepared ? 'Resuming observation…' : 'Opening observation…');
+    message(item.prepared ? 'Resuming observation…' : '');
     let opened = false;
     try {
         const {state: next} = await callEntry(item, 'open', {
@@ -807,11 +850,21 @@ form.addEventListener('submit', async event => {
             $('exported-name').value = '';
         }
         rememberState(next);
+        if (!item.prepared && next.polarizations.LHC.bbc) {
+            pol = 'LHC';
+            pair = next.pairs[0].id;
+            await previewJob;
+            const {plots: firstScan} = await call('preview', {view: 'scan', pol, pair, parts: ['scan']});
+            cacheScan(scanInputs(), firstScan);
+        }
         message('');
         opened = true;
     } catch (error) {
         failed(error, item.id);
-    } finally { busy = false; }
+    } finally {
+        $('observation-preparation').hidden = true;
+        busy = false;
+    }
     if (opened) resume();
     else paintControls();
 });
@@ -819,28 +872,30 @@ form.addEventListener('submit', async event => {
 function archiveTransfer(text, fraction) {
     $('archive-transfer').hidden = false;
     if ($('archive-transfer-stage').textContent !== text) $('archive-transfer-stage').textContent = text;
-    if (fraction === undefined) $('archive-progress').removeAttribute('value');
-    else $('archive-progress').value = fraction;
-    $('archive-transfer-percent').textContent = fraction === undefined ? '' : `${Math.floor(fraction * 100)}%`;
+    $('archive-progress').value = fraction;
+    $('archive-transfer-percent').textContent = `${Math.floor(fraction * 100)}%`;
 }
 
 function sendArchive(url, options, label) {
     return new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest();
         const uploading = `Uploading ${label}…`;
-        function transferred() { archiveTransfer(`Validating archives… · ${label}`); }
+        function transferred() { archiveTransfer(`Validating archives… · ${label}`, 1); }
         xhr.open(options.method, url);
         xhr.responseType = 'json';
         for (const [name, value] of Object.entries(options.headers)) xhr.setRequestHeader(name, value);
         xhr.upload.addEventListener('progress', event => {
-            if (event.lengthComputable && event.total > 0) archiveTransfer(uploading, event.loaded / event.total);
+            if (event.lengthComputable && event.total > 0) {
+                if (event.loaded === event.total) transferred();
+                else archiveTransfer(uploading, event.loaded / event.total);
+            }
         });
         xhr.upload.addEventListener('load', transferred);
         xhr.addEventListener('load', () => resolve({
             ok: xhr.status >= 200 && xhr.status < 300, json: async () => xhr.response || {},
         }));
         xhr.addEventListener('error', () => reject(new Error('The archive upload connection failed.')));
-        archiveTransfer(uploading);
+        archiveTransfer(uploading, 0);
         xhr.send(options.body);
     });
 }
@@ -851,10 +906,9 @@ async function addArchives(files) {
     const enabled = defaultCalibration;
     busy = true;
     message('');
-    for (const id of ['archive-errors', 'archive-successes']) {
-        $(id).replaceChildren();
-        $(id).hidden = true;
-    }
+    const errors = $('archive-errors');
+    errors.replaceChildren();
+    errors.hidden = true;
     paintControls();
     let added = 0;
     for (const [index, file] of files.entries()) {
@@ -863,22 +917,19 @@ async function addArchives(files) {
         data.set('mode', mode);
         data.set('table_calibration', enabled ? 'on' : 'off');
         const label = `file ${index + 1} of ${files.length} · ${file.name}`;
-        const line = document.createElement('li');
-        let list;
         try {
             const {entry} = await json(form.action, {method: 'POST', headers, body: data}, undefined,
                 (url, options) => sendArchive(url, options, label));
             entries.set(entry.id, entry);
             if (added === 0) selectedEntry = entry.id;
             added++;
-            line.textContent = `${file.name} · Added`;
-            list = $('archive-successes');
+            paintArchive();
         } catch (error) {
+            const line = document.createElement('li');
             line.textContent = `${file.name} · ${error.message}`;
-            list = $('archive-errors');
+            errors.append(line);
+            errors.hidden = false;
         }
-        list.append(line);
-        list.hidden = false;
     }
     $('archive-transfer').hidden = true;
     busy = false;
@@ -960,11 +1011,12 @@ $('pair-list').addEventListener('click', event => selectPair(event.target.closes
 $('previous-pair').addEventListener('click', () => advancePair(-1));
 $('next-pair').addEventListener('click', () => advancePair(1));
 $('retry-scan-preview').addEventListener('click', preview);
-$('bbc').addEventListener('change', () => { if ($('bbc').value) command('bbc', {slot: Number($('bbc').value)}); else paintControls(); });
-$('bbc-other').addEventListener('change', () => {
-    if ($('bbc-other').value) command('bbc', {slot: Number($('bbc-other').value), pol: otherPol()});
-    else paintControls();
-});
+for (const [id, name] of bbcControls) {
+    $(id).addEventListener('change', event => {
+        if (event.target.value) command('bbc', {slot: Number(event.target.value), pol: name});
+        else paintControls();
+    });
+}
 $('reset-view').addEventListener('click', () => { for (const item of plots) item.reset(); });
 $('edit-bounds').addEventListener('click', () => { $('interval-editor').hidden = !$('interval-editor').hidden; });
 $('channel-selection-method').addEventListener('change', event => {
@@ -1246,13 +1298,39 @@ async function downloadFits() {
 }
 $('menu-export').addEventListener('click', downloadFits);
 $('download').addEventListener('click', downloadFits);
+
+function confirmPartialCollection(total, ready) {
+    const dialog = $('fits-collection-dialog');
+    const skipped = total - ready;
+    const files = `${ready} FITS ${ready === 1 ? 'file' : 'files'}`;
+    $('fits-collection-note').textContent = `${ready} of ${total} observations are ready. The ZIP will contain ${files}. ` +
+        `The ${skipped} unfinished ${skipped === 1 ? 'observation' : 'observations'} will be skipped.`;
+    $('confirm-fits-collection').textContent = `Download ${files}`;
+    dialog.returnValue = '';
+    dialog.showModal();
+    return new Promise(resolve => dialog.addEventListener('close', () => resolve(dialog.returnValue === 'download'), {once: true}));
+}
+
 $('download-all').addEventListener('click', async () => {
     if (busy) return;
     busy = true;
     paintControls();
-    message('Writing FITS collection…');
+    message('Checking which observations are ready…');
     try {
-        const response = await fetch('/review/fits.zip', {method: 'POST', headers});
+        const collection = await json('/review/fits.zip', {headers});
+        const count = collection.ready.length;
+        if (!count) {
+            message('No observations are ready to export.');
+            return;
+        }
+        if (count < collection.total) {
+            message('');
+            if (!await confirmPartialCollection(collection.total, count)) return;
+        }
+        message('Writing FITS collection…');
+        const response = await fetch('/review/fits.zip', {
+            method: 'POST', headers: {...headers, 'Content-Type': 'application/json'}, body: JSON.stringify(collection),
+        });
         if (!response.ok) throw new Error((await response.json()).error || 'Could not download FITS.');
         const url = URL.createObjectURL(await response.blob());
         downloadFile(url, 'ssddr-fits.zip');

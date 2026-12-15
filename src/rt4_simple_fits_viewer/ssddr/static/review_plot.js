@@ -86,7 +86,7 @@ export class SpectrumPlot {
         this.tool = tool;
         this.markers = markers;
         this.selectionMethod = selectionMethod;
-        this.canvas.style.cursor = tool === 'pan' ? 'grab' : 'crosshair';
+        this.canvas.style.cursor = tool === 'pan' && this.canvas.id !== 'final-plot' ? 'grab' : 'crosshair';
         this.redraw();
     }
 
