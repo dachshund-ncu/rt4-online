@@ -144,7 +144,7 @@ def request_data():
     return body
 
 
-def register_review(app, root, active, astronomy_dir, downloads, defaults):
+def register_review(app, root, active, astronomy_dir, downloads, defaults, view_worker):
     reviews = Reviews(root, app.config.get("SSDDR_REVIEW_TTL", REVIEW_TTL), downloads)
 
     def authorized():
@@ -219,7 +219,9 @@ def register_review(app, root, active, astronomy_dir, downloads, defaults):
         try:
             body = request_data()
             revision = body["revision"]
-            light = operation == "command" and body.get("action") in ("bbc", "reject", "index_pairing", "automatic_calibration")
+            light = operation == "command" and body.get("parts") is None and body.get("action") in (
+                "bbc", "reject", "index_pairing", "automatic_calibration",
+            )
             if light:
                 with reviews.current(owner, identifier) as entry:
                     if entry is None or entry.revision != revision:
@@ -275,6 +277,10 @@ def register_review(app, root, active, astronomy_dir, downloads, defaults):
 
     def scientific_request(owner, identifier, operation, body):
         revision, pol = body["revision"], body.get("pol")
+        parts = body.get("parts")
+        if parts is not None and (not isinstance(parts, list) or not parts or
+                                  any(part not in ("scan", "stack", "members") for part in parts)):
+            raise ReviewError("Select scan, stack or pair members.")
         with TemporaryDirectory(dir=root, prefix="job-") as temporary:
             directory = Path(temporary)
             with reviews.current(owner, identifier) as entry:
@@ -285,6 +291,16 @@ def register_review(app, root, active, astronomy_dir, downloads, defaults):
                 if operation == "command":
                     workspace = deepcopy(workspace)
                     view, index = transition(workspace, body)
+                    action = body.get("action")
+                    if action == "reject" and parts == ["stack"]:
+                        view = "scan"
+                    if view == "scan" and parts is not None:
+                        required = "stack" if action in ("accept", "reject") else "scan"
+                        if parts != [required]:
+                            raise ReviewError("The scan command must verify its changed result.")
+                        if required == "stack" and workspace.pol(pol).order == entry.workspace.pol(pol).order:
+                            reviews.commit(entry, workspace)
+                            return jsonify(state=entry.payload(), plots={})
                 elif operation == "export":
                     if workspace.export_block:
                         raise ReviewError(workspace.export_block)
@@ -306,10 +322,12 @@ def register_review(app, root, active, astronomy_dir, downloads, defaults):
                             raise ReviewError("Open this polarization’s summary first.")
                     elif view != "combined":
                         raise ReviewError("Select a valid workspace preview.")
+                if parts is not None and view != "scan":
+                    raise ReviewError("Plot parts are available in scan review.")
                 clone_snapshot(entry.path, directory)
             with (directory / "request.pickle").open("xb") as target:
-                pickle.dump((workspace, view, pol, index), target, protocol=pickle.HIGHEST_PROTOCOL)
-            status = run_worker(directory, astronomy_dir, operation="view")
+                pickle.dump((workspace, view, pol, index, parts), target, protocol=pickle.HIGHEST_PROTOCOL)
+            status = view_worker.run(directory)
             with reviews.current(owner, identifier) as entry:
                 if entry is None or entry.revision != revision:
                     return stale(entry)
@@ -334,6 +352,8 @@ def register_review(app, root, active, astronomy_dir, downloads, defaults):
                         return failure("Reduction failed to produce a downloadable FITS.", 500)
                     entry.download = downloads.publish(result, owner)
                     return jsonify(state=entry.payload(), download=download_url(entry), filename=export_filename(entry))
+                if parts is not None and operation == "preview":
+                    return jsonify(revision=revision, plots=data)
                 return jsonify(state=entry.payload(), plots=data)
 
     def download_url(entry):

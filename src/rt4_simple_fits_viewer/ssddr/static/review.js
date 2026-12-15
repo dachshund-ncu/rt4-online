@@ -22,7 +22,11 @@ let requestNumber = 0;
 let busy = false;
 let lastPlots;
 let exported = false;
-let renderedPair, renderedPol, renderedRevision;
+let renderedPair, renderedPol, renderedRevision, renderedObservation;
+let previewJob;
+let displayedScan, displayedStack, displayedPair, diagnosticsKey;
+const scanCache = new Map();
+const stackCache = new Map();
 const pairLocations = {};
 const overview = new SpectrumPlot($('overview'), addRange);
 const plot = new SpectrumPlot($('primary'), addRange);
@@ -140,7 +144,7 @@ function paintControls() {
     $('menu-tables').disabled = busy || !state;
     $('menu-scans').disabled = busy || workspaceVisible || mode !== 'scan';
     $('menu-fit-settings').disabled = workspaceVisible || mode === 'combined';
-    $('menu-members').disabled = workspaceVisible || mode !== 'scan';
+    $('menu-members').disabled = busy || workspaceVisible || mode !== 'scan' || !row().bbc;
     $('menu-export').disabled = !state || Boolean(state.export_block);
     $('download').setAttribute('aria-disabled', String(busy));
     $('bbc-controls').hidden = $('bbc-other-controls').hidden = workspaceVisible || mode !== 'scan';
@@ -181,12 +185,14 @@ function paintControls() {
     $('default-note').hidden = Boolean(settings.bbc);
     for (const [id, name] of [['bbc', pol], ['bbc-other', otherPol()]]) {
         $(`${id}-polarization`).textContent = name;
-        $(id).replaceChildren(new Option('Select BBC …', ''), ...state.bbcs.map(item =>
-            new Option(`BBC ${item.slot} · ${item.rest_mhz} MHz`, item.slot)));
+        if (renderedObservation !== state.id) {
+            $(id).replaceChildren(new Option('Select BBC …', ''), ...state.bbcs.map(item =>
+                new Option(`BBC ${item.slot} · ${item.rest_mhz} MHz`, item.slot)));
+        }
         $(id).value = state.polarizations[name].bbc ?? '';
         $(id).disabled = busy;
     }
-    if (scan && (renderedPair !== pair || renderedRevision !== state.revision || renderedPol !== pol)) {
+    if (scan && (renderedObservation !== state.id || renderedRevision !== state.revision || renderedPol !== pol)) {
         $('pair-list').replaceChildren(...state.pairs.map(item => {
             const button = document.createElement('button');
             button.type = 'button'; button.dataset.pair = item.id;
@@ -197,7 +203,12 @@ function paintControls() {
             return button;
         }));
         renderedPair = pair; renderedRevision = state.revision; renderedPol = pol;
+    } else if (scan && renderedPair !== pair) {
+        $('pair-list').querySelector('[aria-current="true"]')?.setAttribute('aria-current', 'false');
+        $('pair-list').querySelector(`[data-pair="${CSS.escape(pair)}"]`)?.setAttribute('aria-current', 'true');
+        renderedPair = pair;
     }
+    renderedObservation = state.id;
     $('pairs-tab').disabled = busy;
     $('summary-tab').querySelector('span:last-child').textContent = `Finish ${pol}`;
     $('summary-tab').disabled = busy || !settings.order.length;
@@ -236,6 +247,7 @@ function paintControls() {
 
 function clearPlots() {
     lastPlots = null;
+    displayedScan = displayedStack = displayedPair = diagnosticsKey = undefined;
     for (const item of plots) item.fill(null);
 }
 
@@ -260,6 +272,9 @@ function showDiagnostics(key) {
     const index = selected().number - 1;
     const temperature = data.tsys.map(item => item[slot]);
     const styles = state.pairs.map(item => row().decisions[item.id]?.status);
+    const signature = JSON.stringify([key, pair, slot, styles]);
+    if (signature === diagnosticsKey) return;
+    diagnosticsKey = signature;
     const cursor = data.pair_hours[index];
     const timeMargin = (data.scan_hours.at(-1) - data.scan_hours[0]) * 0.03;
     const domain = [data.scan_hours[0] - timeMargin, data.scan_hours.at(-1) + timeMargin];
@@ -273,23 +288,15 @@ function showDiagnostics(key) {
     ]}, `${key}/tsys`);
     amplitudePlot.fill({x: data.pair_hours, axis: 'Hours since start', unit: 'Original scan amplitude sum', cursor, domain, traces: [
         {name: 'Amplitude', samples: data.amplitude[slot], points: true, colors: styles.map(value =>
-            value === 'accepted' ? '--accepted' : value === 'rejected' ? '--fit-color' : '--blue')},
+            value === 'accepted' ? '--accepted' : value === 'rejected' ? '--rejected' : '--blue')},
         {...active, x: [cursor], samples: [data.amplitude[slot][index]]},
     ]}, `${key}/amplitude`);
 }
 
 function showPlots(data) {
     lastPlots = data;
-    const key = `${state.id}/${pol}/${mode}/${pair}`;
     if (mode === 'combined') {
         combinedPlot.fill(data.combined || data.LHC || data.RHC, `${state.id}/export`);
-    } else if (mode === 'scan') {
-        overview.fill(data.unfolded && {...data.unfolded, axis: '', traces: data.unfolded.traces.filter(trace => trace.name !== 'Baseline')}, `${key}/overview`);
-        plot.autoY = data.unfolded?.traces.find(trace => trace.name === 'Baseline')?.samples;
-        plot.fill(data.unfolded, key);
-        stackPlot.fill(data.comparison, `${state.id}/${pol}/stack`);
-        showDiagnostics(`${state.id}/${pol}`);
-        desktopValues();
     } else {
         const display = {...data.calibrated, unit: row().factor === null ? 'Antenna temperature (K)' :
             'Flux density (Jy), F = ' + row().factor + ' × Tₐ'};
@@ -297,6 +304,58 @@ function showPlots(data) {
         epochPlot.fill(data.epoch, `${state.id}/${pol}/mjd`);
     }
     syncTools();
+}
+
+function scanInputs() {
+    const prefix = `${state.id}/${pol}`;
+    const id = `${prefix}/${pair}`;
+    const signature = JSON.stringify([row().bbc, fitStatus(), decision().edits]);
+    const order = row().order.map(id => {
+        const {fit, edits} = row().decisions[id];
+        return [id, fit, edits];
+    });
+    const stack = JSON.stringify([row().bbc, order]);
+    return {prefix, id, signature, stack};
+}
+
+function cacheScan(inputs, data) {
+    if (data.unfolded && scanCache.get(inputs.id)?.signature !== inputs.signature) {
+        const {unfolded, comparison, statistics} = data;
+        const scan = unfolded.traces.find(trace => trace.name === 'Scan');
+        const continuum = unfolded.traces.find(trace => trace.name === 'Fit samples');
+        const baseline = unfolded.traces.find(trace => trace.name === 'Baseline');
+        const remaining = {...scan, name: 'Outside fit', color: '--residual-color',
+            samples: continuum ? scan.samples.map((value, i) => continuum.samples[i] === null ? value : null) : scan.samples};
+        const traces = continuum ? [continuum, remaining] : [remaining];
+        scanCache.set(inputs.id, {signature: inputs.signature, comparison, rms: statistics.rms, baseline,
+            overview: {...unfolded, axis: '', traces},
+            detail: {...unfolded, traces: baseline ? [...traces, baseline] : traces}});
+    }
+    if (data.statistics && 'snr' in data.statistics && stackCache.get(inputs.prefix)?.signature !== inputs.stack) {
+        stackCache.set(inputs.prefix, {signature: inputs.stack, mean: data.stack?.traces[0].samples, snr: data.statistics.snr});
+    }
+}
+
+function renderScan(inputs, scan, stack) {
+    if (displayedPair !== inputs.id || displayedScan !== scan) {
+        overview.fill(scan?.overview, `${inputs.id}/overview`);
+        plot.autoY = scan?.baseline?.samples;
+        plot.fill(scan?.detail, inputs.id);
+    }
+    if (displayedPair !== inputs.id || displayedScan !== scan || displayedStack !== stack) {
+        const comparison = scan?.comparison;
+        const mean = stack?.mean;
+        const traces = [...(comparison?.traces || []), ...(mean ? [{name: 'Stack mean', samples: mean}] : [])];
+        const x = comparison?.x || mean?.map((_, i) => i);
+        stackPlot.fill(x && {x, axis: 'Stack channel (zero-based)', unit: 'K', traces}, `${inputs.prefix}/stack`);
+    }
+    displayedPair = inputs.id;
+    displayedScan = scan;
+    displayedStack = stack;
+    lastPlots = {statistics: {rms: scan?.rms, snr: stack?.snr}};
+    if (row().bbc) showDiagnostics(inputs.prefix);
+    else { tsysPlot.fill(null); amplitudePlot.fill(null); diagnosticsKey = undefined; }
+    desktopValues();
 }
 
 function failed(error) {
@@ -318,14 +377,51 @@ function failed(error) {
     message(error.message, 'error');
 }
 
-async function preview() {
+function preview() {
     const number = ++requestNumber;
     const valid = () => number === requestNumber;
-    if (!state || workspaceVisible || (mode !== 'combined' && !row().bbc)) return;
-    try {
-        const result = await call('preview', {view: mode, pol, pair}, valid);
-        if (result && valid()) showPlots(result.plots);
-    } catch (error) { if (valid()) failed(error); }
+    if (!state || workspaceVisible) return;
+    const data = {view: mode, pol, pair};
+    const inputs = mode === 'scan' && scanInputs();
+    if (inputs) {
+        const scan = scanCache.get(inputs.id);
+        const stack = stackCache.get(inputs.prefix);
+        const currentScan = scan?.signature === inputs.signature ? scan : undefined;
+        const currentStack = stack?.signature === inputs.stack ? stack : undefined;
+        renderScan(inputs, currentScan, currentStack);
+        const parts = [];
+        if (!currentScan && row().bbc) parts.push('scan');
+        if (!currentStack && row().order.length) parts.push('stack');
+        $('scan-plots').setAttribute('aria-busy', String(Boolean(parts.length)));
+        if (!parts.length) {
+            if (status.dataset.kind === 'preview') message('');
+            return;
+        }
+        data.parts = parts;
+        message(parts.includes('scan') ? 'Loading scan…' : 'Updating stack…', 'preview');
+    } else if (mode !== 'combined' && !row().bbc) return;
+    // Let one preview finish, then request only the latest selection still missing data.
+    if (previewJob) return;
+    const id = state.id, revision = state.revision;
+    previewJob = (async () => {
+        let received = false;
+        try {
+            const result = await call('preview', data, valid);
+            if (!result) return;
+            if (inputs && state?.id === id && state.revision === revision) {
+                cacheScan(inputs, result.plots);
+                received = true;
+            } else if (valid()) showPlots(result.plots);
+        } catch (error) {
+            if (valid()) {
+                $('scan-plots').setAttribute('aria-busy', 'false');
+                failed(error);
+            }
+        } finally {
+            previewJob = null;
+            if (!busy && (received || !valid())) preview();
+        }
+    })();
 }
 
 function syncTools() {
@@ -396,13 +492,14 @@ function addRange(a, b) {
 function navigate(stage, view = 'scan') {
     if (!state || busy) return;
     workspaceVisible = false;
+    const previous = mode;
     mode = stage === 'Export' ? 'combined' : view;
     if (stage !== 'Export') {
         pol = stage;
         pair = pairLocations[pol] || state.pairs[0].id;
     }
     if (mode === 'combined' && !state.export_block && exported) message('');
-    clearPlots();
+    if (previous !== mode || mode !== 'scan') clearPlots();
     changeTool(mode === 'combined' ? 'pan' : 'fit');
     paintControls();
     preview();
@@ -421,10 +518,10 @@ function advancePair(step) {
 
 function selectPair(id) {
     if (!id || busy) return;
-    pair = pairLocations[pol] = id;
     $('pair-list').closest('details').open = false;
+    if (id === pair) return;
+    pair = pairLocations[pol] = id;
     changeTool(tool);
-    clearPlots();
     paintControls();
     preview();
 }
@@ -440,6 +537,16 @@ function locatePair(hour) {
 
 async function command(action, fields = {}, advance = false) {
     if (busy) return;
+    const accepted = mode === 'scan' && decision().status === 'accepted';
+    const parts = action === 'accept' || (action === 'reject' && accepted) ? ['stack'] :
+        ['fit_scan', 'edit_scan', 'reset_scan'].includes(action) ? ['scan'] : null;
+    if (mode === 'scan') {
+        const changesScan = parts?.includes('scan');
+        const changesStack = action === 'accept' ? !accepted : (action === 'reject' || changesScan) && accepted;
+        if (changesScan || changesStack) {
+            renderScan(scanInputs(), changesScan ? undefined : displayedScan, changesStack ? undefined : displayedStack);
+        }
+    }
     busy = true;
     ++requestNumber;
     paintControls();
@@ -447,9 +554,11 @@ async function command(action, fields = {}, advance = false) {
     message('Updating observation…');
     let result;
     try {
-        result = await call('command', {pol, pair, ...fields, action});
+        await previewJob;
+        result = await call('command', {pol, pair, ...fields, action, ...(parts && {parts})});
         if (!result) return;
         state = result.state;
+        if (parts) cacheScan(scanInputs(), result.plots);
         if (!state.export_current) hideDownload();
         message('');
     } catch (error) {
@@ -457,24 +566,25 @@ async function command(action, fields = {}, advance = false) {
     } finally {
         busy = false;
     }
-    if (!result) { paintControls(); updateApply(); return; }
+    if (!result) { paintControls(); updateApply(); preview(); return; }
     if (action === 'confirm') { navigate(state.stage, 'scan'); return; }
     if (action === 'bbc' && fields.pol !== otherPol()) {
         pair = pairLocations[pol] = state.pairs[0].id;
     }
     if (action === 'summary') { mode = 'final'; clearPlots(); }
     if (action === 'calibrate') $('calibration-dialog').close();
-    if (advance) { advancePair(1); return; }
+    if (advance && state.pairs.length > 1) { advancePair(1); return; }
     changeTool(tool);
     paintControls();
-    if (result.plots) showPlots(result.plots);
-    else { clearPlots(); preview(); }
+    if (result.plots && mode !== 'scan') showPlots(result.plots);
+    else preview();
 }
 
 function backToWorkspace() {
     if (busy) return;
     ++requestNumber;
     workspaceVisible = true;
+    if (status.dataset.kind === 'preview') message('');
     paintControls();
 }
 
@@ -493,6 +603,9 @@ form.addEventListener('submit', async event => {
         form.reset();
         pairLocations.LHC = pairLocations.RHC = null;
         renderedRevision = null;
+        scanCache.clear();
+        stackCache.clear();
+        clearPlots();
         for (const item of plots) item.clearSession();
         hideDownload(); message(''); prepared = true;
     } catch (error) { failed(error); }
@@ -612,11 +725,21 @@ $('menu-scans').addEventListener('click', async () => {
         paintControls();
     }
 });
-$('menu-members').addEventListener('click', () => {
-    if (!lastPlots?.members) return;
-    $('members-heading').textContent = `Scan ${selected().number} · BBC ${row().bbc}`;
-    $('members-dialog').showModal();
-    membersPlot.fill(lastPlots.members, `${pair}/${pol}/members`);
+$('menu-members').addEventListener('click', async () => {
+    const key = `${state.id}/${pair}/${row().bbc}/members`;
+    const number = requestNumber;
+    const valid = () => number === requestNumber;
+    try {
+        await previewJob;
+        if (!valid()) return;
+        if (membersPlot.key !== key || !membersPlot.data) {
+            const result = await call('preview', {view: 'scan', pol, pair, parts: ['members']}, valid);
+            if (!result || !valid()) return;
+            membersPlot.fill(result.plots.members, key);
+        }
+        $('members-heading').textContent = `Scan ${selected().number} · BBC ${row().bbc}`;
+        $('members-dialog').showModal();
+    } catch (error) { if (valid()) failed(error); }
 });
 function showProperties() {
     if (!state) return;

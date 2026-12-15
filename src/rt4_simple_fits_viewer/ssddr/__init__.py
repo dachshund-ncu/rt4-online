@@ -13,6 +13,7 @@ from time import monotonic
 from flask import Flask, jsonify, request
 
 from .archive import MAX_ARCHIVE_BYTES
+from .worker_process import ViewWorker
 from .workspace import ReviewError
 
 
@@ -118,5 +119,6 @@ def create_app(*, astronomy_dir=None, config=None):
 
     from .review_routes import register_review
 
-    register_review(app, root, Lock(), astronomy_dir, Downloads(root, app.config["SSDDR_DOWNLOAD_TTL"]), tuple(defaults))
+    register_review(app, root, Lock(), astronomy_dir, Downloads(root, app.config["SSDDR_DOWNLOAD_TTL"]),
+                    tuple(defaults), ViewWorker(REDUCTION_TIMEOUT))
     return app

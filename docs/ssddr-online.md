@@ -24,7 +24,7 @@ The reference is SSDDR Desktop `v1.40` at `8d977c7a6bdda296189aa783262b388b8150d
 
 Use the wheel to zoom, **Zoom** or a secondary-button drag to pan, and **Set default range** to reset the summary. Scan overview and fit detail share their horizontal viewport. Scan selection overlays follow the selected bounds. **Advanced → Save scans to json** exports prepared scan samples with the active edits. The online reducer leaves missing samples as JSON `null` in that export.
 
-SALSA prepares the paired RAW samples and native grids, evaluates fits and channel interpolation, folds frequency-switch residuals, stacks accepted scans, evaluates calibration and writes FITS. The browser handles drawing and interaction. One signed browser session owns each prepared observation. The server keeps up to four workspaces for 15 minutes, with a 24 MiB workspace limit. The RAW archive limit is 16 MiB compressed, 64 MiB expanded, 1 MiB per tar member, 256 tar headers and 128 RAW scans. One scientific subprocess runs at a time with a three-minute timeout. A completed worker publishes only against its original observation and revision. Successful FITS downloads are limited to 1 MiB each, with up to eight retained for 15 minutes. Calibration table imports are scoped to the current observation and limited to 64 KiB per table.
+SALSA prepares the paired RAW samples and native grids, evaluates fits and channel interpolation, folds frequency-switch residuals, stacks accepted scans, evaluates calibration and writes FITS. The browser handles drawing and interaction. One signed browser session owns each prepared observation. The server keeps up to four workspaces for 15 minutes, with a 24 MiB workspace limit. The RAW archive limit is 16 MiB compressed, 64 MiB expanded, 1 MiB per tar member, 256 tar headers and 128 RAW scans. RAW preparation uses a separate subprocess. Subsequent jobs reuse a worker with SALSA already imported. One scientific job runs at a time with a three-minute timeout. A completed worker publishes only against its original observation and revision. Successful FITS downloads are limited to 1 MiB each, with up to eight retained for 15 minutes. Calibration table imports are scoped to the current observation and limited to 64 KiB per table.
 
 ## Parity checklist
 
@@ -71,6 +71,30 @@ uv build --wheel --out-dir .venv/ssddr-parity/wheel
 ```
 
 Add `--screenshots docs/ssddr-parity` to capture Firefox. For Desktop, run `tests/capture_ssddr_desktop.py` with the tagged Desktop and its SALSA on `PYTHONPATH`, using the Desktop PyQt environment. Set `QT_QPA_PLATFORM=offscreen` for headless capture. Pass `--archive` with the same genuine RAW path, `--astronomy` with the local snapshots below, `--de430`, `--scratch` inside this repository and `--screenshots docs/ssddr-parity`. The Desktop script captures the actual Qt views and uses their manual controls with the same numerical settings as the browser run.
+
+### Scan-review latency and Desktop 1.40
+
+The loopback benchmark used Firefox 162, Waitress and the genuine 15-pair frequency-switch observation `g30p398_20160517` with BBCs 3 and 2. Each row has 20 warm repeats on the same local i5-11400F. The before tree was `49a4dc2`. Timings in milliseconds are median / p95. Feedback is an in-browser paint check after the click, drag movement or wheel event. For stack decisions this checks the updating feedback. The current-result check waits for the selected spectrum and any required stack, then allows a frame for painting. Both checks are quantized by the browser's frame cadence. The three local plot interactions leave the scientific selection unchanged.
+
+| Action | Feedback before | Feedback after | Current result before | Current result after | Requests and response body |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Previous scan | 33 / 34 | 33 / 34 | 767 / 771 | 50 / 50 | 1, 859 kB → 0 |
+| Next scan | 33 / 35 | 33 / 34 | 767 / 783 | 50 / 51 | 1, 858 kB → 0 |
+| Switch to RHC | 33 / 34 | 33 / 34 | 766 / 768 | 50 / 51 | 1, 727 kB → 0 |
+| Switch to LHC | 33 / 34 | 34 / 34 | 767 / 768 | 50 / 51 | 1, 836 kB → 0 |
+| Accept and advance | 33 / 34 | 33 / 34 | 1,517 / 1,585 | 50 / 51 | 2, 1,695 kB → 1, 88 kB |
+| Remove an accepted scan | 33 / 34 | 33 / 35 | 783 / 883 | 50 / 51 | 2, 843 kB → 1, 87 kB |
+| Drag an interval | 33 / 34 | 30 / 32 | — | — | 0 → 0 |
+| Wheel zoom | 33 / 34 | 31 / 32 | — | — | 0 → 0 |
+| Pan | 33 / 34 | 31 / 32 | — | — | 0 → 0 |
+
+The baseline view subprocess took 715 / 765 ms. Separate probes on this prepared observation measured about 510 ms for imports, 19 ms for snapshot processing and serialization, 1.8 ms for the SALSA fit, and 0.04 ms for stacking. The reused process took 3.4 / 5.9 ms across the final run, with a single initial launch of 534 ms. For Next, total synchronous Canvas drawing fell from 17 / 18 to 5 / 6 ms and response body consumption and JSON parsing fell from 6 / 7 ms to zero. Drag drawing fell from 7 / 9 to 2 / 3 ms. Zoom, pan and drag use the browser's frame scheduler.
+
+Scan traces and stacks have independent cache keys based on the inputs that affect their samples. A warm revisit uses the browser's copy. A cold selection uses the prepared snapshot and requests only the missing plot data. Pair members load when inspection opens. During a cold burst, the browser allows one active preview and follows it with the latest selection still missing data. In a separate eight-click burst, the baseline issued 14 requests, including 12 HTTP 409 busy replies, and painted the last selection 1,504 ms after its click. The patched viewer issued five successful requests and painted it after 74 ms. A Firefox regression also holds an obsolete scan response and a stack mutation response to verify that the browser presents the current selection while the superseded data is pending.
+
+Desktop 1.40's manual scan traces use cyan for samples inside the fit and gray outside it in the dark theme, including undecided, accepted and rejected scans. The diagnostic amplitude points use blue, green and coral for those respective decisions. The default dark-theme screenshots compare the same scan and explicit continuum fit at 1366 × 820 logical pixels and at device scales 1 and 1.5. The plot bounds use Desktop green and orange dashes with a two-device-pixel stroke and 10 pixels on, 2 off. The cursor and active diagnostic markers use solid strokes. Firefox verified actual trace and marker pixels, fit and removal dragging, the full **Fit polynomial mode** and **Set cal coeff manually** labels at both scales, and native pair inspection. The frozen FITS regression and both genuine-observation comparisons in the previous section passed with the patched application.
+
+Use the existing Desktop capture command with `--scan-review` and `QT_SCALE_FACTOR=1` or `1.5`. For the corresponding Firefox captures, add `--scan-review-only --scale 1` or `--scale 1.5` to the frequency-switch browser command.
 
 ### Local astronomy resources
 

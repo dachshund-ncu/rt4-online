@@ -1,5 +1,5 @@
 const ticks = new Intl.NumberFormat(undefined, {maximumSignificantDigits: 6, useGrouping: false});
-const intervalColors = {fit: '--continuum-color', edit: '--stack-color'};
+const intervalColors = {fit: '--accepted', edit: '--removal-color'};
 const traceColors = {
     'Scan': '--residual-color', 'Fit samples': '--continuum-color', 'Baseline': '--fit-color',
     'Current residual': '--residual-color', 'Stack mean': '--stack-color', 'Current spectrum': '--spectrum',
@@ -28,12 +28,12 @@ export class SpectrumPlot {
         this.hiddenSeries = new Map();
         this.tool = 'pan';
         this.markers = [];
-        new ResizeObserver(() => this.draw()).observe(canvas);
+        new ResizeObserver(() => this.redraw()).observe(canvas);
         canvas.addEventListener('wheel', event => this.zoom(event), {passive: false});
         canvas.addEventListener('pointerdown', event => this.start(event));
         canvas.addEventListener('pointermove', event => this.move(event));
         canvas.addEventListener('pointerup', event => this.end(event));
-        canvas.addEventListener('pointercancel', () => { this.drag = null; this.first = null; this.draw(); });
+        canvas.addEventListener('pointercancel', () => { this.drag = null; this.first = null; this.redraw(); });
         canvas.addEventListener('pointerleave', () => this.setCrosshair(null));
         canvas.addEventListener('contextmenu', event => event.preventDefault());
         canvas.addEventListener('dblclick', () => { if (this.tool === 'pan') this.reset(); });
@@ -52,7 +52,10 @@ export class SpectrumPlot {
     }
 
     fill(data, key) {
-        if (key !== this.key) this.first = null;
+        if (data === this.data && key === this.key) return;
+        if (key !== this.key || !data) {
+            this.first = this.crosshair = this.drag = null;
+        }
         this.key = key;
         this.data = data;
         this.canvas.parentElement.hidden = !data;
@@ -67,11 +70,11 @@ export class SpectrumPlot {
                 const hidden = !this.isHidden(trace);
                 this.hiddenSeries.get(this.key).set(trace.name, hidden);
                 label.setAttribute('aria-pressed', String(!hidden));
-                this.draw();
+                this.redraw();
             });
             return label;
         }));
-        this.draw();
+        this.redraw();
     }
 
     color(trace) { return trace.color || traceColors[trace.name] || '--blue'; }
@@ -82,7 +85,7 @@ export class SpectrumPlot {
         this.tool = tool;
         this.markers = markers;
         this.canvas.style.cursor = tool === 'pan' ? 'grab' : 'crosshair';
-        this.draw();
+        this.redraw();
     }
 
     reset() {
@@ -91,9 +94,9 @@ export class SpectrumPlot {
         this.first = null;
         if (this.peer?.data) {
             this.peer.camera.delete(this.peer.key);
-            this.peer.draw();
+            this.peer.redraw();
         }
-        this.draw();
+        this.redraw();
     }
 
     domain() {
@@ -110,9 +113,9 @@ export class SpectrumPlot {
         this.camera.set(this.key, [first, last]);
         if (this.peer?.data) {
             this.peer.camera.set(this.peer.key, [first, last]);
-            this.peer.draw();
+            this.peer.redraw();
         }
-        this.draw();
+        this.redraw();
     }
 
     setCrosshair(value) {
@@ -120,9 +123,9 @@ export class SpectrumPlot {
         this.crosshair = value;
         if (this.peer?.select) {
             this.peer.crosshair = value;
-            this.peer.draw();
+            this.peer.redraw();
         }
-        this.draw();
+        this.redraw();
     }
 
     pixel(event) { return event.clientX - this.canvas.getBoundingClientRect().left; }
@@ -142,19 +145,20 @@ export class SpectrumPlot {
         const scale = Math.exp(Math.max(-150, Math.min(150, event.deltaY)) / 500);
         if (!event.shiftKey && (last - first) * scale < (this.data.x[1] - this.data.x[0]) * 8) return;
         if (!event.altKey && this.yView) {
-            const [low, high] = this.yView;
+            const [low, high] = this.vertical.get(this.key) || this.yView;
             const fraction = Math.max(0, Math.min(1, (this.bottom - this.pixelY(event)) / (this.bottom - this.top)));
             const anchor = low + (high - low) * fraction;
             this.vertical.set(this.key, [anchor + (low - anchor) * scale, anchor + (high - anchor) * scale]);
         }
-        if (event.shiftKey) this.draw();
+        if (event.shiftKey) this.redraw();
         else this.setRange(center + (first - center) * scale, center + (last - center) * scale);
     }
 
     start(event) {
         if (![0, 1, 2].includes(event.button) || !this.data || this.pixel(event) < this.left || this.pixel(event) > this.right) return;
         const x = this.pixel(event);
-        this.drag = {x, end: x, y: this.pixelY(event), range: this.range(), yRange: this.yView, pan: this.tool === 'pan' || event.button !== 0};
+        this.drag = {x, end: x, y: this.pixelY(event), range: this.range(),
+            yRange: this.vertical.get(this.key) || this.yView, pan: this.tool === 'pan' || event.button !== 0};
         this.canvas.setPointerCapture(event.pointerId);
     }
 
@@ -173,7 +177,7 @@ export class SpectrumPlot {
             const dy = (this.pixelY(event) - this.drag.y) * (high - low) / (this.bottom - this.top);
             if (dy) this.vertical.set(this.key, [low + dy, high + dy]);
             this.setRange(first + delta, last + delta);
-        } else this.draw();
+        } else this.redraw();
     }
 
     end(event) {
@@ -196,17 +200,27 @@ export class SpectrumPlot {
         } else if (this.inspect && Math.abs(end - start) <= 4) {
             this.inspect(this.coordinate(end));
         }
-        this.draw();
+        this.redraw();
+    }
+
+    redraw() {
+        if (this.frame) return;
+        this.frame = requestAnimationFrame(() => {
+            this.frame = null;
+            this.draw();
+        });
     }
 
     draw() {
         const {canvas, data} = this;
         if (!data || !canvas.clientWidth || !canvas.clientHeight) return;
         const width = canvas.clientWidth, height = canvas.clientHeight, ratio = devicePixelRatio || 1;
-        canvas.width = Math.round(width * ratio);
-        canvas.height = Math.round(height * ratio);
+        const pixelWidth = Math.round(width * ratio), pixelHeight = Math.round(height * ratio);
+        if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
+        if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
         const c = canvas.getContext('2d');
-        c.scale(ratio, ratio);
+        c.setTransform(ratio, 0, 0, ratio, 0, 0);
+        c.clearRect(0, 0, width, height);
         const style = getComputedStyle(canvas), ink = style.color;
         const color = key => style.getPropertyValue(key).trim() || ink;
         const left = this.left = data.unit ? 37 : 22, right = this.right = width - 1;
@@ -243,33 +257,16 @@ export class SpectrumPlot {
         for (const tick of xTicks) { const pixel = position(tick); c.moveTo(pixel, top); c.lineTo(pixel, bottom); }
         for (const tick of yTicks) { const pixel = heightAt(tick); c.moveTo(left, pixel); c.lineTo(right, pixel); }
         c.stroke(); c.globalAlpha = 1;
-        for (const {bounds: [a, b], tool} of this.markers) {
-            c.strokeStyle = color(intervalColors[tool]);
-            c.setLineDash([5, 3]);
-            c.beginPath();
-            for (const bound of [a, b]) { const x = position(bound); c.moveTo(x, top); c.lineTo(x, bottom); }
-            c.stroke();
-            c.setLineDash([]);
-        }
         if (this.drag && !this.drag.pan) {
             c.fillStyle = color(intervalColors[this.tool]);
             c.globalAlpha = 0.25;
             c.fillRect(Math.min(this.drag.x, this.drag.end), top, Math.abs(this.drag.end - this.drag.x), bottom - top);
             c.globalAlpha = 1;
         }
-        if (this.first !== null && this.first !== undefined) {
-            c.fillStyle = ink; c.fillRect(position(this.first), top, 1, bottom - top);
-        }
-        if (Number.isFinite(data.cursor)) {
-            c.fillStyle = color('--cursor-color'); c.fillRect(position(data.cursor), top, 1, bottom - top);
-        }
-        if (Number.isFinite(this.crosshair)) {
-            c.fillStyle = color('--crosshair'); c.fillRect(position(this.crosshair), top, 1, bottom - top);
-        }
         for (const trace of data.traces) {
             if (this.isHidden(trace)) continue;
             c.strokeStyle = color(this.color(trace));
-            c.lineWidth = trace.name === 'Baseline' ? 1.5 : 1;
+            c.lineWidth = trace.name === 'Baseline' ? 2 : 1;
             c.beginPath();
             let connected = false;
             const axis = trace.x || data.x;
@@ -286,8 +283,36 @@ export class SpectrumPlot {
                     connected = true;
                 }
             });
-            if (!trace.points) c.stroke();
+            if (!trace.points) {
+                if (trace.name === 'Baseline') {
+                    c.strokeStyle = color('--plot-background');
+                    c.lineWidth = 4;
+                    c.stroke();
+                    c.strokeStyle = color(this.color(trace));
+                    c.lineWidth = 2;
+                }
+                c.stroke();
+            }
         }
+        // Qt's cosmetic pen covers two device pixels with a 10 on, 2 off dash.
+        const pixelTop = Math.ceil(top * ratio), pixelBottom = Math.floor(bottom * ratio);
+        c.setTransform(1, 0, 0, 1, 0, 0);
+        const marker = (value, role, dashed = false) => {
+            if (!Number.isFinite(value)) return;
+            const x = Math.round(position(value) * ratio) - 1;
+            c.fillStyle = color(role);
+            if (dashed) {
+                for (let y = pixelTop; y < pixelBottom; y += 12) {
+                    c.fillRect(x, y, 2, Math.min(10, pixelBottom - y));
+                }
+            } else c.fillRect(x, pixelTop, 2, pixelBottom - pixelTop);
+        };
+        marker(this.crosshair, '--crosshair');
+        marker(data.cursor, '--cursor-color');
+        for (const {bounds, tool} of this.markers) {
+            for (const value of bounds) marker(value, intervalColors[tool], true);
+        }
+        marker(this.first, intervalColors[this.tool], true);
         c.restore();
         c.lineWidth = 1;
         c.strokeStyle = c.fillStyle = ink;

@@ -19,6 +19,7 @@ def main():
     parser.add_argument("--scratch", required=True, type=Path)
     parser.add_argument("--screenshots", required=True, type=Path)
     parser.add_argument("--on-off", action="store_true")
+    parser.add_argument("--scan-review", action="store_true", help="capture matching manual scan states and plot markers")
     args = parser.parse_args()
     args.scratch.mkdir(parents=True, exist_ok=True)
     args.screenshots.mkdir(parents=True, exist_ok=True)
@@ -27,8 +28,12 @@ def main():
                          ut1_iers_b=args.astronomy / "bundled-eopc04.1962-now",
                          leap_seconds=args.astronomy / "Leap_Second.dat", de430=args.de430)
     app = QApplication(["ssddr"])
+    preferences = BbcPreferences(args.scratch / "preferences.ini")
+    if args.scan_review:
+        preferences.save("LHC", 3)
+        preferences.save("RHC", 2)
     window = mainWindowWidget(calibrate=False, is_on_off=args.on_off, output_directory=args.scratch,
-                              preferences=BbcPreferences(args.scratch / "preferences.ini"))
+                              preferences=preferences)
     window.resize(1366, 820)
     window.show()
     window._confirm = lambda *_: True
@@ -44,11 +49,17 @@ def main():
         assert window.grab().save(str(args.screenshots / f"{prefix}-{stage}.png"))
 
     window.add_archives([str(args.archive.resolve())])
-    capture("workspace")
+    if not args.scan_review:
+        capture("workspace")
     window.startup_view.table.setCurrentCell(0, 0)
     window.startup_view.open.click()
     wait()
     assert window.data is not None
+    if args.scan_review:
+        scan_review(window, capture, wait)
+        window.close()
+        app.processEvents()
+        return
     capture("scan")
     for pol, factor in (("LHC", 1.15), ("RHC", 1.35)):
         if pol == "RHC":
@@ -92,6 +103,49 @@ def main():
     capture("final")
     window.close()
     app.processEvents()
+
+
+def scan_review(window, capture, wait):
+    panel = window.scanStacker
+    previous_scan = window._mainWindowWidget__prevScanSlot
+    window.data.setFitOrder(1)
+    panel.set_mode("polyfit")
+    panel.fitBoundsChannels = [[100, 650], [2800, 3700]]
+    panel.performPolyFit.click()
+    capture("review-undecided")
+    panel.addToStack.click()
+    previous_scan()
+    capture("review-accepted")
+    panel.removeFromStack.click()
+    capture("review-rejected")
+
+    panel.set_mode("polyfit")
+    for channel in (500, 1400):
+        panel.newScanFigure.drawVline(channel, "accepted")
+    panel.newScanFigure.xTopCross.setValue(2250)
+    panel.newScanFigure.xZoomCross.setValue(2250)
+    capture("review-fit-markers")
+    panel.set_mode("remove")
+    for channel in (500, 1400):
+        panel.newScanFigure.drawVline(channel, "removal")
+    capture("review-removal-markers")
+    figure = panel.newScanFigure
+    print("Qt scan sidebar and plot sizes", panel.leftWidget.width(),
+          [tuple(round(value) for value in (plot.vb.width(), plot.vb.height())) for plot in (figure.pTop, figure.pZoom)])
+
+    panel.addToStack.click()
+    panel.finishPol.click()
+    wait()
+    window.polEnd.goToNextPol.click()
+    wait()
+    if window.actualScanNumber != 0:
+        previous_scan()
+    assert window.actualScanNumber == 0
+    window.data.setFitOrder(1)
+    panel.set_mode("polyfit")
+    panel.fitBoundsChannels = [[100, 650], [2800, 3700]]
+    panel.performPolyFit.click()
+    capture("review-rhc")
 
 
 if __name__ == "__main__":

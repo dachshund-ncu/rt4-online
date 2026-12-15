@@ -22,6 +22,8 @@
     --spectrum: #fff;
     --fit-color: #ff8294;
     --continuum-color: #61d4d7;
+    --rejected: #ff8294;
+    --removal-color: #ffad65;
     --residual-color: #a9a0ab;
     --stack-color: #ffad65;
     --cursor-color: #e292cf;
@@ -49,6 +51,8 @@
     --spectrum: #21191d;
     --fit-color: #b23548;
     --continuum-color: #087b83;
+    --rejected: #a82c43;
+    --removal-color: #bc4b00;
     --residual-color: #67616b;
     --stack-color: #aa5000;
     --cursor-color: #9b378b;
@@ -110,9 +114,9 @@ summary:hover { background: var(--hover); }
 .context-text { font-weight: 600; }
 .context-actions { margin-left: auto; display: flex; gap: 5px; }
 .context-actions + .context-actions { margin-left: 0; }
-.reduction-grid { margin: 0 17px; display: grid; grid-template-columns: 174px minmax(0, 1fr); gap: 8px; min-height: 32rem; height: calc(100dvh - 139px); }
-.reduction-grid[data-view="final"] { grid-template-columns: 182px minmax(0, 1fr); }
+.reduction-grid { margin: 0 17px; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px; min-height: 32rem; height: calc(100dvh - 139px); }
 .reduction-sidebar { position: relative; min-width: 0; }
+.reduction-sidebar > p { contain: inline-size; }
 .reduction-sidebar p { margin: 3px 4px 6px; }
 #polarization-label { font-weight: 600; }
 .reduction-sidebar section, .plot-toolbar { display: flex; flex-direction: column; align-items: stretch; gap: 6px; padding: 6px 0; border-top: 1px solid var(--line); }
@@ -132,6 +136,7 @@ summary:hover { background: var(--hover); }
 #scan-plots { height: 100%; display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); grid-template-rows: minmax(0, 2fr) minmax(0, 1fr); gap: 8px; }
 #summary-plots { height: 100%; display: grid; grid-template-rows: minmax(0, 3fr) minmax(0, 1fr); gap: 8px; }
 .plot-group { padding: 10px 12px 8px; min-height: 0; min-width: 0; }
+.plot-group, #members-panel { --plot-background: var(--panel); }
 .spectral-pair, .diagnostics { display: grid; grid-template-rows: minmax(0, 1.06fr) minmax(0, 1fr); }
 .chart-panel { position: relative; height: 100%; min-width: 0; min-height: 0; }
 .chart-panel canvas { display: block; width: 100%; height: 100%; touch-action: none; color: var(--ink); }
@@ -175,7 +180,7 @@ dialog dd { margin: 0; }
 }
 @media (max-width: 590px) {
     .menu button, .menu label { white-space: normal; }
-    .reduction-grid, .reduction-grid[data-view="final"] { grid-template-columns: minmax(0, 1fr); }
+    .reduction-grid { grid-template-columns: minmax(0, 1fr); }
     .reduction-sidebar section, .plot-toolbar { flex-flow: row wrap; }
     .reduction-sidebar .interval-popover { left: 0; top: 96%; }
     .workspace-heading { flex-wrap: wrap; gap: 8px; }

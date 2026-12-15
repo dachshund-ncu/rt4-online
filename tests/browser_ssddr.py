@@ -99,6 +99,8 @@ def main():
     parser.add_argument("--desktop-python", type=Path, help="Desktop interpreter with its installed dependencies")
     parser.add_argument("--mode", choices=("on-off", "frequency-switch"), default="on-off")
     parser.add_argument("--screenshots", type=Path)
+    parser.add_argument("--scan-review-only", action="store_true", help="check scan colors, local inputs and rapid navigation")
+    parser.add_argument("--scale", choices=("1", "1.5"), default="1", help="Firefox device pixel ratio")
     parser.add_argument("--desktop-source", type=Path, help="exact Desktop source snapshot for the comparison")
     parser.add_argument("--desktop-salsa", type=Path, help="exact SALSA source for the Desktop subprocess")
     args = parser.parse_args()
@@ -136,6 +138,7 @@ user_pref("network.proxy.ssl", "127.0.0.1");
 user_pref("network.proxy.ssl_port", 1);
 user_pref("network.proxy.no_proxies_on", "localhost, 127.0.0.1");
 user_pref("network.trr.mode", 5);
+user_pref("layout.css.devPixelsPerPx", "{args.scale}");
 user_pref("browser.download.folderList", 2);
 user_pref("browser.download.dir", {json.dumps(str(downloads))});
 user_pref("browser.download.useDownloadDir", true);
@@ -175,15 +178,18 @@ user_pref("browser.helperApps.neverAsk.saveToDisk", "application/fits");
                 browser.command("WebDriver:SetWindowRect", width=1366, height=920, x=0, y=0)
                 extra = browser.js("return window.outerHeight - window.innerHeight")
                 browser.command("WebDriver:SetWindowRect", width=1366, height=820 + extra, x=0, y=0)
-                from browser_ssddr_review import exercise_review, frozen_regression
-
-                frozen_regression(root, astronomy, archive, capture, reference, compare)
+                from browser_ssddr_review import exercise_review, exercise_scan_review, frozen_regression
                 if args.archive:
                     candidate = args.archive.resolve()
                 elif args.mode == "frequency-switch":
                     candidate = salsa / "tests/data/archives/g30p398_20160517.tar.bz2"
                 else:
                     candidate = archive.with_name("g111p25_20170205.tar.bz2")
+                if args.scan_review_only:
+                    exercise_scan_review(browser, online_url, candidate, args.mode, screenshots, float(args.scale))
+                    browser.command("WebDriver:DeleteSession")
+                    return
+                frozen_regression(root, astronomy, archive, capture, reference, compare)
                 result, settings = exercise_review(browser, online_url, candidate, bad_archive, downloads,
                                                    observing_mode=args.mode, screenshots=screenshots)
                 from browser_ssddr_review import desktop_reference

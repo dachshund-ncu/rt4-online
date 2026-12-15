@@ -37,6 +37,7 @@ def online(monkeypatch):
         return 0
 
     monkeypatch.setattr(review_routes, "run_worker", worker)
+    monkeypatch.setattr(ssddr.ViewWorker, "run", lambda self, directory: worker(directory, None, operation="view"))
     app = ssddr.create_app(config={"TESTING": True, "SSDDR_BBC_DEFAULTS": (2, 4)})
     storage = app.extensions["ssddr_storage"]
     yield app, Path(storage.name), blocked, resume
@@ -112,6 +113,23 @@ def test_superseded_worker_cannot_publish(online):
         response = job.result(timeout=5)
     assert response.status_code == 409 and response.json["state"] == updated
     assert not list(root.glob("review-*/cache.pickle"))
+
+
+def test_scan_review_parts_preserve_revision_and_command_validation(online):
+    app, _, _, _ = online
+    client, headers = open_online(app)
+    state = prepare(client, headers).json["state"]
+    response = call(client, headers, state, "preview", pol="LHC", view="scan",
+                    pair="prepared.0", parts=["scan", "stack"])
+    assert response.json == dict(revision=state["revision"], plots={})
+    assert call(client, headers, state, pol="LHC", action="accept",
+                pair="prepared.0", parts=["members"]).status_code == 422
+    assert call(client, headers, state, "preview", pol="LHC", view="combined",
+                parts=["stack"]).status_code == 422
+    response = call(client, headers, state, pol="LHC", action="accept", pair="prepared.0", parts=["stack"])
+    assert response.json["state"]["polarizations"]["LHC"]["order"] == ["prepared.0"]
+    assert call(client, headers, state, "preview", pol="LHC", view="scan",
+                pair="prepared.0", parts=["scan"]).status_code == 409
 
 
 def test_current_download_is_revoked_when_one_polarization_changes(online):

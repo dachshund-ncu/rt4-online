@@ -49,6 +49,214 @@ def frozen_regression(root, astronomy, archive, capture, reference, compare):
     print("Frozen 2017-03-18 g111p25 numerical regression passed")
 
 
+def exercise_scan_review(browser, url, archive, mode, screenshots, scale):
+    browser.command("WebDriver:Navigate", url=url)
+    browser.js("""
+        window.scanRequests = [];
+        const fetchReview = window.fetch;
+        window.fetch = async (url, options) => {
+            const request = typeof options?.body === 'string' ? JSON.parse(options.body) : {};
+            scanRequests.push({url, request});
+            const response = await fetchReview(url, options);
+            if (request.parts?.includes('scan') && window.holdScan) {
+                window.holdScan = false;
+                await new Promise(resolve => { window.releaseScan = resolve; });
+            }
+            if (request.action === 'reject' && window.holdStack) {
+                window.holdStack = false;
+                await new Promise(resolve => { window.releaseStack = resolve; });
+            }
+            return response;
+        };
+        document.querySelector('#observing-mode').value = arguments[0];
+    """, mode)
+    browser.command("WebDriver:ElementSendKeys", id=browser.element("#archive"), text=str(archive))
+    browser.click("#open-archive")
+
+    def current(number, pol="LHC"):
+        browser.until(f"""
+            return document.querySelector('#work-title').textContent === '{pol} · Pair {number}' &&
+                document.querySelector('#scan-plots').getAttribute('aria-busy') === 'false' &&
+                document.querySelector('#primary').getClientRects().length > 0;
+        """, f"{pol} scan {number} did not become current")
+
+    def capture(name):
+        if screenshots:
+            browser.screenshot(screenshots / f"web-review-{name}.png")
+
+    def fit():
+        browser.click("#edit-bounds")
+        for first, last in ((100, 650), (2800, 3700)):
+            browser.click("#add-interval")
+            browser.js("""
+                const inputs = document.querySelectorAll('.interval-row:last-child input');
+                inputs.forEach((input, i) => {
+                    input.value = arguments[i];
+                    input.dispatchEvent(new Event('input'));
+                });
+            """, first, last)
+        browser.js("document.querySelector('#degree').value = 1")
+        browser.click("#apply-tool")
+        browser.until("""
+            return document.querySelector('#fit-order').textContent === '1' &&
+                document.querySelector('#scan-plots').getAttribute('aria-busy') === 'false';
+        """, "one-degree scan fit did not finish")
+
+    def labels_fit():
+        labels = browser.js("""
+            return [...document.querySelectorAll('.reduction-sidebar button')].filter(button =>
+                button.getClientRects().length && button.offsetWidth > 35).map(button => {
+                    const range = document.createRange();
+                    range.selectNodeContents(button);
+                    return [button.textContent.trim(),
+                        range.getBoundingClientRect().right <= button.getBoundingClientRect().right -
+                        parseFloat(getComputedStyle(button).paddingRight) + 1];
+                });
+        """)
+        assert all(fits for _, fits in labels), labels
+        return max((label for label, _ in labels), key=len)
+
+    def spectrum_pixels():
+        colors = browser.js("""
+            return ['#overview', '#primary'].map(selector => {
+                const canvas = document.querySelector(selector);
+                const {data} = canvas.getContext('2d').getImageData(45 * devicePixelRatio, 4,
+                    canvas.width - 50 * devicePixelRatio, canvas.height * 0.65);
+                const matches = [[97, 212, 215], [169, 160, 171]].map(rgb => {
+                    let count = 0;
+                    for (let i = 0; i < data.length; i += 4) {
+                        if (data[i+3] >= 180 && rgb.every((value, j) => Math.abs(data[i+j] - value) < 14)) count++;
+                    }
+                    return count;
+                });
+                return matches;
+            });
+        """)
+        assert all(count > 30 for plot in colors for count in plot), colors
+        return browser.js("return document.querySelector('#primary').toDataURL()")
+
+    current(1)
+    assert browser.js("return devicePixelRatio") == scale
+    print(f"At {scale:g}× scan sidebar fits {labels_fit()!r}")
+    baseline = browser.js("return scanRequests.length")
+    browser.js("window.holdScan = true; document.querySelector('#next-pair').click()")
+    browser.until("return !!window.releaseScan", "first cold scan response did not reach the browser")
+    assert browser.js("""
+        return document.querySelector('#work-title').textContent === 'LHC · Pair 2' &&
+            document.querySelector('#primary-panel').hidden &&
+            document.querySelector('#scan-plots').getAttribute('aria-busy') === 'true';
+    """), "selection and pending visibility diverged"
+    browser.key("Right", repeat=3)
+    browser.key("Left")
+    assert browser.js("return document.querySelector('#work-title').textContent") == "LHC · Pair 4"
+    browser.js("window.releaseScan()")
+    current(4)
+    assert browser.js("return scanRequests.length") == baseline + 2
+    # Both the obsolete response for pair 2 and the current one for pair 4 can be reused.
+    browser.js("document.querySelectorAll('#pair-list button')[1].click()")
+    current(2)
+    browser.key("Left")
+    current(1)
+    assert browser.js("return scanRequests.length") == baseline + 2
+    fit()
+    initial = spectrum_pixels()
+    capture("undecided")
+    browser.click("#accept")
+    current(2)
+    browser.click("#previous-pair")
+    current(1)
+    assert spectrum_pixels() == initial
+    capture("accepted")
+    browser.js("window.holdStack = true")
+    browser.click("#reject")
+    browser.until("return !!window.releaseStack", "updated stack did not reach the browser")
+    assert "Stack mean" not in browser.js("return document.querySelector('#stack-panel .legend').textContent")
+    assert spectrum_pixels() == initial
+    browser.js("window.releaseStack()")
+    browser.until("return document.querySelector('#decision-status').textContent.endsWith('rejected')", "reject did not finish")
+    current(1)
+    assert spectrum_pixels() == initial
+    capture("rejected")
+
+    def interval(tool, name, rgb):
+        browser.click(f'[data-tool="{tool}"]')
+        sent = browser.js("return scanRequests.length")
+        coords = browser.js("""
+            const r = document.querySelector('#primary').getBoundingClientRect();
+            const left = r.left + 37, width = r.width - 38;
+            const x = channel => Math.round(left + width * (channel - (1 - 4095 * .022)) / (4095 * 1.044));
+            return [x(500), x(1400), x(2250), Math.round(r.top + 60)];
+        """)
+        x, last, cursor, y = coords
+        browser.pointer([dict(type="pointerMove", x=x, y=y, origin="viewport"),
+                         dict(type="pointerDown", button=0),
+                         dict(type="pointerMove", x=last, y=y, origin="viewport", duration=100),
+                         dict(type="pointerUp", button=0),
+                         dict(type="pointerMove", x=cursor, y=y, origin="viewport")])
+        browser.until("""
+            return document.querySelectorAll('.interval-row').length === 1;
+        """, "local drag did not create an interval")
+        def marker_pixels(client_x, color):
+            return browser.js("""
+            const [clientX, rgb] = arguments;
+            const canvas = document.querySelector('#primary'), ratio = devicePixelRatio;
+            const ctx = canvas.getContext('2d'), left = canvas.getBoundingClientRect().left;
+            const x = Math.round((clientX - left) * ratio);
+            return Array.from({length: 7}, (_, i) => {
+                const {data} = ctx.getImageData(x + i - 3, 10, 1, 120 * ratio);
+                return Array.from({length: data.length / 4}, (_, j) => j * 4)
+                    .filter(j => rgb.every((value, k) => Math.abs(data[j+k] - value) < 5)).length;
+            });
+            """, client_x, color)
+
+        def marker_committed():
+            pixels = marker_pixels(x, rgb)
+            solid = marker_pixels(cursor, [157, 143, 164])
+            return (sum(90 * scale < count < 108 * scale for count in pixels) == 2 and
+                    sum(count >= 115 * scale for count in solid) == 2)
+
+        wait_for(marker_committed, f"two device-pixel {tool} dashes did not paint at {scale:g}×")
+        assert browser.js("return scanRequests.length") == sent
+        capture(name)
+
+    interval("fit", "fit-markers", [85, 212, 174])
+    interval("edit", "removal-markers", [255, 173, 101])
+    browser.js("""
+        const other = document.querySelector('#bbc-other');
+        other.value = '2'; other.dispatchEvent(new Event('change'));
+    """)
+    browser.until("return !document.querySelector('#accept').disabled", "BBC selection did not finish")
+    browser.click("#accept")
+    current(2)
+    browser.click("#summary-tab")
+    browser.until("return !document.querySelector('#confirm').disabled", "summary did not open")
+    print(f"At {scale:g}× summary sidebar fits {labels_fit()!r}")
+    browser.click("#confirm")
+    current(1, "RHC")
+    fit()
+    assert spectrum_pixels() != initial
+    capture("rhc")
+    sent = browser.js("return scanRequests.length")
+    browser.click('[data-stage="LHC"]')
+    current(2)
+    browser.click("#previous-pair")
+    current(1)
+    assert spectrum_pixels() == initial
+    browser.click('[data-stage="RHC"]')
+    current(1, "RHC")
+    assert browser.js("return scanRequests.length") == sent
+    for _ in range(2):
+        browser.click(".menubar details:nth-of-type(2) summary")
+        browser.click("#menu-members")
+        browser.until("""
+            return document.querySelector('#members-dialog').open &&
+                document.querySelectorAll('#members-panel .legend button').length === 2;
+        """, "the native pair member traces did not open")
+        browser.click('#members-dialog [data-close]')
+    assert browser.js("return scanRequests.slice(arguments[0]).map(entry => entry.request.parts)", sent) == [["members"]]
+    print(f"Firefox verified rendered traces, markers and warm review at {scale:g}×")
+
+
 def exercise_review(browser, url, archive, bad_archive, downloads, *, observing_mode, screenshots):
     browser.command("WebDriver:Navigate", url=url)
     browser.js("""
@@ -155,12 +363,15 @@ def exercise_review(browser, url, archive, bad_archive, downloads, *, observing_
             const [pair, membership, revision] = arguments;
             const active = document.querySelector('#pair-list [aria-current="true"]');
             const panels = ['#primary', '#stack-plot'].map(selector => document.querySelector(selector));
-            if (active?.dataset.pair !== pair || panels.some(canvas => !canvas.getClientRects().length)) return null;
-            const reply = [...window.workspaceReplies].reverse().find(entry => entry.request?.pair === pair &&
-                entry.request.pol === 'LHC' && entry.body?.plots?.stack &&
-                entry.body.state.revision >= revision &&
-                JSON.stringify(entry.body.state.polarizations.LHC.order) === JSON.stringify(membership));
-            return reply?.body ?? null;
+            if (active?.dataset.pair !== pair || panels.some(canvas => !canvas.getClientRects().length) ||
+                    document.querySelector('#scan-plots').getAttribute('aria-busy') === 'true') return null;
+            const replies = [...window.workspaceReplies].reverse();
+            const state = replies.find(entry => entry.body?.state)?.body.state;
+            if (state.revision < revision || JSON.stringify(state.polarizations.LHC.order) !== JSON.stringify(membership)) return null;
+            const stack = replies.find(entry => entry.request?.pol === 'LHC' && entry.body?.plots?.stack)?.body.plots.stack;
+            const comparison = replies.find(entry => entry.request?.pol === 'LHC' && entry.request.pair === pair &&
+                entry.body?.plots?.comparison)?.body.plots.comparison;
+            return stack && comparison ? {state, plots: {stack, comparison}} : null;
         """, active_pair, membership, revision), "the active pair and its updated running stack were not visible together")
 
     def download_fits():
@@ -180,15 +391,17 @@ def exercise_review(browser, url, archive, bad_archive, downloads, *, observing_
     assert "Baseline" in browser.js("return document.querySelector('#primary-panel .legend').textContent")
     browser.js("document.querySelector('[data-tool=pan]').click()")
     full = browser.js("return document.querySelector('#primary').toDataURL()")
-    zoomed = browser.js("""
+    browser.js("""
         const canvas = document.querySelector('#primary');
         canvas.scrollIntoView({block: 'center'});
         const r = canvas.getBoundingClientRect();
         canvas.dispatchEvent(new WheelEvent('wheel', {clientX: r.left + r.width / 2,
             clientY: r.top + r.height / 2, deltaY: -140, cancelable: true}));
-        return canvas.toDataURL();
     """)
-    assert full != zoomed
+    zoomed = wait_for(lambda: browser.js("""
+        const pixels = document.querySelector('#primary').toDataURL();
+        return pixels !== arguments[0] && pixels;
+    """, full), "the local wheel zoom did not paint")
     x, y = browser.js("""
         const r = document.querySelector('#primary').getBoundingClientRect();
         return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)];
@@ -290,8 +503,8 @@ def exercise_review(browser, url, archive, bad_archive, downloads, *, observing_
     update("#accept")
     select_pair(2)
     added = running_stack(second, [first, second], exported_state["revision"] + 1)
-    second_residual = next(trace["samples"] for trace in added["plots"]["pair"]["traces"]
-                           if trace["name"] == "Corrected residual")
+    second_residual = next(trace["samples"] for trace in added["plots"]["comparison"]["traces"]
+                           if trace["name"] == "Current residual")
     two_pairs = added["plots"]["stack"]["traces"][0]["samples"]
     np.testing.assert_array_equal(two_pairs, np.mean([initial, second_residual], axis=0))
 
@@ -301,8 +514,9 @@ def exercise_review(browser, url, archive, bad_archive, downloads, *, observing_
     update("#reject")
     revised = running_stack(first, [second], added["state"]["revision"] + 1)
     np.testing.assert_array_equal(revised["plots"]["stack"]["traces"][0]["samples"], second_residual)
-    assert revised["plots"]["pair"] == before_reject["plots"]["pair"]
-    assert browser.js("return document.querySelector('#stack-plot').toDataURL()") != before_plot
+    assert revised["plots"]["comparison"] == before_reject["plots"]["comparison"]
+    browser.until(f"return document.querySelector('#stack-plot').toDataURL() !== {json.dumps(before_plot)}",
+                  "the revised stack did not paint")
     revised_state = revised["state"]
     assert revised_state["id"] == exported_state["id"]
     assert revised_state["polarizations"]["RHC"] == exported_state["polarizations"]["RHC"]

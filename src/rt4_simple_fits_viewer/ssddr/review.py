@@ -1,5 +1,6 @@
 """Prepare private snapshots and delegate interactive science to SALSA."""
 
+from collections import OrderedDict
 from dataclasses import dataclass, field, replace
 import json
 from pathlib import Path
@@ -105,7 +106,7 @@ def finish_trace(axis, mean, operations):
 @dataclass
 class PolarizationCache:
     accepted: dict = field(default_factory=dict)
-    scan: tuple | None = None
+    scans: OrderedDict = field(default_factory=OrderedDict)
     stack: tuple | None = None
     final: tuple | None = None
     product: tuple | None = None
@@ -113,8 +114,9 @@ class PolarizationCache:
     def prune(self, row):
         self.accepted = {i: value for i, value in self.accepted.items()
                          if i in row.order and value[0] == self.key(row, i)}
-        if self.scan and self.scan[0][1] != self.key(row, self.scan[0][0]):
-            self.scan = None
+        for index, key in tuple(self.scans):
+            if key != self.key(row, index):
+                del self.scans[index, key]
         signature = self.stack_key(row)
         if self.stack and self.stack[0] != signature:
             self.stack = self.final = self.product = None
@@ -138,12 +140,16 @@ class PolarizationCache:
 
     def scan_view(self, prepared, row, index):
         key = index, self.key(row, index)
-        if self.scan is None or self.scan[0] != key:
-            self.scan = key, scan_trace(prepared.pair(index), row.bbc, self.decision(row, index),
-                                        on_off=prepared.on_off)
+        if key not in self.scans:
+            self.scans[key] = scan_trace(prepared.pair(index), row.bbc, self.decision(row, index),
+                                         on_off=prepared.on_off)
+            if len(self.scans) > 8:
+                self.scans.popitem(last=False)
+        self.scans.move_to_end(key)
+        result = self.scans[key]
         if index in row.order:
-            self.accepted[index] = key[1], self.scan[1][2]
-        return self.scan[1]
+            self.accepted[index] = key[1], result[2]
+        return result
 
     def stack_view(self, prepared, row):
         key = self.stack_key(row)
@@ -151,10 +157,7 @@ class PolarizationCache:
             samples = []
             for index in row.order:
                 if index not in self.accepted:
-                    stored = self.scan if self.scan and self.scan[0] == (index, self.key(row, index)) else None
-                    corrected = stored[1][2] if stored else scan_trace(
-                        prepared.pair(index), row.bbc, row.decisions[index], on_off=prepared.on_off)[2]
-                    self.accepted[index] = self.key(row, index), corrected
+                    self.scan_view(prepared, row, index)
                 samples.append(self.accepted[index][1])
             count = prepared.bbc(row.bbc).grid.velocity_kms.size
             self.stack = key, reduction.stack_mean(samples, channel_count=count)
@@ -209,7 +212,7 @@ def export_scans(path, prepared, workspace, pol):
         target.write(b"]")
 
 
-def worker_output(directory, prepared, workspace, cache, view, pol, index, producer_release):
+def worker_output(directory, prepared, workspace, cache, view, pol, index, producer_release, parts=None):
     if view == "scans":
         export_scans(directory / "scans.json", prepared, workspace, pol)
         return {}
@@ -278,30 +281,38 @@ def worker_output(directory, prepared, workspace, cache, view, pol, index, produ
                     calibrated=calibrated,
                     epoch=epoch, calibration=dict(method=calibration.method, factor=row.factor,
                                                  epochs=list(calibration.table.epochs) if calibration.table else None))
-    pair = prepared.pair(index)
-    on, off = pair.members
-    native = np.load(directory / "native.npy", mmap_mode="r", allow_pickle=False)
-    channels = np.arange(1, pair.row(bbc).size + 1)
-    edited, baseline, corrected, continuum, rms = science.scan_view(prepared, row, index)
-    member_names = ("ON", "OFF") if prepared.on_off else ("First scan", "Second scan")
-    output = dict(members=chart(channels, "Native channel", "mK", (member_names[0], native[on.index, bbc - 1]),
-                                (member_names[1], native[off.index, bbc - 1])),
-                  pair=chart(channels, "Native channel", "K", ("Pair difference", pair.row(bbc)),
-                             ("Edited pair", edited if row.decisions.get(index) and row.decisions[index].edits else None),
-                             ("Baseline", baseline), ("Corrected residual", corrected)))
-    if corrected is not None and not prepared.on_off:
-        output["pair"]["traces"][-1]["x"] = numbers(np.arange(1, corrected.size + 1))
-    # Desktop shows the unfolded fit separately from the contribution (folded in FS mode).
-    output["unfolded"] = chart(channels, "Channel (one-based)", "K", ("Scan", edited),
-                               ("Fit samples", continuum), ("Baseline", baseline))
-    mean = science.stack_view(prepared, row) if row.order else None
-    output["comparison"] = chart(np.arange(axis.size), "Stack channel (zero-based)", "K",
-                                 ("Current residual", corrected), ("Stack mean", mean))
-    if mean is not None:
-        output["stack"] = chart(axis, "Radio LSR velocity (km/s)", "K", ("Current stack", mean))
-    values = np.asarray([rms if rms is not None else np.nan,
-                         reduction.stack_peak_snr(mean) if mean is not None else np.nan])
-    output["statistics"] = dict(zip(("rms", "snr"), numbers(values), strict=True))
+    output = {"statistics": {}}
+    if parts is None or "scan" in parts or "members" in parts:
+        pair = prepared.pair(index)
+        channels = np.arange(1, pair.row(bbc).size + 1)
+    if parts is None or "members" in parts:
+        on, off = pair.members
+        native = np.load(directory / "native.npy", mmap_mode="r", allow_pickle=False)
+        names = ("ON", "OFF") if prepared.on_off else ("First scan", "Second scan")
+        output["members"] = chart(channels, "Native channel", "mK", (names[0], native[on.index, bbc - 1]),
+                                  (names[1], native[off.index, bbc - 1]))
+    if parts is None or "scan" in parts:
+        edited, baseline, corrected, continuum, rms = science.scan_view(prepared, row, index)
+        # Desktop shows the unfolded fit separately from the folded contribution.
+        output["unfolded"] = chart(channels, "Channel (one-based)", "K", ("Scan", edited),
+                                   ("Fit samples", continuum), ("Baseline", baseline))
+        output["statistics"]["rms"] = rms if rms is not None and np.isfinite(rms) else None
+        output["comparison"] = chart(np.arange(axis.size), "Stack channel (zero-based)", "K",
+                                     ("Current residual", corrected))
+        if parts is None:
+            output["pair"] = chart(channels, "Native channel", "K", ("Pair difference", pair.row(bbc)),
+                                   ("Edited pair", edited if row.decisions.get(index) and row.decisions[index].edits else None),
+                                   ("Baseline", baseline), ("Corrected residual", corrected))
+            if corrected is not None and not prepared.on_off:
+                output["pair"]["traces"][-1]["x"] = numbers(np.arange(1, corrected.size + 1))
+    if parts is None or "stack" in parts:
+        mean = science.stack_view(prepared, row) if row.order else None
+        snr = reduction.stack_peak_snr(mean) if mean is not None else None
+        output["statistics"]["snr"] = snr if snr is not None and np.isfinite(snr) else None
+        if mean is not None:
+            output["stack"] = chart(axis, "Radio LSR velocity (km/s)", "K", ("Current stack", mean))
+            if parts is None:
+                output["comparison"]["traces"].append(dict(name="Stack mean", samples=output["stack"]["traces"][0]["samples"]))
     return output
 
 
@@ -310,14 +321,14 @@ def process_view(directory, producer_release):
     with (directory / "prepared.pickle").open("rb") as source:
         prepared = pickle.load(source)
     with (directory / "request.pickle").open("rb") as source:
-        workspace, view, pol, index = pickle.load(source)
+        workspace, view, pol, index, parts = pickle.load(source)
     location = directory / "cache.pickle"
     if location.exists():
         with location.open("rb") as source:
             cache = pickle.load(source)
     else:
         cache = {pol: PolarizationCache() for pol in POLARIZATIONS}
-    output = worker_output(directory, prepared, workspace, cache, view, pol, index, producer_release)
+    output = worker_output(directory, prepared, workspace, cache, view, pol, index, producer_release, parts)
     (directory / "view.json").write_text(json.dumps(output), encoding="utf-8")
     with (directory / "new-cache.pickle").open("xb") as target:
         pickle.dump(cache, target, protocol=pickle.HIGHEST_PROTOCOL)
