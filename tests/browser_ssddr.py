@@ -1,0 +1,202 @@
+"""Download a real SSDDR Online reduction in Firefox and compare it with Desktop."""
+
+import argparse
+import gzip
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import socket
+import sys
+from tempfile import TemporaryDirectory
+from urllib.request import urlopen
+
+from astropy.io import fits
+import numpy as np
+from ncu_salsa_rt4 import NativeSpectrum
+
+from browser_smoke import Browser, free_port, process, wait_for
+
+
+CASE = "onoff-manual"
+
+
+def checked(path, expected):
+    payload = path.read_bytes()
+    assert sha256(payload).hexdigest() == expected, path
+    return payload
+
+
+def setup_astronomy(directory, salsa, kernel, manifest):
+    directory.mkdir()
+    resources = manifest["astronomy"]
+    assert sha256(kernel.read_bytes()).hexdigest() == resources["DE430"]["sha256"]
+    (directory / "de430.bsp").symlink_to(kernel)
+    for key in ("IERS_A", "IERS_B", "IERS_B_bundled", "leap_seconds"):
+        resource = resources[key]
+        source = salsa / "tests/data/regression/astronomy" / resource["snapshot"]
+        payload = gzip.decompress(source.read_bytes())
+        assert sha256(payload).hexdigest() == resource["sha256"], source
+        (directory / source.stem).write_bytes(payload)
+
+
+def compare(download, reference):
+    def exact(label, left, right):
+        assert left.dtype == right.dtype and left.shape == right.shape, label
+        np.testing.assert_array_equal(~np.isfinite(left), ~np.isfinite(right), err_msg=label)
+        finite = np.isfinite(left)
+        difference = np.max(np.abs(left[finite].astype(float) - right[finite]), initial=0)
+        print(f"{label}: max absolute difference {difference:g}; {np.count_nonzero(~finite)} missing/nonfinite")
+        assert left.tobytes() == right.tobytes(), label
+
+    changed = {}
+    with fits.open(download, memmap=False) as actual, fits.open(reference, memmap=False) as desktop:
+        actual.verify("exception")
+        assert [type(hdu) for hdu in actual] == [type(hdu) for hdu in desktop] == [fits.PrimaryHDU, fits.BinTableHDU]
+        assert len(actual[1].data) == len(desktop[1].data) and len(actual[1].data) in (2048, 4096)
+        assert actual[1].columns.names == desktop[1].columns.names == ["Pol 1", "Pol 2"]
+        assert actual[1].columns.units == desktop[1].columns.units == ["Jy", "Jy"]
+        for index, (candidate, golden) in enumerate(zip(actual, desktop, strict=True)):
+            for new, old in zip(candidate.header.cards, golden.header.cards, strict=True):
+                assert (new.keyword, new.comment, type(new.value)) == (old.keyword, old.comment, type(old.value))
+                if new.value == old.value:
+                    continue
+                if index == 0 and new.keyword == "VERSION":
+                    assert new.value.startswith("Online "), new.value
+                else:
+                    assert index == 1 and new.keyword == "DOPP_VSU", (new, old)
+                    assert abs(new.value - old.value) <= 2 * abs(np.spacing(old.value)), (new, old)
+                changed[new.keyword] = [old.value, new.value]
+        for name in actual[1].columns.names:
+            exact(f"FITS {name}", actual[1].data[name], desktop[1].data[name])
+
+    normalized = bytearray(download.read_bytes())
+    original = reference.read_bytes()
+    for keyword in changed:
+        tag = keyword.encode("ascii").ljust(8)
+        [start] = [i for i in range(0, len(original), 80) if original[i:i + 8] == tag]
+        normalized[start:start + 80] = original[start:start + 80]
+    assert normalized == original, "FITS payload differs outside the accepted cards"
+
+    actual, desktop = map(NativeSpectrum.from_fits, (download, reference))
+    for pol in ("LHC", "RHC", "I", "V"):
+        exact(f"SALSA readback {pol}", actual.samples(pol), desktop.samples(pol))
+    exact("Radio LSR velocity axis (km/s)", actual.velocity, desktop.velocity)
+    assert actual.metadata.iso_time == desktop.metadata.iso_time
+    assert actual.metadata.mjd == desktop.metadata.mjd
+    print(f"FITS time readback: {actual.metadata.iso_time}, MJD {actual.metadata.mjd:.12f}, exact")
+    print("Producer provenance:", changed.pop("VERSION", "unchanged"))
+    print("Scientific FITS card differences:", changed or "none")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--salsa-source", type=Path, default=Path("../ncu-salsa-rt4"))
+    parser.add_argument("--ssddr-source", type=Path, default=Path("../simpleSingleDishDataReductor"))
+    parser.add_argument("--de430", type=Path, required=True)
+    parser.add_argument("--firefox", default="firefox")
+    parser.add_argument("--archive", type=Path, help="genuine ON–OFF archive for the browser workflow")
+    parser.add_argument("--desktop-python", type=Path, help="Desktop interpreter with its installed dependencies")
+    parser.add_argument("--mode", choices=("on-off", "frequency-switch"), default="on-off")
+    parser.add_argument("--screenshots", type=Path)
+    parser.add_argument("--desktop-source", type=Path, help="exact Desktop source snapshot for the comparison")
+    parser.add_argument("--desktop-salsa", type=Path, help="exact SALSA source for the Desktop subprocess")
+    args = parser.parse_args()
+    screenshots = args.screenshots.resolve() if args.screenshots else None
+    if screenshots is not None:
+        screenshots.mkdir(parents=True, exist_ok=True)
+    salsa = args.salsa_source.resolve()
+    fixture = salsa / "tests/reference/ssddr"
+    manifest = json.loads((fixture / "manifest.json").read_bytes())
+    spec = json.loads((fixture / "cases.json").read_bytes())[CASE]
+    archive = args.ssddr_source.resolve() / spec["archive"]
+    checked(archive, spec["sha256"])
+    capture, reference = (fixture / f"{name}/{CASE}.{suffix}" for name, suffix in (("decisions", "json"), ("products", "fits")))
+    for path in (capture, reference):
+        checked(path, manifest["artifacts"][str(path.relative_to(fixture))]["sha256"])
+
+    with TemporaryDirectory(prefix="ssddr-online-verification-") as temporary:
+        root = Path(temporary)
+        os.environ.update(TMPDIR=str(root), XDG_CACHE_HOME=str(root / "cache"), XDG_CONFIG_HOME=str(root / "config"))
+        astronomy = root / "astronomy"
+        setup_astronomy(astronomy, salsa, args.de430.resolve(), manifest)
+        profile, downloads = root / "profile", root / "downloads"
+        profile.mkdir()
+        downloads.mkdir()
+        ports = set()
+        while len(ports) < 3:
+            ports.add(free_port())
+        browser_port, online_port, viewer_port = sorted(ports)
+        (profile / "user.js").write_text(f'''
+user_pref("marionette.port", {browser_port});
+user_pref("network.proxy.type", 1);
+user_pref("network.proxy.http", "127.0.0.1");
+user_pref("network.proxy.http_port", 1);
+user_pref("network.proxy.ssl", "127.0.0.1");
+user_pref("network.proxy.ssl_port", 1);
+user_pref("network.proxy.no_proxies_on", "localhost, 127.0.0.1");
+user_pref("network.trr.mode", 5);
+user_pref("browser.download.folderList", 2);
+user_pref("browser.download.dir", {json.dumps(str(downloads))});
+user_pref("browser.download.useDownloadDir", true);
+user_pref("browser.helperApps.neverAsk.saveToDisk", "application/fits");
+''', encoding="utf-8")
+        bad_archive = root / "invalid.tar.bz2"
+        bad_archive.write_bytes(b"not a bzip2 archive")
+        bin_directory = Path(sys.executable).absolute().parent
+        online = [str(bin_directory / "ssddr-online"), "--port", str(online_port), "--astronomy-dir", str(astronomy), "--bbcs", "3", "4"]
+        viewer = [str(bin_directory / "rt4fv"), "--port", str(viewer_port), "--no-browser"]
+        firefox = [args.firefox, "--headless", "--no-remote", "--profile", str(profile), "--marionette", "about:blank"]
+        online_url, viewer_url = (f"http://127.0.0.1:{port}/" for port in (online_port, viewer_port))
+
+        def ready(url):
+            try:
+                with urlopen(url, timeout=0.5) as response:
+                    return response.read()
+            except OSError:
+                return None
+
+        def connect():
+            try:
+                return socket.create_connection(("127.0.0.1", browser_port), timeout=0.5)
+            except OSError:
+                return None
+
+        with process(viewer, root / "viewer.log", root):
+            page = wait_for(lambda: ready(viewer_url), "rt4fv did not start")
+            assert b"RT4" in page and b"SSDDR Online" not in page
+        print("Existing rt4fv command served its viewer page")
+
+        with process(online, root / "online.log", root), process(firefox, root / "firefox.log", root):
+            wait_for(lambda: ready(online_url), "SSDDR Online did not start")
+            with wait_for(connect, "Firefox did not start") as channel:
+                channel.settimeout(45)
+                browser = Browser(channel)
+                browser.command("WebDriver:SetWindowRect", width=1366, height=920, x=0, y=0)
+                extra = browser.js("return window.outerHeight - window.innerHeight")
+                browser.command("WebDriver:SetWindowRect", width=1366, height=820 + extra, x=0, y=0)
+                from browser_ssddr_review import exercise_review, frozen_regression
+
+                frozen_regression(root, astronomy, archive, capture, reference, compare)
+                if args.archive:
+                    candidate = args.archive.resolve()
+                elif args.mode == "frequency-switch":
+                    candidate = salsa / "tests/data/archives/g30p398_20160517.tar.bz2"
+                else:
+                    candidate = archive.with_name("g111p25_20170205.tar.bz2")
+                result, settings = exercise_review(browser, online_url, candidate, bad_archive, downloads,
+                                                   observing_mode=args.mode, screenshots=screenshots)
+                from browser_ssddr_review import desktop_reference
+
+                desktop = desktop_reference(root, astronomy, args.ssddr_source.resolve(), args.desktop_python,
+                                            candidate, settings, source=args.desktop_source, salsa=args.desktop_salsa)
+                if desktop is None:
+                    print("Desktop parity PENDING for browser observation: Desktop dependencies unavailable")
+                else:
+                    compare(result, desktop)
+                    print("Browser FITS matched an independently executed Desktop workflow")
+                browser.command("WebDriver:DeleteSession")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SSDDR Online · Simple single-dish data reduction tool</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='review.css') }}">
+  <script type="module" src="{{ url_for('static', filename='review.js') }}"></script>
+</head>
+{% macro icon(name) %}<span class="icon" aria-hidden="true" style="--glyph:url('{{ url_for('static', filename='desktop/' ~ name ~ '.svg') }}')"></span>{% endmacro %}
+{% macro plot(id, canvas, label) %}
+<section id="{{ id }}" class="chart-panel"><div class="legend"></div><canvas id="{{ canvas }}" aria-label="{{ label }}" role="img"></canvas></section>
+{% endmacro %}
+<body>
+  <header class="menubar">
+    <details><summary>File</summary><div class="menu"><button id="menu-open" type="button">Add observation archives…</button><button id="menu-workspace" type="button">Back to workspace</button><button id="menu-export" type="button">Download FITS…</button></div></details>
+    <details><summary>Advanced</summary><div class="menu">
+      <label id="bbc-controls" hidden>BBC for <span id="bbc-polarization"></span><select id="bbc"></select></label>
+      <label id="bbc-other-controls" hidden>BBC for <span id="bbc-other-polarization"></span><select id="bbc-other"></select></label>
+      <button id="menu-fit-settings" type="button">Change fit order and bounds…</button>
+      <button id="menu-members" type="button">Inspect pair members…</button>
+      <button id="menu-properties" type="button">Observation properties</button>
+      <button id="menu-tables" type="button">Load caltabs manually…</button>
+      <button id="menu-scans" type="button">Save scans to json</button>
+    </div></details>
+    <details><summary>Appearance</summary><div class="menu"><button type="button" data-theme-choice="dark">Dark</button><button type="button" data-theme-choice="light">Light</button></div></details>
+    <details><summary>Help</summary><div class="menu"><button id="menu-help" type="button">Manual reduction shortcuts</button></div></details>
+    <div class="affiliation"><img src="{{ url_for('static', filename='desktop/logo-umk-en.png') }}" alt=""><span><b>NCU</b> | Institute of Astronomy</span></div>
+  </header>
+  <main>
+    <section id="welcome" class="welcome" aria-label="Observation workspace">
+      <div class="brand"><img src="{{ url_for('static', filename='desktop/deathstardeleter.svg') }}" alt=""><div><strong>SSDDR</strong><p>Simple single-dish data reduction tool</p></div></div>
+      <div class="workspace-heading"><h1>Observation workspace</h1><label for="archive" class="button primary">{{ icon('satellite-dish-solid') }}Add observation archives…</label></div>
+      <form id="archive-form" action="{{ url_for('review_prepare') }}" method="post" enctype="multipart/form-data" data-csrf="{{ csrf_token }}">
+        <input id="archive" name="archive" type="file" accept=".tar.bz2" aria-label="RAW observation archive" hidden>
+        <div class="workspace-panel">
+          <label id="table-preference"><input id="disable-tables" type="checkbox" checked>Disable automatic calibration</label>
+          <p id="workspace-counts"></p>
+          <table><thead><tr><th>Archive</th><th>Status</th><th>Mode</th><th>Source</th><th>Stage / FITS / Warning</th><th>Auto calibration</th></tr></thead><tbody id="archive-rows"></tbody></table>
+          <div class="workspace-bottom"><p id="archive-name"></p>
+            <label for="observing-mode">Observing mode</label>
+            <select id="observing-mode" name="mode"><option value="frequency-switch">Frequency-switch</option><option value="on-off">On-off</option></select>
+            <div class="workspace-actions"><button id="remove-archive" type="button">{{ icon('trash-can-solid') }}Remove entry</button><button type="submit" id="open-archive" class="primary">{{ icon('play-solid') }}<span>Start reduction</span></button></div>
+          </div>
+        </div>
+      </form>
+    </section>
+    <section id="workspace" hidden aria-label="Manual reduction workspace">
+      <header class="context-bar">
+        <button id="back-workspace" type="button" class="primary">{{ icon('house-solid') }}Back to workspace</button>
+        <span id="observation" class="context-text"></span>
+        <div id="view-tabs" class="context-actions" role="group" aria-label="Polarization view">
+          <button type="button" id="pairs-tab">{{ icon('rotate-left-solid') }}Return to scan edit</button>
+        </div>
+        <div id="revisit-actions" class="context-actions" aria-label="Revisit a polarization">
+          <button type="button" data-stage="LHC">{{ icon('chart-line-solid') }}<span>Edit LHC</span></button>
+          <button type="button" data-stage="RHC">{{ icon('chart-line-solid') }}<span>Edit RHC</span></button>
+          <button type="button" data-stage="Export" hidden><span>Final spectra</span></button>
+          <button id="properties" type="button">{{ icon('gears-solid') }}Observation properties</button>
+          <button id="end-reduction" type="button">{{ icon('flag-checkered-solid') }}End data reduction</button>
+        </div>
+      </header>
+      <h1 id="work-title" class="screen-reader" aria-live="polite"></h1>
+      <div id="polarization-work" class="reduction-grid" data-view="scan">
+        <aside class="reduction-sidebar">
+          <p id="polarization-label"></p>
+          <section id="decision-panel">
+            <div class="arrows"><button type="button" id="previous-pair" aria-label="Previous scan">{{ icon('arrow-left-solid') }}</button><button type="button" id="next-pair" aria-label="Next scan">{{ icon('arrow-right-solid') }}</button></div>
+            <button type="button" id="accept">{{ icon('check-solid') }}Add to stack</button>
+            <button type="button" id="discard" class="danger">{{ icon('xmark-solid') }}Discard from stack</button>
+            <button type="button" id="reject" class="danger">{{ icon('trash-can-solid') }}Remove from stack</button>
+            <button type="button" id="summary-tab">{{ icon('flag-checkered-solid') }}<span>Finish LHC</span></button>
+          </section>
+          <section id="summary-panel" hidden><button type="button" id="confirm">{{ icon('paper-plane-regular') }}<span>Finish polarization</span></button></section>
+          <div class="plot-toolbar" role="group" aria-label="Plot tools">
+            <button type="button" data-tool="fit" aria-pressed="false">{{ icon('chart-line-solid') }}<span>Fit polynomial mode</span></button>
+            <button type="button" data-tool="edit" aria-pressed="false">{{ icon('eraser-solid') }}Remove channels</button>
+            <button type="button" data-tool="pan" aria-pressed="true">{{ icon('magnifying-glass-plus-solid') }}Zoom</button>
+          </div>
+          <section id="calibration-panel" hidden>
+            <button type="button" id="use-tables" disabled>{{ icon('weight-scale-solid-white') }}Use calibrations</button>
+            <button type="button" id="kelvin" class="danger">{{ icon('weight-scale-solid-red') }}Cancel calibrations</button>
+            <button type="button" id="manual-factor">{{ icon('gears-solid') }}Set cal coeff manually</button>
+          </section>
+          <section class="plot-actions">
+            <button type="button" id="reset-view">{{ icon('house-solid') }}Set default range</button>
+            <button type="button" id="restore-scan" class="danger">{{ icon('ban-solid') }}Cancel Removal</button>
+            <button type="button" id="restore-final" class="danger" hidden>{{ icon('ban-solid') }}Abandon changes</button>
+          </section>
+          <section class="perform-actions">
+            <button type="button" id="apply-tool">{{ icon('check-solid') }}<span>Perform Polyfit</span></button>
+            <button type="button" id="edit-bounds" hidden>Interval bounds…</button>
+          </section>
+          <section id="interval-editor" class="interval-popover" hidden>
+            <div class="popover-title"><b id="tool-title"></b><button type="button" id="close-intervals" aria-label="Close interval bounds">×</button></div>
+            <p id="tool-hint">Select two bounds on the plot.</p>
+            <div id="intervals"></div>
+            <button type="button" id="add-interval">Add numerical interval</button>
+            <div id="fit-options"><label>Fit order <input id="degree" type="number" min="0" max="16" value="1"></label>
+              <label>Edge exclusion (%) <input id="edge" type="number" min="0" max="49.99" step="0.01" value="1"></label></div>
+          </section>
+          <p id="default-note" hidden></p>
+        </aside>
+        <div class="desktop-plots">
+          <div id="scan-plots">
+            <div class="plot-group spectral-pair">
+              {{ plot('overview-panel', 'overview', 'Full scan spectrum') }}
+              {{ plot('primary-panel', 'primary', 'Fit detail and edit intervals') }}
+            </div>
+            <div class="plot-group diagnostics">
+              {{ plot('temperature-panel', 'temperature', 'System temperature over time') }}
+              {{ plot('amplitude-panel', 'amplitude', 'Original scan amplitude sum over time') }}
+            </div>
+            <div class="plot-group stack-group">{{ plot('stack-panel', 'stack-plot', 'Current residual and running stack') }}</div>
+            <div class="plot-group scan-information">
+              <dl><dt>Mode</dt><dd id="scan-mode"></dd><dt>Scan</dt><dd><details><summary id="scan-count"></summary><div id="pair-list" class="menu" role="group" aria-label="Prepared scans"></div></details></dd>
+                <dt>Fit order</dt><dd id="fit-order"></dd><dt>Fit RMS</dt><dd id="rms"></dd><dt>Signal-to-noise</dt><dd id="snr"></dd></dl>
+              <dl id="bbc-temperatures"></dl>
+              <span id="decision-status" class="screen-reader"></span><span id="stack-order" class="screen-reader"></span>
+            </div>
+          </div>
+          <div id="summary-plots" hidden>
+            <div class="plot-group">{{ plot('final-panel', 'final-plot', 'Final spectrum') }}</div>
+            <div class="plot-group">{{ plot('calibration-epoch-panel', 'epoch-plot', 'Calibration coefficient at the observation epoch') }}</div>
+            <span class="screen-reader" id="calibration-status"></span>
+          </div>
+        </div>
+      </div>
+      <section id="export-view" hidden>
+        <div class="plot-group combined-group">{{ plot('combined-panel', 'combined-plot', 'Final I, V, LHC and RHC spectra') }}</div>
+        <div class="export-panel"><div><label for="exported-name">Exported FITS</label><input id="exported-name" readonly><button type="button" id="export">{{ icon('flag-checkered-solid') }}Prepare FITS</button><a id="download" class="button primary" hidden>Download FITS</a></div>
+          <p id="export-block"></p><button id="allow-grid" type="button" hidden>Allow index-wise pairing</button><p id="export-calibration"></p></div>
+      </section>
+    </section>
+  </main>
+  <footer id="status" role="status" aria-live="polite"></footer>
+  <dialog id="calibration-dialog"><form id="calibration-form"><h2>Manual calibration</h2><label for="factor">Coefficient (Jy/K)</label><input id="factor" type="number" min="0" step="any" required><div class="dialog-actions"><button type="button" data-close="calibration-dialog">Cancel</button><button type="submit" class="primary">Set</button></div></form></dialog>
+  <dialog id="tables-dialog"><form id="tables-form"><h2>Load caltabs manually</h2>
+    <label>Band <select name="band"><option value="CALTAB_M">M · 5.9–7 GHz</option><option value="CALTAB_X">X · 8–14 GHz</option></select></label>
+    <label>LHC table <input type="file" name="lhc" required></label>
+    <label>RHC table <input type="file" name="rhc" required></label>
+    <p id="tables-error" role="status"></p>
+    <div class="dialog-actions"><button type="button" data-close="tables-dialog">Cancel</button><button type="submit" class="primary">Load tables</button></div>
+  </form></dialog>
+  <dialog id="properties-dialog"><h2>Observation properties</h2><dl id="properties-data"></dl><button type="button" data-close="properties-dialog">Close</button></dialog>
+  <dialog id="members-dialog"><h2 id="members-heading">Pair members</h2>{{ plot('members-panel', 'members-plot', 'Native pair members') }}<button type="button" data-close="members-dialog">Close</button></dialog>
+  <dialog id="help-dialog"><h2>Manual reduction shortcuts</h2><dl><dt>Left / Right</dt><dd>Previous / next scan</dd><dt>K / D</dt><dd>Add to stack / discard from stack</dd><dt>F / R / Z</dt><dd>Fit polynomial / remove channels / zoom</dd><dt>Enter</dt><dd>Apply active edit</dd><dt>B</dt><dd>Set default range</dd></dl><button type="button" data-close="help-dialog">Close</button></dialog>
+  <script type="application/json" id="initial">{{ initial | tojson }}</script>
+</body>
+</html>

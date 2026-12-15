@@ -1,0 +1,7 @@
+Font Awesome Free 6.7.2 icons
+Copyright 2025 Fonticons, Inc.
+https://fontawesome.com/
+Licensed under Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/legalcode
+
+SSDDR applies its own icon colors.

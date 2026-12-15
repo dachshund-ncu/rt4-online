@@ -36,6 +36,10 @@ Use **Replace Dataset** to load a different series. If any file fails validation
 
 See the [Phase 1A implementation record](docs/architecture_audit.md#phase-1a-implementation) for API routes, scientific policies, limits and verification.
 
+## SSDDR Online
+
+Run `uv run --locked ssddr-online` and open `http://127.0.0.1:5001/` for the standalone reducer. Open a RAW frequency-switch or ON–OFF archive, review the scans and running stack for each polarization, then confirm the spectra and download FITS. See the [Desktop 1.40 comparison and manual workflow](docs/ssddr-online.md).
+
 ## Tests
 
 ```sh

@@ -1,0 +1,6 @@
+SSDDR Desktop 1.40 assets, tag v1.40 (8d977c7a6bdda296189aa783262b388b8150d93e).
+The SSDDR application mark and original UI are credited to the Desktop project under LICENSE.
+The included Font Awesome Free 6.7.2 SVG icons are copyright 2025 Fonticons, Inc.
+They are licensed CC BY 4.0, supplied in Font-Awesome-CC-BY-4.0.txt. The web uses CSS to recolor the SVGs.
+The NCU branding asset and its upstream attribution are supplied with RT4SVPP-LICENSE.md.
+Source: https://github.com/dachshund-ncu/simpleSingleDishDataReductor/tree/v1.40

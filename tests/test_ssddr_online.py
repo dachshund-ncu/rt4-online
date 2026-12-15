@@ -1,0 +1,163 @@
+from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
+import json
+from pathlib import Path
+import re
+from threading import Event
+
+import pytest
+
+from rt4_simple_fits_viewer import ssddr
+from rt4_simple_fits_viewer.ssddr import review_routes
+
+
+META = dict(source="example", utc="2018-01-01T00:00:00", mjd=58119.0, channels=4096,
+            pairs=[dict(id=f"prepared.{i}", number=i + 1, members=[]) for i in range(2)],
+            bbcs=[dict(slot=slot, hardware=slot, rest_mhz=6668.5) for slot in (1, 2, 3)],
+            compatible=[[left, right] for left in (1, 2, 3) for right in (1, 2, 3)])
+
+
+@pytest.fixture
+def online(monkeypatch):
+    blocked, resume = Event(), Event()
+
+    def worker(directory, _astronomy_dir, *, operation):
+        if operation == "prepare":
+            assert sorted(path.name for path in directory.iterdir()) == ["mode.txt", "observation.tar.bz2"]
+            assert (directory / "mode.txt").read_text(encoding="ascii") == "on-off"
+            output = directory / "review"
+            output.mkdir()
+            (output / "metadata.json").write_text(json.dumps(META), encoding="utf-8")
+        else:
+            if blocked.is_set():
+                assert resume.wait(5)
+            (directory / "new-cache.pickle").write_bytes(b"mock numeric cache")
+            (directory / "view.json").write_text("{}", encoding="utf-8")
+            (directory / "reduced.fits").write_bytes(b"mock FITS")
+        return 0
+
+    monkeypatch.setattr(review_routes, "run_worker", worker)
+    app = ssddr.create_app(config={"TESTING": True, "SSDDR_BBC_DEFAULTS": (2, 4)})
+    storage = app.extensions["ssddr_storage"]
+    yield app, Path(storage.name), blocked, resume
+    storage.cleanup()
+
+
+def open_online(app):
+    client = app.test_client()
+    page = client.get("/").data
+    token = re.search(rb'data-csrf="([0-9a-f]+)"', page).group(1).decode()
+    return client, {"X-CSRF-Token": token}
+
+
+def prepare(client, headers):
+    return client.post("/review", headers=headers,
+                       data={"archive": (BytesIO(b"raw"), "../../observation.tar.bz2"), "mode": "on-off"})
+
+
+def call(client, headers, state, operation="command", **data):
+    return client.post(f"/review/{state['id']}/{operation}", headers=headers,
+                       json=dict(revision=state["revision"], **data))
+
+
+def action(client, headers, state, pol, name, **data):
+    response = call(client, headers, state, action=name, pol=pol, **data)
+    assert response.status_code == 200, response.json
+    return response.json["state"]
+
+
+def test_defaults_override_stage_order_and_removed_replay(online):
+    app, _, _, _ = online
+    client, headers = open_online(app)
+    assert b'replay' not in client.get("/").data
+    assert client.post("/reduce").status_code == 404
+    assert prepare(client, {}).status_code == 403
+    state = prepare(client, headers).json["state"]
+    assert state["polarizations"]["LHC"]["bbc"] == 2
+    assert state["polarizations"]["RHC"]["bbc"] is None
+    assert not state["rhc_unlocked"]
+    state = action(client, headers, state, "RHC", "bbc", slot=3)
+    assert state["polarizations"]["RHC"]["bbc"] == 3 and state["stage"] == "LHC"
+    assert call(client, headers, state, pol="RHC", action="accept", pair="prepared.0").status_code == 422
+    state = action(client, headers, state, "LHC", "bbc", slot=3)
+    assert state["polarizations"]["LHC"]["bbc"] == 3
+    assert app.config["SSDDR_BBC_DEFAULTS"] == (2, 4)
+    assert call(client, headers, state, pol="LHC", action="summary").status_code == 422
+    assert state["polarizations"]["LHC"]["scan_fit"]["degree"] == 10
+
+
+def test_superseded_worker_cannot_publish(online):
+    app, root, blocked, resume = online
+    client, headers = open_online(app)
+    state = prepare(client, headers).json["state"]
+    other = app.test_client()
+    assert call(other, headers, state, "preview", pol="LHC", view="scan", pair="prepared.0").status_code == 403
+    with client.session_transaction() as browser_session:
+        owner = browser_session["owner"]
+    with other.session_transaction() as browser_session:
+        browser_session["owner"] = owner
+    blocked.set()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        job = pool.submit(call, other, headers, state, "preview", pol="LHC", view="scan", pair="prepared.0")
+        try:
+            # The worker has the checked-out revision once its request snapshot exists.
+            from time import monotonic, sleep
+            until = monotonic() + 4
+            while not list(root.glob("job-*/request.pickle")) and monotonic() < until:
+                sleep(0.01)
+            assert list(root.glob("job-*/request.pickle"))
+            updated = action(client, headers, state, "LHC", "bbc", slot=3)
+        finally:
+            resume.set()
+        response = job.result(timeout=5)
+    assert response.status_code == 409 and response.json["state"] == updated
+    assert not list(root.glob("review-*/cache.pickle"))
+
+
+def test_current_download_is_revoked_when_one_polarization_changes(online):
+    app, _, _, _ = online
+    client, headers = open_online(app)
+    state = prepare(client, headers).json["state"]
+    for pol, slot in (("LHC", 2), ("RHC", 3)):
+        state = action(client, headers, state, pol, "bbc", slot=slot)
+        state = action(client, headers, state, pol, "fit_scan", pair="prepared.0", degree=1, edge=.01, bounds=[[1, 20]])
+        state = action(client, headers, state, pol, "accept", pair="prepared.0")
+        state = action(client, headers, state, pol, "summary")
+        state = action(client, headers, state, pol, "confirm")
+    download = call(client, headers, state, "export").json["download"]
+    assert client.get(download).data == b"mock FITS"
+    assert open_online(app)[0].get(download).status_code == 404
+    state = action(client, headers, state, "RHC", "reject", pair="prepared.1")
+    assert client.get(download).data == b"mock FITS"
+    state = action(client, headers, state, "RHC", "reject", pair="prepared.0")
+    assert state["polarizations"]["LHC"]["confirmed"]
+    assert not state["polarizations"]["RHC"]["summary"]
+    assert client.get(download).status_code == 404
+    assert call(client, headers, state, "export").status_code == 422
+
+
+def test_local_calibration_tables_are_private_and_apply_to_the_selected_pol(online):
+    app, _, _, _ = online
+    client, headers = open_online(app)
+    state = prepare(client, headers).json["state"]
+    route = f"/review/{state['id']}/calibration"
+
+    def files(revision, first=b"8118 2\n8120 4\n"):
+        return {"revision": revision, "band": "CALTAB_M", "lhc": (BytesIO(first), "lhc.txt"),
+                "rhc": (BytesIO(b"8118 5\n8120 7\n"), "rhc.txt")}
+
+    assert open_online(app)[0].post(route, headers=headers, data=files(state["revision"])).status_code == 403
+    assert client.post(route, headers=headers, data=files(state["revision"], b"invalid")).status_code == 422
+    response = client.post(route, headers=headers, data=files(state["revision"]))
+    assert response.status_code == 200
+    assert client.post(route, headers=headers, data=files(state["revision"])).status_code == 409
+    state = response.json["state"]
+    assert state["available_tables"] == {"CALTAB_M": [5.9, 7.0]}
+    state = action(client, headers, state, "LHC", "accept", pair="prepared.0")
+    state = action(client, headers, state, "LHC", "summary")
+    assert state["polarizations"]["LHC"]["factor"] is None
+    state = action(client, headers, state, "LHC", "table_calibration")
+    assert (state["polarizations"]["LHC"]["factor"], state["polarizations"]["LHC"]["table"]) == (3, "CALTAB_M")
+    assert state["polarizations"]["RHC"]["factor"] is None
+    state = action(client, headers, state, "LHC", "calibrate", factor=1.5)
+    assert (state["polarizations"]["LHC"]["factor"], state["polarizations"]["LHC"]["table"]) == (1.5, None)
