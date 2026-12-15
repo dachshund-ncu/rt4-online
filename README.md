@@ -38,7 +38,7 @@ See the [Phase 1A implementation record](docs/architecture_audit.md#phase-1a-imp
 
 ## SSDDR Online
 
-Run `uv run --locked ssddr-online` and open `http://127.0.0.1:5001/` for the standalone reducer. Open a RAW frequency-switch or ON–OFF archive, review the scans and running stack for each polarization, then confirm the spectra and download FITS. See the [Desktop 1.40 comparison and manual workflow](docs/ssddr-online.md).
+Run `uv run --locked ssddr-online` and open `http://127.0.0.1:5001/` for the standalone reducer. Add RAW archives, select an observation, and review and calibrate each polarization. Download its confirmed FITS directly or download all completed products as a ZIP. See the [Desktop 1.40 comparison and manual workflow](docs/ssddr-online.md).
 
 ## Tests
 

@@ -13,7 +13,7 @@ def test_expired_review_is_removed_without_another_request(tmp_path):
     directory = tmp_path / "staged"
     directory.mkdir()
     (directory / "prepared.pickle").write_bytes(b"mock snapshot")
-    state = reviews.publish(directory, "owner", Workspace.create(dict(bbcs=[], pairs=[]), (3, 4)))
+    state = reviews.publish(directory, "owner", "observation.tar.bz2", "on-off", True)
     end = monotonic() + 3
     while list(tmp_path.iterdir()) and monotonic() < end:
         sleep(0.01)
@@ -23,7 +23,7 @@ def test_expired_review_is_removed_without_another_request(tmp_path):
 
 
 def test_acceptance_order_and_polarization_specific_invalidation():
-    state = Workspace.create(dict(bbcs=[dict(slot=3), dict(slot=4)], channels=100,
+    state = Workspace.create(dict(bbcs=[dict(slot=3, rest_mhz=6668), dict(slot=4, rest_mhz=6668)], channels=100,
                                   pairs=[dict(id="a"), dict(id="b")], compatible=[[3, 4]]), (3, 4))
     for pair in ("b", "a"):
         transition(state, dict(action="fit_scan", pol="LHC", pair=pair, bounds=[[6, 12]], degree=1, edge=.01))

@@ -102,7 +102,10 @@ summary:hover { background: var(--hover); }
 .workspace-panel th:nth-child(3) { width: 8%; }
 .workspace-panel th:nth-child(4) { width: 12%; }
 .workspace-panel td:nth-child(3) { white-space: nowrap; }
-.workspace-panel tbody tr { background: var(--active); cursor: pointer; }
+.workspace-panel tbody tr { cursor: pointer; }
+.workspace-panel tbody tr:hover { background: var(--hover); }
+.workspace-panel tbody tr[aria-selected="true"] { background: var(--active); }
+#archive-errors { color: var(--danger); }
 .workspace-panel td:first-child { border-radius: 6px 0 0 6px; }
 .workspace-panel td:last-child { border-radius: 0 6px 6px 0; }
 .workspace-bottom { margin-top: auto; padding-top: 12px; }
@@ -118,6 +121,7 @@ summary:hover { background: var(--hover); }
 .reduction-sidebar { position: relative; min-width: 0; }
 .reduction-sidebar > p { contain: inline-size; }
 .reduction-sidebar p { margin: 3px 4px 6px; }
+#calibration-status { max-width: 13rem; }
 #polarization-label { font-weight: 600; }
 .reduction-sidebar section, .plot-toolbar { display: flex; flex-direction: column; align-items: stretch; gap: 6px; padding: 6px 0; border-top: 1px solid var(--line); }
 .reduction-sidebar section:first-of-type { border: 0; }

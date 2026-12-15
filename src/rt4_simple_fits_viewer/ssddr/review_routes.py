@@ -14,12 +14,13 @@ from subprocess import TimeoutExpired
 from tempfile import TemporaryDirectory
 from threading import Lock, Timer
 from time import monotonic
+from zipfile import ZipFile
 
 from flask import jsonify, render_template, request, send_file, session, url_for
 from werkzeug.utils import secure_filename
 
 from . import DOWNLOAD_NAME, run_worker, stage
-from .archive import MAX_ARCHIVE_BYTES, MAX_FITS_BYTES, MAX_REVIEW_BYTES
+from .archive import MAX_ARCHIVE_BYTES, MAX_FITS_BYTES, MAX_REVIEW_BYTES, validate_archive
 from .calibration_tables import DESKTOP_BANDS, TABLE_LIMIT, TableFiles
 from .workspace import ReviewError, Workspace, transition
 
@@ -31,16 +32,33 @@ REVIEW_TTL = 15 * 60
 @dataclass
 class Review:
     identifier: str
+    owner: str
     path: Path
-    workspace: Workspace
+    filename: str
+    observing_mode: str
+    automatic_calibration: bool
     deadline: float
     timer: Timer
+    workspace: Workspace | None = None
     revision: int = 0
     download: str | None = None
 
     def payload(self):
-        return dict(id=self.identifier, revision=self.revision, export_current=self.download is not None,
-                    **self.workspace.payload())
+        return {**self.outline(), **self.workspace.payload()}
+
+    def outline(self):
+        state = self.workspace
+        meta = state.metadata if state else {}
+        return dict(id=self.identifier, revision=self.revision, filename=self.filename,
+                    observing_mode=self.observing_mode, prepared=state is not None,
+                    source=meta.get("source"), utc=meta.get("utc"), mjd=meta.get("mjd"),
+                    bbcs=meta.get("bbcs", []), pair_count=len(meta.get("pairs", ())),
+                    selected_bbc={name: row.bbc for name, row in state.polarizations.items()} if state else {},
+                    stage=state.stage if state else None,
+                    summary=bool(state and state.stage != "Export" and state.pol(state.stage).summary),
+                    completed=bool(state and state.export_block is None),
+                    export_current=self.download is not None,
+                    automatic_calibration=state.automatic_calibration if state else self.automatic_calibration)
 
 
 class Reviews:
@@ -56,47 +74,52 @@ class Reviews:
             self.downloads.expire(entry.download)
             entry.download = None
 
-    def _remove(self, owner):
-        entry = self.entries.pop(owner)
+    def _remove(self, identifier):
+        entry = self.entries.pop(identifier)
         entry.timer.cancel()
         self.revoke_download(entry)
         if entry.path.is_dir():
             rmtree(entry.path)
 
-    def _expire(self, owner, identifier):
+    def _expire(self, identifier):
         with self.lock:
-            entry = self.entries.get(owner)
-            if entry is not None and entry.identifier == identifier:
-                self._remove(owner)
+            if identifier in self.entries:
+                self._remove(identifier)
 
-    def begin_replacement(self, owner):
-        with self.lock:
-            now = monotonic()
-            for key, entry in tuple(self.entries.items()):
-                if key == owner or entry.deadline <= now:
-                    self._remove(key)
-            return len(self.entries) < REVIEW_CAPACITY
+    def _purge(self):
+        now = monotonic()
+        for key, entry in tuple(self.entries.items()):
+            if entry.deadline <= now:
+                self._remove(key)
 
-    def publish(self, directory, owner, workspace):
+    def publish(self, directory, owner, filename, mode, calibration):
         identifier = token_hex(24)
         path = self.directory / f"review-{identifier}"
         with self.lock:
+            self._purge()
+            if len(self.entries) >= REVIEW_CAPACITY:
+                return None
             directory.replace(path)
-            timer = Timer(self.ttl, self._expire, args=(owner, identifier))
+            timer = Timer(self.ttl, self._expire, args=(identifier,))
             timer.daemon = True
-            entry = Review(identifier, path, workspace, monotonic() + self.ttl, timer)
-            self.entries[owner] = entry
+            entry = Review(identifier, owner, path, filename, mode, calibration, monotonic() + self.ttl, timer)
+            self.entries[identifier] = entry
             timer.start()
-            return entry.payload()
+            return entry.outline()
+
+    def outlines(self, owner):
+        with self.lock:
+            self._purge()
+            return [entry.outline() for entry in self.entries.values() if entry.owner == owner]
 
     @contextmanager
-    def current(self, owner, identifier=None):
+    def current(self, owner, identifier):
         with self.lock:
-            entry = self.entries.get(owner)
-            if entry is None or (identifier is not None and entry.identifier != identifier):
+            entry = self.entries.get(identifier)
+            if entry is None or entry.owner != owner:
                 yield None
             elif entry.deadline <= monotonic():
-                self._remove(owner)
+                self._remove(identifier)
                 yield None
             else:
                 yield entry
@@ -115,9 +138,9 @@ def failure(message, code, *, kind=None):
 
 def stale(entry):
     if entry is None:
-        return failure("This observation has expired or been replaced. Open an archive to continue.", 409, kind="gone")
-    return jsonify(error="The workspace changed. Review the current state before retrying.",
-                   kind="stale", state=entry.payload()), 409
+        return failure("This observation has expired or been removed.", 409, kind="gone")
+    current = dict(state=entry.payload()) if entry.workspace else dict(entry=entry.outline())
+    return jsonify(error="The workspace changed. Review the current state before retrying.", kind="stale", **current), 409
 
 
 def worker_error(directory, status, message):
@@ -126,8 +149,8 @@ def worker_error(directory, status, message):
     return failure(message, 500)
 
 
-def clone_snapshot(source, destination):
-    for name in ("prepared.pickle", "native.npy", "cache.pickle"):
+def clone_snapshot(source, destination, names=("prepared.pickle", "native.npy", "cache.pickle")):
+    for name in names:
         path = source / name
         if path.exists():
             try:
@@ -157,48 +180,67 @@ def register_review(app, root, active, astronomy_dir, downloads, defaults, view_
     def index():
         if "owner" not in session:
             session["owner"] = token_hex(32)
-        with reviews.current(session["owner"]) as entry:
-            state = entry.payload() if entry else None
-        return render_template("review.html", csrf_token=session["owner"], initial=state)
+        owner = session["owner"]
+        return render_template("review.html", csrf_token=owner, initial=reviews.outlines(owner))
 
     @app.post("/review")
-    def review_prepare():
+    def review_add():
         owner = authorized()
         if owner is None:
-            return failure("Reload SSDDR Online before opening an archive.", 403)
-        if not active.acquire(blocking=False):
-            return failure("A scientific operation is running. Try again when it finishes.", 409, kind="busy")
+            return failure("Reload SSDDR Online before adding archives.", 403)
         try:
             files = request.files.getlist("archive")
             if len(files) != 1 or len(request.files) != 1 or not files[0].filename:
-                return failure("Select one RAW observation archive.", 400)
+                return failure("Send one RAW observation archive per request.", 400)
             modes = request.form.getlist("mode")
             policy = request.form.getlist("table_calibration")
             if request.form.keys() - {"mode", "table_calibration"} or modes not in (["frequency-switch"], ["on-off"]):
                 return failure("Select Frequency-switch or On-off for the observation.", 400)
             if policy not in ([], ["off"], ["on"]):
                 return failure("Select a valid calibration preference.", 400)
-            with TemporaryDirectory(dir=root, prefix="job-") as temporary:
-                directory = Path(temporary)
-                with closing(files[0]) as archive:
-                    if not archive.filename.lower().endswith(".tar.bz2"):
-                        return failure("Select a .tar.bz2 RAW archive.", 415)
-                    filename = Path(archive.filename.replace("\\", "/")).name
-                    stage(archive, directory / "observation.tar.bz2", MAX_ARCHIVE_BYTES, "RAW archive")
-                (directory / "mode.txt").write_text(modes[0], encoding="ascii")
-                status = run_worker(directory, astronomy_dir, operation="prepare")
-                if status:
-                    return worker_error(directory, status, "Could not prepare the observation. Check the server log.")
-                output = directory / "review"
-                if sum(path.stat().st_size for path in output.iterdir()) > MAX_REVIEW_BYTES:
-                    return failure("This observation exceeds the prepared workspace storage limit.", 413)
-                metadata = json.loads((output / "metadata.json").read_bytes())
-                metadata.update(filename=filename, observing_mode=modes[0])
-                if not reviews.begin_replacement(owner):
-                    return failure("Workspace storage is full. Wait for an earlier review to expire.", 503)
-                workspace = Workspace.create(metadata, defaults)
-                workspace.automatic_calibration = policy == ["on"]
-                return jsonify(state=reviews.publish(output, owner, workspace))
+            if not active.acquire(blocking=False):
+                return failure("A scientific operation is running. Try again when it finishes.", 409, kind="busy")
+            try:
+                with TemporaryDirectory(dir=root, prefix="job-") as temporary:
+                    directory = Path(temporary) / "staged"
+                    directory.mkdir()
+                    raw = directory / "observation.tar.bz2"
+                    with closing(files[0]) as archive:
+                        filename = Path(archive.filename.replace("\\", "/")).name
+                        if not filename.lower().endswith(".tar.bz2"):
+                            return failure("Select a .tar.bz2 RAW archive.", 415)
+                        stage(archive, raw, MAX_ARCHIVE_BYTES, "RAW archive")
+                    validate_archive(raw)
+                    entry = reviews.publish(directory, owner, filename, modes[0], policy != ["off"])
+                    if entry is None:
+                        return failure("Workspace storage is full. Remove an entry to add another archive.", 503)
+                    return jsonify(entry=entry)
+            finally:
+                active.release()
+        except ReviewError as exc:
+            return failure(str(exc), 422)
+        except OSError:
+            app.logger.exception("SSDDR Online could not stage the archive")
+            return failure("Workspace storage is unavailable. Check the server log.", 500)
+
+    @app.post("/review/<identifier>/open")
+    def review_open(identifier):
+        owner = authorized()
+        if owner is None:
+            return failure("Reload SSDDR Online before opening an archive.", 403)
+        try:
+            body = request_data()
+            with reviews.current(owner, identifier) as entry:
+                if entry is None:
+                    return stale(entry)
+                if entry.workspace:
+                    return jsonify(state=entry.payload())
+            if not active.acquire(blocking=False):
+                return failure("A scientific operation is running. Try again when it finishes.", 409, kind="busy")
+            try:
+                return prepare_entry(owner, identifier, body)
+            finally:
+                active.release()
         except ReviewError as exc:
             return failure(str(exc), 422)
         except TimeoutExpired:
@@ -206,8 +248,55 @@ def register_review(app, root, active, astronomy_dir, downloads, defaults, view_
         except OSError:
             app.logger.exception("SSDDR Online could not prepare the observation")
             return failure("Workspace storage is unavailable. Check the server log.", 500)
-        finally:
-            active.release()
+
+    def prepare_entry(owner, identifier, body):
+        with TemporaryDirectory(dir=root, prefix="job-") as temporary:
+            directory = Path(temporary)
+            with reviews.current(owner, identifier) as entry:
+                if entry is None or entry.revision != body["revision"]:
+                    return stale(entry)
+                if entry.workspace:
+                    return jsonify(state=entry.payload())
+                mode = body.get("mode", entry.observing_mode)
+                enabled = body.get("automatic_calibration", entry.automatic_calibration)
+                if mode not in ("frequency-switch", "on-off") or type(enabled) is not bool:
+                    raise ReviewError("Select an observing mode and calibration preference.")
+                clone_snapshot(entry.path, directory, ("observation.tar.bz2",))
+            (directory / "mode.txt").write_text(mode, encoding="ascii")
+            status = run_worker(directory, astronomy_dir, operation="prepare")
+            with reviews.current(owner, identifier) as entry:
+                if entry is None or entry.revision != body["revision"]:
+                    return stale(entry)
+                if status:
+                    return worker_error(directory, status, "Could not prepare the observation. Check the server log.")
+                output = directory / "review"
+                if sum(path.stat().st_size for path in output.iterdir()) > MAX_REVIEW_BYTES:
+                    return failure("This observation exceeds the prepared workspace storage limit.", 413)
+                metadata = json.loads((output / "metadata.json").read_bytes())
+                metadata.update(filename=entry.filename, observing_mode=mode)
+                workspace = Workspace.create(metadata, defaults)
+                workspace.automatic_calibration = enabled
+                output.replace(entry.path / "data")
+                (entry.path / "observation.tar.bz2").unlink(missing_ok=True)
+                entry.observing_mode = mode
+                entry.workspace = workspace
+                entry.revision += 1
+                return jsonify(state=entry.payload())
+
+    @app.delete("/review/<identifier>")
+    def review_remove(identifier):
+        owner = authorized()
+        if owner is None:
+            return failure("Reload SSDDR Online before removing an observation.", 403)
+        try:
+            revision = request_data()["revision"]
+            with reviews.current(owner, identifier) as entry:
+                if entry is None or entry.revision != revision:
+                    return stale(entry)
+                reviews._remove(identifier)
+            return jsonify(removed=identifier)
+        except ReviewError as exc:
+            return failure(str(exc), 422)
 
     @app.post("/review/<identifier>/<operation>")
     def review_request(identifier, operation):
@@ -226,6 +315,8 @@ def register_review(app, root, active, astronomy_dir, downloads, defaults, view_
                 with reviews.current(owner, identifier) as entry:
                     if entry is None or entry.revision != revision:
                         return stale(entry)
+                    if entry.workspace is None:
+                        return failure("Open this observation before reviewing scans.", 409)
                     candidate = deepcopy(entry.workspace)
                     transition(candidate, body)
                     reviews.commit(entry, candidate)
@@ -270,6 +361,8 @@ def register_review(app, root, active, astronomy_dir, downloads, defaults, view_
         with reviews.current(owner, identifier) as entry:
             if entry is None or entry.revision != revision:
                 return stale(entry)
+            if entry.workspace is None:
+                return failure("Open this observation before loading calibration tables.", 409)
             candidate = deepcopy(entry.workspace)
             candidate.tables[band] = imported
             reviews.commit(entry, candidate)
@@ -287,6 +380,8 @@ def register_review(app, root, active, astronomy_dir, downloads, defaults, view_
                 if entry is None or entry.revision != revision:
                     return stale(entry)
                 workspace = entry.workspace
+                if workspace is None:
+                    return failure("Open this observation before requesting a scientific result.", 409)
                 index = None
                 if operation == "command":
                     workspace = deepcopy(workspace)
@@ -324,7 +419,7 @@ def register_review(app, root, active, astronomy_dir, downloads, defaults, view_
                         raise ReviewError("Select a valid workspace preview.")
                 if parts is not None and view != "scan":
                     raise ReviewError("Plot parts are available in scan review.")
-                clone_snapshot(entry.path, directory)
+                clone_snapshot(entry.path / "data", directory)
             with (directory / "request.pickle").open("xb") as target:
                 pickle.dump((workspace, view, pol, index, parts), target, protocol=pickle.HIGHEST_PROTOCOL)
             status = view_worker.run(directory)
@@ -341,9 +436,10 @@ def register_review(app, root, active, astronomy_dir, downloads, defaults, view_
                                      download_name=f"{export_stem(entry)}_scans.json")
                 data = json.loads((directory / "view.json").read_bytes())
                 cache = directory / "new-cache.pickle"
-                fixed_size = sum(path.stat().st_size for path in entry.path.iterdir() if path.name != "cache.pickle")
+                snapshot = entry.path / "data"
+                fixed_size = sum(path.stat().st_size for path in snapshot.iterdir() if path.name != "cache.pickle")
                 if fixed_size + cache.stat().st_size <= MAX_REVIEW_BYTES:
-                    cache.replace(entry.path / "cache.pickle")
+                    cache.replace(snapshot / "cache.pickle")
                 if operation == "command":
                     reviews.commit(entry, workspace)
                 if operation == "export":
@@ -366,6 +462,57 @@ def register_review(app, root, active, astronomy_dir, downloads, defaults, view_
         metadata = entry.workspace.metadata
         epoch = f"{metadata['mjd']:.4f}".replace(".", "")
         return secure_filename(f"{metadata['source']}_{epoch}")
+
+    @app.post("/review/fits.zip")
+    def review_download_all():
+        owner = authorized()
+        if owner is None:
+            return failure("Reload SSDDR Online before downloading FITS.", 403)
+        if not active.acquire(blocking=False):
+            return failure("A scientific operation is running. Try again when it finishes.", 409, kind="busy")
+        try:
+            ready = {}
+            for item in reviews.outlines(owner):
+                if not item["completed"]:
+                    continue
+                result = app.make_response(scientific_request(owner, item["id"], "export", {"revision": item["revision"]}))
+                if result.status_code == 409:
+                    continue
+                if result.status_code != 200:
+                    return result
+                ready[item["id"]] = result.json["download"]
+
+            payload = BytesIO()
+            used = set()
+            with ZipFile(payload, "w") as archive, reviews.lock:
+                reviews._purge()
+                for identifier, url in ready.items():
+                    entry = reviews.entries.get(identifier)
+                    if not entry or not entry.download or entry.workspace.export_block or download_url(entry) != url:
+                        continue
+                    product = downloads.read(entry.download, owner)
+                    if product is None:
+                        continue
+                    name = export_filename(entry)
+                    suffix = 2
+                    while name.casefold() in used:
+                        name = f"{export_stem(entry)}-{suffix}.fits"
+                        suffix += 1
+                    used.add(name.casefold())
+                    archive.writestr(name, product.getvalue())
+            if not used:
+                return failure("No current completed FITS products are available.", 409)
+            payload.seek(0)
+            return send_file(payload, mimetype="application/zip", as_attachment=True, download_name="ssddr-fits.zip")
+        except ReviewError as exc:
+            return failure(str(exc), 422)
+        except TimeoutExpired:
+            return failure("Preparing the FITS collection exceeded the time limit.", 504)
+        except OSError:
+            app.logger.exception("SSDDR Online could not produce the FITS collection")
+            return failure("Workspace storage is unavailable. Check the server log.", 500)
+        finally:
+            active.release()
 
     @app.get("/review/<identifier>/fits/<token>")
     def review_download(identifier, token):

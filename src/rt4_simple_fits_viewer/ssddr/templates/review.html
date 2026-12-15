@@ -31,16 +31,17 @@
     <section id="welcome" class="welcome" aria-label="Observation workspace">
       <div class="brand"><img src="{{ url_for('static', filename='desktop/deathstardeleter.svg') }}" alt=""><div><strong>SSDDR</strong><p>Simple single-dish data reduction tool</p></div></div>
       <div class="workspace-heading"><h1>Observation workspace</h1><label for="archive" class="button primary">{{ icon('satellite-dish-solid') }}Add observation archives…</label></div>
-      <form id="archive-form" action="{{ url_for('review_prepare') }}" method="post" enctype="multipart/form-data" data-csrf="{{ csrf_token }}">
-        <input id="archive" name="archive" type="file" accept=".tar.bz2" aria-label="RAW observation archive" hidden>
+      <form id="archive-form" action="{{ url_for('review_add') }}" method="post" enctype="multipart/form-data" data-csrf="{{ csrf_token }}">
+        <input id="archive" name="archive" type="file" accept=".tar.bz2" multiple aria-label="RAW observation archives" hidden>
         <div class="workspace-panel">
-          <label id="table-preference"><input id="disable-tables" type="checkbox" checked>Disable automatic calibration</label>
+          <label id="table-preference"><input id="disable-tables" type="checkbox">Turn calibration off</label>
           <p id="workspace-counts"></p>
-          <table><thead><tr><th>Archive</th><th>Status</th><th>Mode</th><th>Source</th><th>Stage / FITS / Warning</th><th>Auto calibration</th></tr></thead><tbody id="archive-rows"></tbody></table>
+          <table role="grid" aria-label="Observation entries"><thead><tr><th>Archive</th><th>Status</th><th>Mode</th><th>Source</th><th>Stage / FITS / Warning</th><th>Calibration</th></tr></thead><tbody id="archive-rows"></tbody></table>
+          <ul id="archive-errors" aria-live="polite" hidden></ul>
           <div class="workspace-bottom"><p id="archive-name"></p>
             <label for="observing-mode">Observing mode</label>
             <select id="observing-mode" name="mode"><option value="frequency-switch">Frequency-switch</option><option value="on-off">On-off</option></select>
-            <div class="workspace-actions"><button id="remove-archive" type="button">{{ icon('trash-can-solid') }}Remove entry</button><button type="submit" id="open-archive" class="primary">{{ icon('play-solid') }}<span>Start reduction</span></button></div>
+            <div class="workspace-actions"><button id="download-all" type="button">Download all FITS</button><button id="remove-archive" type="button">{{ icon('trash-can-solid') }}Remove entry</button><button type="submit" id="open-archive" class="primary">{{ icon('play-solid') }}<span>Start reduction</span></button></div>
           </div>
         </div>
       </form>
@@ -78,6 +79,7 @@
             <button type="button" data-tool="pan" aria-pressed="true">{{ icon('magnifying-glass-plus-solid') }}Zoom</button>
           </div>
           <section id="calibration-panel" hidden>
+            <p id="calibration-status"></p>
             <button type="button" id="use-tables" disabled>{{ icon('weight-scale-solid-white') }}Use calibrations</button>
             <button type="button" id="kelvin" class="danger">{{ icon('weight-scale-solid-red') }}Cancel calibrations</button>
             <button type="button" id="manual-factor">{{ icon('gears-solid') }}Set cal coeff manually</button>
@@ -122,13 +124,12 @@
           <div id="summary-plots" hidden>
             <div class="plot-group">{{ plot('final-panel', 'final-plot', 'Final spectrum') }}</div>
             <div class="plot-group">{{ plot('calibration-epoch-panel', 'epoch-plot', 'Calibration coefficient at the observation epoch') }}</div>
-            <span class="screen-reader" id="calibration-status"></span>
           </div>
         </div>
       </div>
       <section id="export-view" hidden>
         <div class="plot-group combined-group">{{ plot('combined-panel', 'combined-plot', 'Final I, V, LHC and RHC spectra') }}</div>
-        <div class="export-panel"><div><label for="exported-name">Exported FITS</label><input id="exported-name" readonly><button type="button" id="export">{{ icon('flag-checkered-solid') }}Prepare FITS</button><a id="download" class="button primary" hidden>Download FITS</a></div>
+        <div class="export-panel"><div><label for="exported-name">Exported FITS</label><input id="exported-name" readonly><button type="button" id="download" class="primary">{{ icon('flag-checkered-solid') }}Download FITS</button></div>
           <p id="export-block"></p><button id="allow-grid" type="button" hidden>Allow index-wise pairing</button><p id="export-calibration"></p></div>
       </section>
     </section>

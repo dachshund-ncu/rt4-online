@@ -9,25 +9,26 @@ const status = $('status');
 const themes = ['dark', 'light'];
 const preferred = localStorage.getItem('ssddr-appearance');
 document.documentElement.dataset.theme = themes.includes(preferred) ? preferred : 'dark';
-let state = JSON.parse($('initial').textContent);
+const entries = new Map(JSON.parse($('initial').textContent).map(item => [item.id, item]));
+let selectedEntry = entries.keys().next().value;
+let state;
 let pol = 'LHC';
 let mode = 'scan';
 let pair;
 let workspaceVisible = true;
-let selectedArchive = false;
-let pendingCalibration = false;
+let defaultMode = 'frequency-switch';
+let defaultCalibration = true;
 let tool = 'fit';
 let pending = [];
 let requestNumber = 0;
 let busy = false;
 let lastPlots;
-let exported = false;
 let renderedPair, renderedPol, renderedRevision, renderedObservation;
 let previewJob;
 let displayedScan, displayedStack, displayedPair, diagnosticsKey;
 const scanCache = new Map();
 const stackCache = new Map();
-const pairLocations = {};
+const views = new Map();
 const overview = new SpectrumPlot($('overview'), addRange);
 const plot = new SpectrumPlot($('primary'), addRange);
 const finalPlot = new SpectrumPlot($('final-plot'), addRange);
@@ -46,11 +47,34 @@ function message(text, kind = '') {
     status.dataset.kind = kind;
 }
 
-function hideDownload() {
-    exported = false;
-    $('download').hidden = true;
-    $('download').removeAttribute('href');
-    $('exported-name').value = '';
+function rememberState(next) {
+    state = next;
+    entries.set(next.id, next);
+}
+
+function activeEntry() {
+    return workspaceVisible ? entries.get(selectedEntry) : state;
+}
+
+function viewMemory() {
+    if (!views.has(state.id)) views.set(state.id, {pairs: {}});
+    return views.get(state.id);
+}
+
+function forgetEntry(id) {
+    entries.delete(id);
+    views.delete(id);
+    for (const cache of [scanCache, stackCache, ...plots.flatMap(plot => [plot.camera, plot.vertical, plot.hiddenSeries])]) {
+        for (const key of cache.keys()) if (key.startsWith(id + '/')) cache.delete(key);
+    }
+    if (selectedEntry === id) selectedEntry = entries.keys().next().value;
+    if (state?.id === id) {
+        ++requestNumber;
+        state = undefined;
+        workspaceVisible = true;
+        clearPlots();
+        $('exported-name').value = '';
+    }
 }
 
 async function json(url, options, valid = () => true) {
@@ -67,11 +91,15 @@ async function json(url, options, valid = () => true) {
     return null;
 }
 
-function call(operation, data, valid) {
-    return json(`/review/${state.id}/${operation}`, {
-        method: 'POST', headers: {...headers, 'Content-Type': 'application/json'},
-        body: JSON.stringify({revision: state.revision, ...data}),
+function callEntry(entry, operation, data = {}, valid, method = 'POST') {
+    return json(`/review/${entry.id}${operation ? '/' + operation : ''}`, {
+        method, headers: {...headers, 'Content-Type': 'application/json'},
+        body: JSON.stringify({revision: entry.revision, ...data}),
     }, valid);
+}
+
+function call(operation, data, valid) {
+    return callEntry(state, operation, data, valid);
 }
 
 function row() { return state.polarizations[pol]; }
@@ -86,35 +114,51 @@ function calibrationLabel(settings) {
     return settings.factor === null ? 'Antenna temperature · K' : `${settings.factor} Jy/K · ${method}`;
 }
 
+function paintArchiveSelection() {
+    const item = entries.get(selectedEntry);
+    for (const row of $('archive-rows').rows) {
+        row.setAttribute('aria-selected', String(row.dataset.observation === selectedEntry));
+    }
+    $('archive-name').textContent = item?.filename || '';
+    $('open-archive').querySelector('span:last-child').textContent = item?.prepared ? 'Resume reduction' : 'Start reduction';
+    $('open-archive').disabled = $('remove-archive').disabled = busy || !item;
+    $('archive').disabled = $('disable-tables').disabled = busy;
+    $('observing-mode').disabled = busy || Boolean(item?.prepared);
+    $('observing-mode').value = item?.observing_mode ?? defaultMode;
+    $('disable-tables').checked = !(item?.automatic_calibration ?? defaultCalibration);
+    $('download-all').disabled = busy || ![...entries.values()].some(entry => entry.completed);
+    paintEntryActions();
+}
+
+function paintEntryActions() {
+    const item = activeEntry();
+    $('menu-properties').disabled = !item?.prepared;
+    $('menu-tables').disabled = busy || !item?.prepared;
+    $('menu-export').disabled = busy || !item?.completed;
+}
+
 function paintArchive() {
-    const body = $('archive-rows');
-    const names = [selectedArchive && $('archive').files[0]?.name, state?.filename].filter(Boolean);
-    body.replaceChildren(...names.map((name, index) => {
-        const pending = selectedArchive && index === 0;
-        const cells = [name, pending ? 'Not started' : exported ? 'Completed' : 'In progress',
-            observingLabel(pending ? $('observing-mode').value : state.observing_mode), pending ? '' : state.source,
-            pending ? '' : exported ? 'Final spectra' : state.stage === 'Export' ? 'Final spectra' :
-                `${state.stage} · ${state.polarizations[state.stage].summary ? 'Final-spectrum editing' : 'Scan selection'}`,
-            (pending ? pendingCalibration : state.automatic_calibration) ? 'On' : 'Off'];
+    const items = [...entries.values()];
+    $('archive-rows').replaceChildren(...items.map(item => {
+        const cells = [item.filename, item.completed ? 'Completed' : item.prepared ? 'In progress' : 'Not started',
+            observingLabel(item.observing_mode), item.source || '',
+            item.stage === 'Export' ? 'Final spectra' : item.stage ?
+                `${item.stage} · ${item.summary ? 'Final-spectrum editing' : 'Scan selection'}` : '',
+            item.automatic_calibration ? 'On' : 'Off'];
         const line = document.createElement('tr');
+        line.dataset.observation = item.id;
         line.tabIndex = 0;
         for (const cell of cells) {
             const element = document.createElement('td');
             element.textContent = cell;
             line.append(element);
         }
-        line.addEventListener('dblclick', () => pending ? form.requestSubmit() : resume());
-        body.dataset.selected = pending ? 'archive' : 'active';
         return line;
     }));
-    $('workspace-counts').textContent = `Not started ${selectedArchive ? 1 : 0}   ·   In progress ${state && !exported ? 1 : 0}   ·   Completed ${exported ? 1 : 0}`;
-    $('archive-name').textContent = names[0] || '';
-    $('open-archive').querySelector('span:last-child').textContent = !selectedArchive && state ? 'Resume reduction' : 'Start reduction';
-    $('open-archive').disabled = busy || (!selectedArchive && !state);
-    $('remove-archive').disabled = busy || !selectedArchive;
-    $('archive').disabled = $('observing-mode').disabled = busy;
-    $('disable-tables').checked = !(selectedArchive || !state ? pendingCalibration : state.automatic_calibration);
-    $('disable-tables').disabled = busy;
+    const completed = items.filter(item => item.completed).length;
+    const pending = items.filter(item => !item.prepared).length;
+    $('workspace-counts').textContent = `Not started ${pending}   ·   In progress ${items.length - completed - pending}   ·   Completed ${completed}`;
+    paintArchiveSelection();
 }
 
 function desktopValues() {
@@ -138,20 +182,17 @@ function desktopValues() {
 function paintControls() {
     $('welcome').hidden = !workspaceVisible;
     $('workspace').hidden = workspaceVisible || !state;
-    $('open-archive').disabled = busy || (!selectedArchive && !state);
+    $('open-archive').disabled = busy || !entries.has(selectedEntry);
     $('menu-workspace').disabled = workspaceVisible || !state;
-    $('menu-properties').disabled = !state;
-    $('menu-tables').disabled = busy || !state;
+    paintEntryActions();
     $('menu-scans').disabled = busy || workspaceVisible || mode !== 'scan';
     $('menu-fit-settings').disabled = workspaceVisible || mode === 'combined';
     $('menu-members').disabled = busy || workspaceVisible || mode !== 'scan' || !row().bbc;
-    $('menu-export').disabled = !state || Boolean(state.export_block);
-    $('download').setAttribute('aria-disabled', String(busy));
     $('bbc-controls').hidden = $('bbc-other-controls').hidden = workspaceVisible || mode !== 'scan';
     if (workspaceVisible) paintArchive();
     if (!state || workspaceVisible) return;
     const combined = mode === 'combined', scan = mode === 'scan', settings = row();
-    $('observation').textContent = `${state.source} · ${state.filename} · ${combined ? `${exported ? 'Completed · ' : ''}Final spectra` : `${pol} · ${scan ? 'Scan selection' : 'Final-spectrum editing'}`}`;
+    $('observation').textContent = `${state.source} · ${state.filename} · ${combined ? `${state.completed ? 'Completed · ' : ''}Final spectra` : `${pol} · ${scan ? 'Scan selection' : 'Final-spectrum editing'}`}`;
     $('work-title').textContent = combined ? 'Final spectra' : scan ? `${pol} · Pair ${selected().number}` : `${pol} · Stack summary`;
     $('view-tabs').hidden = mode !== 'final';
     $('properties').hidden = !combined;
@@ -172,7 +213,7 @@ function paintControls() {
     if (combined) {
         $('export-block').textContent = state.export_block || state.grid_warning || '';
         $('allow-grid').hidden = !state.grid_warning || state.index_pairing || !Object.values(state.polarizations).every(item => item.confirmed);
-        $('export').disabled = busy || Boolean(state.export_block);
+        $('download').disabled = busy || Boolean(state.export_block);
         $('export-calibration').textContent = ['LHC', 'RHC'].map(name => {
             const current = state.polarizations[name];
             return current.confirmed ? `${name} · BBC ${current.bbc} · ${calibrationLabel(current)}` : '';
@@ -234,8 +275,8 @@ function paintControls() {
     $('manual-factor').disabled = busy;
     $('factor').disabled = busy;
     $('calibration-form').querySelector('button[type="submit"]').disabled = busy;
-    $('calibration-status').textContent = calibrationLabel(settings);
-    $('confirm').disabled = busy || settings.confirmed;
+    $('calibration-status').textContent = settings.calibration_block || calibrationLabel(settings);
+    $('confirm').disabled = busy || settings.confirmed || Boolean(settings.calibration_block);
     $('confirm').querySelector('span:last-child').textContent = pol === 'RHC' ? 'Finish reduction' : 'Finish polarization';
     $('stack-order').textContent = settings.order.map(id => state.pairs.find(item => item.id === id).number).join(' → ') || 'No accepted pairs';
     document.querySelector('[data-tool="fit"] span:last-child').textContent = scan ? 'Fit polynomial mode' : 'Fit Polynomial';
@@ -298,7 +339,7 @@ function showPlots(data) {
     if (mode === 'combined') {
         combinedPlot.fill(data.combined || data.LHC || data.RHC, `${state.id}/export`);
     } else {
-        const display = {...data.calibrated, unit: row().factor === null ? 'Antenna temperature (K)' :
+        const display = {...data.calibrated, unit: data.calibrated.unit === 'K' ? 'Antenna temperature (K)' :
             'Flux density (Jy), F = ' + row().factor + ' × Tₐ'};
         finalPlot.fill(display, `${state.id}/${pol}/final`);
         epochPlot.fill(data.epoch, `${state.id}/${pol}/mjd`);
@@ -358,22 +399,21 @@ function renderScan(inputs, scan, stack) {
     desktopValues();
 }
 
-function failed(error) {
-    const replacement = error.result?.state;
-    if (replacement && replacement.id === state?.id) {
-        state = replacement;
-        hideDownload();
-        if (mode === 'final' && !row().summary) mode = 'scan';
-        paintControls();
-        clearPlots();
-        preview();
-    } else if (error.result?.kind === 'gone') {
-        state = null;
-        workspaceVisible = true;
-        hideDownload();
-        paintControls();
-        clearPlots();
+function failed(error, identifier = state?.id) {
+    const replacement = error.result?.state || error.result?.entry;
+    if (replacement && replacement.id === identifier) {
+        entries.set(identifier, replacement);
+        if (state?.id === identifier && replacement.prepared) {
+            rememberState(replacement);
+            $('exported-name').value = '';
+            if (mode === 'final' && !row().summary) mode = 'scan';
+            clearPlots();
+            if (!workspaceVisible) preview();
+        }
+    } else if (error.result?.kind === 'gone' && identifier) {
+        forgetEntry(identifier);
     }
+    paintControls();
     message(error.message, 'error');
 }
 
@@ -496,9 +536,8 @@ function navigate(stage, view = 'scan') {
     mode = stage === 'Export' ? 'combined' : view;
     if (stage !== 'Export') {
         pol = stage;
-        pair = pairLocations[pol] || state.pairs[0].id;
+        pair = viewMemory().pairs[pol] || state.pairs[0].id;
     }
-    if (mode === 'combined' && !state.export_block && exported) message('');
     if (previous !== mode || mode !== 'scan') clearPlots();
     changeTool(mode === 'combined' ? 'pan' : 'fit');
     paintControls();
@@ -506,9 +545,14 @@ function navigate(stage, view = 'scan') {
 }
 
 function resume() {
-    if (!state || busy) return;
-    if (state.stage === 'Export') navigate('Export');
-    else navigate(state.stage, state.polarizations[state.stage].summary ? 'final' : 'scan');
+    const {pol: previousPol, mode: previousMode} = viewMemory();
+    if (state.stage === 'Export' && previousMode !== 'scan' && previousMode !== 'final') {
+        navigate('Export');
+    } else {
+        const name = previousPol && (previousPol === 'LHC' || state.rhc_unlocked) ? previousPol : state.stage;
+        if (name === 'Export') navigate('Export');
+        else navigate(name, state.polarizations[name].summary && previousMode !== 'scan' ? 'final' : 'scan');
+    }
 }
 
 function advancePair(step) {
@@ -520,7 +564,7 @@ function selectPair(id) {
     if (!id || busy) return;
     $('pair-list').closest('details').open = false;
     if (id === pair) return;
-    pair = pairLocations[pol] = id;
+    pair = viewMemory().pairs[pol] = id;
     changeTool(tool);
     paintControls();
     preview();
@@ -538,6 +582,7 @@ function locatePair(hour) {
 async function command(action, fields = {}, advance = false) {
     if (busy) return;
     const accepted = mode === 'scan' && decision().status === 'accepted';
+    const resolvesScan = mode === 'scan' && (action === 'accept' || action === 'reject') && decision().status === 'undecided';
     const parts = action === 'accept' || (action === 'reject' && accepted) ? ['stack'] :
         ['fit_scan', 'edit_scan', 'reset_scan'].includes(action) ? ['scan'] : null;
     if (mode === 'scan') {
@@ -557,9 +602,9 @@ async function command(action, fields = {}, advance = false) {
         await previewJob;
         result = await call('command', {pol, pair, ...fields, action, ...(parts && {parts})});
         if (!result) return;
-        state = result.state;
+        rememberState(result.state);
         if (parts) cacheScan(scanInputs(), result.plots);
-        if (!state.export_current) hideDownload();
+        if (!state.export_current) $('exported-name').value = '';
         message('');
     } catch (error) {
         failed(error);
@@ -569,10 +614,24 @@ async function command(action, fields = {}, advance = false) {
     if (!result) { paintControls(); updateApply(); preview(); return; }
     if (action === 'confirm') { navigate(state.stage, 'scan'); return; }
     if (action === 'bbc' && fields.pol !== otherPol()) {
-        pair = pairLocations[pol] = state.pairs[0].id;
+        pair = viewMemory().pairs[pol] = state.pairs[0].id;
     }
     if (action === 'summary') { mode = 'final'; clearPlots(); }
     if (action === 'calibrate') $('calibration-dialog').close();
+    if (resolvesScan && state.pairs.every(item => {
+        const status = row().decisions[item.id]?.status;
+        return status === 'accepted' || status === 'rejected';
+    })) {
+        if (row().order.length) {
+            await command('summary');
+        } else {
+            paintControls();
+            updateApply();
+            preview();
+            message('All scans were rejected. Accept a scan to make a stack for this polarization.');
+        }
+        return;
+    }
     if (advance && state.pairs.length > 1) { advancePair(1); return; }
     changeTool(tool);
     paintControls();
@@ -582,6 +641,10 @@ async function command(action, fields = {}, advance = false) {
 
 function backToWorkspace() {
     if (busy) return;
+    if (state && !workspaceVisible) {
+        Object.assign(viewMemory(), {pol, mode});
+        selectedEntry = state.id;
+    }
     ++requestNumber;
     workspaceVisible = true;
     if (status.dataset.kind === 'preview') message('');
@@ -590,37 +653,106 @@ function backToWorkspace() {
 
 form.addEventListener('submit', async event => {
     event.preventDefault();
-    if (busy) return;
-    if (!selectedArchive) { resume(); return; }
-    const data = new FormData(form);
-    data.set('table_calibration', pendingCalibration ? 'on' : 'off');
-    busy = true; ++requestNumber; paintControls(); message('Opening observation…');
-    let prepared = false;
+    const item = entries.get(selectedEntry);
+    if (busy || !item) return;
+    busy = true;
+    ++requestNumber;
+    paintControls();
+    message(item.prepared ? 'Resuming observation…' : 'Opening observation…');
+    let opened = false;
     try {
-        const reply = await json(form.action, {method: 'POST', headers, body: data});
-        state = reply.state;
-        selectedArchive = false;
-        form.reset();
-        pairLocations.LHC = pairLocations.RHC = null;
-        renderedRevision = null;
-        scanCache.clear();
-        stackCache.clear();
-        clearPlots();
-        for (const item of plots) item.clearSession();
-        hideDownload(); message(''); prepared = true;
-    } catch (error) { failed(error); }
-    finally { busy = false; }
-    if (prepared) resume(); else paintControls();
+        const {state: next} = await callEntry(item, 'open', {
+            mode: item.observing_mode, automatic_calibration: item.automatic_calibration,
+        });
+        if (state?.id !== next.id) {
+            clearPlots();
+            $('exported-name').value = '';
+        }
+        rememberState(next);
+        message('');
+        opened = true;
+    } catch (error) {
+        failed(error, item.id);
+    } finally { busy = false; }
+    if (opened) resume();
+    else paintControls();
 });
 
-$('archive').addEventListener('change', () => {
-    selectedArchive = Boolean($('archive').files.length);
-    if (selectedArchive) message('');
-    paintArchive();
+$('archive').addEventListener('change', async () => {
+    const picker = $('archive');
+    const files = [...picker.files];
+    picker.value = '';
+    if (!files.length || busy) return;
+    const mode = $('observing-mode').value;
+    const enabled = defaultCalibration;
+    busy = true;
+    $('archive-errors').replaceChildren();
+    $('archive-errors').hidden = true;
+    paintControls();
+    let added = 0;
+    for (const file of files) {
+        message(`Checking ${file.name}…`);
+        const data = new FormData();
+        data.set('archive', file);
+        data.set('mode', mode);
+        data.set('table_calibration', enabled ? 'on' : 'off');
+        try {
+            const {entry} = await json(form.action, {method: 'POST', headers, body: data});
+            entries.set(entry.id, entry);
+            if (added === 0) selectedEntry = entry.id;
+            added++;
+        } catch (error) {
+            const line = document.createElement('li');
+            line.textContent = `${file.name} · ${error.message}`;
+            $('archive-errors').append(line);
+            $('archive-errors').hidden = false;
+        }
+    }
+    busy = false;
+    paintControls();
+    message(added ? `Added ${added} observation${added === 1 ? '' : 's'}.` : 'No observations were added.');
 });
-$('observing-mode').addEventListener('change', paintArchive);
-$('remove-archive').addEventListener('click', () => { form.reset(); selectedArchive = false; paintArchive(); });
-$('menu-open').addEventListener('click', () => { backToWorkspace(); $('archive').click(); });
+
+function selectEntry(event) {
+    const id = event.target.closest('tr[data-observation]')?.dataset.observation;
+    if (busy || !id) return false;
+    selectedEntry = id;
+    paintArchiveSelection();
+    return true;
+}
+$('archive-rows').addEventListener('click', selectEntry);
+$('archive-rows').addEventListener('dblclick', event => { if (selectEntry(event)) form.requestSubmit(); });
+$('archive-rows').addEventListener('keydown', event => {
+    if ((event.key === ' ' || event.key === 'Enter') && selectEntry(event)) {
+        event.preventDefault();
+        if (event.key === 'Enter') form.requestSubmit();
+    }
+});
+$('observing-mode').addEventListener('change', event => {
+    const item = entries.get(selectedEntry);
+    if (item && !item.prepared) {
+        item.observing_mode = event.target.value;
+        paintArchive();
+    } else if (!item) defaultMode = event.target.value;
+});
+$('remove-archive').addEventListener('click', async () => {
+    const item = entries.get(selectedEntry);
+    if (!item || busy) return;
+    if (item.prepared && !window.confirm(`Remove ${item.filename} and discard its reduction work?`)) return;
+    busy = true;
+    paintControls();
+    try {
+        await callEntry(item, '', {}, undefined, 'DELETE');
+        forgetEntry(item.id);
+        message('Observation removed.');
+    } catch (error) {
+        failed(error, item.id);
+    } finally {
+        busy = false;
+        paintControls();
+    }
+});
+$('menu-open').addEventListener('click', () => { if (!busy) { backToWorkspace(); $('archive').click(); } });
 for (const id of ['menu-workspace', 'back-workspace', 'end-reduction']) $(id).addEventListener('click', backToWorkspace);
 for (const button of stages) button.addEventListener('click', () => navigate(button.dataset.stage));
 for (const button of tools) button.addEventListener('click', () => changeTool(button.dataset.tool));
@@ -660,32 +792,59 @@ $('calibration-form').addEventListener('submit', event => {
 });
 $('kelvin').addEventListener('click', () => command('calibrate', {factor: null}));
 $('use-tables').addEventListener('click', () => command('table_calibration'));
-$('disable-tables').addEventListener('change', event => {
+$('disable-tables').addEventListener('change', async event => {
     const enabled = !event.target.checked;
-    if (state && !selectedArchive) command('automatic_calibration', {enabled});
-    else { pendingCalibration = enabled; paintArchive(); }
+    const item = entries.get(selectedEntry);
+    if (!item) { defaultCalibration = enabled; return; }
+    if (!item.prepared) {
+        item.automatic_calibration = enabled;
+        paintArchive();
+        return;
+    }
+    busy = true;
+    paintControls();
+    try {
+        const reply = await callEntry(item, 'command', {action: 'automatic_calibration', enabled});
+        entries.set(item.id, reply.state);
+        if (state?.id === item.id) rememberState(reply.state);
+        message(enabled ? 'Calibration enabled.' : 'Calibration off. Review the affected summaries before downloading FITS.');
+    } catch (error) {
+        failed(error, item.id);
+    } finally {
+        busy = false;
+        paintControls();
+    }
 });
 $('menu-tables').addEventListener('click', () => {
+    const item = activeEntry();
+    const name = workspaceVisible ? (item.stage === 'Export' ? 'LHC' : item.stage) : pol;
+    const bbc = item.bbcs.find(bbc => bbc.slot === item.selected_bbc[name]);
+    const frequency = bbc?.rest_mhz / 1000;
+    if (frequency > 5.9 && frequency < 7) $('tables-form').elements.band.value = 'CALTAB_M';
+    else if (frequency > 8 && frequency < 14) $('tables-form').elements.band.value = 'CALTAB_X';
     $('tables-error').textContent = '';
     $('tables-dialog').showModal();
 });
 $('tables-form').addEventListener('submit', async event => {
     event.preventDefault();
     if (busy) return;
+    const item = activeEntry();
     const data = new FormData(event.currentTarget);
-    data.set('revision', state.revision);
+    data.set('revision', item.revision);
     const submit = event.submitter;
     busy = true;
     ++requestNumber;
     submit.disabled = true;
     try {
-        const reply = await json(`/review/${state.id}/calibration`, {method: 'POST', headers, body: data});
-        state = reply.state;
+        const reply = await json(`/review/${item.id}/calibration`, {method: 'POST', headers, body: data});
+        entries.set(item.id, reply.state);
+        if (state?.id === item.id) rememberState(reply.state);
         $('tables-dialog').close();
         $('tables-form').reset();
-        message('Calibration tables loaded.');
+        message(!workspaceVisible && mode === 'final' ? 'Calibration tables loaded. Use calibrations to apply the selected table.' :
+            'Calibration tables loaded. They will be applied when you open the polarization summary.');
     } catch (error) {
-        if (error.result?.state || error.result?.kind === 'gone') failed(error);
+        if (error.result?.state || error.result?.kind === 'gone') failed(error, item.id);
         else $('tables-error').textContent = error.message;
     } finally {
         busy = false;
@@ -742,10 +901,11 @@ $('menu-members').addEventListener('click', async () => {
     } catch (error) { if (valid()) failed(error); }
 });
 function showProperties() {
-    if (!state) return;
-    const fields = [['Source', state.source], ['Archive', state.filename], ['Date (UTC)', state.utc], ['MJD', state.mjd],
-        ['Observing mode', observingLabel(state.observing_mode)], ['Pairs', state.pairs.length],
-        ...state.bbcs.map(bbc => [`BBC ${bbc.slot}`, `${bbc.rest_mhz} MHz · ${bbc.velocity_kms} km/s`])];
+    const item = activeEntry();
+    if (!item?.prepared) return;
+    const fields = [['Source', item.source], ['Archive', item.filename], ['Date (UTC)', item.utc], ['MJD', item.mjd],
+        ['Observing mode', observingLabel(item.observing_mode)], ['Pairs', item.pair_count],
+        ...item.bbcs.map(bbc => [`BBC ${bbc.slot}`, `${bbc.rest_mhz} MHz · ${bbc.velocity_kms} km/s`])];
     $('properties-data').replaceChildren(...fields.flatMap(([label, value]) => {
         const dt = document.createElement('dt'), dd = document.createElement('dd');
         dt.textContent = label; dd.textContent = value; return [dt, dd];
@@ -765,25 +925,51 @@ for (const menu of document.querySelectorAll('.menubar details')) menu.addEventL
 document.addEventListener('click', event => {
     for (const menu of document.querySelectorAll('.menubar details[open]')) if (!menu.contains(event.target)) menu.open = false;
 });
-function stageExport() {
-    if (workspaceVisible) resume();
-    navigate('Export');
-    if (!state.export_block) $('export').click();
+function downloadFile(url, filename) {
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.click();
 }
-$('menu-export').addEventListener('click', stageExport);
-$('download').addEventListener('click', event => { if (busy) event.preventDefault(); });
-$('export').addEventListener('click', async () => {
-    if (busy) return;
-    busy = true; ++requestNumber; paintControls(); message('Writing FITS…');
+
+async function downloadFits() {
+    const item = activeEntry();
+    if (busy || !item?.completed) return;
+    busy = true;
+    ++requestNumber;
+    paintControls();
+    message('Writing FITS…');
     try {
-        const result = await call('export', {});
-        $('download').href = result.download;
-        $('download').hidden = false;
-        $('exported-name').value = result.filename || 'reduced.fits';
-        exported = true;
-        message('Current FITS is ready to download.');
-    } catch (error) { failed(error); }
-    finally { busy = false; paintControls(); }
+        await previewJob;
+        const result = await callEntry(item, 'export');
+        entries.set(item.id, result.state);
+        if (state?.id === item.id) {
+            rememberState(result.state);
+            $('exported-name').value = result.filename;
+        }
+        downloadFile(result.download, result.filename);
+        message('FITS download started.');
+    } catch (error) {
+        failed(error, item.id);
+    } finally { busy = false; paintControls(); }
+}
+$('menu-export').addEventListener('click', downloadFits);
+$('download').addEventListener('click', downloadFits);
+$('download-all').addEventListener('click', async () => {
+    if (busy) return;
+    busy = true;
+    paintControls();
+    message('Writing FITS collection…');
+    try {
+        const response = await fetch('/review/fits.zip', {method: 'POST', headers});
+        if (!response.ok) throw new Error((await response.json()).error || 'Could not download FITS.');
+        const url = URL.createObjectURL(await response.blob());
+        downloadFile(url, 'ssddr-fits.zip');
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        message('FITS collection download started.');
+    } catch (error) {
+        message(error.message, 'error');
+    } finally { busy = false; paintControls(); }
 });
 document.addEventListener('keydown', event => {
     if (workspaceVisible || busy || event.ctrlKey || event.altKey || event.metaKey || event.target.closest('input, select, dialog')) return;
@@ -806,4 +992,4 @@ document.addEventListener('keydown', event => {
     else return;
     event.preventDefault();
 });
-if (state) resume(); else paintControls();
+paintControls();

@@ -40,7 +40,7 @@ def setup_astronomy(directory, salsa, kernel, manifest):
         (directory / source.stem).write_bytes(payload)
 
 
-def compare(download, reference):
+def compare(download, reference, *, table_imports=False):
     def exact(label, left, right):
         assert left.dtype == right.dtype and left.shape == right.shape, label
         np.testing.assert_array_equal(~np.isfinite(left), ~np.isfinite(right), err_msg=label)
@@ -63,6 +63,9 @@ def compare(download, reference):
                     continue
                 if index == 0 and new.keyword == "VERSION":
                     assert new.value.startswith("Online "), new.value
+                elif table_imports and index == 1 and new.keyword in ("CALGEN1", "CALGEN2"):
+                    # The Desktop cache assigns a UUID. Online hashes the paired table bytes.
+                    assert len(old.value) == 32 and len(new.value) == 64
                 else:
                     assert index == 1 and new.keyword == "DOPP_VSU", (new, old)
                     assert abs(new.value - old.value) <= 2 * abs(np.spacing(old.value)), (new, old)
@@ -100,6 +103,7 @@ def main():
     parser.add_argument("--mode", choices=("on-off", "frequency-switch"), default="on-off")
     parser.add_argument("--screenshots", type=Path)
     parser.add_argument("--scan-review-only", action="store_true", help="check scan colors, local inputs and rapid navigation")
+    parser.add_argument("--workspace", action="store_true", help="exercise the multi-observation manual acceptance workflow")
     parser.add_argument("--scale", choices=("1", "1.5"), default="1", help="Firefox device pixel ratio")
     parser.add_argument("--desktop-source", type=Path, help="exact Desktop source snapshot for the comparison")
     parser.add_argument("--desktop-salsa", type=Path, help="exact SALSA source for the Desktop subprocess")
@@ -187,6 +191,14 @@ user_pref("browser.helperApps.neverAsk.saveToDisk", "application/fits");
                     candidate = archive.with_name("g111p25_20170205.tar.bz2")
                 if args.scan_review_only:
                     exercise_scan_review(browser, online_url, candidate, args.mode, screenshots, float(args.scale))
+                    browser.command("WebDriver:DeleteSession")
+                    return
+                if args.workspace:
+                    from browser_ssddr_workspace import exercise_workspace
+
+                    exercise_workspace(browser, online_url, root, astronomy, downloads, bad_archive, salsa,
+                                       args.ssddr_source.resolve(), args.desktop_python, args.desktop_source,
+                                       args.desktop_salsa, compare, screenshots)
                     browser.command("WebDriver:DeleteSession")
                     return
                 frozen_regression(root, astronomy, archive, capture, reference, compare)

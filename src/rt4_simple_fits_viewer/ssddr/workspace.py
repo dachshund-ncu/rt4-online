@@ -46,6 +46,11 @@ class Polarization:
         self.summary = False
         self.confirmed = False
 
+    def set_calibration(self, factor, table=None):
+        if (self.factor, self.table) != (factor, table):
+            self.factor, self.table = factor, table
+            self.confirmed = False
+
 
 @dataclass
 class Workspace:
@@ -55,7 +60,7 @@ class Workspace:
     rhc_unlocked: bool = False
     index_pairing: tuple | None = None
     tables: dict = field(default_factory=dict)
-    automatic_calibration: bool = False
+    automatic_calibration: bool = True
 
     @classmethod
     def create(cls, metadata, defaults):
@@ -93,9 +98,17 @@ class Workspace:
             return "LHC and RHC spectral grids differ. Their samples can only be combined by channel index."
         return None
 
+    def calibration_block(self, pol):
+        if self.automatic_calibration and self.polarizations[pol].factor is None:
+            return f"{pol} needs a calibration table or manual Jy/K coefficient. To work in K, turn calibration off."
+        return None
+
     @property
     def export_block(self):
         left, right = (self.polarizations[pol] for pol in POLARIZATIONS)
+        for pol in POLARIZATIONS:
+            if self.polarizations[pol].summary and (reason := self.calibration_block(pol)):
+                return reason
         if not (left.confirmed and right.confirmed):
             return "Confirm both polarization summaries before exporting."
         if (left.factor is None) != (right.factor is None):
@@ -108,6 +121,7 @@ class Workspace:
         if self.export_block:
             return None
         return tuple((row.bbc, row.factor, row.table, row.final,
+                      tuple(sorted((i, pair.status) for i, pair in row.decisions.items() if pair.status != "undecided")),
                       tuple((i, row.decisions[i].fit, row.decisions[i].edits) for i in row.order))
                      for row in (self.polarizations[pol] for pol in POLARIZATIONS))
 
@@ -121,6 +135,7 @@ class Workspace:
             polarizations[pol] = dict(
                 bbc=row.bbc, order=[ids[i] for i in row.order], summary=row.summary,
                 confirmed=row.confirmed, factor=row.factor, scan_fit=fit_data(row.scan_fit),
+                calibration_block=self.calibration_block(pol) if row.summary else None,
                 table=row.table.band if row.table else None,
                 final=[{"kind": "fit", **fit_data(step)} if isinstance(step, Fit)
                        else dict(kind="edit", bounds=step) for step in row.final],
@@ -211,7 +226,7 @@ def apply_table(workspace, row, pol, *, required):
             raise ReviewError(f"No imported calibration table covers BBC {row.bbc} at {rest_mhz:g} MHz.")
         return
     evaluated = table.evaluate(rest_mhz=rest_mhz, observation_mjd=workspace.metadata["mjd"], polarization=pol)
-    row.factor, row.table = evaluated.factor, table
+    row.set_calibration(evaluated.factor, table)
 
 
 def transition(workspace, command):
@@ -221,7 +236,16 @@ def transition(workspace, command):
         enabled = command.get("enabled")
         if type(enabled) is not bool:
             raise ReviewError("Choose whether the manual summary should apply the available tables.")
-        workspace.automatic_calibration = enabled
+        if workspace.automatic_calibration != enabled:
+            workspace.automatic_calibration = enabled
+            for row in workspace.polarizations.values():
+                if not enabled:
+                    row.set_calibration(None)
+                elif row.factor is None:
+                    row.confirmed = False
+            if workspace.stage == "Export" and workspace.export_block:
+                workspace.stage = next((name for name in POLARIZATIONS if not workspace.polarizations[name].confirmed),
+                                       workspace.stage)
         return None, None
     if action == "index_pairing":
         if workspace.stage != "Export" or not workspace.grid_warning:
@@ -255,6 +279,8 @@ def transition(workspace, command):
     if not row.summary:
         raise ReviewError("Open the polarization summary before editing the stack or confirming.")
     if action == "confirm":
+        if reason := workspace.calibration_block(pol):
+            raise ReviewError(reason)
         row.confirmed = True
         if pol == "LHC":
             workspace.rhc_unlocked = True
@@ -276,7 +302,7 @@ def transition(workspace, command):
         factor = command.get("factor")
         if factor is not None and (type(factor) not in (int, float) or not isfinite(factor) or factor <= 0):
             raise ReviewError("Enter a positive finite factor in Jy/K, or select K.")
-        row.factor, row.table = factor, None
+        row.set_calibration(factor)
     elif action == "table_calibration":
         apply_table(workspace, row, pol, required=True)
     else:

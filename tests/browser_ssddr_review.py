@@ -203,6 +203,8 @@ def exercise_scan_review(browser, url, archive, mode, screenshots, scale):
         document.querySelector('#observing-mode').value = arguments[0];
     """, mode)
     browser.command("WebDriver:ElementSendKeys", id=browser.element("#archive"), text=str(archive))
+    browser.until("return !document.querySelector('#open-archive').disabled", "archive did not stage")
+    browser.click("#disable-tables")
     browser.click("#open-archive")
 
     def current(number, pol="LHC"):
@@ -409,16 +411,19 @@ def exercise_review(browser, url, archive, bad_archive, downloads, *, observing_
             browser.screenshot(screenshots / f"web-{observing_mode}-{name}.png")
 
     def upload(path):
-        browser.command("WebDriver:ElementSendKeys", id=browser.element("#archive"), text=str(path))
         browser.js("""
             const select = document.querySelector('#observing-mode');
             select.value = arguments[0];
             select.dispatchEvent(new Event('change', {bubbles: true}));
         """, observing_mode)
-        if path == archive:
-            snapshot("workspace")
+        browser.command("WebDriver:ElementSendKeys", id=browser.element("#archive"), text=str(path))
+        if path != archive:
+            browser.until("return !document.querySelector('#archive-errors').hidden", "invalid archive was not reported")
+            return
+        browser.until("return !document.querySelector('#open-archive').disabled", "archive did not stage")
+        snapshot("workspace")
         browser.click("#open-archive")
-        wait_for(lambda: browser.js("return !document.querySelector('#open-archive').disabled"), "upload never finished", timeout=195)
+        wait_for(lambda: browser.js("return !document.querySelector('#open-archive').disabled"), "opening never finished", timeout=195)
 
     def update(selector):
         begin = browser.js("return window.workspaceReplies.length")
@@ -509,12 +514,11 @@ def exercise_review(browser, url, archive, bad_archive, downloads, *, observing_
 
     def download_fits():
         path = downloads / browser.js("return document.querySelector('#exported-name').value")
-        browser.click("#download")
         return wait_for(lambda: path if path.is_file() and path.stat().st_size and not list(downloads.glob("*.part")) else None,
                         "Firefox did not download the FITS")
 
     upload(bad_archive)
-    assert "RAW archive is invalid" in browser.js("return document.querySelector('#status').textContent")
+    assert "RAW archive is invalid" in browser.js("return document.querySelector('#archive-errors').textContent")
     upload(archive)
     view(); view("#overview")
     snapshot("scan")
@@ -620,9 +624,9 @@ def exercise_review(browser, url, archive, bad_archive, downloads, *, observing_
     update("#calibration-form button[type=submit]")
     update("#confirm")
     view("#combined-plot")
-    update("#export")
+    update("#download")
     exported_state = browser.js("return [...window.workspaceReplies].reverse().find(e => e.body?.download).body.state")
-    prior = browser.js("return document.querySelector('#download').href")
+    prior = browser.js("return [...window.workspaceReplies].reverse().find(e => e.body?.download).body.download")
     result = download_fits().rename(downloads / "initial-reduced.fits")
     snapshot("final")
 
@@ -664,9 +668,9 @@ def exercise_review(browser, url, archive, bad_archive, downloads, *, observing_
     assert "1.15 Jy/K" in browser.js("return document.querySelector('#calibration-status').textContent")
     update("#confirm")
     view("#combined-plot")
-    update("#export")
+    update("#download")
     current = browser.js("return [...window.workspaceReplies].reverse().find(e => e.body?.download).body")
-    current_url = browser.js("return document.querySelector('#download').href")
+    current_url = current["download"]
     assert current["state"]["id"] == exported_state["id"]
     assert current["state"]["polarizations"]["RHC"] == exported_state["polarizations"]["RHC"]
     assert current_url != prior
@@ -742,7 +746,8 @@ print("Desktop build", version("simpleSingleDishDataReductor"))
 '''
 
 
-def desktop_reference(root, astronomy, desktop, desktop_python, archive, settings, *, source=None, salsa=None):
+def desktop_reference(root, astronomy, desktop, desktop_python, archive, settings, *, source=None, salsa=None,
+                      script=DESKTOP, arguments=()):
     import os
 
     interpreter = desktop_python or desktop / ".venv/bin/python"
@@ -762,6 +767,6 @@ def desktop_reference(root, astronomy, desktop, desktop_python, archive, setting
     pythonpath = [source / "src", isolated] + ([salsa.resolve()] if salsa else [])
     env = dict(os.environ, PYTHONPATH=os.pathsep.join(map(str, pythonpath)), PYTHONDONTWRITEBYTECODE="1",
                XDG_DATA_HOME=str(root / "desktop-data"))
-    subprocess.run([sys.executable, "-c", DESKTOP, str(astronomy), str(target), str(archive)],
+    subprocess.run([sys.executable, "-c", script, str(astronomy), str(target), str(archive), *map(str, arguments)],
                    input=json.dumps(settings), text=True, cwd=root, env=env, check=True)
     return target

@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import re
 from threading import Event
+from zipfile import ZipFile
 
 import pytest
 
@@ -37,6 +38,7 @@ def online(monkeypatch):
         return 0
 
     monkeypatch.setattr(review_routes, "run_worker", worker)
+    monkeypatch.setattr(review_routes, "validate_archive", lambda _: None)
     monkeypatch.setattr(ssddr.ViewWorker, "run", lambda self, directory: worker(directory, None, operation="view"))
     app = ssddr.create_app(config={"TESTING": True, "SSDDR_BBC_DEFAULTS": (2, 4)})
     storage = app.extensions["ssddr_storage"]
@@ -51,9 +53,17 @@ def open_online(app):
     return client, {"X-CSRF-Token": token}
 
 
-def prepare(client, headers):
+def add(client, headers, calibration="off"):
     return client.post("/review", headers=headers,
-                       data={"archive": (BytesIO(b"raw"), "../../observation.tar.bz2"), "mode": "on-off"})
+                       data={"archive": (BytesIO(b"raw"), "../../observation.tar.bz2"), "mode": "on-off",
+                             **({"table_calibration": calibration} if calibration else {})})
+
+
+def prepare(client, headers, calibration="off"):
+    response = add(client, headers, calibration)
+    if response.status_code != 200:
+        return response
+    return call(client, headers, response.json["entry"], "open")
 
 
 def call(client, headers, state, operation="command", **data):
@@ -112,7 +122,7 @@ def test_superseded_worker_cannot_publish(online):
             resume.set()
         response = job.result(timeout=5)
     assert response.status_code == 409 and response.json["state"] == updated
-    assert not list(root.glob("review-*/cache.pickle"))
+    assert not list(root.glob("review-*/data/cache.pickle"))
 
 
 def test_scan_review_parts_preserve_revision_and_command_validation(online):
@@ -146,6 +156,8 @@ def test_current_download_is_revoked_when_one_polarization_changes(online):
     assert client.get(download).data == b"mock FITS"
     assert open_online(app)[0].get(download).status_code == 404
     state = action(client, headers, state, "RHC", "reject", pair="prepared.1")
+    assert client.get(download).status_code == 404
+    download = call(client, headers, state, "export").json["download"]
     assert client.get(download).data == b"mock FITS"
     state = action(client, headers, state, "RHC", "reject", pair="prepared.0")
     assert state["polarizations"]["LHC"]["confirmed"]
@@ -157,8 +169,9 @@ def test_current_download_is_revoked_when_one_polarization_changes(online):
 def test_local_calibration_tables_are_private_and_apply_to_the_selected_pol(online):
     app, _, _, _ = online
     client, headers = open_online(app)
-    state = prepare(client, headers).json["state"]
+    state = prepare(client, headers, calibration=None).json["state"]
     route = f"/review/{state['id']}/calibration"
+    assert state["automatic_calibration"]
 
     def files(revision, first=b"8118 2\n8120 4\n"):
         return {"revision": revision, "band": "CALTAB_M", "lhc": (BytesIO(first), "lhc.txt"),
@@ -173,9 +186,60 @@ def test_local_calibration_tables_are_private_and_apply_to_the_selected_pol(onli
     assert state["available_tables"] == {"CALTAB_M": [5.9, 7.0]}
     state = action(client, headers, state, "LHC", "accept", pair="prepared.0")
     state = action(client, headers, state, "LHC", "summary")
-    assert state["polarizations"]["LHC"]["factor"] is None
-    state = action(client, headers, state, "LHC", "table_calibration")
     assert (state["polarizations"]["LHC"]["factor"], state["polarizations"]["LHC"]["table"]) == (3, "CALTAB_M")
     assert state["polarizations"]["RHC"]["factor"] is None
     state = action(client, headers, state, "LHC", "calibrate", factor=1.5)
     assert (state["polarizations"]["LHC"]["factor"], state["polarizations"]["LHC"]["table"]) == (1.5, None)
+
+
+def test_removing_entry_rejects_late_science_and_preserves_neighbors(online):
+    app, root, blocked, resume = online
+    client, headers = open_online(app)
+    state = prepare(client, headers).json["state"]
+    neighbor = add(client, headers).json["entry"]
+    assert state["id"] != neighbor["id"] and state["filename"] == neighbor["filename"]
+    blocked.set()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        task = pool.submit(call, client, headers, state, "preview", pol="LHC", view="scan", pair="prepared.0")
+        try:
+            from time import monotonic, sleep
+            until = monotonic() + 4
+            while not list(root.glob("job-*/request.pickle")) and monotonic() < until:
+                sleep(0.01)
+            assert list(root.glob("job-*/request.pickle"))
+            url = f"/review/{state['id']}"
+            assert open_online(app)[0].delete(url, headers=headers, json={"revision": state["revision"]}).status_code == 403
+            assert client.delete(url, headers=headers, json={"revision": state["revision"]}).json == {"removed": state["id"]}
+        finally:
+            resume.set()
+        assert task.result(timeout=5).json["kind"] == "gone"
+    assert not (root / f"review-{state['id']}").exists()
+    assert (root / f"review-{neighbor['id']}" / "observation.tar.bz2").exists()
+
+
+def test_zip_includes_only_completed_entries_and_resolves_filename_collisions(online):
+    app, _, _, _ = online
+    client, headers = open_online(app)
+    completed = []
+    for _ in range(2):
+        state = prepare(client, headers).json["state"]
+        for pol, slot in (("LHC", 2), ("RHC", 3)):
+            state = action(client, headers, state, pol, "bbc", slot=slot)
+            state = action(client, headers, state, pol, "accept", pair="prepared.0")
+            state = action(client, headers, state, pol, "summary")
+            state = action(client, headers, state, pol, "confirm")
+        completed.append(state)
+    add(client, headers)
+    first, second = [call(client, headers, state, "export").json["download"] for state in completed]
+
+    def zip_names():
+        response = client.post("/review/fits.zip", headers=headers)
+        assert response.status_code == 200
+        with ZipFile(BytesIO(response.data)) as archive:
+            return archive.namelist()
+
+    assert zip_names() == ["example_581190000.fits", "example_581190000-2.fits"]
+    action(client, headers, completed[0], "LHC", "reject", pair="prepared.0")
+    assert client.get(first).status_code == 404
+    assert client.get(second).status_code == 200
+    assert zip_names() == ["example_581190000.fits"]
