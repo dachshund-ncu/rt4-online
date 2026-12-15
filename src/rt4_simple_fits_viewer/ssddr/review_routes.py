@@ -428,8 +428,13 @@ def register_review(app, root, active, astronomy_dir, downloads, defaults, view_
                 index = None
                 if operation == "command":
                     workspace = deepcopy(workspace)
-                    view, index = transition(workspace, body)
                     action = body.get("action")
+                    if action == "summary" and workspace.automatic_calibration and workspace.pol(pol).factor is None:
+                        frequency = rest_frequency(workspace, pol)
+                        band = band_for(frequency) if frequency is not None else None
+                        if band not in workspace.tables and (tables := calibration_cache.available(band)) is not None:
+                            workspace.tables[band] = tables
+                    view, index = transition(workspace, body)
                     if action == "reject" and parts == ["stack"]:
                         view = "scan"
                     if view == "scan" and parts is not None:

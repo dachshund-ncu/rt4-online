@@ -9,7 +9,7 @@ from astropy.io import fits
 import numpy as np
 
 from browser_smoke import wait_for
-from browser_ssddr_review import desktop_reference
+from browser_ssddr_review import desktop_reference, dismiss_calibration_download
 
 
 DESKTOP_TABLES = '''
@@ -209,6 +209,7 @@ def exercise_workspace(browser, url, root, astronomy, downloads, invalid, salsa,
     summary(c, "LHC")
     assert browser.js("return document.querySelector('#confirm').disabled")
     assert "manual Jy/K coefficient" in browser.js("return document.querySelector('#calibration-status').textContent")
+    dismiss_calibration_download(browser)
     browser.click("#manual-factor")
     browser.command("WebDriver:ElementSendKeys", id=browser.element("#factor"), text="1.7")
     browser.click('#calibration-form button[type="submit"]')
@@ -324,6 +325,7 @@ def exercise_workspace(browser, url, root, astronomy, downloads, invalid, salsa,
         browser.click("#summary-tab")
         ready()
         summary(b, pol)
+        assert not browser.js("return document.querySelector('#calibration-download-dialog').open")
         browser.until("return summaryPlots['final-plot']?.unit === 'Antenna temperature (K)'", "K preview did not draw")
         browser.click("#confirm")
         ready()

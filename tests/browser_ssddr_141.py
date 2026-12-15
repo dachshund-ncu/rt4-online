@@ -43,14 +43,46 @@ def exercise_acceptance(browser, url, root, astronomy, downloads, archive, deskt
         if pol == "LHC":
             assert review.state()["available_tables"] == {}
             assert browser.js("return document.querySelector('#confirm').disabled")
-            assert browser.js("return document.querySelector('#use-tables').textContent.trim()") == "Get calibration tables"
+            download_button = "#download-calibration-tables"
+            assert browser.js("return document.querySelector('#calibration-download-dialog').open")
+            assert browser.js("return document.querySelector('#download-calibration-tables').textContent") == "Download calibration tables"
             capture("cold-summary")
-            review.click("#use-tables")
+            browser.js("""
+                const fetchTables = window.fetch;
+                let retry = false;
+                window.fetch = async (url, options) => {
+                    if (!String(url).endsWith('/calibration/fetch')) return fetchTables(url, options);
+                    if (!retry) {
+                        retry = true;
+                        return new Response(JSON.stringify({error: 'Calibration download temporarily unavailable.'}), {status: 503});
+                    }
+                    const response = await fetchTables(url, options);
+                    await new Promise(resolve => { window.completeCalibrationDownload = resolve; });
+                    return response;
+                };
+            """)
+            browser.click(download_button)
+            review.idle(error=True)
+            assert browser.js("""
+                const note = document.querySelector('#calibration-download-note');
+                return note.dataset.kind === 'error' && note.textContent.includes('temporarily unavailable') &&
+                    !document.querySelector('#download-calibration-tables').disabled &&
+                    document.querySelector('#calibration-download-dialog').open &&
+                    document.querySelector('#confirm').disabled;
+            """)
+            browser.click(download_button)
+            browser.until("return !!window.completeCalibrationDownload", "live download response did not arrive")
+            assert browser.js("""
+                return document.querySelector('#calibration-download-note').textContent.includes('Downloading') &&
+                    document.querySelector('#download-calibration-tables').disabled;
+            """)
+            browser.js("window.completeCalibrationDownload()")
+            review.idle()
             acquisition = browser.js("return requests.find(x => x.url.endsWith('/calibration/fetch')).body")
             assert acquisition["source"] == "fetched" and acquisition["band"] == "CALTAB_M"
             summary = review.reply("table_calibration")
-        else:
-            assert browser.js("return requests.filter(x => x.url.endsWith('/calibration/fetch')).length") == 1
+        assert not browser.js("return document.querySelector('#calibration-download-dialog').open")
+        assert browser.js("return requests.filter(x => x.url.endsWith('/calibration/fetch')).length") == 1
         factor = review.state()["polarizations"][pol]["factor"]
         bbc = review.state()["polarizations"][pol]["bbc"]
         calibrated = summary["plots"]["calibrated"]
@@ -60,11 +92,28 @@ def exercise_acceptance(browser, url, root, astronomy, downloads, archive, deskt
         np.testing.assert_array_equal(samples, np.asarray(unscaled) * factor)
         browser.until(f"return rendered['final-plot']?.data.traces[0].samples[123] === {samples[123]!r}",
                       "calibrated samples did not reach the canvas")
+        assert browser.js("""
+            const label = String(arguments[0]) + ' Jy/K';
+            const spectrum = document.querySelector('#final-panel .legend');
+            const epoch = document.querySelector('#calibration-epoch-panel .legend');
+            const sidebar = document.querySelector('.reduction-sidebar');
+            return spectrum.getClientRects().length && spectrum.textContent.includes(label) &&
+                epoch.getClientRects().length && epoch.textContent.includes(label) &&
+                !sidebar.innerText.includes(label) && !sidebar.innerText.includes('CALTAB_M');
+        """, factor)
         plotted[pol] = samples
         evaluation = summary["plots"]["calibration"]
         assert evaluation["epochs"] == [59140, 59140] and evaluation["method"] == "ENDPOINT"
         print(f"{pol} BBC {bbc}: {acquisition['urls'][pol]} · {factor:.14g} Jy/K · MJD {evaluation['epochs'][0]}")
         capture(f"calibrated-{pol.lower()}")
+        if pol == "LHC":
+            browser.click("#pairs-tab")
+            review.wait_scan(1)
+            browser.click("#summary-tab")
+            browser.until("return document.querySelector('#calibration-epoch-panel .legend').getClientRects().length > 0",
+                          "reopened summary did not show the calibration")
+            assert not browser.js("return document.querySelector('#calibration-download-dialog').open")
+            assert browser.js("return requests.filter(x => x.request.action === 'table_calibration').length") == 1
         review.click("#confirm")
     review.click("#download")
     reply = browser.js("return [...requests].reverse().find(x => x.body?.download).body")
@@ -82,7 +131,7 @@ def exercise_acceptance(browser, url, root, astronomy, downloads, archive, deskt
         for pol, samples in plotted.items():
             np.testing.assert_array_equal(samples, desktop_preview[pol])
     compare(downloaded, reference, table_imports=True)
-    print("PASS ordinary launcher, live calibration from empty cache, exact Desktop preview and Jy FITS")
+    print("PASS cold download and retry, calibrated summary reopen, plot legends and exact Desktop Jy FITS")
 
     browser.click("#back-workspace")
     open_observation()
@@ -100,6 +149,10 @@ def exercise_acceptance(browser, url, root, astronomy, downloads, archive, deskt
 
     def click(to):
         browser.pointer([move(to), dict(type="pointerDown", button=0), dict(type="pointerUp", button=0)])
+
+    def click_bound(to):
+        drifted = (to[0] + 6, to[1] + 3)
+        browser.pointer([move(to), dict(type="pointerDown", button=0), move(drifted, 85), dict(type="pointerUp", button=0)])
 
     def select_method(value):
         current = browser.js("""
@@ -130,14 +183,14 @@ def exercise_acceptance(browser, url, root, astronomy, downloads, archive, deskt
         between = axis[(axis >= lower) & (axis <= upper)]
         expected = [float(between[0]), float(between[-1])]
         request_count = browser.js("return requests.length")
-        click(start)
+        click_bound(start)
         native = int(np.argmin(np.abs(axis - upper)))
         assert marks(plot, tool)[-1] == [axis[native]]
         assert browser.js("return document.querySelector('#channel-selection-status').value").endswith(f"Channel {native + 1}")
         select_method("drag")
         assert marks(plot, tool)[-1] == [axis[native]]
         select_method("click")
-        click(end)
+        click_bound(end)
         assert marks(plot, tool)[-1] == expected
 
         # A completed pair stays in place, and the same draft accepts a dragged interval.
@@ -216,8 +269,23 @@ def exercise_acceptance(browser, url, root, astronomy, downloads, archive, deskt
             assert after["decisions"][pair] == decision
     browser.until("return document.querySelector('#work-title').textContent === 'LHC · Stack summary'",
                   "threshold apply did not open the current summary")
+    assert review.state()["polarizations"]["LHC"]["factor"] == float(browser.js("""
+        return [...requests].find(x => x.request.action === 'table_calibration').body.state.polarizations.LHC.factor;
+    """))
+    assert not browser.js("return document.querySelector('#calibration-download-dialog').open")
+    assert browser.js("return requests.filter(x => x.url.endsWith('/calibration/fetch')).length") == 1
     print("PASS real pointer crosshair, button/I state, threshold click and explicit A apply")
 
     check_selection("final-plot", "fit", "fit_final")
     check_selection("final-plot", "edit", "edit_final")
-    print("PASS native click bounds, reversed inclusive endpoints and preserved drag intervals in scan and final tools")
+    print("PASS shared cache, native click bounds with drift, and drag intervals in scan and final tools")
+
+    browser.click("#manual-factor")
+    browser.js("document.querySelector('#factor').value = '2.5'")
+    review.click('#calibration-form button[type="submit"]')
+    browser.click("#pairs-tab")
+    browser.click("#summary-tab")
+    browser.until("return document.querySelector('#final-panel .legend').textContent.includes('2.5 Jy/K')",
+                  "reopening the summary lost the manual coefficient")
+    assert not browser.js("return document.querySelector('#calibration-download-dialog').open")
+    print("PASS manual coefficient preserved when reopening with matching tables in cache")

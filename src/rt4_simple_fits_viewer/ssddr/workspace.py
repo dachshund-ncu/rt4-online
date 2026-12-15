@@ -132,11 +132,13 @@ class Workspace:
 
         polarizations = {}
         ids = [pair["id"] for pair in self.metadata["pairs"]]
+        frequencies = {item["slot"]: item["rest_mhz"] for item in self.metadata["bbcs"]}
         for pol, row in self.polarizations.items():
             polarizations[pol] = dict(
                 bbc=row.bbc, order=[ids[i] for i in row.order], summary=row.summary,
                 confirmed=row.confirmed, factor=row.factor, scan_fit=fit_data(row.scan_fit),
                 calibration_block=self.calibration_block(pol) if row.summary else None,
+                calibration_band=band_for(frequencies[row.bbc]) if row.bbc is not None else None,
                 table=row.table.band if row.table else None,
                 final=[{"kind": "fit", **fit_data(step)} if isinstance(step, Fit)
                        else dict(kind="edit", bounds=step) for step in row.final],

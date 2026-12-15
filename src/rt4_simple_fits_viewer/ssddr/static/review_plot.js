@@ -1,4 +1,5 @@
 const ticks = new Intl.NumberFormat(undefined, {maximumSignificantDigits: 6, useGrouping: false});
+const channelClickTolerance = 8; // CSS pixels
 const intervalColors = {fit: '--accepted', edit: '--removal-color'};
 const traceColors = {
     'Scan': '--residual-color', 'Fit samples': '--continuum-color', 'Baseline': '--fit-color',
@@ -63,7 +64,7 @@ export class SpectrumPlot {
             const label = document.createElement('button');
             label.type = 'button';
             label.style.setProperty('--trace', `var(${this.color(trace)})`);
-            label.textContent = trace.name;
+            label.textContent = trace.legendLabel ?? trace.name;
             label.setAttribute('aria-pressed', String(!this.isHidden(trace)));
             label.addEventListener('click', () => {
                 if (!this.hiddenSeries.has(this.key)) this.hiddenSeries.set(this.key, new Map());
@@ -221,11 +222,15 @@ export class SpectrumPlot {
             if (dy) this.vertical.set(this.key, [low + dy, high + dy]);
             this.setRange(first + delta, last + delta);
         } else if (this.drag.method === 'drag') this.redraw();
+        else if (this.select && this.drag.method === 'click' &&
+                 Math.hypot(x - this.drag.x, y - this.drag.y) > channelClickTolerance) {
+            this.drag.exceededClickTolerance = true;
+        }
     }
 
     end(event) {
         if (!this.drag || !this.data) return;
-        const {x: start, y: startY, method, pan} = this.drag;
+        const {x: start, y: startY, method, pan, exceededClickTolerance} = this.drag;
         const end = this.pixel(event);
         const y = this.pixelY(event);
         this.drag = null;
@@ -233,9 +238,9 @@ export class SpectrumPlot {
             const a = this.coordinate(start), b = this.coordinate(end);
             if (method === 'drag' && Math.abs(end - start) > 4) {
                 this.select.range(Math.min(a, b), Math.max(a, b));
-            } else if (method === 'click' && this.inPlot(start, startY) && this.inPlot(end, y) &&
-                       Math.hypot(end - start, y - startY) <= 4) {
-                this.select.bound(b, this.data.x);
+            } else if (method === 'click' && !exceededClickTolerance && this.inPlot(start, startY) &&
+                       Math.hypot(end - start, y - startY) <= channelClickTolerance) {
+                this.select.bound(a, this.data.x);
             }
         } else if (this.inspect && Math.abs(end - start) <= 4) {
             const [low, high] = this.yView;

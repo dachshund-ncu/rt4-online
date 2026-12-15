@@ -69,11 +69,17 @@ class CalibrationCache:
         self.tables = {}
         self.locks = {band: Lock() for band in DESKTOP_BANDS}
 
+    def available(self, band):
+        # A complete pair is published at once. Readers need no download lock.
+        cached = self.tables.get(band)
+        if cached and monotonic() < cached[0]:
+            return cached[1]
+        return None
+
     def acquire(self, band):
         with self.locks[band]:
-            cached = self.tables.get(band)
-            if cached and monotonic() < cached[0]:
-                return cached[1], "cached"
+            if cached := self.available(band):
+                return cached, "cached"
             contents = []
             for pol, share in zip(("LHC", "RHC"), DESKTOP_SHARES[band], strict=True):
                 try:

@@ -213,8 +213,10 @@ def test_remote_calibration_retries_a_partial_pair_before_caching(online, monkey
     assert call(client, headers, state, "calibration/fetch", pol="LHC").json["source"] == "fetched"
     assert call(client, headers, state, "calibration/fetch", pol="LHC").status_code == 409
     neighbor = prepare(client, headers, calibration=None).json["state"]
-    response = call(client, headers, neighbor, "calibration/fetch", pol="LHC")
-    assert response.json["source"] == "cached"
+    neighbor = action(client, headers, neighbor, "LHC", "accept", pair="prepared.0")
+    neighbor = action(client, headers, neighbor, "LHC", "summary")
+    assert neighbor["polarizations"]["LHC"]["factor"] == 3
+    assert neighbor["polarizations"]["LHC"]["table"] == "CALTAB_M"
     assert calls == list(shares) * 2
 
 

@@ -152,7 +152,7 @@ summary:hover { background: var(--hover); }
 .chart-panel { position: relative; height: 100%; min-width: 0; min-height: 0; }
 .chart-panel canvas { display: block; width: 100%; height: 100%; touch-action: none; color: var(--ink); }
 .legend { position: absolute; z-index: 1; right: 12px; top: 11px; border: 1px solid var(--line); background: color-mix(in srgb, var(--panel) 90%, transparent); padding: 7px 8px; display: grid; gap: 5px; font-size: 12px; pointer-events: none; }
-.legend:empty, .spectral-pair .legend, .diagnostics .legend, #calibration-epoch-panel .legend { display: none; }
+.legend:empty, .spectral-pair .legend, .diagnostics .legend { display: none; }
 .legend button, .legend button[aria-pressed="true"] { border: 0; padding: 2px 3px; min-height: 20px; pointer-events: auto; font-size: inherit; color: var(--ink); background: transparent; }
 .legend button[aria-pressed="false"] { opacity: .46; }
 .legend button::before { content: ''; width: 21px; border-top: 1px solid var(--trace); margin-right: 2px; }
@@ -177,7 +177,8 @@ dialog h2 { margin: 0 0 10px; font-size: 16px; }
 dialog dd { margin: 0; }
 .dialog-actions { display: flex; gap: 6px; justify-content: end; margin-top: 10px; }
 #tables-form > label { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 8px 0; }
-#tables-error, #default-note { color: var(--danger); }
+#tables-error, #default-note, #calibration-download-note[data-kind="error"] { color: var(--danger); }
+#calibration-download-dialog { max-width: min(28rem, calc(100vw - 2rem)); }
 #table-preference { align-self: start; display: flex; align-items: center; gap: 5px; }
 #table-preference input { accent-color: var(--accent); }
 #download[aria-disabled="true"] { pointer-events: none; }

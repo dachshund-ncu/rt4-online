@@ -14,7 +14,7 @@ from astropy.io import fits
 import numpy as np
 
 from browser_smoke import wait_for
-from browser_ssddr_review import desktop_reference
+from browser_ssddr_review import desktop_reference, dismiss_calibration_download
 from browser_ssddr_workspace import DESKTOP_TABLES
 
 
@@ -320,6 +320,7 @@ def exercise_followups(browser, online_port, root, astronomy, downloads, invalid
         capture("degree-10-scan")
         review.click("#accept")
         review.click("#summary-tab")
+        dismiss_calibration_download(browser)
         browser.key("t")
         review.idle()
         action = review.reply("fit_final")
@@ -393,13 +394,19 @@ def exercise_followups(browser, online_port, root, astronomy, downloads, invalid
         assert cut != new_cut and new_cut > values[excluded]
         assert review.state()["polarizations"]["LHC"] == original
         assert not browser.js("return requests.some(x => x.request.action === 'threshold_scan')")
-        assert browser.js("""
+        outside = browser.js("""
+            const rect = document.querySelector('#temperature').getBoundingClientRect();
+            return [Math.round(rect.left + rect.width / 2), Math.round(rect.top + rect.height / 2)];
+        """)
+        browser.pointer([dict(type="pointerMove", x=outside[0], y=outside[1], origin="viewport")])
+        browser.until("""
             const plot = rendered.amplitude, [lo, hi] = plot.yView;
+            if (plot.frame || plot.thresholdCursor) return false;
             const y = Math.round(devicePixelRatio * (plot.bottom -
                 (plot.bottom - plot.top) * (plot.data.threshold - lo) / (hi - lo)));
             const data = plot.canvas.getContext('2d').getImageData(Math.round(plot.left * devicePixelRatio) + 10, y, 80, 1).data;
-            return data.some((value, i) => i % 4 === 2 && value > 180);
-        """)
+            return data.some((value, i) => i % 4 === 2 && value > 180 && value > data[i - 2] + 45);
+        """, "the committed threshold line did not paint after the crosshair left")
         capture("threshold-preview")
         browser.key("a")
         review.idle()
@@ -418,6 +425,7 @@ def exercise_followups(browser, online_port, root, astronomy, downloads, invalid
         assert browser.js("return requests.filter(x => x.request.action === 'threshold_scan').length") == 1
         print("PASS actual Firefox I/A keys, native BBC amplitude threshold, ordering and manual decisions")
 
+        dismiss_calibration_download(browser)
         browser.click("#back-workspace")
         browser.command("WebDriver:ElementSendKeys", id=browser.element("#archive"), text=str(archive))
         review.idle()
@@ -432,6 +440,7 @@ def exercise_followups(browser, online_port, root, astronomy, downloads, invalid
         for pol in ("LHC", "RHC"):
             review.click("#accept")
             review.click("#summary-tab")
+            dismiss_calibration_download(browser)
             browser.click(".menubar details:nth-of-type(2) summary")
             review.click("#menu-fetch-tables")
             state = review.state()

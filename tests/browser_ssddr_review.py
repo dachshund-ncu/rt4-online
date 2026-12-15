@@ -181,6 +181,11 @@ def assert_axis_wheel_zoom(browser):
     print("Firefox verified axis-only wheel zoom, linked bounds, native marker channels and page scrolling")
 
 
+def dismiss_calibration_download(browser):
+    if browser.js("return document.querySelector('#calibration-download-dialog').open"):
+        browser.click("#dismiss-calibration-download")
+
+
 def exercise_scan_review(browser, url, archive, mode, screenshots, scale):
     browser.command("WebDriver:Navigate", url=url)
     browser.js("""
@@ -573,6 +578,7 @@ def exercise_review(browser, url, archive, bad_archive, downloads, *, observing_
         "return [...window.workspaceReplies].reverse().find(e => e.body?.state).body.state.pairs.length")
     assert set(recorded_scans[0]) == {"BBC_1", "BBC_2", "BBC_3", "BBC_4"}
     update("#summary-tab")
+    dismiss_calibration_download(browser)
     view("#final-plot"); snapshot("summary")
     assert "Stack summary" in browser.js("return document.querySelector('#work-title').textContent")
     browser.click("#pairs-tab"); view()
@@ -581,6 +587,7 @@ def exercise_review(browser, url, archive, bad_archive, downloads, *, observing_
     assert browser.js("return document.querySelector('#summary-tab').disabled")
     update("#accept")
     update("#summary-tab")
+    dismiss_calibration_download(browser)
     axis = browser.js("return [...window.workspaceReplies].reverse().find(e => e.body?.plots?.final).body.plots.final.x")
     divisor = 4096 // len(axis)
     browser.click('[data-tool="fit"]')
@@ -611,8 +618,8 @@ def exercise_review(browser, url, archive, bad_archive, downloads, *, observing_
         return state.bbcs.find(bbc => bbc.slot === state.polarizations.LHC.bbc).rest_mhz;
     """)
     if 5900 < rest_mhz < 7000:
-        update("#use-tables")
-        assert "1.75 Jy/K · CALTAB_M" in browser.js("return document.querySelector('#calibration-status').textContent")
+        browser.until("return document.querySelector('#final-panel .legend').textContent.includes('1.75 Jy/K')",
+                      "imported calibration was not applied to the open summary")
     else:
         assert browser.js("return document.querySelector('#use-tables span:last-child').textContent") == "Get calibration tables"
         if not 8000 < rest_mhz < 14000:
@@ -634,6 +641,7 @@ def exercise_review(browser, url, archive, bad_archive, downloads, *, observing_
     fit_scan()
     update("#accept")
     update("#summary-tab")
+    dismiss_calibration_download(browser)
     browser.click("#manual-factor")
     set_input("#factor", 1.35)
     update("#calibration-form button[type=submit]")
@@ -680,7 +688,7 @@ def exercise_review(browser, url, archive, bad_archive, downloads, *, observing_
     browser.until("return window.expiredStatus === 404", "the earlier FITS remained downloadable after the pair revision")
 
     update("#summary-tab")
-    assert "1.15 Jy/K" in browser.js("return document.querySelector('#calibration-status').textContent")
+    assert "1.15 Jy/K" in browser.js("return document.querySelector('#final-panel .legend').textContent")
     update("#confirm")
     view("#combined-plot")
     update("#download")

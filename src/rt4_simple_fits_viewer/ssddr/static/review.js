@@ -281,7 +281,8 @@ function paintControls() {
     $('manual-factor').disabled = busy;
     $('factor').disabled = busy;
     $('calibration-form').querySelector('button[type="submit"]').disabled = busy;
-    $('calibration-status').textContent = settings.calibration_block || calibrationLabel(settings);
+    $('calibration-status').hidden = !settings.calibration_block;
+    $('calibration-status').textContent = settings.calibration_block || '';
     $('confirm').disabled = busy || settings.confirmed || Boolean(settings.calibration_block);
     $('confirm').querySelector('span:last-child').textContent = pol === 'RHC' ? 'Finish reduction' : 'Finish polarization';
     $('stack-order').textContent = settings.order.map(id => state.pairs.find(item => item.id === id).number).join(' → ') || 'No accepted pairs';
@@ -378,10 +379,16 @@ function showPlots(data) {
     if (mode === 'combined') {
         combinedPlot.fill(data.combined || data.LHC || data.RHC, `${state.id}/export`);
     } else {
-        const display = {...data.calibrated, unit: data.calibrated.unit === 'K' ? 'Antenna temperature (K)' :
-            'Flux density (Jy), F = ' + row().factor + ' × Tₐ'};
+        const [spectrum, ...overlays] = data.calibrated.traces;
+        const factor = data.calibration.factor;
+        const label = factor === null ? '' : `${factor} Jy/K`;
+        const display = {...data.calibrated, unit: label ? 'Flux density (Jy)' : 'Antenna temperature (K)',
+            traces: [{...spectrum, legendLabel: label ? `Current spectrum · ${label}` : spectrum.name}, ...overlays]};
         finalPlot.fill(display, `${state.id}/${pol}/final`);
-        epochPlot.fill(data.epoch, `${state.id}/${pol}/mjd`);
+        epochPlot.legend.hidden = !label;
+        epochPlot.fill({...data.epoch, traces: data.epoch.traces.map(trace =>
+            trace.name === 'Observation epoch' && label ? {...trace, legendLabel: `Observation epoch · ${label}`} : trace
+        )}, `${state.id}/${pol}/mjd`);
     }
     syncTools();
 }
@@ -636,7 +643,8 @@ function navigate(stage, view = 'scan') {
     if (previous !== mode || mode !== 'scan') clearPlots();
     changeTool(mode === 'combined' ? 'pan' : 'fit');
     paintControls();
-    preview();
+    if (mode === 'final' && row().calibration_block) command('summary');
+    else preview();
 }
 
 function resume() {
@@ -762,6 +770,10 @@ async function command(action, fields = {}, advance = false) {
     paintControls();
     if (result.plots && mode !== 'scan') showPlots(result.plots);
     else preview();
+    if (action === 'summary' && row().calibration_block && row().calibration_band && !tableAvailable()) {
+        openCalibrationDownload();
+    }
+    return result;
 }
 
 function backToWorkspace() {
@@ -994,43 +1006,79 @@ $('calibration-form').addEventListener('submit', event => {
 });
 $('kelvin').addEventListener('click', () => command('calibrate', {factor: null}));
 function tableAvailable() {
-    const bbc = state.bbcs.find(item => item.slot === row().bbc);
-    return bbc && Object.values(state.available_tables).some(([low, high]) =>
-        bbc.rest_mhz / 1000 > low && bbc.rest_mhz / 1000 < high);
+    return Object.hasOwn(state.available_tables, row().calibration_band);
 }
 
-$('use-tables').addEventListener('click', () => tableAvailable() ? command('table_calibration') : fetchCalibration());
+function downloadNote(text, kind = '') {
+    const note = $('calibration-download-note');
+    note.textContent = text;
+    note.dataset.kind = kind;
+}
+
+function openCalibrationDownload() {
+    const dialog = $('calibration-download-dialog');
+    if (dialog.open) return;
+    downloadNote(`Download the calibration tables for ${pol}, BBC ${row().bbc} (${row().calibration_band}).`);
+    dialog.showModal();
+}
+
+$('use-tables').addEventListener('click', () => {
+    if (tableAvailable()) command('table_calibration');
+    else if (row().calibration_band) openCalibrationDownload();
+    else fetchCalibration();
+});
 $('menu-fetch-tables').addEventListener('click', fetchCalibration);
+$('download-calibration-tables').addEventListener('click', fetchCalibration);
+$('calibration-download-dialog').addEventListener('cancel', event => { if (busy) event.preventDefault(); });
+
 async function fetchCalibration() {
     const item = activeEntry();
     if (busy || !item?.prepared) return;
+    const dialog = $('calibration-download-dialog');
+    const fromDialog = dialog.open;
+    const buttons = dialog.querySelectorAll('button');
     const name = workspaceVisible ? (item.stage === 'Export' ? 'LHC' : item.stage) : pol;
-    const apply = !workspaceVisible && mode === 'final' && state.automatic_calibration && row().factor === null;
-    busy = true;
-    ++requestNumber;
-    paintControls();
-    message(`Checking Desktop calibration tables for ${name}…`);
+    const apply = !workspaceVisible && mode === 'final' && Boolean(row().calibration_block);
     let result;
-    try {
-        await previewJob;
-        result = await callEntry(item, 'calibration/fetch', {pol: name});
-        entries.set(item.id, result.state);
-        if (state?.id === item.id) rememberState(result.state);
-    } catch (error) {
-        failed(error, item.id);
-    } finally { busy = false; paintControls(); }
-    if (!result) {
-        if (!workspaceVisible && mode === 'scan') preview();
-        return;
+    let downloadError;
+    if (fromDialog) {
+        for (const button of buttons) button.disabled = true;
+        downloadNote(`Downloading calibration tables for ${name}…`);
     }
-    const origin = result.source === 'cached' ? 'Found cached' : 'Fetched';
-    const found = `${origin} ${result.band} calibration tables.`;
-    if (apply) {
-        await command('table_calibration');
-        if (state?.id === item.id && pol === name && row().table === result.band) message(`${found} Applied to ${name}.`);
-    } else {
-        if (!workspaceVisible && mode === 'scan') preview();
-        message(found);
+    try {
+        busy = true;
+        ++requestNumber;
+        paintControls();
+        message(`Checking Desktop calibration tables for ${name}…`);
+        try {
+            await previewJob;
+            result = await callEntry(item, 'calibration/fetch', {pol: name});
+            entries.set(item.id, result.state);
+            if (state?.id === item.id) rememberState(result.state);
+        } catch (error) {
+            downloadError = error.message;
+            failed(error, item.id);
+        } finally { busy = false; paintControls(); }
+        if (!result) {
+            if (!workspaceVisible && mode === 'scan') preview();
+            return;
+        }
+        const origin = result.source === 'cached' ? 'Found cached' : 'Fetched';
+        const found = `${origin} ${result.band} calibration tables.`;
+        if (apply) {
+            if (fromDialog) downloadNote(`Applying calibration to ${name}…`);
+            if (await command('table_calibration')) message(`${found} Applied to ${name}.`);
+            else downloadError = status.textContent;
+        } else {
+            if (!workspaceVisible && mode === 'scan') preview();
+            message(found);
+        }
+    } finally {
+        if (fromDialog) {
+            for (const button of buttons) button.disabled = false;
+            if (downloadError && state?.id === item.id && mode === 'final') downloadNote(downloadError, 'error');
+            else dialog.close();
+        }
     }
 }
 $('disable-tables').addEventListener('change', async event => {
@@ -1076,14 +1124,15 @@ $('tables-form').addEventListener('submit', async event => {
     busy = true;
     ++requestNumber;
     submit.disabled = true;
+    let apply = false;
     try {
         const reply = await json(`/review/${item.id}/calibration`, {method: 'POST', headers, body: data});
         entries.set(item.id, reply.state);
         if (state?.id === item.id) rememberState(reply.state);
         $('tables-dialog').close();
         $('tables-form').reset();
-        message(!workspaceVisible && mode === 'final' ? 'Calibration tables loaded. Use calibrations to apply the selected table.' :
-            'Calibration tables loaded. They will be applied when you open the polarization summary.');
+        apply = !workspaceVisible && mode === 'final' && row().calibration_block && tableAvailable();
+        message('Calibration tables loaded.');
     } catch (error) {
         if (error.result?.state || error.result?.kind === 'gone') failed(error, item.id);
         else $('tables-error').textContent = error.message;
@@ -1091,8 +1140,9 @@ $('tables-form').addEventListener('submit', async event => {
         busy = false;
         submit.disabled = false;
         paintControls();
-        preview();
     }
+    if (apply) await command('table_calibration');
+    else preview();
 });
 for (const button of document.querySelectorAll('[data-close]')) button.addEventListener('click', () => $(button.dataset.close).close());
 $('menu-help').addEventListener('click', () => $('help-dialog').showModal());
