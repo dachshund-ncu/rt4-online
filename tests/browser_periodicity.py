@@ -183,7 +183,29 @@ def verify(browser, downloads, paths):
                   "The AOV trace never arrived")
     browser.click("#tab-light")
     browser.click("#light-workspace-chart [data-plot-action=in]")
-    assert browser.js("return document.getElementById('analyze-periodicity').disabled")
+    hint = """
+        const wrapper = document.getElementById('analyze-periodicity-control');
+        const button = document.getElementById('analyze-periodicity');
+        const tip = document.getElementById('analyze-periodicity-hint');
+        const visible = getComputedStyle(tip).display !== 'none';
+    """
+    assert browser.js(hint + """
+        return button.disabled && wrapper.tabIndex === 0 && !visible &&
+            wrapper.getAttribute('aria-describedby') === tip.id &&
+            tip.textContent === 'Open Manage traces… and select a light curve to analyze.';
+    """)
+    x, y = browser.js(hint + """
+        const r = wrapper.getBoundingClientRect();
+        return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)];
+    """)
+    browser.pointer([{"type": "pointerMove", "x": x, "y": y, "origin": "viewport"}])
+    assert browser.js(hint + "return visible && wrapper.matches(':hover');")
+    browser.pointer([{"type": "pointerMove", "x": 1, "y": 1, "origin": "viewport"}])
+    browser.js("document.querySelector('#light-workspace-tools [data-connect]').focus()")
+    browser.key("\ue004")  # WebDriver Tab
+    assert browser.js(hint + "return visible && document.activeElement === wrapper;")
+    browser.key("\ue004")
+    assert browser.js(hint + "return !visible && document.activeElement !== wrapper;")
     browser.js("""
         const original = window.fetch;
         window.scienceCalls = [];
@@ -192,6 +214,10 @@ def verify(browser, downloads, paths):
 
     for index, trace_type in enumerate(["single_velocity", "velocity_average"]):
         select_trace(browser, index + 1)
+        assert browser.js(hint + """
+            return !button.disabled && !visible &&
+                !wrapper.hasAttribute('tabindex') && !wrapper.hasAttribute('aria-describedby');
+        """)
         before = workspace_state(browser, "light")
         stored = browser.js("""
             const t = document.querySelector('#light-workspace-chart').scientificPlot.traces[arguments[0]];
@@ -336,6 +362,10 @@ def verify(browser, downloads, paths):
         print(f"{trace_type}: {len(trials)} trials, 10/12 used rows, linked axes, grid and manual period markers, and all three ZIP members.")
 
     assert browser.js("return scienceCalls.filter(call => call.endsWith('/search')).length") == 2
+    browser.click("#light-workspace-tools [data-remove]")
+    assert browser.js(hint + """
+        return button.disabled && wrapper.tabIndex === 0 && wrapper.getAttribute('aria-describedby') === tip.id;
+    """)
     print("Both offset controls, two cycles, and ZIP export passed with one GLS search per collected trace.")
 
 

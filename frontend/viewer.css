@@ -243,6 +243,10 @@
     overflow-wrap: anywhere;
     pointer-events: none;
   }
+  #analyze-periodicity-control { position: relative; border-radius: 18px; }
+  #analyze-periodicity:disabled { pointer-events: none; }
+  #analyze-periodicity-hint { display: none; inset: auto 0 100%; max-width: none; pointer-events: auto; }
+  #analyze-periodicity-control[tabindex="0"]:is(:hover, :focus) #analyze-periodicity-hint { display: block; }
   #dynamic-menu {
     position: fixed;
     z-index: 20;

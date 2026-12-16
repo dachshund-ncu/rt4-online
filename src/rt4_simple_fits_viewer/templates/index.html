@@ -127,7 +127,10 @@
                         <label><input type="checkbox" data-legend checked disabled> Show legend</label>
                         {% if key == 'light' %}
                         <label><input type="checkbox" data-connect disabled> Connect points</label>
-                        <button id="analyze-periodicity" class="control" type="button" aria-haspopup="dialog" disabled>Analyze periodicity…</button>
+                        <span id="analyze-periodicity-control" tabindex="0" aria-describedby="analyze-periodicity-hint">
+                            <button id="analyze-periodicity" class="control" type="button" aria-haspopup="dialog" disabled>Analyze periodicity…</button>
+                            <span id="analyze-periodicity-hint" class="plot-tooltip" role="tooltip">Open Manage traces… and select a light curve to analyze.</span>
+                        </span>
                         {% endif %}
                         <button class="control" type="button" data-export="{{ key }}" disabled>Export…</button>
                         <span class="muted" data-count role="status">No curves added</span>
