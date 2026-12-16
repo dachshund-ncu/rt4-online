@@ -8,12 +8,14 @@ import re
 from shutil import disk_usage
 from tempfile import gettempdir
 from threading import Lock
+from time import monotonic
 
 import psutil
 
 from .datasets import ViewerError
 
 MiB = 1024 ** 2
+LOAD_SAMPLE_SECONDS = 0.025
 
 
 @dataclass(frozen=True)
@@ -171,6 +173,15 @@ class ResourceError(ViewerError):
                         "reserved_bytes": reserved, "contention": contention}
 
 
+@dataclass
+class _LoadSample:
+    ticket: "Reservation"
+    taken: float
+    hardware: Hardware
+    memory: int = 0
+    temp: int = 0
+
+
 class Admission:
     def __init__(self, config):
         self.measure = config.get("RESOURCE_MEASURE") or hardware_detector()
@@ -191,6 +202,7 @@ class Admission:
             raise ValueError("Invalid resource safety margins or budgets")
         self.lock = Lock()
         self.active = {}
+        self._load_sample = None
 
     def begin(self, operation, *, memory=0, temp=0):
         ticket = Reservation(self, operation)
@@ -206,39 +218,66 @@ class Admission:
             if limit is not None and sum(entry.operation == ticket.operation for entry in others) >= limit:
                 raise ViewerError("operation_busy", f"All {limit} configured {ticket.operation} slots are in use. "
                                   "Try again when an active operation finishes.", 503)
-            hw = self.measure()
-            effective = min((n for n in (hw.total_memory, hw.memory_limit) if n is not None), default=None)
-            margin = max(self.memory_reserve, int((effective or 0) * self.memory_fraction))
-            free = hw.available_memory
-            if hw.memory_limit is not None:
-                free = min(free, hw.memory_headroom) if None not in (free, hw.memory_headroom) else None
-            if hw.address_limit is not None:
-                free = min(free, hw.address_headroom) if None not in (free, hw.address_headroom) else None
-            if free is not None:
-                free = max(0, free - margin)
-                if self.memory_budget is not None:
-                    free = min(free, self.memory_budget)
-            scratch = None if hw.temp_free is None else max(0, hw.temp_free - self.temp_reserve)
-            if scratch is not None and self.temp_budget is not None:
-                scratch = min(scratch, self.temp_budget)
-            disk_need = ceil(temp * self.factor)
-            ram_need = ceil(memory * self.factor) + (disk_need if hw.temp_in_memory else 0)
-            for name, need, available, committed, maxima in (
-                ("temporary storage", disk_need, scratch, sum(entry.temp for entry in others), (self.temp_budget,)),
-                ("memory", ram_need, free, sum(entry.memory for entry in others),
-                 (self.memory_budget, None if effective is None else max(0, effective - margin),
-                  None if hw.address_limit is None else max(0, hw.address_limit - margin))),
-            ):
-                left = None if available is None else max(0, available - committed)
-                if need and (left is None or need > left):
-                    maximum = min((value for value in maxima if value is not None), default=None)
-                    # Compare against live unreserved capacity to identify contention.
-                    ceiling = available if left is not None and need <= available else None
-                    if maximum is not None and need > maximum:
-                        ceiling = maximum
-                    raise ResourceError(name, need, left, committed, ceiling)
-            ticket.memory, ticket.temp = ram_need, disk_need
+            # Only consecutive resizes of the same load may reuse a measurement.
+            # Discard it before probing so a failed refresh cannot revive it.
+            sample = self._load_sample
+            self._load_sample = None
+            cost = None
+            if sample and sample.ticket is ticket and monotonic() - sample.taken < LOAD_SAMPLE_SECONDS:
+                cost = self._check(sample.hardware, others, memory, temp, sample)
+            if cost is None:
+                taken = monotonic()
+                hw = self.measure()
+                cost = self._check(hw, others, memory, temp)
+                sample = _LoadSample(ticket, taken, hw) if ticket.operation == "load" else None
+
+            ticket.memory, ticket.temp = cost
             self.active[ticket] = None
+            if sample and (ticket.memory or ticket.temp):
+                # A shrinking estimate can mean the bytes are now live. Charge
+                # every full estimate since sampling, only for deciding reuse.
+                sample.memory += ticket.memory
+                sample.temp += ticket.temp
+                self._load_sample = sample
+
+    def _check(self, hw, others, memory, temp, sample=None):
+        """Return the scaled reservation, or request a fresh check for a marginal sample."""
+        effective = min((n for n in (hw.total_memory, hw.memory_limit) if n is not None), default=None)
+        margin = max(self.memory_reserve, int((effective or 0) * self.memory_fraction))
+        free = hw.available_memory
+        if hw.memory_limit is not None:
+            free = min(free, hw.memory_headroom) if None not in (free, hw.memory_headroom) else None
+        if hw.address_limit is not None:
+            free = min(free, hw.address_headroom) if None not in (free, hw.address_headroom) else None
+        if free is not None:
+            free = max(0, free - margin)
+            if self.memory_budget is not None:
+                free = min(free, self.memory_budget)
+        scratch = None if hw.temp_free is None else max(0, hw.temp_free - self.temp_reserve)
+        if scratch is not None and self.temp_budget is not None:
+            scratch = min(scratch, self.temp_budget)
+        disk_need = ceil(temp * self.factor)
+        ram_need = ceil(memory * self.factor) + (disk_need if hw.temp_in_memory else 0)
+        for name, need, available, committed, spent, maxima in (
+            ("temporary storage", disk_need, scratch, sum(entry.temp for entry in others),
+             sample.temp if sample else 0, (self.temp_budget,)),
+            ("memory", ram_need, free, sum(entry.memory for entry in others), sample.memory if sample else 0,
+             (self.memory_budget, None if effective is None else max(0, effective - margin),
+              None if hw.address_limit is None else max(0, hw.address_limit - margin))),
+        ):
+            left = None if available is None else max(0, available - committed)
+            # Leave at least another full request or 8 MiB beyond the normal
+            # margins. Only the fresh path can reject a reservation.
+            if sample and need and (left is None or left < spent + need + max(need, 8 * MiB)):
+                return None
+            if need and (left is None or need > left):
+                maximum = min((value for value in maxima if value is not None), default=None)
+                # Compare against live unreserved capacity to identify contention.
+                ceiling = available if left is not None and need <= available else None
+                if maximum is not None and need > maximum:
+                    ceiling = maximum
+                raise ResourceError(name, need, left, committed, ceiling)
+        return ram_need, disk_need
 
 
 class Reservation:
@@ -254,10 +293,12 @@ class Reservation:
     def materialized(self):
         # Subsequent probes see these pages/blocks in live usage.
         with self.admission.lock:
+            self.admission._load_sample = None
             self.memory = self.temp = 0
 
     def close(self):
         with self.admission.lock:
+            self.admission._load_sample = None
             self.closed = True
             self.admission.active.pop(self, None)
 

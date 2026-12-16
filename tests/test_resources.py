@@ -1,15 +1,16 @@
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import CancelledError, ThreadPoolExecutor
 from dataclasses import replace
 from gzip import compress
 from io import BytesIO
 from threading import Barrier, Event
+from unittest.mock import Mock
 
 import pytest
 
 from rt4_simple_fits_viewer import create_app
 from rt4_simple_fits_viewer.api import routes as api
 from rt4_simple_fits_viewer.main import routes
-from rt4_simple_fits_viewer import uploads
+from rt4_simple_fits_viewer import datasets, resources, uploads
 from rt4_simple_fits_viewer.resources import Hardware, MiB, ResourceError, cgroup_dirs, group_resources
 from test_viewer import SAMPLES, dataset_url, mutation, upload
 
@@ -78,6 +79,113 @@ def test_safety_margins_and_tmpfs():
     assert failure.value.details["required_bytes"] == 602
     with pytest.raises(ResourceError, match="temporary storage"):
         admission.begin("upload", temp=501)
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    now = Mock(return_value=0)
+    monkeypatch.setattr(resources, "monotonic", now)
+    return now
+
+
+def test_load_reuses_capacity_but_checks_every_file_reservation(clock, monkeypatch):
+    measure = Mock(return_value=PLENTY)
+    admission = make_app(RESOURCE_MEASURE=measure).extensions["resources"]
+    checks = Mock(wraps=admission._check)
+    monkeypatch.setattr(admission, "_check", checks)
+    with admission.begin("load") as ticket:
+        dataset = routes.load_dataset(SAMPLES, reservation=ticket)
+        assert len(dataset.observation_ids) == len(SAMPLES)
+        assert checks.call_count == 2 + 3 * len(SAMPLES)  # begin, initial estimate, three per file
+        assert measure.call_count == 2
+        assert (ticket.memory, ticket.temp) == (256 * 1024, 0)
+    assert not admission.active
+    with admission.begin("upload", memory=1) as ticket:
+        ticket.resize(memory=2)
+    assert measure.call_count == 4
+
+
+def test_load_sample_expires_from_measurement_even_after_reuse(clock):
+    measure = Mock(return_value=PLENTY)
+    admission = make_app(RESOURCE_MEASURE=measure, RESOURCE_MEMORY_RESERVE=MiB).extensions["resources"]
+    with admission.begin("load", memory=MiB) as ticket:
+        clock.return_value = resources.LOAD_SAMPLE_SECONDS * .9
+        ticket.resize(memory=2 * MiB)
+        assert measure.call_count == 1
+        clock.return_value = resources.LOAD_SAMPLE_SECONDS
+        measure.return_value = replace(PLENTY, memory_limit=100 * MiB, memory_headroom=3 * MiB)
+        with pytest.raises(ResourceError) as failure:
+            ticket.resize(memory=3 * MiB)
+        assert measure.call_count == 2
+        assert failure.value.details["available_bytes"] == ticket.memory == 2 * MiB
+    assert not admission.active
+
+
+def test_load_shrink_does_not_restore_sampled_headroom(clock):
+    measure = Mock(return_value=replace(PLENTY, available_memory=32 * MiB))
+    admission = make_app(RESOURCE_MEASURE=measure).extensions["resources"]
+    with admission.begin("load", memory=8 * MiB) as ticket:
+        ticket.resize(memory=3 * MiB)
+        assert measure.call_count == 1
+        # Both earlier estimates might be live. 8 + 3 + twice 11 exceeds 32.
+        measure.return_value = replace(PLENTY, available_memory=10 * MiB)
+        with pytest.raises(ResourceError, match="memory"):
+            ticket.resize(memory=11 * MiB)
+        assert measure.call_count == 2
+        assert ticket.memory == 3 * MiB
+
+
+def test_load_refreshes_marginal_scratch_and_recovers_after_failed_probe(clock):
+    measure = Mock(return_value=replace(PLENTY, temp_free=12 * MiB))
+    admission = make_app(RESOURCE_MEASURE=measure, RESOURCE_TEMP_RESERVE=MiB).extensions["resources"]
+    with admission.begin("load", temp=MiB) as ticket:
+        # A cached shortfall must go back to the detector before rejecting.
+        measure.return_value = replace(PLENTY, temp_free=25 * MiB)
+        ticket.resize(temp=12 * MiB)
+        assert measure.call_count == 2
+        measure.return_value = replace(PLENTY, temp_free=None)
+        with pytest.raises(ResourceError) as failure:
+            ticket.resize(temp=13 * MiB)
+        assert failure.value.details["available_bytes"] is None
+        assert ticket.temp == 12 * MiB
+        # Even a small retry cannot use the sample predating the failure.
+        with pytest.raises(ResourceError, match="temporary storage"):
+            ticket.resize(temp=MiB)
+        measure.return_value = PLENTY
+        ticket.resize(temp=MiB)
+        assert measure.call_count == 5
+    assert not admission.active
+
+
+def test_load_rechecks_competing_tmpfs_reservations_and_materialization(clock):
+    hw = replace(PLENTY, temp_in_memory=True)
+    measure = Mock(return_value=hw)
+    admission = make_app(RESOURCE_MEASURE=measure, RESOURCE_MEMORY_BUDGET=64 * MiB,
+                         RESOURCE_ESTIMATE_FACTOR=1.5).extensions["resources"]
+    with admission.begin("load", memory=MiB) as load:
+        with admission.begin("upload", memory=24 * MiB, temp=4 * MiB) as upload_ticket:
+            load.resize(memory=2 * MiB, temp=2 * MiB)
+            load.resize(memory=3 * MiB, temp=2 * MiB)
+            assert measure.call_count == 3
+            assert (load.memory, load.temp) == (15 * MiB // 2, 3 * MiB)
+            # This would fit even the conservative sample without the competitor.
+            with pytest.raises(ResourceError) as failure:
+                load.resize(memory=13 * MiB, temp=2 * MiB)
+            assert failure.value.code == "resource_busy"
+            assert failure.value.details["reserved_bytes"] == 42 * MiB
+            assert failure.value.details["available_bytes"] == 22 * MiB
+            assert (load.memory, load.temp) == (15 * MiB // 2, 3 * MiB)
+            load.resize(memory=2 * MiB)
+            upload_ticket.materialized()
+            measure.return_value = replace(hw, available_memory=MiB)
+            with pytest.raises(ResourceError, match="memory"):
+                load.resize(memory=3 * MiB)
+            measure.return_value = hw
+            load.resize(memory=3 * MiB)
+        measure.return_value = replace(hw, available_memory=None)
+        with pytest.raises(ResourceError, match="memory"):
+            load.resize(memory=4 * MiB)
+    assert not admission.active
 
 
 def test_atomic_reservations_release_after_failure():
@@ -165,6 +273,30 @@ def test_load_rejection_cleans_staging_and_keeps_old_dataset(monkeypatch):
     assert spools and all(file.closed for file in spools)
     assert dataset_url(client) == old
     assert not admission.active
+
+
+def test_cancelled_load_discards_sample_and_staged_file(clock, monkeypatch):
+    app = make_app()
+    client = app.test_client()
+    assert upload(client, SAMPLES[0]).status_code == 303
+    old = dataset_url(client)
+    ledger = app.extensions["resources"]
+    staged = []
+
+    def cancel(path):
+        assert path.is_file()
+        staged.append(path)
+        raise CancelledError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(datasets, "original_properties", cancel)
+        with pytest.raises(CancelledError):
+            replacement(client, SAMPLES[1].read_bytes())
+    assert not ledger.active and ledger._load_sample is None
+    assert staged and not staged[0].parent.exists()
+    assert dataset_url(client) == old
+    assert replacement(client, SAMPLES[1].read_bytes()).status_code == 200
+    assert not ledger.active
 
 
 def test_compressed_input_can_load_with_guarded_expansion():

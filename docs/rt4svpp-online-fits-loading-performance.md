@@ -163,3 +163,89 @@ python3 -B "$runs/screenshots.py"
 **B** spent most of its time admitting the dataset inside the POST. Reservation checks were the largest stage, ahead of the reader. The additional scratch reservations, copying, cleanup and multipart parsing were visible even with warm files and loopback transfer. Waitress had the full request within about half a second.
 
 SALSA contributed substantial serial work on both routes. Its measured share was under 40% of server preparation in every timed server profile. The viewer's own per-file work accounted for the majority. In ordinary runs the browser received and painted the full map in about half a second from the map request on both routes.
+
+## Capacity sampling during FITS admission
+
+The repeat compared clean `24dc76837d718cd003325b38ce0c0cd0c83ad964` with the uncommitted patch on that revision. Only [resources.py](../src/rt4_simple_fits_viewer/resources.py) differed between the two runtime trees. The respective Git blob IDs were `b2ebeae0ede5ee1f3cb2d9d0c8b62a9b79a3a96a` and `56cb1e130a5886e79382e6c853302f689071d0cf`. Both ran the same pinned SALSA, locked Python environment and `rt4fv` entry point as above.
+
+### What gets reused
+
+Only consecutive resizes of the same nonempty load reservation can reuse the hardware reading. The reuse window is **25 ms from the start of measurement** on the monotonic clock. Reuse never extends that deadline. A new ticket, a different ticket's resize, materialization or close discards the sample. Upload parsing, science and export reservations still measure afresh.
+
+- Every resize takes the same admission lock, checks the operation limit, calculates the scaled RAM and scratch charges and subtracts other active reservations. The lock covers the detector, checks and publication. RAM still includes memory-backed scratch. System, cgroup and address-space headroom, both safety margins and configured budgets still apply. The actual ledger holds only the current estimates.
+- A shrinking load estimate can mean arrays are now resident. For reuse alone, the sample accumulates **every full scaled estimate** accepted since the reading, even after shrinkage. For each requested resource the remaining capacity after other tickets and that accumulated amount must cover the proposed charge **plus the larger of that charge and 8 MiB**. This additional cushion only triggers a new measurement. It cannot change a fresh admission decision.
+- Expired, marginal, missing or insufficient cached headroom triggers a fresh check before the protected allocation or scratch write. Only a fresh capacity check can reject the resize. An unavailable required measurement follows the existing 503 path. The old sample is discarded before refreshing. A rejected resize leaves the previous reservation intact until retry or cleanup.
+- The lock protects this process's reservations. External pressure can change between readings for up to 25 ms, and OS accounting can lag. Waitress still buffers ingress before WSGI. Its spool and already materialized data remain subject to the same live accounting as before. On tight machines the extra checks can eliminate most reuse.
+
+### Firefox comparison
+
+The repeat used the same desktop, foreground Firefox 162.0 with hardware WebRender on the RTX 4070, Canvas 2D and the viewport, DPR, color scale and gap mask above. Every trial started a new server and disposable Firefox profile. All 25,284 input pages were resident before each launch. Each batch verified the source checksum before and after. The baseline and patch alternated within pairs and the order reversed across runs.
+
+These are **new measurements on both revisions**. The first table uses four ordinary trials per route and revision with browser markers and no server hooks. Values are median (minimum–maximum). A starts at process launch. B starts at the automated Firefox drop with 3,612 disk-backed files and immediate submit. Its navigation begins after upload and admission.
+
+| Ordinary timing or usage | A baseline | A patch | B baseline | B patch |
+| --- | ---: | ---: | ---: | ---: |
+| **First data composite, s** | **12.267** (12.112–12.305) | **8.211** (8.077–8.497) | **14.300** (14.077–14.721) | **9.071** (8.917–9.281) |
+| Workspace navigation to data composite, s | 11.706 (11.558–11.727) | 7.665 (7.538–7.941) | 0.632 (0.590–0.653) | 0.599 (0.590–0.621) |
+| Peak server RSS, MiB | 430.11 (430.06–430.46) | 428.31 (428.14–428.70) | 428.52 (427.98–429.44) | 427.62 (426.64–427.88) |
+
+Median first-composite latency fell by **4.06 s (33.1%) on A** and **5.23 s (36.6%) on B**. Every patched trial finished before the fastest corresponding baseline trial. Linux `VmHWM` was read after the plots settled and before checksum verification. The small RSS differences do not establish a memory saving.
+
+Three more interleaved trials per route and revision timed `main.routes.admit`, `Admission.resize` and the hardware detector with a monotonic wall clock. The counts cover dataset admission only. They exclude CLI CPU discovery, multipart parsing and later science requests. The detector time is inside reservation time, which is inside admission time. These runs are separate from the ordinary timings. Differences between their medians cannot be treated as an exact decomposition of the end-to-end change.
+
+| Profiled admission | A baseline | A patch | B baseline | B patch |
+| --- | ---: | ---: | ---: | ---: |
+| Admission, s | 11.262 (11.005–11.491) | 7.033 (7.005–7.204) | 12.852 (12.522–13.101) | 7.354 (7.322–8.059) |
+| Reservation time including initial check, ms | 3,957 (3,831–4,011) | 226 (224–237) | 5,073 (4,921–5,182) | 263 (260–298) |
+| Detector calls | 10,838 | 273 (271–279) | 14,450 | 285 (285–313) |
+| Detector time, ms | 3,842 (3,716–3,894) | 116 (114–122) | 4,917 (4,769–5,020) | 119 (118–141) |
+| Reservation resizes | 10,837 | 10,837 | 14,449 | 14,449 |
+| Reservation operations including begin | 10,838 | 10,838 | 14,450 | 14,450 |
+| Peak observed server scratch, bytes | 0 | 0 | 187,956,041 (187,952,425–187,956,041) | 187,956,041 |
+
+A single count or size means all three trials agreed. Both revisions reached the same peak outstanding load reservation of 242,971,700 bytes of RAM, plus 0 bytes of scratch for A or 31,104 bytes for B. These are scaled pending estimates. Actual process RSS includes live data, and the load reservation excludes already materialized spools.
+
+The external monitor sampled open temporary descriptors under the server's scratch root, including unlinked files, and named staging files about every 5.2–5.3 ms. It counted each device and inode once and summed logical sizes. B's peak included the Waitress request spool, 93,623,040 bytes of parsed file parts and one 25,920-byte FITS copy. Multipart framing accounted for the small size variation. These are observed peaks, with no estimate of filesystem allocation overhead or very short transients. Every profiled process had an empty ledger at shutdown and every trial left its server scratch directory empty.
+
+### Correctness and contention
+
+All runs matched the original 3,612 filenames, their MJD order, 3,611 distinct UTC MJDs and 7,397,376 samples. The browser checked each map ID and MJD against its own manifest. Across both routes and versions, SHA-256 matched byte for byte for the MJD array, channel counts, every native velocity, Stokes I amplitude and color RMS. The velocity and amplitude digests were `a96b0c444d39d33a6221752f800212b99b04363bcd257289c1bab0cf8926ff55` and `ee08c24829023719c8e7aab873bfc95d6d2e787aaad104aee94085cc0bec6b00`. After timing, the profiled servers also hashed each observation's native velocity and I, V, LHC and RHC arrays in order, including dtype and length. All five digests agreed. The independent screenshots on each route and revision showed the same transition from zero to 13,396 blue-dominant interior pixels at the first qualifying composite. All previews and controls were ready by that frame.
+
+The [loopback test](../tests/http_resource_admission.py) used real multipart POSTs to four-thread Waitress from two independent signed sessions. Both started with a working dataset. A test barrier held the first replacement after decoding while its staged file and **480 KiB** reservation were still live. The second replacement entered admission and completed its HTTP response before the first could finish. The tests used fixed ample hardware readings, zero reserve floors and a factor of one to isolate the configured RAM budget.
+
+| Budget | Observed result | Peak aggregate reservation during overlap |
+| --- | --- | ---: |
+| 32 MiB | Both replacements returned 200 | 960 KiB |
+| 900 KiB | First succeeded. Second returned 503 `resource_busy` requesting 480 KiB with 420 KiB available | 857,344 bytes |
+
+The test checked balances after each successful reservation update. The first session could read its prior manifest during decoding. The rejected session retained its original manifest and successfully retried with the same revision after release. Both sessions then read their new observations. The tests checked the shared upload spools closed, scratch directories emptied and the ledger returned to zero. A separate cancellation test interrupted an in-progress staged load. This exercises exception unwinding. Waitress cannot guarantee an immediate signal when a client disconnects during decoding.
+
+All **96 application tests** passed, including [fake-clock and controlled-capacity tests](../tests/test_resources.py) for reuse, expiry, declining capacity, failed refresh, competing memory-backed scratch and cleanup. The two separate HTTP cases also passed on three consecutive repeats. Both pip and uv installed the wheel into isolated targets using the existing locked dependencies. Both copies matched the measured resource module and served the five bundled observations and native map.
+
+### Repeat the comparison
+
+The local driver, temporary hooks and raw captures remain in ignored `build/capacity-patch/` on the audit machine. It uses the original audit's browser and marker helpers. Run the following sequentially from the repository root with the measured patch present. This reconstructs the isolated runtime trees and replaces matching local captures. The driver sets each server's `PYTHONPATH` to its own source tree. Only `probe` adds `hooks/sitecustomize.py`. The two trees use separate per-process scratch directories on the same filesystem. The local packaging check uses Hatchling and build requirements already present in the desktop uv cache.
+
+```sh
+cd /home/michu/git/rt4-simple-fits-viewer
+rev=24dc76837d718cd003325b38ce0c0cd0c83ad964
+runs=build/capacity-patch
+mkdir -p "$runs/tmp" "$runs/baseline" "$runs/patch"
+git archive "$rev" src | tar -xf - -C "$runs/baseline"
+git archive "$rev" src | tar -xf - -C "$runs/patch"
+file=src/rt4_simple_fits_viewer/resources.py
+cp "$file" "$runs/patch/$file"
+git hash-object "$runs/baseline/$file" "$runs/patch/$file"
+export TMPDIR="$PWD/$runs/tmp" UV_CACHE_DIR="$PWD/build/rendering-patch/uv-cache"
+export XDG_CACHE_HOME="$PWD/$runs/desktop-cache" PYTHONDONTWRITEBYTECODE=1
+uv run --locked --offline --no-sync python "$runs/run.py" verify base-A1 new-A1 new-B1 base-B1
+uv run --locked --offline --no-sync python "$runs/run.py" plain base-A1 new-A1 new-B1 base-B1 base-B2 new-B2 new-A2 base-A2 new-A3 base-A3 base-B3 new-B3 new-B4 base-B4 base-A4 new-A4
+uv run --locked --offline --no-sync python "$runs/run.py" probe new-B1 base-B1 base-A1 new-A1 new-A2 base-A2 base-B2 new-B2 base-A3 new-A3 new-B3 base-B3
+python3 -B "$runs/screenshots.py"
+python3 -B "$runs/summarize_load.py" --final
+uv run --locked --offline python -m pytest -q
+for attempt in 1 2 3; do
+    uv run --locked --offline python -m pytest -q tests/http_resource_admission.py
+done
+uv run --locked --offline --no-sync python "$runs/package.py"
+```
