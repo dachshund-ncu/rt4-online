@@ -283,6 +283,23 @@
   .trace-swatch { flex: none; width: 12px; height: 8px; border-radius: 3px; }
   #flag-dialog { width: min(460px, calc(100vw - 24px)); }
   #flag-dialog select { width: 100%; margin: 10px 0; }
+  #periodicity-dialog { width: min(1120px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); }
+  #periodicity-dialog h2 { margin: 0; }
+  #periodicity-dialog h3 { font-weight: 650; }
+  #periodicity-dialog .plot-status { min-height: 0; }
+  .periodicity-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; margin-block: 8px; }
+  .periodicity-controls label { display: grid; gap: 3px; font-size: 12px; }
+  .periodicity-controls input[type="number"] { width: 132px; }
+  .periodicity-controls select { max-width: min(265px, calc(100vw - 65px)); }
+  .periodicity-controls .periodicity-check { display: flex; gap: 5px; align-items: center; min-height: 28px; }
+  #periodicity-rows { font-size: 12px; margin-bottom: 8px; }
+  #periodicity-exclusions { list-style: disc; margin-left: 20px; max-height: 125px; overflow: auto; }
+  .periodicity-plots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
+  #periodicity-dialog .scientific-plot { height: 224px; min-height: 0; }
+  #periodicity-dialog .toolbar { padding-inline: 5px; }
+  @media (max-width: 700px) {
+    .periodicity-plots { grid-template-columns: minmax(0, 1fr); }
+  }
   .status-bar { min-height: 31px; border-top: 1px solid var(--outline); background: var(--panel); padding: 5px 10px; font-size: 12px; }
   @media (max-width: 850px) {
     .workspace { height: auto; grid-template-columns: 44px minmax(0, 1fr); min-height: 0; }

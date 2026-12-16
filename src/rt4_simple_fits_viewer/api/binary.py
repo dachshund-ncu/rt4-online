@@ -23,6 +23,9 @@ ARRAY_FIELDS = {
     "diagnostics": ("mjd", *RMS, "tsys"),
     "integrated": ("mjd", *AMPLITUDE, *RMS, "velocity_start", "velocity_end"),
     "physical-integrated": ("mjd", *AMPLITUDE, *RMS, "velocity_start", "velocity_end", "channel_count"),
+    "periodicity-search": ("frequency", "period", "power", "fap", "ordinary_window", "weighted_window",
+                           "used_index", "effective_uncertainty", "weight"),
+    "periodicity-fold": ("phase",),
 }
 
 

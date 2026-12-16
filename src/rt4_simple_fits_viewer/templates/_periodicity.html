@@ -1,0 +1,55 @@
+<dialog id="periodicity-dialog" aria-labelledby="periodicity-heading">
+    <header class="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="periodicity-heading">Periodicity Analysis</h2>
+        <button id="close-periodicity" class="control" type="button">Close</button>
+    </header>
+    <p id="periodicity-trace" class="muted"></p>
+    <form id="periodicity-search" class="periodicity-controls">
+        <label>Minimum period (days)<input name="minimum_period_days" class="control" type="number" step="any" min="0" required></label>
+        <label>Maximum period (days)<input name="maximum_period_days" class="control" type="number" step="any" min="0" required></label>
+        <label>Samples per peak<input name="samples_per_peak" class="control" type="number" step="any" min="0" required></label>
+        <label class="periodicity-check"><input name="weighted" type="checkbox" checked> Weight by stored RMS</label>
+        <label class="periodicity-check"><input name="calibration" type="checkbox"> Include calibration uncertainty</label>
+        <label>Calibration (% of amplitude)<input name="calibration_percent" class="control" type="number" step="any" min="0" value="10" required disabled></label>
+        <button class="control primary" type="submit" disabled>Compute</button>
+    </form>
+    <p id="periodicity-status" class="plot-status" role="status"></p>
+    <div id="periodicity-results" hidden>
+        <details id="periodicity-rows">
+            <summary id="periodicity-row-summary"></summary>
+            <ul id="periodicity-exclusions"></ul>
+        </details>
+        <div class="periodicity-plots">
+            <section aria-labelledby="periodogram-heading">
+                <header class="toolbar flex flex-wrap items-center justify-between gap-2">
+                    <h3 id="periodogram-heading">GLS Periodogram</h3>
+                    <button class="control" type="button" data-periodicity-download="periodogram">Download CSV</button>
+                </header>
+                <div id="periodicity-gls" class="scientific-plot"></div>
+            </section>
+            <section aria-labelledby="window-heading">
+                <header class="toolbar flex flex-wrap items-center justify-between gap-2">
+                    <h3 id="window-heading">Spectral Window</h3>
+                    <label><input id="periodicity-weighted-window" type="checkbox"> Weighted window</label>
+                    <button class="control" type="button" data-periodicity-download="spectral-window">Download CSV</button>
+                </header>
+                <div id="periodicity-window" class="scientific-plot"></div>
+            </section>
+        </div>
+        <section aria-labelledby="folded-heading">
+            <header class="toolbar flex flex-wrap items-center justify-between gap-2">
+                <h3 id="folded-heading">Folded Light Curve</h3>
+                <button class="control" type="button" data-periodicity-download="folded-curve" disabled>Download CSV</button>
+            </header>
+            <form id="periodicity-fold-controls" class="periodicity-controls">
+                <label>Periodogram peak<select id="periodicity-peak" class="control"><option value="">Manual period</option></select></label>
+                <label>Period (days)<input name="period_days" class="control" type="number" step="any" min="0" required></label>
+                <label>Phase anchor (UTC MJD)<input name="phase_anchor_mjd" class="control" type="number" step="any" required></label>
+                <label>Phase offset (cycles)<input name="phase_offset" class="control" type="number" step="any" min="0" max="1" value="0" required></label>
+                <button class="control" type="submit">Fold</button>
+            </form>
+            <p id="periodicity-fold-status" class="plot-status" role="status"></p>
+            <div id="periodicity-fold" class="scientific-plot"></div>
+        </section>
+    </div>
+</dialog>

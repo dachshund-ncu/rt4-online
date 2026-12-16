@@ -53,6 +53,8 @@ async function startViewer(url) {
     const openProperties = byId("open-properties");
     const traceManager = byId("trace-manager");
     const traceList = byId("trace-manager-list");
+    const analyzePeriodicity = byId("analyze-periodicity");
+    const periodicity = bindPeriodicity(signal);
     const openVelocityAverage = byId("open-velocity-average");
     let menuSelection = null;
     let nextCurveId = 0;
@@ -590,9 +592,19 @@ async function startViewer(url) {
         if (type === "radio") {
             workspace.selectedTrace = value;
             if (workspace.chart) workspace.chart.selectedTrace = value;
+            if (workspace === workspaces.light) analyzePeriodicity.disabled = false;
         } else if (checked) workspace.hidden.delete(value);
         else workspace.hidden.add(value);
         workspace.chart?.frame.schedule();
+    });
+
+    on(analyzePeriodicity, "click", () => {
+        const {curves, selectedTrace} = workspaces.light;
+        const curve = curves.find(({uid}) => uid === selectedTrace);
+        if (curve) {
+            if (traceManager.matches(":popover-open")) traceManager.hidePopover();
+            periodicity.open(curve, state.dataset);
+        }
     });
 
     function renderWorkspace(key) {
@@ -600,6 +612,7 @@ async function startViewer(url) {
         const {tools, curves} = workspace;
         const legend = tools.querySelector("[data-legend]");
         for (const control of tools.querySelectorAll("button, input")) control.disabled = !curves.length;
+        if (key === "light") analyzePeriodicity.disabled = workspace.selectedTrace === null;
         tools.querySelector("[data-count]").textContent = curves.length
             ? `${curves.length} curve${curves.length === 1 ? "" : "s"}` : "No curves added";
         if (panels.dataset.view === key && traceManager.matches(":popover-open")) renderTraceManager(workspace);

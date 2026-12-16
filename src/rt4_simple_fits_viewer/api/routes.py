@@ -1,8 +1,11 @@
 """HTTP boundary for the revision-scoped scientific API."""
 
 from io import BytesIO
+from secrets import compare_digest
 
-from flask import Blueprint, current_app, jsonify, request, send_file, url_for
+from flask import Blueprint, current_app, jsonify, request, send_file, session, url_for
+from ncu_salsa_rt4.time_series_analysis import MAX_FREQUENCIES
+from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.wsgi import wrap_file
 
 from ..datasets import ViewerError
@@ -12,6 +15,7 @@ from .analysis import (average_estimate, averaged_spectrum, diagnostic_data, dia
                        velocity_average_estimate)
 from .binary import ARRAY_MEDIA_TYPE, array_packet
 from .exports import EXPORT_KINDS, export_estimate, scientific_export, validate_selection
+from .periodicity import defaults, fold_data, search_data, search_grid, trace_snapshot
 from .services import (POLARIZATIONS, light_curve_data, matrix_data, native_map_data, observation,
                        physical_light_curve, spectrum_data)
 
@@ -37,11 +41,15 @@ def out_of_memory(_error):
                                    "Close a dataset or use a smaller scientific selection.", 503))
 
 
-def owned_dataset(dataset_id, revision):
+def owned_revision(dataset_id, revision):
     active = current_revision()
     if not active or active.dataset.id != dataset_id or active.revision != revision:
         raise ViewerError("dataset_not_found", "Dataset is no longer available in this workspace.", 404)
-    return active.dataset
+    return active
+
+
+def owned_dataset(dataset_id, revision):
+    return owned_revision(dataset_id, revision).dataset
 
 
 class ReservedBody:
@@ -96,16 +104,18 @@ def science_response(dataset_id, revision, memory, produce):
                              lambda ticket: json_body(ticket, dataset_id, revision, produce()))
 
 
-def array_response(dataset_id, revision, kind, binary_estimate, produce):
-    def make_response(ticket):
-        packet = array_packet(dataset_id, revision, kind, produce())
-        body = ReservedBody(packet, ticket)
-        response = current_app.response_class(wrap_file(request.environ, body), mimetype=ARRAY_MEDIA_TYPE,
-                                              direct_passthrough=True)
-        response.content_length = packet.length
-        return response
+def binary_body(ticket, dataset_id, revision, kind, data):
+    packet = array_packet(dataset_id, revision, kind, data)
+    body = ReservedBody(packet, ticket)
+    response = current_app.response_class(wrap_file(request.environ, body), mimetype=ARRAY_MEDIA_TYPE,
+                                          direct_passthrough=True)
+    response.content_length = packet.length
+    return response
 
-    return reserved_response("science", binary_estimate, make_response)
+
+def array_response(dataset_id, revision, kind, binary_estimate, produce):
+    return reserved_response("science", binary_estimate,
+                             lambda ticket: binary_body(ticket, dataset_id, revision, kind, produce()))
 
 
 @bp.get("")
@@ -123,6 +133,7 @@ def dataset(dataset_id, revision):
                     dynamic_url=url_for("api.dynamic_spectrum", **links),
                     light_curve_url=url_for("api.light_curve", **links),
                     velocity_average_url=url_for("api.average_velocity", **links),
+                    periodicity_url=url_for("api.open_periodicity", **links),
                     average_url=url_for("api.average", **links),
                     diagnostics_url=url_for("api.diagnostics", **links),
                     integration_url=url_for("api.integration", **links),
@@ -193,6 +204,86 @@ def average_velocity(dataset_id, revision):
     estimate = BASE + velocity_average_estimate(data.max_channel_count, len(data.observation_ids))
     return array_response(dataset_id, revision, "velocity-average", estimate,
                           lambda: velocity_average(data, lower, upper))
+
+
+def periodicity_revision(dataset_id, revision):
+    active = owned_revision(dataset_id, revision)
+    token = session.get("csrf")
+    candidate = request.headers.get("X-CSRF-Token", "")
+    if not token or not candidate.isascii() or not compare_digest(token, candidate):
+        raise ViewerError("invalid_csrf", "Reload the viewer to restore the workspace session.", 403)
+    return active
+
+
+def periodicity_options(limit):
+    configured = request.max_content_length
+    request.max_content_length = limit if configured is None else min(configured, limit)
+    try:
+        options = request.get_json(silent=True)
+    except RequestEntityTooLarge:
+        raise ViewerError("invalid_periodicity", "The periodicity request exceeds the snapshot size limit.", 413) from None
+    if not isinstance(options, dict):
+        raise ViewerError("invalid_periodicity", "Send the periodicity request as a JSON object.", 400)
+    return options
+
+
+@bp.post("/periodicity")
+def open_periodicity(dataset_id, revision):
+    active = periodicity_revision(dataset_id, revision)
+    rows = len(active.dataset.observation_ids)
+    body_limit = 8192 + rows * 384
+
+    def open_snapshot(ticket):
+        snapshot_id = active.periodicity.begin_snapshot()
+        snapshot = trace_snapshot(active.dataset, periodicity_options(body_limit))
+        suggestions = defaults(snapshot)
+        active.periodicity.replace(snapshot_id, snapshot)
+        return json_body(ticket, dataset_id, revision, {"snapshot_id": snapshot_id, "defaults": suggestions})
+
+    return reserved_response("science", BASE + rows * 1536 + body_limit * 2, open_snapshot)
+
+
+@bp.delete("/periodicity/<snapshot_id>")
+def close_periodicity(dataset_id, revision, snapshot_id):
+    active = periodicity_revision(dataset_id, revision)
+    active.periodicity.close(snapshot_id)
+    return "", 204
+
+
+@bp.post("/periodicity/<snapshot_id>/search")
+def search_periodicity(dataset_id, revision, snapshot_id):
+    active = periodicity_revision(dataset_id, revision)
+    # Preparation and a single trial axis precede the per-trial GLS allocation.
+    row_memory = BASE + len(active.dataset.observation_ids) * 1536
+
+    def compute(ticket):
+        options = periodicity_options(4096)
+        snapshot, search_id = active.periodicity.begin_search(snapshot_id)
+        prepared, grid = search_grid(snapshot, options)
+        ticket.resize(memory=row_memory + 1024 * 1024 + grid.count * 256)
+        result = search_data(snapshot, prepared, grid, search_id, options)
+        response = binary_body(ticket, dataset_id, revision, "periodicity-search", result)
+        try:
+            active.periodicity.publish(search_id, prepared)
+        except BaseException:
+            response.close()
+            raise
+        return response
+
+    return reserved_response("science", row_memory + MAX_FREQUENCIES * 32, compute)
+
+
+@bp.post("/periodicity/<snapshot_id>/fold")
+def fold_periodicity(dataset_id, revision, snapshot_id):
+    active = periodicity_revision(dataset_id, revision)
+
+    def compute():
+        options = periodicity_options(4096)
+        snapshot, prepared = active.periodicity.for_fold(snapshot_id, options.get("search_id"))
+        return fold_data(snapshot, prepared, options)
+
+    return array_response(dataset_id, revision, "periodicity-fold",
+                          BASE + len(active.dataset.observation_ids) * 768, compute)
 
 
 @bp.get("/diagnostics")

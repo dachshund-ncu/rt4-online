@@ -1,10 +1,11 @@
 """Browser workspaces for the single-process viewer."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from threading import Lock
 from time import monotonic
 from uuid import uuid4
 
+from .api.periodicity import PeriodicityWorkspace
 from .datasets import Dataset, ViewerError
 
 
@@ -12,6 +13,7 @@ from .datasets import Dataset, ViewerError
 class Revision:
     dataset: Dataset
     revision: str
+    periodicity: PeriodicityWorkspace = field(default_factory=PeriodicityWorkspace, compare=False, repr=False)
 
 
 class Workspaces:

@@ -16,6 +16,9 @@ const scienceArrays = (() => {
         diagnostics: ["mjd", ...errors, "tsys"],
         integrated: ["mjd", ...amplitudes, ...errors, "velocity_start", "velocity_end"],
         "physical-integrated": ["mjd", ...amplitudes, ...errors, "velocity_start", "velocity_end", "channel_count"],
+        "periodicity-search": ["frequency", "period", "power", "fap", "ordinary_window", "weighted_window",
+            "used_index", "effective_uncertainty", "weight"],
+        "periodicity-fold": ["phase"],
     };
     const littleEndian = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
     const align = (offset, bytes) => Math.ceil(offset / bytes) * bytes;
@@ -99,6 +102,14 @@ const scienceArrays = (() => {
                 plans.some(plan => plan.length !== epochs.length)) throw invalid();
         } else if (packet.kind === "physical-light") {
             if (data.requested_velocity !== expected.velocity || plans.some(plan => plan.length !== epochs.length)) throw invalid();
+        } else if (packet.kind === "periodicity-search") {
+            const used = plans[6].length;
+            if (typeof data.search_id !== "string" || plans[0].length !== data.grid?.frequency_count ||
+                plans[0].length < 2 || plans.slice(0, 6).some(plan => plan.length !== plans[0].length) ||
+                used < 4 || used > epochs.length || plans.slice(6).some(plan => plan.length !== used) ||
+                !Array.isArray(data.rejected) || used + data.rejected.length !== epochs.length) throw invalid();
+        } else if (packet.kind === "periodicity-fold") {
+            if (data.search_id !== expected.searchId || plans[0].length !== expected.usedCount) throw invalid();
         } else if (!Number.isSafeInteger(data.channel) || data.channel < 1 ||
                    data.requested_velocity !== expected.velocity || !Number.isFinite(data.selected_velocity) ||
                    plans.some(plan => plan.length !== epochs.length)) throw invalid();
@@ -124,8 +135,8 @@ const scienceArrays = (() => {
         return {...data, dataset_id: packet.dataset_id, revision: packet.revision};
     }
 
-    async function read(endpoint, expected, signal) {
-        const response = await fetch(endpoint, {signal, headers: {Accept: mediaType}});
+    async function read(endpoint, expected, signal, request = {}) {
+        const response = await fetch(endpoint, {...request, signal, headers: {...request.headers, Accept: mediaType}});
         if (!response.ok) {
             const error = await response.json().catch(() => null);
             throw new Error(error?.error?.message || `The viewer request failed (HTTP ${response.status}). Try again.`);

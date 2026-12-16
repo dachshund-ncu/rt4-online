@@ -15,6 +15,7 @@ class LinePlot {
                 const match = this.nearest(point);
                 if (match) this.options.click?.(match.index);
             },
+            change: options.change,
             error: options.error,
         });
     }
@@ -228,7 +229,8 @@ class LinePlot {
         const {trace, index} = match;
         return [
             trace.name,
-            trace.mjd ? `Time: ${trace.mjd[index]} MJD UTC` : `Velocity: ${trace.x[index]} km/s`,
+            trace.xLabel ? `${trace.xLabel}: ${trace.x[index]}` :
+                trace.mjd ? `Time: ${trace.mjd[index]} MJD UTC` : `Velocity: ${trace.x[index]} km/s`,
             ...(trace.sampleDetails ? [trace.sampleDetails(index)] : []),
             `${trace.valueLabel ?? "Intensity"}: ${trace.y[index]}`,
             ...(Number.isFinite(trace.error?.[index]) ? [`${trace.errorLabel ?? "RMS"}: ${trace.error[index]}`] : []),

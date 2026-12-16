@@ -127,6 +127,7 @@
                         <label><input type="checkbox" data-legend checked disabled> Show legend</label>
                         {% if key == 'light' %}
                         <label><input type="checkbox" data-connect disabled> Connect points</label>
+                        <button id="analyze-periodicity" class="control" type="button" aria-haspopup="dialog" disabled>Analyze periodicity…</button>
                         {% endif %}
                         <button class="control" type="button" data-export="{{ key }}" disabled>Export…</button>
                         <span class="muted" data-count role="status">No curves added</span>
@@ -225,6 +226,7 @@
             </div>
         </form>
     </dialog>
+    {% include "_periodicity.html" %}
     <dialog id="export-dialog" aria-labelledby="export-heading">
         <h2 id="export-heading">Export Scientific Data</h2>
         <form id="export-form">
