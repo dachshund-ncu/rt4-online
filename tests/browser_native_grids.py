@@ -198,6 +198,8 @@ def verify_workspace_layout(browser, downloads):
 def verify_velocity_average(browser, downloads, spectra, observation_ids):
     form = "#velocity-average-form"
     chart = "#light-workspace-chart"
+    view = "return document.getElementById('view-panels').dataset.view"
+    count_text = "return document.querySelector('#light-workspace-tools [data-count]').textContent"
     axis = spectra[0].velocity_table
 
     def select_channel(channel):
@@ -206,24 +208,39 @@ def verify_velocity_average(browser, downloads, spectra, observation_ids):
         browser.pointer([{"type": "pointerMove", "x": 10, "y": 10}])
         browser.heatmap_click(0, channel, exact=True)
 
-    def open_form():
-        browser.click("#tab-light")
-        browser.click("#open-velocity-average")
+    def fields():
         return browser.js("""
             const form = document.getElementById('velocity-average-form');
             return [...form.querySelectorAll('input')].map(field => field.value);
         """)
 
+    def open_form():
+        assert browser.js(view) == "dynamic"
+        browser.click('[data-panel="dynamic"] #open-velocity-average')
+        return fields()
+
     def add_curve():
-        count = browser.js(f"return document.querySelector('{chart}').scientificPlot.traces.length")
+        count = len(workspace_state(browser, "light")["traces"])
+        files = set(downloads.iterdir())
+        exports = "return performance.getEntriesByType('resource').filter(entry => entry.name.includes('/exports/')).length"
+        export_count = browser.js(exports)
         browser.click(f"{form} [type=submit]")
-        return browser.until(f"""
+        browser.until(f"""
+            return !document.getElementById('velocity-average-dialog').open &&
+                document.querySelector('#light-workspace-tools [data-count]').textContent === '{count + 1} curves';
+        """, "Averaging did not add exactly one collected trace")
+        assert browser.js(view) == "dynamic" and set(downloads.iterdir()) == files
+        assert browser.js(exports) == export_count
+        browser.click("#tab-light")
+        trace = browser.until(f"""
             const p = document.querySelector('{chart}').scientificPlot;
-            if (document.getElementById('velocity-average-dialog').open || p.traces.length !== {count + 1}) return false;
+            if (p.traces.length !== {count + 1}) return false;
             const trace = p.traces.at(-1);
             return {{unit: p.frame.labels.y.title, x: [...trace.x], y: [...trace.y], rms: [...trace.error],
                      details: trace.sampleDetails(0), label: trace.valueLabel}};
         """, "Averaging did not add a plotted trace")
+        browser.click("#tab-dynamic")
+        return trace
 
     plotted = {}
     center_bounds = tuple(float(value) for value in axis[[399, 401]])
@@ -239,15 +256,38 @@ def verify_velocity_average(browser, downloads, spectra, observation_ids):
     browser.until("return document.getElementById('channel-readout').textContent.includes('No coverage')",
                   "Uncovered observation did not retain the current velocity")
     assert open_form() == ["", ""]
-    manual = (float(axis[400]), float(axis[400]))
+    export = '[data-export="velocity-average"]'
+    browser.click(export)
+    assert browser.js("""
+        return !document.getElementById('export-dialog').open &&
+            document.getElementById('velocity-average-status').textContent.includes('Enter finite');
+    """)
+    manual = tuple(float(value) for value in axis[[398, 402]])
     browser.js("""
         const fields = document.getElementById('velocity-average-form').elements;
         fields.lower.value = arguments[0];
         fields.upper.value = arguments[1];
     """, *manual)
-    plotted[manual] = add_curve()
-    assert plotted[manual]["details"].startswith("1 native channel ·")
 
+    browser.click(export)
+    browser.js("document.getElementById('cancel-export').focus()")
+    browser.key("f", modifiers=["Alt", "Shift"])
+    assert browser.js("return document.activeElement === document.getElementById('export-form').elements.format")
+    browser.key("Escape")
+    assert browser.js("return !document.getElementById('export-dialog').open && document.getElementById('velocity-average-dialog').open")
+    assert tuple(map(float, fields())) == manual
+
+    collection = workspace_state(browser, "light")
+    count = browser.js(count_text)
+    direct = download(browser, downloads, "velocity-average", "csv", include_iso=True)
+    browser.until("return !document.getElementById('export-dialog').open", "The export options did not close")
+    assert browser.js(view) == "dynamic" and browser.js(count_text) == count
+    assert workspace_state(browser, "light") == collection
+    assert tuple(map(float, fields())) == manual
+    plotted[manual] = add_curve()
+    assert plotted[manual]["details"].startswith("5 native channels ·")
+
+    browser.click("#tab-light")
     browser.click("#light-workspace-tools [popovertarget=trace-manager]")
     assert browser.js("""
         const labels = [...document.querySelectorAll('#trace-manager-list li label:first-child')];
@@ -257,7 +297,9 @@ def verify_velocity_average(browser, downloads, spectra, observation_ids):
     with ZipFile(download(browser, downloads, "light", "csv", include_iso=True)) as bundle:
         average_files = [name for name in bundle.namelist() if "_averaged_velocity_" in name]
         assert len(average_files) == 3 and len(bundle.namelist()) == 5
+        assert bundle.read(direct.name) == direct.read_bytes()
         series = [list(DictReader(StringIO(bundle.read(name).decode()))) for name in average_files]
+    print("Dynamic Spectrum AOV exported without collecting and added the same interval without downloading or changing views.")
     for rows in series:
         bounds = tuple(float(rows[0][field]) for field in ("velocity_min_km_s", "velocity_max_km_s"))
         lower, upper = bounds

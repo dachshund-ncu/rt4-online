@@ -92,9 +92,9 @@
                             </div>
                         </details>
                         <button id="average-epochs" type="button" class="control" disabled>Average epochs</button>
+                        <button id="open-velocity-average" class="control" type="button" aria-haspopup="dialog" disabled>Average over velocity…</button>
                         <button id="integrate-velocity" type="button" class="control" title="Integrate each observation over native channel centers inside the selected velocity bounds, including the endpoints" disabled>Integrate velocity</button>
                         <button id="integrate-interval" type="button" class="control" title="On compatible grids, integrate the channels strictly inside the reference channel bounds" disabled>Integrate reference channels</button>
-                        <button id="average-channels" type="button" class="control" title="Use Average over velocity in the Light Curve workspace." disabled>Average channels (AOV)</button>
                         <span id="scientific-range" class="muted text-xs" role="status"></span>
                     </div>
                     <p id="dynamic-status" class="plot-status" role="status">Loading dynamic spectrum…</p>
@@ -121,9 +121,6 @@
                 <section class="plot-panel" data-panel="{{ key }}">
                     <h2 class="section-bar">{{ title }} View</h2>
                     <div class="toolbar flex flex-wrap items-center gap-2" id="{{ key }}-workspace-tools">
-                        {% if key == 'light' %}
-                        <button id="open-velocity-average" class="control" type="button" aria-haspopup="dialog" disabled>Average over velocity…</button>
-                        {% endif %}
                         <button class="control" type="button" popovertarget="trace-manager" disabled>Manage traces…</button>
                         <button class="control" type="button" data-remove disabled>Remove Last</button>
                         <button class="control" type="button" data-clear disabled>Clear</button>
@@ -223,7 +220,8 @@
             <p id="velocity-average-status" class="plot-status" role="status"></p>
             <div class="flex justify-end gap-2 mt-3">
                 <button id="cancel-velocity-average" class="control" type="button">Cancel</button>
-                <button class="control primary" type="submit">Add trace</button>
+                <button class="control" type="button" data-export="velocity-average" aria-haspopup="dialog">Export…</button>
+                <button class="control primary" type="submit">Add to Light Curve</button>
             </div>
         </form>
     </dialog>

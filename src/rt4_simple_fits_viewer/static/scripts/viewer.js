@@ -148,6 +148,10 @@ async function startViewer(url) {
 
     bindDownloads(key => {
         if (!state.dataset) return null;
+        if (key === "velocity-average") {
+            const bounds = readVelocityAverageBounds();
+            return bounds && {url: state.dataset.export_urls["physical-light"], timeSeries: true, values: [bounds]};
+        }
         const epochs = data => ({first: data.epoch_range.first.id, last: data.epoch_range.last.id});
         const values = {
             "spectrum-preview": () => [state.id],
@@ -595,7 +599,7 @@ async function startViewer(url) {
         const workspace = workspaces[key];
         const {tools, curves} = workspace;
         const legend = tools.querySelector("[data-legend]");
-        for (const control of tools.querySelectorAll("button:not(#open-velocity-average), input")) control.disabled = !curves.length;
+        for (const control of tools.querySelectorAll("button, input")) control.disabled = !curves.length;
         tools.querySelector("[data-count]").textContent = curves.length
             ? `${curves.length} curve${curves.length === 1 ? "" : "s"}` : "No curves added";
         if (panels.dataset.view === key && traceManager.matches(":popover-open")) renderTraceManager(workspace);
@@ -670,14 +674,27 @@ async function startViewer(url) {
     const averageFrom = averageForm.elements.lower;
     const averageTo = averageForm.elements.upper;
     const averageSubmit = averageForm.querySelector("[type=submit]");
+    const averageExport = averageForm.querySelector("[data-export]");
     const averageStatus = byId("velocity-average-status");
     let averageRequest;
+
+    function readVelocityAverageBounds() {
+        // Round-trip the native center text exactly, including values at an inclusive boundary.
+        const from = Number(averageFrom.value || NaN);
+        const to = Number(averageTo.value || NaN);
+        if (!Number.isFinite(from) || !Number.isFinite(to) || from > to) {
+            averageStatus.textContent = "Enter finite From and To velocities with From at or below To.";
+            return null;
+        }
+        averageStatus.textContent = "";
+        return {velocity_min: from, velocity_max: to};
+    }
 
     on(openVelocityAverage, "click", () => {
         averageRequest?.abort();
         averageForm.reset();
         averageStatus.textContent = "";
-        averageSubmit.disabled = false;
+        averageSubmit.disabled = averageExport.disabled = false;
         const spectrum = plots.spectrum.data;
         const axis = spectrum?.observation.id === state.id ? spectrum.velocity
             : plots.dynamic.chart?.rows[activeIndex()]?.centers;
@@ -695,22 +712,18 @@ async function startViewer(url) {
     on(averageForm, "submit", async event => {
         event.preventDefault();
         if (averageSubmit.disabled) return;
-        // Round-trip the native center text exactly, including values at an inclusive boundary.
-        const velocityMin = Number(averageFrom.value || NaN);
-        const velocityMax = Number(averageTo.value || NaN);
-        if (!Number.isFinite(velocityMin) || !Number.isFinite(velocityMax) || velocityMin > velocityMax) {
-            averageStatus.textContent = "Enter finite From and To velocities with From at or below To.";
-            return;
-        }
+        const bounds = readVelocityAverageBounds();
+        if (!bounds) return;
+        const {velocity_min: velocityMin, velocity_max: velocityMax} = bounds;
         const target = new URL(state.dataset.velocity_average_url, location.href);
-        target.search = new URLSearchParams({velocity_min: velocityMin, velocity_max: velocityMax});
+        target.search = new URLSearchParams(bounds);
         const polarization = state.polarization;
         const workspace = workspaces.light;
         const controller = new AbortController();
         averageRequest = controller;
         workspace.requests.add(controller);
         const requestSignal = AbortSignal.any([signal, controller.signal]);
-        averageSubmit.disabled = true;
+        averageSubmit.disabled = averageExport.disabled = true;
         averageStatus.textContent = "Averaging native channels…";
         try {
             const data = await scienceArrays.read(target, {
@@ -730,7 +743,7 @@ async function startViewer(url) {
             workspace.requests.delete(controller);
             if (averageRequest === controller) {
                 averageRequest = null;
-                averageSubmit.disabled = false;
+                averageSubmit.disabled = averageExport.disabled = false;
             }
         }
     });

@@ -86,7 +86,7 @@ function registerViewerShortcuts({move, dynamicActive, blocked, cancelZoom}, sig
             event.shiftKey && "Shift", event.metaKey && "Meta",
         ].filter(Boolean).join("+");
         const match = list => list.find(item => item.key === key && (item.modifiers ?? "") === modifiers);
-        const modal = document.querySelector("dialog[open]");
+        const modal = event.target.closest?.("dialog[open]") ?? document.querySelector("dialog[open]");
         if (modal) {
             const binding = modal.id === "export-dialog" && match(exports);
             if (!binding) return;

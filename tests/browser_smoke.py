@@ -953,7 +953,7 @@ def assert_scientific_bounds(browser):
         return light.frame.range.x.join() === map.range.x.join() &&
             chart('spectrum-chart').frame.range.x.join() === map.range.y.join() &&
             scope.join() === '0,4' && light.traces[0].x.length === 5 &&
-            document.getElementById('average-channels').disabled;
+            !document.querySelector('[data-panel="dynamic"] #open-velocity-average').disabled;
     """)
     browser.js("""
         const node = document.getElementById('dynamic-spectrum-chart');
