@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 
 from browser_ssddr_followups import ReviewBrowser, instrument
 from browser_ssddr_review import dismiss_calibration_download
+from browser_smoke import wait_for
 
 
 def exercise_summary(browser, url, archive, root, screenshots):
@@ -19,36 +20,32 @@ def exercise_summary(browser, url, archive, root, screenshots):
         browser.command("WebDriver:ElementSendKeys", id=browser.element("#archive"), text=str(archive))
         review.idle()
 
-    def preparing():
-        assert browser.js("""
+    def start_status(label):
+        wait_for(lambda: browser.js("""
             const panel = document.querySelector('#observation-preparation');
             const progress = panel.querySelector('progress');
             return !panel.hidden && panel.getBoundingClientRect().height > 0 &&
-                panel.textContent.includes('Preparing observation…') &&
-                document.querySelector('#preparation-archive').textContent === arguments[0] &&
-                progress.matches(':indeterminate') && !progress.hasAttribute('value') &&
-                document.querySelector('#open-archive').disabled;
-        """, archive.name)
+                document.querySelector('#preparation-stage').textContent === arguments[0] &&
+                document.querySelector('#preparation-archive').textContent === arguments[1] &&
+                progress.matches(':indeterminate') && document.querySelector('#open-archive').disabled;
+        """, label, archive.name), f"workspace did not show {label}")
 
     upload()
     browser.js("""
         const fetchReview = window.fetch;
         window.openAttempts = 0;
         window.fetch = async (url, options) => {
-            if (String(url).endsWith('/open')) {
+            if (String(url).endsWith('/open') && options?.method === 'POST') {
                 if (++window.openAttempts === 1) {
                     await new Promise(resolve => { window.failPreparation = resolve; });
                     return new Response(JSON.stringify({error: 'Preparation temporarily unavailable.'}), {status: 503});
                 }
-                if (window.openAttempts === 2) {
-                    const response = await fetchReview(url, options);
-                    await new Promise(resolve => { window.releasePreparation = resolve; });
-                    return response;
-                }
+                const response = await fetchReview(url, options);
+                if (window.openAttempts === 2) await new Promise(resolve => { window.releaseEnqueue = resolve; });
+                return response;
             }
             const response = await fetchReview(url, options);
-            if (window.holdFirstScan && String(url).endsWith('/preview') && JSON.parse(options.body).view === 'scan') {
-                window.holdFirstScan = false;
+            if (String(url).endsWith('/open') && response.status === 200 && !window.releaseFirstScan) {
                 await new Promise(resolve => { window.releaseFirstScan = resolve; });
             }
             return response;
@@ -56,30 +53,27 @@ def exercise_summary(browser, url, archive, root, screenshots):
     """)
     browser.click("#open-archive")
     browser.until("return !!window.failPreparation", "first preparation request did not start")
-    preparing()
-    capture("preparing")
+    start_status("Queued")
     browser.js("document.querySelector('#archive-form').requestSubmit()")
-    attempts = browser.js("return window.openAttempts")
-    assert attempts == 1, attempts
+    assert browser.js("return window.openAttempts") == 1
     browser.js("window.failPreparation()")
     review.idle(error=True)
     assert browser.js("return document.querySelector('#observation-preparation').hidden")
     assert "Preparation temporarily unavailable" in browser.js("return document.querySelector('#status').textContent")
-    browser.js("window.holdFirstScan = true")
     browser.click("#open-archive")
-    preparing()
-    browser.until("return !!window.releasePreparation", "the real preparation response did not arrive")
-    preparing()
-    browser.js("window.releasePreparation()")
+    start_status("Queued")
+    browser.until("return !!window.releaseEnqueue", "queue admission did not arrive")
+    browser.js("window.releaseEnqueue()")
+    start_status("Preparing observation…")
+    capture("preparing")
     browser.until("return !!window.releaseFirstScan", "the first real scan response did not arrive")
-    preparing()
     assert browser.js("return document.querySelector('#workspace').hidden")
     browser.js("window.releaseFirstScan()")
     review.wait_scan(0)
     assert browser.js("return document.querySelector('#observation-preparation').hidden")
     assert browser.js("return window.openAttempts") == 2
-    assert browser.js("return requests.filter(x => x.request.view === 'scan').length") == 1
-    print("PASS immediate preparation indicator, duplicate-start guard, failure retry and first scan readiness")
+    assert browser.js("return !requests.some(x => x.request.view === 'scan')")
+    print("PASS queue admission, preparation progress, duplicate-start guard and first scan readiness")
 
     def set_bbc(pol, slot):
         browser.js("""

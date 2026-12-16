@@ -11,6 +11,10 @@ const preferred = localStorage.getItem('ssddr-appearance');
 document.documentElement.dataset.theme = themes.includes(preferred) ? preferred : 'dark';
 const entries = new Map(JSON.parse($('initial').textContent).map(item => [item.id, item]));
 let selectedEntry = entries.keys().next().value;
+let openWhenReady;
+const pollingStarts = new Set();
+const submittingStarts = new Set();
+const isStarting = item => ['queued', 'preparing'].includes(item?.job?.status);
 let state;
 let pol = 'LHC';
 let mode = 'scan';
@@ -55,9 +59,14 @@ function message(text, kind = '') {
     status.dataset.kind = kind;
 }
 
+function rememberOutline(next) {
+    const {pairs, diagnostics, polarizations, compatible, ...outline} = next;
+    entries.set(next.id, outline);
+}
+
 function rememberState(next) {
     state = next;
-    entries.set(next.id, next);
+    rememberOutline(next);
 }
 
 function activeEntry() {
@@ -71,6 +80,7 @@ function viewMemory() {
 
 function forgetEntry(id) {
     entries.delete(id);
+    if (openWhenReady === id) openWhenReady = undefined;
     views.delete(id);
     for (const cache of [scanCache, stackCache, ...plots.flatMap(plot => [plot.camera, plot.vertical, plot.hiddenSeries])]) {
         for (const key of cache.keys()) if (key.startsWith(id + '/')) cache.delete(key);
@@ -127,10 +137,19 @@ function paintArchiveSelection() {
         row.setAttribute('aria-selected', String(row.dataset.observation === selectedEntry));
     }
     $('archive-name').textContent = item?.filename || '';
-    $('open-archive').querySelector('span:last-child').textContent = item?.prepared ? 'Resume reduction' : 'Start reduction';
-    $('open-archive').disabled = $('remove-archive').disabled = busy || !item;
-    $('archive').disabled = $('disable-tables').disabled = busy;
-    $('observing-mode').disabled = busy || Boolean(item?.prepared);
+    const starting = isStarting(item);
+    const queued = item?.job?.status === 'queued';
+    $('observation-preparation').hidden = !starting;
+    $('preparation-stage').textContent = queued ? 'Queued' : 'Preparing observation…';
+    $('preparation-archive').textContent = starting ? item.filename : '';
+    $('open-archive').querySelector('span:last-child').textContent = item?.prepared ? 'Resume reduction'
+        : starting ? 'Open when ready' : 'Start reduction';
+    $('open-archive').disabled = busy || !item || submittingStarts.has(item.id)
+        || (starting && openWhenReady === item.id);
+    $('remove-archive').disabled = busy || !item || submittingStarts.has(item.id);
+    $('archive').disabled = busy;
+    $('disable-tables').disabled = busy || starting;
+    $('observing-mode').disabled = busy || Boolean(item?.prepared) || starting;
     $('observing-mode').value = item?.observing_mode ?? defaultMode;
     $('disable-tables').checked = !(item?.automatic_calibration ?? defaultCalibration);
     $('download-all').disabled = busy;
@@ -149,7 +168,8 @@ function paintArchive() {
     const items = [...entries.values()];
     $('archive-rows').replaceChildren(...items.map(item => {
         const statusIndex = item.completed ? 2 : item.prepared ? 1 : 0;
-        const cells = [item.filename, ['Not started', 'In progress', 'Completed'][statusIndex],
+        const jobLabel = {queued: 'Queued', preparing: 'Preparing observation…', failed: 'Preparation failed'}[item.job?.status];
+        const cells = [item.filename, jobLabel || ['Not started', 'In progress', 'Completed'][statusIndex],
             observingLabel(item.observing_mode), item.source || '',
             item.stage === 'Export' ? 'Final spectra' : item.stage ?
                 `${item.stage} · ${item.summary ? 'Final-spectrum editing' : 'Scan selection'}` : '',
@@ -174,8 +194,9 @@ function paintArchive() {
         return line;
     }));
     const completed = items.filter(item => item.completed).length;
-    const pending = items.filter(item => !item.prepared).length;
-    $('workspace-counts').textContent = `Not started ${pending}   ·   In progress ${items.length - completed - pending}   ·   Completed ${completed}`;
+    const pending = items.filter(item => !item.prepared && !isStarting(item)).length;
+    const queued = items.filter(item => item.job?.status === 'queued').length;
+    $('workspace-counts').textContent = `Not started ${pending}   ·   Queued ${queued}   ·   In progress ${items.length - completed - pending - queued}   ·   Completed ${completed}`;
     paintArchiveSelection();
 }
 
@@ -208,6 +229,7 @@ function paintControls() {
     $('menu-members').disabled = busy || workspaceVisible || mode !== 'scan' || !row().bbc;
     $('bbc-lhc-controls').hidden = $('bbc-rhc-controls').hidden = workspaceVisible || mode !== 'scan';
     if (workspaceVisible) paintArchive();
+    else $('observation-preparation').hidden = true;
     if (!state || workspaceVisible) return;
     const combined = mode === 'combined', scan = mode === 'scan', settings = row();
     $('observation').textContent = `${state.source} · ${state.filename} · ${combined ? `${state.completed ? 'Completed · ' : ''}Final spectra` : `${pol} · ${scan ? 'Scan selection' : 'Final-spectrum editing'}`}`;
@@ -453,6 +475,7 @@ function cacheScan(inputs, data) {
         scanCache.set(inputs.id, {signature: inputs.signature, comparison, rms: statistics.rms, baseline,
             overview: {...unfolded, axis: '', traces},
             detail: {...unfolded, traces: baseline ? [...traces, baseline] : traces}});
+        if (scanCache.size > 32) scanCache.delete(scanCache.keys().next().value);
     }
     if (data.statistics && 'snr' in data.statistics && stackCache.get(inputs.prefix)?.signature !== inputs.stack) {
         stackCache.set(inputs.prefix, {signature: inputs.stack, mean: data.stack?.traces[0].samples, snr: data.statistics.snr});
@@ -828,45 +851,94 @@ function backToWorkspace() {
     paintControls();
 }
 
+function openReduction(next, firstScan) {
+    if (state?.id !== next.id) {
+        clearPlots();
+        scanCache.clear();
+        stackCache.clear();
+        $('exported-name').value = '';
+    }
+    rememberState(next);
+    if (firstScan && next.polarizations.LHC.bbc) {
+        pol = 'LHC';
+        pair = next.pairs[0].id;
+        cacheScan(scanInputs(), firstScan);
+    }
+    message('');
+    resume();
+}
+
+function watchStart(id) {
+    if (pollingStarts.has(id)) return;
+    pollingStarts.add(id);
+    (async () => {
+        while (isStarting(entries.get(id))) {
+            await new Promise(resolve => setTimeout(resolve, 300));
+            if (!entries.has(id)) return;
+            const result = await json(`/review/${id}/open`, {headers});
+            if (!entries.has(id)) return;
+            if (result.state) {
+                if (openWhenReady === id && selectedEntry === id && workspaceVisible && !busy) {
+                    openWhenReady = undefined;
+                    openReduction(result.state, result.plots);
+                } else {
+                    rememberOutline(result.state);
+                    if (workspaceVisible) paintArchive();
+                }
+                return;
+            }
+            const changed = entries.get(id).job?.status !== result.entry.job?.status;
+            entries.set(id, result.entry);
+            if (workspaceVisible && changed) paintArchive();
+        }
+    })().catch(error => {
+        const item = entries.get(id);
+        if (!item) return;
+        if (error.result?.entry) entries.set(id, error.result.entry);
+        else if (error.result?.kind === 'gone') forgetEntry(id);
+        if (openWhenReady === id) openWhenReady = undefined;
+        if (workspaceVisible) {
+            paintArchive();
+            if (selectedEntry === id) message(error.message, 'error');
+        }
+    }).finally(() => pollingStarts.delete(id));
+}
+
 form.addEventListener('submit', async event => {
     event.preventDefault();
     const item = entries.get(selectedEntry);
-    if (busy || !item) return;
-    busy = true;
-    ++requestNumber;
-    if (!item.prepared) {
-        $('preparation-archive').textContent = item.filename;
-        $('observation-preparation').hidden = false;
+    if (busy || !item || submittingStarts.has(item.id)) return;
+    openWhenReady = item.id;
+    if (isStarting(item)) {
+        watchStart(item.id);
+        paintArchive();
+        return;
     }
-    paintControls();
-    message(item.prepared ? 'Resuming observation…' : '');
-    let opened = false;
+    submittingStarts.add(item.id);
+    if (!item.prepared) entries.set(item.id, {...item, job: {status: 'queued'}});
+    paintArchive();
+    message('');
     try {
-        const {state: next} = await callEntry(item, 'open', {
+        const result = await callEntry(item, 'open', {
             mode: item.observing_mode, automatic_calibration: item.automatic_calibration,
         });
-        if (state?.id !== next.id) {
-            clearPlots();
-            $('exported-name').value = '';
+        if (result.state) {
+            if (openWhenReady === item.id && selectedEntry === item.id && workspaceVisible && !busy) {
+                openWhenReady = undefined;
+                openReduction(result.state);
+            }
+        } else {
+            entries.set(item.id, result.entry);
+            watchStart(item.id);
         }
-        rememberState(next);
-        if (!item.prepared && next.polarizations.LHC.bbc) {
-            pol = 'LHC';
-            pair = next.pairs[0].id;
-            await previewJob;
-            const {plots: firstScan} = await call('preview', {view: 'scan', pol, pair, parts: ['scan']});
-            cacheScan(scanInputs(), firstScan);
-        }
-        message('');
-        opened = true;
     } catch (error) {
+        entries.set(item.id, item);
+        if (openWhenReady === item.id) openWhenReady = undefined;
         failed(error, item.id);
     } finally {
-        $('observation-preparation').hidden = true;
-        busy = false;
+        submittingStarts.delete(item.id);
+        if (workspaceVisible) paintArchive();
     }
-    if (opened) resume();
-    else paintControls();
 });
 
 function archiveTransfer(text, fraction) {
@@ -910,31 +982,40 @@ async function addArchives(files) {
     errors.replaceChildren();
     errors.hidden = true;
     paintControls();
-    let added = 0;
-    for (const [index, file] of files.entries()) {
-        const data = new FormData();
-        data.set('archive', file);
-        data.set('mode', mode);
-        data.set('table_calibration', enabled ? 'on' : 'off');
-        const label = `file ${index + 1} of ${files.length} · ${file.name}`;
-        try {
-            const {entry} = await json(form.action, {method: 'POST', headers, body: data}, undefined,
-                (url, options) => sendArchive(url, options, label));
-            entries.set(entry.id, entry);
-            if (added === 0) selectedEntry = entry.id;
-            added++;
-            paintArchive();
-        } catch (error) {
-            const line = document.createElement('li');
-            line.textContent = `${file.name} · ${error.message}`;
-            errors.append(line);
-            errors.hidden = false;
+    let added = 0, heartbeat;
+    const renewActivity = () => json('/review/uploads', {method: 'POST', headers});
+    try {
+        const {interval_ms: interval} = await renewActivity();
+        heartbeat = setInterval(() => renewActivity().catch(() => {}), interval);
+        for (const [index, file] of files.entries()) {
+            const data = new FormData();
+            data.set('archive', file);
+            data.set('mode', mode);
+            data.set('table_calibration', enabled ? 'on' : 'off');
+            const label = `file ${index + 1} of ${files.length} · ${file.name}`;
+            try {
+                const {entry} = await json(form.action, {method: 'POST', headers, body: data}, undefined,
+                    (url, options) => sendArchive(url, options, label));
+                entries.set(entry.id, entry);
+                if (added === 0) selectedEntry = entry.id;
+                added++;
+                paintArchive();
+            } catch (error) {
+                const line = document.createElement('li');
+                line.textContent = `${file.name} · ${error.message}`;
+                errors.append(line);
+                errors.hidden = false;
+            }
         }
+        message(added ? `Added ${added} observation${added === 1 ? '' : 's'}.` : 'No observations were added.');
+    } catch (error) {
+        message(error.message, 'error');
+    } finally {
+        clearInterval(heartbeat);
+        $('archive-transfer').hidden = true;
+        busy = false;
+        paintControls();
     }
-    $('archive-transfer').hidden = true;
-    busy = false;
-    paintControls();
-    message(added ? `Added ${added} observation${added === 1 ? '' : 's'}.` : 'No observations were added.');
 }
 
 $('archive').addEventListener('change', event => {
@@ -965,6 +1046,7 @@ document.addEventListener('drop', event => {
 function selectEntry(event) {
     const id = event.target.closest('tr[data-observation]')?.dataset.observation;
     if (busy || !id) return false;
+    if (selectedEntry !== id) openWhenReady = undefined;
     selectedEntry = id;
     paintArchiveSelection();
     return true;
@@ -979,14 +1061,14 @@ $('archive-rows').addEventListener('keydown', event => {
 });
 $('observing-mode').addEventListener('change', event => {
     const item = entries.get(selectedEntry);
-    if (item && !item.prepared) {
+    if (item && !item.prepared && !isStarting(item)) {
         item.observing_mode = event.target.value;
         paintArchive();
     } else if (!item) defaultMode = event.target.value;
 });
 $('remove-archive').addEventListener('click', async () => {
     const item = entries.get(selectedEntry);
-    if (!item || busy) return;
+    if (!item || busy || submittingStarts.has(item.id)) return;
     if (item.prepared && !window.confirm(`Remove ${item.filename} and discard its reduction work?`)) return;
     busy = true;
     paintControls();
@@ -1362,3 +1444,4 @@ document.addEventListener('keydown', event => {
     event.preventDefault();
 });
 paintControls();
+for (const item of entries.values()) if (isStarting(item)) watchStart(item.id);

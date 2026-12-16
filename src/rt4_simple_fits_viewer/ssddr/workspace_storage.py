@@ -1,0 +1,251 @@
+"""Private on-disk observations and the lifetime of a signed browser workspace."""
+
+from collections import Counter, OrderedDict
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+import pickle
+from secrets import token_hex
+from shutil import rmtree
+from tempfile import NamedTemporaryFile
+from threading import RLock, Timer
+from time import monotonic
+
+from .archive import MAX_ARCHIVE_BYTES, MAX_FITS_BYTES, MAX_REVIEW_BYTES
+from .workspace import ReviewError, Workspace
+
+
+MiB = 1024**2
+MAX_STATE_BYTES = 4 * MiB
+MAX_FIRST_VIEW_BYTES = 4 * MiB
+ENTRY_BYTES = MAX_ARCHIVE_BYTES + MAX_REVIEW_BYTES + MAX_STATE_BYTES + MAX_FIRST_VIEW_BYTES + MAX_FITS_BYTES
+WORKSPACE_ENTRIES = 256
+WORKSPACE_BYTES = 12 * 1024 * MiB
+GLOBAL_BYTES = 64 * 1024 * MiB
+WORKSPACE_TTL = 60 * 60
+
+
+@dataclass
+class Start:
+    mode: str
+    calibration: bool
+    queued_at: float = field(default_factory=monotonic)
+    started_at: float | None = None
+    status: str = "queued"
+    error: tuple[str, int] | None = None
+
+    def payload(self):
+        wait = None if self.started_at is None else (self.started_at - self.queued_at) * 1000
+        return dict(status=self.status, queue_wait_ms=wait)
+
+
+@dataclass
+class Review:
+    identifier: str
+    owner: str
+    path: Path
+    filename: str
+    observing_mode: str
+    automatic_calibration: bool
+    revision: int = 0
+    download: str | None = None
+    download_deadline: float = 0
+    start: Start | None = None
+    metadata: dict = field(default_factory=dict)
+
+    @property
+    def workspace(self):
+        if self.metadata:
+            with (self.path / "state.pickle").open("rb") as stream:
+                return pickle.load(stream)
+
+    @property
+    def result(self):
+        return self.path / "result.fits"
+
+    def update(self, workspace: Workspace):
+        # The only writer is this service. Publish the entire state atomically.
+        temporary = None
+        try:
+            with NamedTemporaryFile(dir=self.path, prefix="state-", delete=False) as stream:
+                temporary = Path(stream.name)
+                pickle.dump(workspace, stream, protocol=pickle.HIGHEST_PROTOCOL)
+                if stream.tell() > MAX_STATE_BYTES:
+                    raise ReviewError("The saved reduction decisions exceed the observation limit.")
+            temporary.replace(self.path / "state.pickle")
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+        meta = workspace.metadata
+        self.metadata = dict(
+            source=meta.get("source"), utc=meta.get("utc"), mjd=meta.get("mjd"),
+            bbcs=meta.get("bbcs", []), pair_count=len(meta.get("pairs", ())),
+            selected_bbc={name: row.bbc for name, row in workspace.polarizations.items()},
+            calibration_warnings={name: row.calibration_warning for name, row in workspace.polarizations.items()
+                                  if row.calibration_warning is not None},
+            stage=workspace.stage, summary=workspace.stage != "Export" and workspace.pol(workspace.stage).summary,
+            completed=workspace.export_block is None,
+        )
+        self.automatic_calibration = workspace.automatic_calibration
+        self.revision += 1
+
+    def payload(self, workspace=None):
+        return {**self.outline(), **(workspace if workspace is not None else self.workspace).payload()}
+
+    def outline(self):
+        return dict(id=self.identifier, revision=self.revision, filename=self.filename,
+                    observing_mode=self.observing_mode, prepared=bool(self.metadata),
+                    export_current=self.download is not None, automatic_calibration=self.automatic_calibration,
+                    job=self.start.payload() if self.start else None, **self.metadata)
+
+    def download_token(self, ttl):
+        if self.download is None or self.download_deadline <= monotonic():
+            self.download = token_hex(24)
+            self.download_deadline = monotonic() + ttl
+        return self.download
+
+
+class Reviews:
+    def __init__(self, directory, ttl=WORKSPACE_TTL, *, max_entries=WORKSPACE_ENTRIES,
+                 workspace_bytes=WORKSPACE_BYTES, global_bytes=GLOBAL_BYTES):
+        self.directory = directory
+        self.ttl = ttl
+        self.max_entries = min(max_entries, workspace_bytes // ENTRY_BYTES)
+        self.total_entries = global_bytes // ENTRY_BYTES
+        self.entries = {}
+        self.pending = OrderedDict()
+        self.lock = RLock()
+        self.counts = Counter()
+        self.uploads = Counter()
+        self.active = Counter()
+        self.deadlines = {}
+        self.timer = None
+        self.closed = False
+
+    def _schedule(self):
+        if self.timer is None and self.deadlines and not self.closed:
+            delay = max(0, min(self.deadlines.values()) - monotonic())
+            self.timer = Timer(delay, self._expire)
+            self.timer.daemon = True
+            self.timer.start()
+
+    def _touch(self, owner):
+        if self.counts[owner]:
+            self.deadlines[owner] = monotonic() + self.ttl
+            self._schedule()
+
+    def _remove(self, identifier):
+        entry = self.entries[identifier]
+        rmtree(entry.path)
+        self.entries.pop(identifier)
+        self.pending.pop(identifier, None)
+        self.counts[entry.owner] -= 1
+        if not self.counts[entry.owner]:
+            self.counts.pop(entry.owner)
+            self.deadlines.pop(entry.owner, None)
+
+    def _expire(self):
+        with self.lock:
+            self.timer = None
+            try:
+                self._purge()
+            finally:
+                self._schedule()
+
+    def _purge(self):
+        now = monotonic()
+        for owner, deadline in tuple(self.deadlines.items()):
+            if deadline > now:
+                continue
+            if (self.active[owner] or self.uploads[owner] or
+                    any(self.entries[key].owner == owner for key in self.pending)):
+                self._touch(owner)
+                continue
+            for key, entry in tuple(self.entries.items()):
+                if entry.owner == owner:
+                    self._remove(key)
+
+    def close(self):
+        with self.lock:
+            self.closed = True
+            if self.timer is not None:
+                self.timer.cancel()
+
+    @contextmanager
+    def upload(self, owner):
+        with self.lock:
+            self._purge()
+            admitted = (self.counts[owner] + self.uploads[owner] < self.max_entries and
+                        len(self.entries) + sum(self.uploads.values()) < self.total_entries)
+            if admitted:
+                self.uploads[owner] += 1
+        try:
+            yield admitted
+        finally:
+            if admitted:
+                with self.lock:
+                    self.uploads[owner] -= 1
+                    if not self.uploads[owner]:
+                        self.uploads.pop(owner)
+                    self._touch(owner)
+
+    def publish(self, directory, owner, filename, mode, calibration):
+        identifier = token_hex(24)
+        path = self.directory / f"review-{identifier}"
+        with self.lock:
+            directory.replace(path)
+            entry = Review(identifier, owner, path, filename, mode, calibration)
+            self.entries[identifier] = entry
+            self.counts[owner] += 1
+            self._touch(owner)
+            return entry.outline()
+
+    def touch(self, owner):
+        with self.lock:
+            self._purge()
+            self._touch(owner)
+
+    def outlines(self, owner):
+        with self.lock:
+            self._purge()
+            self._touch(owner)
+            return [entry.outline() for entry in self.entries.values() if entry.owner == owner]
+
+    @contextmanager
+    def current(self, owner, identifier):
+        with self.lock:
+            self._purge()
+            entry = self.entries.get(identifier)
+            if entry is not None and entry.owner == owner:
+                self._touch(owner)
+                yield entry
+            else:
+                yield None
+
+    @contextmanager
+    def hold(self, owner):
+        with self.lock:
+            self._purge()
+            self.active[owner] += 1
+        try:
+            yield
+        finally:
+            with self.lock:
+                self._release(owner)
+
+    def _release(self, owner):
+        self.active[owner] -= 1
+        if not self.active[owner]:
+            self.active.pop(owner)
+        self._touch(owner)
+
+    def commit(self, entry, workspace, previous=None):
+        if previous is None:
+            previous = entry.workspace
+        if workspace != previous:
+            changed = workspace.export_signature() != previous.export_signature()
+            entry.update(workspace)
+            (entry.path / "first-view.json").unlink(missing_ok=True)
+            if changed:
+                entry.download = None
+                entry.result.unlink(missing_ok=True)

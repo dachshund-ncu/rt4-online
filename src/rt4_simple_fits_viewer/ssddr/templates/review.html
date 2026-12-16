@@ -46,7 +46,7 @@
             <div class="archive-transfer-heading"><span id="preparation-stage" role="status">Preparing observation…</span><span id="preparation-archive"></span></div>
             <progress aria-labelledby="preparation-stage preparation-archive"></progress>
           </div>
-          <table role="grid" aria-label="Observation entries"><thead><tr><th>Archive</th><th>Status</th><th>Mode</th><th>Source</th><th>Stage / FITS / Warning</th><th>Calibration</th></tr></thead><tbody id="archive-rows"></tbody></table>
+          <div class="archive-list"><table role="grid" aria-label="Observation entries"><thead><tr><th>Archive</th><th>Status</th><th>Mode</th><th>Source</th><th>Stage / FITS / Warning</th><th>Calibration</th></tr></thead><tbody id="archive-rows"></tbody></table></div>
           <template id="archive-status-icons">{{ icon('play-solid') }}{{ icon('chart-line-solid') }}{{ icon('check-solid') }}</template>
           <template id="archive-calibration-warning"><div class="calibration-warning">{{ warning_icon() }}<span></span></div></template>
           <ul id="archive-errors" aria-live="polite" hidden></ul>

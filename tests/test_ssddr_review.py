@@ -9,11 +9,13 @@ from rt4_simple_fits_viewer.ssddr.workspace import Fit, Workspace, transition
 
 
 def test_expired_review_is_removed_without_another_request(tmp_path):
-    reviews = review_routes.Reviews(tmp_path, ttl=0.15, downloads=None)
+    reviews = review_routes.Reviews(tmp_path, ttl=0.15)
     directory = tmp_path / "staged"
     directory.mkdir()
     (directory / "prepared.pickle").write_bytes(b"mock snapshot")
-    state = reviews.publish(directory, "owner", "observation.tar.bz2", "on-off", True)
+    with reviews.upload("owner") as admitted:
+        assert admitted
+        state = reviews.publish(directory, "owner", "observation.tar.bz2", "on-off", True)
     end = monotonic() + 3
     while list(tmp_path.iterdir()) and monotonic() < end:
         sleep(0.01)
@@ -56,3 +58,24 @@ def test_final_interpolation_after_baseline_uses_the_current_residual():
     np.testing.assert_array_equal(baseline, expected.baseline)
     np.testing.assert_array_equal(continuum, np.where(expected.mask, stack, np.nan))
     np.testing.assert_array_equal(removed, mask)
+
+
+def test_idle_cleanup_keeps_workspace_during_active_upload(tmp_path):
+    reviews = review_routes.Reviews(tmp_path, ttl=0.15)
+    try:
+        staged = tmp_path / "staged"
+        staged.mkdir()
+        with reviews.upload("owner") as admitted:
+            assert admitted
+            state = reviews.publish(staged, "owner", "original.tar.bz2", "on-off", True)
+        path = tmp_path / f"review-{state['id']}"
+        with reviews.upload("owner") as admitted:
+            assert admitted
+            sleep(0.35)
+            assert path.is_dir()
+        end = monotonic() + 3
+        while path.exists() and monotonic() < end:
+            sleep(0.01)
+        assert not path.exists()
+    finally:
+        reviews.close()

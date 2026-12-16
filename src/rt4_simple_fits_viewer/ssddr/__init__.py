@@ -1,26 +1,25 @@
 """Standalone local SSDDR Online application."""
 
-from io import BytesIO
 import os
 from pathlib import Path
 from secrets import token_hex
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
-from threading import Lock, Timer
-from time import monotonic
+from tempfile import TemporaryDirectory, TemporaryFile
+from threading import Lock
 
-from flask import Flask, jsonify, request
+from flask import Flask, Request, jsonify, request
 
 from .archive import MAX_ARCHIVE_BYTES
 from .worker_process import ViewWorker
 from .workspace import ReviewError
+from .workspace_storage import GLOBAL_BYTES, WORKSPACE_BYTES, WORKSPACE_ENTRIES, WORKSPACE_TTL
 
 
 DOWNLOAD_NAME = "reduced.fits"
 DOWNLOAD_TTL = 15 * 60
-DOWNLOAD_CAPACITY = 8
 REDUCTION_TIMEOUT = 180
+MAX_WORKERS = 4
 
 
 def stage(upload, path, limit, label):
@@ -35,48 +34,6 @@ def stage(upload, path, limit, label):
         raise ReviewError(f"The {label} is empty.")
 
 
-class Downloads:
-    def __init__(self, directory, ttl):
-        self.directory = directory
-        self.ttl = ttl
-        self.entries = {}
-        self.lock = Lock()
-
-    def full(self):
-        with self.lock:
-            return len(self.entries) >= DOWNLOAD_CAPACITY
-
-    def publish(self, path, owner):
-        identifier = token_hex(24)
-        with self.lock:
-            path.replace(self.directory / identifier)
-            expiry = Timer(self.ttl, self.expire, args=(identifier,))
-            expiry.daemon = True
-            self.entries[identifier] = owner, monotonic() + self.ttl, expiry
-            expiry.start()
-        return identifier
-
-    def _remove(self, identifier):
-        entry = self.entries.pop(identifier, None)
-        if entry is not None:
-            entry[2].cancel()
-            (self.directory / identifier).unlink(missing_ok=True)
-
-    def expire(self, identifier):
-        with self.lock:
-            self._remove(identifier)
-
-    def read(self, identifier, owner):
-        with self.lock:
-            entry = self.entries.get(identifier)
-            if entry is None or entry[0] != owner:
-                return None
-            if entry[1] <= monotonic():
-                self._remove(identifier)
-                return None
-            return BytesIO((self.directory / identifier).read_bytes())
-
-
 def run_worker(directory, astronomy_dir, *, operation):
     command = [sys.executable, "-m", "rt4_simple_fits_viewer.ssddr.worker", operation]
     if astronomy_dir is not None:
@@ -88,6 +45,7 @@ def run_worker(directory, astronomy_dir, *, operation):
 def create_app(*, astronomy_dir=None, config=None):
     app = Flask(__name__)
     cache_home = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    state_home = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
     app.config.from_mapping(
         SECRET_KEY=token_hex(32), SESSION_COOKIE_NAME="ssddr_online_session",
         SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Strict",
@@ -97,6 +55,10 @@ def create_app(*, astronomy_dir=None, config=None):
         SSDDR_DOWNLOAD_TTL=DOWNLOAD_TTL, SSDDR_BBC_DEFAULTS=(3, 4),
         SSDDR_CALIBRATION_CACHE_DIR=cache_home / "ssddr-online" / "calibration",
         SSDDR_CALIBRATION_REFRESH=True,
+        SSDDR_WORKSPACE_DIR=state_home / "ssddr-online" / "workspaces",
+        SSDDR_WORKSPACE_ENTRIES=WORKSPACE_ENTRIES, SSDDR_WORKSPACE_BYTES=WORKSPACE_BYTES,
+        SSDDR_GLOBAL_BYTES=GLOBAL_BYTES, SSDDR_REVIEW_TTL=WORKSPACE_TTL, SSDDR_QUEUE_CAPACITY=32,
+        SSDDR_WORKERS=1,
     )
     if config:
         app.config.update(config)
@@ -104,9 +66,20 @@ def create_app(*, astronomy_dir=None, config=None):
     if (not isinstance(defaults, (tuple, list)) or len(defaults) != 2 or
             any(type(slot) is not int or not 1 <= slot <= 4 for slot in defaults)):
         raise ValueError("SSDDR_BBC_DEFAULTS must contain two BBC slots from 1 to 4, in LHC and RHC order.")
+    workers = app.config["SSDDR_WORKERS"]
+    if type(workers) is not int or not 1 <= workers <= MAX_WORKERS:
+        raise ValueError(f"SSDDR_WORKERS must be an integer from 1 to {MAX_WORKERS}.")
     astronomy_dir = Path(astronomy_dir).resolve() if astronomy_dir is not None else None
-    temp = TemporaryDirectory(prefix="ssddr-online-")
+    storage = Path(app.config["SSDDR_WORKSPACE_DIR"]).expanduser().resolve()
+    storage.mkdir(mode=0o700, parents=True, exist_ok=True)
+    temp = TemporaryDirectory(prefix="ssddr-online-", dir=storage)
     root = Path(temp.name)
+
+    class DiskUploadRequest(Request):
+        def _get_file_stream(self, total_content_length, content_type, filename=None, content_length=None):
+            return TemporaryFile(dir=root)
+
+    app.request_class = DiskUploadRequest
     app.extensions["ssddr_storage"] = temp
 
     @app.after_request
@@ -122,6 +95,6 @@ def create_app(*, astronomy_dir=None, config=None):
 
     from .review_routes import register_review
 
-    register_review(app, root, Lock(), astronomy_dir, Downloads(root, app.config["SSDDR_DOWNLOAD_TTL"]),
-                    tuple(defaults), ViewWorker(REDUCTION_TIMEOUT))
+    slots = tuple((Lock(), ViewWorker(REDUCTION_TIMEOUT)) for _ in range(workers))
+    register_review(app, root, astronomy_dir, tuple(defaults), slots)
     return app

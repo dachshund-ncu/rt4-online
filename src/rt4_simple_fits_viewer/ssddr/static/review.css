@@ -98,9 +98,10 @@ summary:hover { background: var(--hover); }
 .workspace-panel, .plot-group, .context-bar, .export-panel { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
 .workspace-panel { display: flex; flex-direction: column; min-width: 0; width: 100%; padding: 11px; }
 .workspace-panel > p { margin: 6px 0 8px; }
+.archive-list { flex: 1; min-height: 0; overflow: auto; }
 .workspace-panel table { width: 100%; text-align: left; border-collapse: separate; border-spacing: 0 1px; }
 .workspace-panel :is(th,td) { padding: 7px 5px; }
-.workspace-panel th { font-weight: 600; background: var(--header); }
+.workspace-panel th { position: sticky; top: 0; font-weight: 600; background: var(--header); }
 .workspace-panel th:first-child { width: 32%; }
 .workspace-panel th:nth-child(2) { width: 8%; }
 .workspace-panel th:nth-child(3) { width: 8%; }
@@ -110,7 +111,7 @@ summary:hover { background: var(--hover); }
 .workspace-panel tbody tr { cursor: pointer; }
 .workspace-panel tbody tr:hover { background: var(--hover); }
 .workspace-panel tbody tr[aria-selected="true"] { background: var(--active); }
-#archive-errors { color: var(--danger); }
+#archive-errors { color: var(--danger); max-height: 7rem; overflow: auto; }
 .welcome[data-dragging] .workspace-panel { outline: 2px solid var(--accent); outline-offset: -2px; }
 :is(#archive-transfer, #observation-preparation) { margin-bottom: 10px; padding: 9px 11px; border: 1px solid var(--outline); border-radius: 8px; }
 .archive-transfer-heading { display: flex; justify-content: space-between; gap: 12px; overflow-wrap: anywhere; }

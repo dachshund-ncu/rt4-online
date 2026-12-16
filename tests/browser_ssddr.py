@@ -111,6 +111,7 @@ def main():
     parser.add_argument("--cache-workspace", action="store_true", help="verify archive UI and calibration across service restarts")
     parser.add_argument("--summary-ux", action="store_true", help="verify preparation feedback, coverage warnings and repeated confirmation")
     parser.add_argument("--scale", choices=("1", "1.5"), default="1", help="Firefox device pixel ratio")
+    parser.add_argument("--workers", type=int, choices=range(1, 5), help="opt in to this many SSDDR Online worker slots")
     parser.add_argument("--desktop-source", type=Path, help="exact Desktop source snapshot for the comparison")
     parser.add_argument("--desktop-salsa", type=Path, help="exact SALSA source for the Desktop subprocess")
     args = parser.parse_args()
@@ -158,6 +159,8 @@ user_pref("browser.helperApps.neverAsk.saveToDisk", "application/fits");
         bad_archive.write_bytes(b"not a bzip2 archive")
         bin_directory = Path(sys.executable).absolute().parent
         online = [str(bin_directory / "ssddr-online"), "--port", str(online_port), "--astronomy-dir", str(astronomy), "--bbcs", "3", "4"]
+        if args.workers is not None:
+            online.extend(("--workers", str(args.workers)))
         viewer = [str(bin_directory / "rt4fv"), "--port", str(viewer_port), "--no-browser"]
         firefox = [args.firefox, "--headless", "--no-remote", "--profile", str(profile), "--marionette", "about:blank"]
         online_url, viewer_url = (f"http://127.0.0.1:{port}/" for port in (online_port, viewer_port))

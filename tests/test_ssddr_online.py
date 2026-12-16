@@ -2,8 +2,11 @@ from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 import json
 from pathlib import Path
+import pickle
+from queue import Queue
 import re
 from threading import Event
+from time import monotonic, sleep
 from zipfile import ZipFile
 
 import pytest
@@ -20,7 +23,7 @@ META = dict(source="example", utc="2018-01-01T00:00:00", mjd=58119.0, channels=4
 
 
 @pytest.fixture
-def online(monkeypatch, tmp_path):
+def online(monkeypatch, tmp_path, request):
     blocked, resume = Event(), Event()
 
     def worker(directory, _astronomy_dir, *, operation):
@@ -41,8 +44,12 @@ def online(monkeypatch, tmp_path):
     monkeypatch.setattr(review_routes, "run_worker", worker)
     monkeypatch.setattr(review_routes, "validate_archive", lambda _: None)
     monkeypatch.setattr(ssddr.ViewWorker, "run", lambda self, directory: worker(directory, None, operation="view"))
-    app = ssddr.create_app(config={"TESTING": True, "SSDDR_BBC_DEFAULTS": (2, 4),
-                                  "SSDDR_CALIBRATION_CACHE_DIR": tmp_path / "caltabs", "SSDDR_CALIBRATION_REFRESH": False})
+    config = {"TESTING": True, "SSDDR_BBC_DEFAULTS": (2, 4),
+              "SSDDR_WORKSPACE_DIR": tmp_path / "workspaces", "SSDDR_CALIBRATION_CACHE_DIR": tmp_path / "caltabs",
+              "SSDDR_CALIBRATION_REFRESH": False}
+    if hasattr(request, "param"):
+        config["SSDDR_WORKERS"] = request.param
+    app = ssddr.create_app(config=config)
     storage = app.extensions["ssddr_storage"]
     yield app, Path(storage.name), blocked, resume
     storage.cleanup()
@@ -65,7 +72,20 @@ def prepare(client, headers, calibration="off"):
     response = add(client, headers, calibration)
     if response.status_code != 200:
         return response
-    return call(client, headers, response.json["entry"], "open")
+    entry = response.json["entry"]
+    response = call(client, headers, entry, "open")
+    assert response.status_code == 202
+    return wait_start(client, headers, entry)
+
+
+def wait_start(client, headers, entry, timeout=5):
+    deadline = monotonic() + timeout
+    while monotonic() < deadline:
+        response = client.get(f"/review/{entry['id']}/open", headers=headers)
+        if response.status_code != 202:
+            return response
+        sleep(0.01)
+    pytest.fail("Queued reduction did not finish")
 
 
 def call(client, headers, state, operation="command", **data):
@@ -95,6 +115,7 @@ def test_defaults_override_stage_order_and_removed_replay(online):
     state = action(client, headers, state, "LHC", "bbc", slot=3)
     assert state["polarizations"]["LHC"]["bbc"] == 3
     assert app.config["SSDDR_BBC_DEFAULTS"] == (2, 4)
+    assert app.config["SSDDR_WORKERS"] == 1
     assert call(client, headers, state, pol="LHC", action="summary").status_code == 422
     assert state["polarizations"]["LHC"]["scan_fit"]["degree"] == 10
 
@@ -371,3 +392,113 @@ def test_zip_includes_only_completed_entries_and_resolves_filename_collisions(on
     assert client.get(second).status_code == 200
     assert client.post("/review/fits.zip", headers=headers, json=plan).status_code == 409
     assert zip_names() == ["example_581190000.fits"]
+
+
+def test_start_queue_coalesces_and_cancels_without_publishing_removed_entries(online):
+    app, root, blocked, resume = online
+    owner, headers = open_online(app)
+    other, other_headers = open_online(app)
+    running = add(owner, headers).json["entry"]
+    canceled = add(owner, headers).json["entry"]
+    remaining = add(other, other_headers).json["entry"]
+
+    def status(client, auth, entry):
+        return client.get(f"/review/{entry['id']}/open", headers=auth)
+
+    def remove(entry):
+        return owner.delete(f"/review/{entry['id']}", headers=headers, json={"revision": entry["revision"]})
+
+    blocked.set()
+    try:
+        assert call(owner, headers, running, "open").status_code == 202
+        deadline = monotonic() + 4
+        while status(owner, headers, running).json["entry"]["job"]["status"] != "preparing":
+            assert monotonic() < deadline
+            sleep(0.01)
+        assert call(owner, headers, running, "open").status_code == 202
+        assert call(owner, headers, canceled, "open").json["entry"]["job"]["status"] == "queued"
+        assert call(owner, headers, canceled, "open").json["entry"]["job"]["status"] == "queued"
+        assert call(other, other_headers, remaining, "open").status_code == 202
+        assert status(other, other_headers, canceled).status_code == 404
+        assert remove(canceled).status_code == 200
+        assert remove(running).status_code == 200
+    finally:
+        resume.set()
+
+    result = wait_start(other, other_headers, remaining)
+    assert result.status_code == 200
+    assert result.json["state"]["revision"] == 1
+    assert result.json["state"]["job"]["queue_wait_ms"] >= 0
+    assert result.json["plots"] == {}
+    assert status(owner, headers, running).status_code == 404
+    assert status(owner, headers, canceled).status_code == 404
+    assert {directory.name for directory in root.glob("review-*")} == {f"review-{remaining['id']}"}
+
+
+def test_workspace_is_disk_backed_and_admission_is_per_session(online):
+    app, root, _, _ = online
+    client, headers = open_online(app)
+    other, other_headers = open_online(app)
+    state = prepare(client, headers).json["state"]
+    state = action(client, headers, state, "LHC", "fit_scan", pair="prepared.0",
+                   degree=1, edge=.01, bounds=[[1, 20]])
+    directory = root / f"review-{state['id']}"
+    assert (directory / "observation.tar.bz2").read_bytes() == b"raw"
+    assert (directory / "state.pickle").stat().st_size > 0
+    (directory / "data/cache.pickle").unlink()
+    resumed = call(client, headers, state, "open")
+    assert resumed.status_code == 200 and resumed.json["state"] == state
+    for _ in range(199):
+        assert add(client, headers).status_code == 200
+    assert add(other, other_headers).status_code == 200
+    assert len(list(root.glob("review-*/observation.tar.bz2"))) == 201
+    assert len(list(root.glob("review-*/state.pickle"))) == 1
+    assert client.get("/").data.count(b"observation.tar.bz2") == 200
+    assert other.get("/").data.count(b"observation.tar.bz2") == 1
+
+
+
+@pytest.mark.parametrize("online", (2, 4), indirect=True)
+def test_parallel_starts_use_private_view_workers_and_leave_excess_queued(online, monkeypatch):
+    app, _, blocked, resume = online
+    worker_count = app.config["SSDDR_WORKERS"]
+    started = Queue()
+    original_view = ssddr.ViewWorker.run
+
+    def view(worker, directory):
+        with (directory / "request.pickle").open("rb") as stream:
+            workspace, _, _, _, _ = pickle.load(stream)
+        filename = workspace.metadata["filename"]
+        started.put((worker, filename))
+        status = original_view(worker, directory)
+        (directory / "view.json").write_text(json.dumps({"fixture": filename}), encoding="utf-8")
+        return status
+
+    monkeypatch.setattr(ssddr.ViewWorker, "run", view)
+    entries = []
+    for index in range(worker_count + 1):
+        client, headers = open_online(app)
+        name = f"parallel-{index}.tar.bz2"
+        response = client.post("/review", headers=headers,
+                               data={"archive": (BytesIO(b"raw"), name), "mode": "on-off"})
+        entries.append((client, headers, response.json["entry"]))
+
+    blocked.set()
+    try:
+        for client, headers, entry in entries:
+            assert call(client, headers, entry, "open").status_code == 202
+        active_views = [started.get(timeout=4) for _ in range(worker_count)]
+        assert len({worker for worker, _ in active_views}) == worker_count
+        assert {filename for _, filename in active_views} == {entry["filename"] for _, _, entry in entries[:-1]}
+        client, headers, entry = entries[-1]
+        status = client.get(f"/review/{entry['id']}/open", headers=headers)
+        assert status.status_code == 202
+        assert status.json["entry"]["job"]["status"] == "queued"
+    finally:
+        resume.set()
+
+    for client, headers, entry in entries:
+        result = wait_start(client, headers, entry)
+        assert result.status_code == 200
+        assert result.json["plots"] == {"fixture": entry["filename"]}
+        assert result.json["state"]["id"] == entry["id"]
