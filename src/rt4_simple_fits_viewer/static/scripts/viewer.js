@@ -366,6 +366,8 @@ async function startViewer(url) {
     }
 
     const canvasVelocity = {title: "Radio velocity (km/s)"};
+    const canvasTime = {title: "Time (MJD UTC)", decimals: 4};
+    const canvasCalendarTime = {...canvasTime, top: {title: "Year", ticks: plotGeometry.yearTicks}};
 
     function diagnosticTrace(data, values, name, color, valueLabel, connected) {
         return {id: name, name, x: data.mjd, y: values, mjd: data.mjd, points: true, connected, color, valueLabel};
@@ -387,7 +389,8 @@ async function startViewer(url) {
             error: error => { diagnosticsStatus.textContent = failureText(error); },
         });
         plot.node.scientificPlot = plot.chart;
-        plot.chart.setData([trace], {x: canvasTimeAxis(), y: {title: label}}, true);
+        const x = plot === diagnostics.integrated ? canvasCalendarTime : canvasTime;
+        plot.chart.setData([trace], {x, y: {title: label}}, true);
     }
 
     function drawDiagnostics() {
@@ -529,7 +532,7 @@ async function startViewer(url) {
             }
         }
         chart.setData([{...trace, id: "preview", name: previewName(key, data)}],
-            {x: scatter ? canvasTimeAxis() : canvasVelocity, y: {title: amplitudeLabel(data)}}, true, selection, visible || null);
+            {x: scatter ? canvasCalendarTime : canvasVelocity, y: {title: amplitudeLabel(data)}}, true, selection, visible || null);
         if (!plots[key].ready || refit) {
             chart.frame.setRange({x: linked, y: null});
             if (refit) plots[key].refit = false;
@@ -644,7 +647,7 @@ async function startViewer(url) {
             });
             chart.selectedTrace = workspace.selectedTrace;
             workspace.node.scientificPlot = chart;
-            chart.setData(traces, {x: scatter ? canvasTimeAxis() : canvasVelocity,
+            chart.setData(traces, {x: scatter ? canvasCalendarTime : canvasVelocity,
                 y: {title: curves.length ? amplitudeLabel(curves[0].data) : "Amplitude"}}, legend.checked);
             chart.frame.draw();
             workspace.ready = true;
@@ -893,7 +896,6 @@ async function startViewer(url) {
         byId("properties-filename").textContent = data.observation.filename;
         openProperties.disabled = false;
         byId("active-filename-badge").textContent = data.observation.filename;
-        byId("observation-readout").textContent = `${data.observation.source} · MJD ${data.observation.mjd.toFixed(5)} UTC`;
     }
 
     function resolveSelection(axis = plots.dynamic.chart?.rows[activeIndex()]?.centers) {
@@ -912,13 +914,17 @@ async function startViewer(url) {
     }
 
     function selectObservation(id) {
-        if (!state.observations.has(id) || (id === state.id && plots.spectrum.status.dataset.error === undefined)) return;
+        const observation = state.observations.get(id);
+        if (!observation || (id === state.id && plots.spectrum.status.dataset.error === undefined)) return;
         openProperties.disabled = true;
         state.id = id;
+        const [date, time = "00:00:00"] = observation.utc.trim().replace(/Z$/, "").split("T");
+        byId("observation-readout").textContent =
+            `${observation.source} · ${date} ${time} UTC · MJD ${observation.mjd.toFixed(5)}`;
         resolveSelection();
         showChannel(plots.light.data);
         updateMarkers();
-        refresh("spectrum", state.observations.get(id).spectrum_url, id, data => {
+        refresh("spectrum", observation.spectrum_url, id, data => {
             showMetadata(data);
             if (state.velocity === null) selectChannel(Math.floor(data.velocity.length / 2), data.velocity);
             else resolveSelection(data.velocity);
@@ -967,10 +973,6 @@ async function startViewer(url) {
                 failPlot("dynamic", error);
             }
         }, delay);
-    }
-
-    function canvasTimeAxis() {
-        return {title: "Time (MJD UTC)", decimals: 4};
     }
 
     on(maskGaps, "change", () => {
@@ -1032,7 +1034,7 @@ async function startViewer(url) {
                 const old = plot.data;
                 cachedMatrix = old?.amplitude.buffer.byteLength <= 32 * 1024 * 1024 ? old : null;
                 plot.data = data;
-                chart.setData(data, {x: canvasTimeAxis(), y: canvasVelocity});
+                chart.setData(data, {x: canvasCalendarTime, y: canvasVelocity});
                 chart.setGapMask(maskGaps.checked);
                 chart.frame.limits = chart.frame.defaults;
                 if (!old) fitLinkedPreviews();

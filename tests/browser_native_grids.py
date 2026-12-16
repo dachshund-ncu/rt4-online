@@ -61,6 +61,90 @@ def read_csv(path):
         return list(DictReader(stream))
 
 
+def assert_year_axis(browser, chart_id):
+    axis = browser.js(r"""
+        const f = document.getElementById(arguments[0]).scientificPlot.frame;
+        const fill = f.ink.fillText;
+        const labels = [];
+        f.ink.fillText = function (text, x, y, ...rest) {
+            if (y < f.rect.top && (text === 'Year' || /^\d{4}$/.test(text))) labels.push([text, x]);
+            fill.call(this, text, x, y, ...rest);
+        };
+        try {
+            f.full = true;
+            f.draw();
+        } finally {
+            delete f.ink.fillText;
+        }
+        return {labels, range: f.range.x, left: f.rect.left, right: f.rect.right, primary: f.labels.x.title};
+    """, chart_id)
+    assert axis["primary"] == "Time (MJD UTC)"
+    assert axis["labels"][0][0] == "Year", axis
+    expected = []
+    low, high = axis["range"]
+    for year in range(2018, 2024):
+        mjd = (datetime(year, 1, 1) - datetime(1858, 11, 17)).days
+        if low <= mjd <= high:
+            x = axis["left"] + (mjd - low) / (high - low) * (axis["right"] - axis["left"])
+            expected.append((str(year), x))
+    drawn = axis["labels"][1:]
+    assert [year for year, _ in drawn] == [year for year, _ in expected], axis
+    np.testing.assert_allclose([x for _, x in drawn], [x for _, x in expected], atol=1e-10, rtol=0)
+    return axis["range"]
+
+
+def verify_year_display(browser, url):
+    browser.command("WebDriver:SetWindowRect", width=1366, height=820)
+    browser.command("WebDriver:Navigate", url=url)
+    browser.until(PLOTS_READY, "The multi-year plots did not render")
+    map_id, preview_id = "dynamic-spectrum-chart", "light-curve-chart"
+    initial = assert_year_axis(browser, map_id)
+    assert assert_year_axis(browser, preview_id) == initial
+    browser.click(f"#{map_id} [data-plot-action=in]")
+    zoomed = assert_year_axis(browser, map_id)
+    assert zoomed[0] > initial[0] and assert_year_axis(browser, preview_id) == zoomed
+
+    start = browser.js("""
+        const node = document.getElementById(arguments[0]);
+        const f = node.scientificPlot.frame, r = node.getBoundingClientRect();
+        return [Math.round(r.left + (f.rect.left + f.rect.right) / 2),
+                Math.round(r.top + (f.rect.top + f.rect.bottom) / 2)];
+    """, map_id)
+    browser.pointer([{"type": "pointerMove", "x": start[0], "y": start[1]},
+                     {"type": "pointerDown", "button": 1},
+                     {"type": "pointerMove", "x": start[0] - 25, "y": start[1], "duration": 120},
+                     {"type": "pointerUp", "button": 1}])
+    panned = assert_year_axis(browser, map_id)
+    assert panned[0] > zoomed[0] and assert_year_axis(browser, preview_id) == panned
+    browser.click("#reset-zoom")
+    assert assert_year_axis(browser, map_id) == assert_year_axis(browser, preview_id) == initial
+
+    browser.zoom_channel(1245)
+    x, y = browser.js("""
+        const node = document.getElementById(arguments[0]);
+        const p = node.scientificPlot, r = node.getBoundingClientRect();
+        const column = 3;
+        // The hit is a week after acquisition, within the irregular time cell.
+        return [Math.round(r.left + p.frame.x.toPixel(p.x[column] + 7)),
+                Math.round(r.top + p.frame.y.toPixel(p.rows[column].centers[1245]))];
+    """, map_id)
+    browser.pointer([{"type": "pointerMove", "x": x, "y": y},
+                     {"type": "pointerDown", "button": 0}, {"type": "pointerUp", "button": 0}])
+    spectrum = FitsSpectrum(str(SAMPLES[3]))
+    expected = f"{spectrum.sourcename} · 2022-03-15 14:31:50 UTC · MJD {spectrum.mjd:.5f}"
+    assert browser.js("return document.getElementById('observation-readout').textContent") == expected
+
+    browser.heatmap_click(3, 1245, button=2)
+    browser.click("#dynamic-menu [data-add=light]")
+    browser.click("#tab-light")
+    browser.until("""
+        const p = document.getElementById('light-workspace-chart').scientificPlot;
+        return p?.traces.length === 1 && p.frame.rect;
+    """, "The collected light curve did not render")
+    assert_year_axis(browser, "light-workspace-chart")
+    print("Year ticks aligned with MJD through zoom, pan and reset. The selected cell showed its acquisition time.")
+
+
 def workspace_state(browser, key):
     return browser.js("""
         const plot = document.getElementById(`${arguments[0]}-workspace-chart`).scientificPlot;
@@ -488,6 +572,7 @@ def verify_native(browser, downloads, paths):
         return {x:[...trace.x], y:[...trace.y], rms:[...trace.error]};
     """)
     assert integrated["x"] == mjd
+    assert_year_axis(browser, "diagnostic-integrated-chart")
     lower, upper = spectra[0].velocity_table[[350, 455]]
     rows = read_csv(download(browser, downloads, "integrated", "csv"))
     assert [row["observation_id"] for row in rows] == timing["ids"]
@@ -576,6 +661,7 @@ user_pref("browser.helperApps.neverAsk.saveToDisk", "text/plain,text/csv,applica
                         channel.settimeout(30)
                         browser = Browser(channel)
                         if seed:
+                            verify_year_display(browser, url)
                             compatible_analysis(browser, url, None, downloads)
                         else:
                             browser.command("WebDriver:SetWindowRect", width=1366, height=820)

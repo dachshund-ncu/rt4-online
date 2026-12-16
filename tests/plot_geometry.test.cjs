@@ -43,3 +43,19 @@ test("pan and zoom respect explicit bounds while ticks remain in the viewport", 
     assert.deepEqual(geometry.ticks([-1.1, 2.8], 4).values, [-1, 0, 1, 2]);
     assert.equal(geometry.label(59123.000001, 0.000001, 4), "59123.0000010");
 });
+
+test("calendar ticks are UTC January 1 boundaries and thin by whole years", () => {
+    assert.deepEqual(geometry.yearTicks([58848.8, 59580], 10), [
+        {label: "2020", value: 58849},
+        {label: "2021", value: 59215},
+        {label: "2022", value: 59580},
+    ]);
+    assert.deepEqual(geometry.yearTicks([58849.000001, 59214.999999], 10), []);
+    assert.deepEqual(geometry.yearTicks([51544, 58849], 2), [
+        {label: "2000", value: 51544},
+        {label: "2010", value: 55197},
+        {label: "2020", value: 58849},
+    ]);
+    const ancient = Date.parse("0050-01-01T00:00:00Z") / 86400000 + 40587;
+    assert.deepEqual(geometry.yearTicks([ancient, ancient + 1], 10), [{label: "50", value: ancient}]);
+});

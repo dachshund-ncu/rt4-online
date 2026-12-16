@@ -112,6 +112,23 @@ const plotGeometry = (() => {
         return {values, step};
     }
 
+    function yearTicks([low, high], count) {
+        const unixEpochMjd = 40587;
+        const dayMs = 86400000;
+        const firstDay = Math.ceil(low);
+        const lastDay = Math.floor(high);
+        if (firstDay > lastDay) return [];
+        const year = mjd => new Date((mjd - unixEpochMjd) * dayMs).getUTCFullYear();
+        const firstYear = year(firstDay);
+        const lastYear = year(lastDay);
+        if (!Number.isFinite(firstYear) || !Number.isFinite(lastYear)) return [];
+        const {values} = ticks([firstYear, lastYear], count, 1);
+        const jan1 = new Date(0);
+        return values.map(year => ({
+            label: String(year), value: jan1.setUTCFullYear(year, 0, 1) / dayMs + unixEpochMjd,
+        })).filter(({value}) => value >= firstDay && value <= lastDay);
+    }
+
     function label(value, step, decimals = 0) {
         if (step === 1 && decimals === 0 && Number.isInteger(value)) return String(value);
         const magnitude = Math.abs(value);
@@ -123,5 +140,5 @@ const plotGeometry = (() => {
         return Number.isFinite(digits) ? value.toFixed(digits) : String(value);
     }
 
-    return {axis, boundary, edges, bin, temporalCoverage, visibleBins, fitRange, expand, ticks, label};
+    return {axis, boundary, edges, bin, temporalCoverage, visibleBins, fitRange, expand, ticks, yearTicks, label};
 })();

@@ -123,7 +123,8 @@ class PlotFrame {
         this.scaleY = pixelHeight / height;
         const left = Math.min(68, width / 4);
         const right = Math.max(left + 1, width - (this.options.right ?? 16));
-        const top = Math.min(this.options.headerHeight?.(width, height) ?? 32, height / 3);
+        const header = Math.min(this.options.headerHeight?.(width, height) ?? 32, height / 3);
+        const top = header + (this.labels.x?.top ? 28 : 0);
         const bottom = Math.max(top + 1, height - 43);
         this.rect = {left, top, right, bottom};
         this.x = this.axis("x");
@@ -248,8 +249,34 @@ class PlotFrame {
             }
             ctx.restore();
         }
+        if (this.labels.x?.top) this.drawTopAxis(this.labels.x.top);
         ctx.strokeStyle = this.colors.outline;
         ctx.strokeRect(left, top, right - left, bottom - top);
+    }
+
+    drawTopAxis(axis) {
+        const ctx = this.ink;
+        const {left, top, right} = this.rect;
+        const count = Math.max(1, Math.floor((right - left) / 50));
+        ctx.save();
+        ctx.fillStyle = this.colors.foreground;
+        ctx.strokeStyle = this.colors.outline;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(axis.title, (left + right) / 2, top - 24);
+        let lastLabelEdge = -Infinity;
+        for (const {value, label} of axis.ticks(this.range.x, count)) {
+            const x = this.x.toPixel(value);
+            ctx.beginPath();
+            ctx.moveTo(x, top - 4);
+            ctx.lineTo(x, top);
+            ctx.stroke();
+            const halfWidth = ctx.measureText(label).width / 2;
+            if (x - halfWidth < Math.max(2, lastLabelEdge + 6) || x + halfWidth > this.width - 2) continue;
+            ctx.fillText(label, x, top - 12);
+            lastLabelEdge = x + halfWidth;
+        }
+        ctx.restore();
     }
 
     point(event) {
