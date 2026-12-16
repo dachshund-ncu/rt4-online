@@ -85,6 +85,7 @@ def test_native_operations_reject_incompatible_declarations(tmp_path, cards, cod
     for endpoint, query in (
         ("dynamic_url", {"layout": "native"}),
         ("light_curve_url", {"layout": "native", "velocity": 0}),
+        ("velocity_average_url", {"velocity_min": -1, "velocity_max": 1}),
         ("integration_url", {"first": first, "last": last, "velocity_min": -1, "velocity_max": 1}),
     ):
         response = client.get(manifest[endpoint], query_string=query)
@@ -116,6 +117,37 @@ def test_physical_boundaries_and_session_scoping():
         assert result["velocity_start"] == result["velocity_end"] == [axis[100]]
         assert np.isnan(result["amplitude"]["I"][0]) and np.isnan(result["rms"]["I"][0])
     assert app.test_client().get(manifest["integration_url"], query_string=query).status_code == 404
+
+
+def test_velocity_average_validates_bounds_and_keeps_unavailable_rows():
+    app = create_app(SAMPLES, {"TESTING": True})
+    client = app.test_client()
+    manifest = client.get(dataset_url(client)).json
+    target = manifest["velocity_average_url"]
+    for query in ({"velocity_min": 0}, {"velocity_min": "nan", "velocity_max": 1},
+                  {"velocity_min": 0, "velocity_max": "inf"}, {"velocity_min": 1, "velocity_max": 0}):
+        response = client.get(target, query_string=query)
+        assert response.status_code == 400 and response.json["error"]["code"] == "invalid_velocity_interval"
+    bounds = {"velocity_min": 500, "velocity_max": 500}
+    assert app.test_client().get(target, query_string=bounds).status_code == 404
+    with client.get(target, query_string=bounds, headers=ARRAYS) as response:
+        packet = decode(response)
+    assert packet["kind"] == "velocity-average"
+    data = packet["data"]
+    assert data["observation_ids"] == [observation["id"] for observation in manifest["observations"]]
+    assert data["velocity_bounds"] == [500, 500] and data["rms_scope"] == "per_observation"
+    assert not data["channel_count"].any()
+    assert np.isnan(data["velocity_start"]).all() and np.isnan(data["velocity_end"]).all()
+    for pol in SAMPLE_ARRAYS:
+        assert np.isnan(data["amplitude"][pol]).all() and np.isnan(data["rms"][pol]).all()
+    options = {"format": "txt", "selection": [bounds]}
+    with client.post(manifest["export_urls"]["physical-light"], json=options) as response:
+        assert response.status_code == 200 and response.mimetype == "text/plain"
+        text = response.get_data(as_text=True).splitlines()
+    headings = next(line[2:].split("\t") for line in text if line.startswith("# observation_id\t"))
+    rows = [dict(zip(headings, line.split("\t"), strict=True)) for line in text if not line.startswith("#")]
+    assert [row["observation_id"] for row in rows] == data["observation_ids"]
+    assert all(row["native_channel_count"] == "0" and row["I_rms"] == "nan" for row in rows)
 
 
 def test_float64_fits_keeps_native_precision(tmp_path):

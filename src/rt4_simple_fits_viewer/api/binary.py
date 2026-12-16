@@ -18,6 +18,7 @@ ARRAY_FIELDS = {
     "spectrum": ("velocity", *AMPLITUDE),
     "light": ("mjd", *AMPLITUDE, *RMS),
     "physical-light": ("mjd", *AMPLITUDE, *RMS, "native_channel", "native_velocity"),
+    "velocity-average": ("mjd", *AMPLITUDE, *RMS, "velocity_start", "velocity_end", "channel_count"),
     "average": ("velocity", *AMPLITUDE, *RMS),
     "diagnostics": ("mjd", *RMS, "tsys"),
     "integrated": ("mjd", *AMPLITUDE, *RMS, "velocity_start", "velocity_end"),

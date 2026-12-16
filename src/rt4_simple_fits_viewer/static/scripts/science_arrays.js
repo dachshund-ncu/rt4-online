@@ -11,6 +11,7 @@ const scienceArrays = (() => {
         spectrum: ["velocity", ...amplitudes],
         light: ["mjd", ...amplitudes, ...errors],
         "physical-light": ["mjd", ...amplitudes, ...errors, "native_channel", "native_velocity"],
+        "velocity-average": ["mjd", ...amplitudes, ...errors, "velocity_start", "velocity_end", "channel_count"],
         average: ["velocity", ...amplitudes, ...errors],
         diagnostics: ["mjd", ...errors, "tsys"],
         integrated: ["mjd", ...amplitudes, ...errors, "velocity_start", "velocity_end"],
@@ -93,7 +94,7 @@ const scienceArrays = (() => {
             if (data.channel_bounds?.[0] !== expected.lower || data.channel_bounds?.[1] !== expected.upper ||
                 data.sampled_channels?.[0] !== expected.lower + 1 || data.sampled_channels?.[1] !== expected.upper - 1 ||
                 plans.some(plan => plan.length !== epochs.length)) throw invalid();
-        } else if (packet.kind === "physical-integrated") {
+        } else if (packet.kind === "physical-integrated" || packet.kind === "velocity-average") {
             if (data.velocity_bounds?.[0] !== expected.velocityMin || data.velocity_bounds?.[1] !== expected.velocityMax ||
                 plans.some(plan => plan.length !== epochs.length)) throw invalid();
         } else if (packet.kind === "physical-light") {

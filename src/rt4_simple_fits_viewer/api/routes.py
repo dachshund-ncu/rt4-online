@@ -8,7 +8,8 @@ from werkzeug.wsgi import wrap_file
 from ..datasets import ViewerError
 from ..main.routes import current_revision
 from .analysis import (average_estimate, averaged_spectrum, diagnostic_data, diagnostic_estimate, epoch_slice,
-                       integrated_light_curve, integration_estimate, physical_integration)
+                       integrated_light_curve, integration_estimate, physical_integration, velocity_average,
+                       velocity_average_estimate)
 from .binary import ARRAY_MEDIA_TYPE, array_packet
 from .exports import EXPORT_KINDS, export_estimate, scientific_export, validate_selection
 from .services import (POLARIZATIONS, light_curve_data, matrix_data, native_map_data, observation,
@@ -121,6 +122,7 @@ def dataset(dataset_id, revision):
         return dict(observations=observations, **data.noise_provenance(),
                     dynamic_url=url_for("api.dynamic_spectrum", **links),
                     light_curve_url=url_for("api.light_curve", **links),
+                    velocity_average_url=url_for("api.average_velocity", **links),
                     average_url=url_for("api.average", **links),
                     diagnostics_url=url_for("api.diagnostics", **links),
                     integration_url=url_for("api.integration", **links),
@@ -183,6 +185,16 @@ def average(dataset_id, revision):
                           lambda: averaged_spectrum(data, start, stop))
 
 
+@bp.get("/averaged-light-curve")
+def average_velocity(dataset_id, revision):
+    data = owned_dataset(dataset_id, revision)
+    lower = request.args.get("velocity_min", type=float)
+    upper = request.args.get("velocity_max", type=float)
+    estimate = BASE + velocity_average_estimate(data.max_channel_count, len(data.observation_ids))
+    return array_response(dataset_id, revision, "velocity-average", estimate,
+                          lambda: velocity_average(data, lower, upper))
+
+
 @bp.get("/diagnostics")
 def diagnostics(dataset_id, revision):
     data = owned_dataset(dataset_id, revision)
@@ -234,11 +246,12 @@ def export_data(dataset_id, revision, kind):
                     kind == "spectrum" and any(isinstance(entry, str) for entry in ids))
                 native = kind not in ("light", "spectrum-preview") and (
                     kind != "spectrum" or any(not isinstance(entry, str) for entry in ids))
-                provenance = dataset.noise_provenance(common_width=common, salsa=kind == "physical-light")
-                response.headers["RT4-Noise-Estimator"] = provenance["noise_estimator"]
-                response.headers["RT4-Noise-Region-Policy"] = provenance["noise_region_policy"]
+                policies = ([dataset.noise_provenance(salsa=size == 1) for size in sorted({len(entry) for entry in ids})]
+                            if kind == "physical-light" else [dataset.noise_provenance(common_width=common)])
+                for header, key in (("RT4-Noise-Estimator", "noise_estimator"), ("RT4-Noise-Region-Policy", "noise_region_policy")):
+                    response.headers[header] = ",".join(dict.fromkeys(policy[key] for policy in policies))
                 response.headers["RT4-Noise-Window-Reference"] = (
-                    "common_width,native_width" if common and native else provenance["noise_window_reference"])
+                    "common_width,native_width" if common and native else policies[0]["noise_window_reference"])
             return response
         except BaseException:
             body.close()

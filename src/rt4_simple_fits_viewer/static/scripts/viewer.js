@@ -53,6 +53,7 @@ async function startViewer(url) {
     const openProperties = byId("open-properties");
     const traceManager = byId("trace-manager");
     const traceList = byId("trace-manager-list");
+    const openVelocityAverage = byId("open-velocity-average");
     let menuSelection = null;
     let nextCurveId = 0;
     let cachedMatrix = null;
@@ -152,7 +153,9 @@ async function startViewer(url) {
             "spectrum-preview": () => [state.id],
             "light-preview": () => [{velocity: plots.light.data.requested_velocity}],
             spectrum: () => workspaces.spectrum.curves.map(({data}) => data.observation?.id ?? epochs(data)),
-            light: () => workspaces.light.curves.map(({data}) => ({velocity: data.requested_velocity})),
+            light: () => workspaces.light.curves.map(({data}) => data.velocity_bounds
+                ? {velocity_min: data.velocity_bounds[0], velocity_max: data.velocity_bounds[1]}
+                : {velocity: data.requested_velocity}),
             rms: () => [epochs(diagnostics.rms.data)],
             tsys: () => [epochs(diagnostics.tsys.data)],
             diagnostics: () => [epochs(diagnostics.rms.data)],
@@ -330,13 +333,25 @@ async function startViewer(url) {
     }
 
     function canvasTrace(data, polarization, scatter, color, connected) {
+        const averaged = scatter && data.velocity_bounds;
+        let sampleDetails = null;
+        if (averaged) {
+            sampleDetails = index => {
+                const count = data.channel_count[index];
+                const from = data.velocity_start[index].toFixed(6);
+                const to = data.velocity_end[index].toFixed(6);
+                return `${count} native channel${count === 1 ? "" : "s"} · ${from} to ${to} km/s`;
+            };
+        } else if (scatter) {
+            sampleDetails = index => `Native channel ${data.native_channel[index]} · ${data.native_velocity[index].toFixed(6)} km/s`;
+        }
         return {
             x: scatter ? data.mjd : data.velocity,
             y: data.amplitude[polarization],
             error: scatter ? data.rms[polarization] : null,
             mjd: scatter ? data.mjd : null,
-            sampleDetails: scatter ? index =>
-                `Native channel ${data.native_channel[index]} · ${data.native_velocity[index].toFixed(6)} km/s` : null,
+            sampleDetails,
+            valueLabel: averaged ? "Mean amplitude" : null,
             points: scatter,
             connected: !scatter || connected,
             color,
@@ -580,7 +595,7 @@ async function startViewer(url) {
         const workspace = workspaces[key];
         const {tools, curves} = workspace;
         const legend = tools.querySelector("[data-legend]");
-        for (const control of tools.querySelectorAll("button, input")) control.disabled = !curves.length;
+        for (const control of tools.querySelectorAll("button:not(#open-velocity-average), input")) control.disabled = !curves.length;
         tools.querySelector("[data-count]").textContent = curves.length
             ? `${curves.length} curve${curves.length === 1 ? "" : "s"}` : "No curves added";
         if (panels.dataset.view === key && traceManager.matches(":popover-open")) renderTraceManager(workspace);
@@ -649,6 +664,76 @@ async function startViewer(url) {
         endpoint.searchParams.set("layout", "native");
         return endpoint;
     }
+
+    const averageDialog = byId("velocity-average-dialog");
+    const averageForm = byId("velocity-average-form");
+    const averageFrom = averageForm.elements.lower;
+    const averageTo = averageForm.elements.upper;
+    const averageSubmit = averageForm.querySelector("[type=submit]");
+    const averageStatus = byId("velocity-average-status");
+    let averageRequest;
+
+    on(openVelocityAverage, "click", () => {
+        averageRequest?.abort();
+        averageForm.reset();
+        averageStatus.textContent = "";
+        averageSubmit.disabled = false;
+        const spectrum = plots.spectrum.data;
+        const axis = spectrum?.observation.id === state.id ? spectrum.velocity
+            : plots.dynamic.chart?.rows[activeIndex()]?.centers;
+        const channel = axis && state.velocity !== null ? plotGeometry.bin(plotGeometry.edges(axis), state.velocity) : -1;
+        if (channel >= 0) {
+            averageFrom.value = axis[Math.max(0, channel - 1)];
+            averageTo.value = axis[Math.min(axis.length - 1, channel + 1)];
+        }
+        averageDialog.showModal();
+    });
+    on(byId("cancel-velocity-average"), "click", () => averageDialog.close());
+    on(averageDialog, "close", () => {
+        if (!averageDialog.open) averageRequest?.abort();
+    });
+    on(averageForm, "submit", async event => {
+        event.preventDefault();
+        if (averageSubmit.disabled) return;
+        // Round-trip the native center text exactly, including values at an inclusive boundary.
+        const velocityMin = Number(averageFrom.value || NaN);
+        const velocityMax = Number(averageTo.value || NaN);
+        if (!Number.isFinite(velocityMin) || !Number.isFinite(velocityMax) || velocityMin > velocityMax) {
+            averageStatus.textContent = "Enter finite From and To velocities with From at or below To.";
+            return;
+        }
+        const target = new URL(state.dataset.velocity_average_url, location.href);
+        target.search = new URLSearchParams({velocity_min: velocityMin, velocity_max: velocityMax});
+        const polarization = state.polarization;
+        const workspace = workspaces.light;
+        const controller = new AbortController();
+        averageRequest = controller;
+        workspace.requests.add(controller);
+        const requestSignal = AbortSignal.any([signal, controller.signal]);
+        averageSubmit.disabled = true;
+        averageStatus.textContent = "Averaging native channels…";
+        try {
+            const data = await scienceArrays.read(target, {
+                kind: "velocity-average", datasetId: state.dataset.dataset_id, revision: state.dataset.revision,
+                observationIds: state.observationIds, velocityMin, velocityMax,
+            }, requestSignal);
+            if (requestSignal.aborted || !averageDialog.open) return;
+            const name = `Mean · ${velocityMin} to ${velocityMax} km/s · ${polarization}`;
+            workspace.curves.push({data, polarization, name, uid: String(nextCurveId++)});
+            workspace.dirty = true;
+            actionStatus.textContent = data.warnings.join(" ") || "Averaged light curve added.";
+            averageDialog.close();
+            renderWorkspace("light");
+        } catch (error) {
+            if (!requestSignal.aborted && averageDialog.open) averageStatus.textContent = failureText(error);
+        } finally {
+            workspace.requests.delete(controller);
+            if (averageRequest === controller) {
+                averageRequest = null;
+                averageSubmit.disabled = false;
+            }
+        }
+    });
 
     function closeMenu() {
         menu.hidden = true;
@@ -1097,6 +1182,7 @@ async function startViewer(url) {
             loadMatrix();
         });
         selectObservation(observations[0].id);
+        openVelocityAverage.disabled = false;
         if (panels.dataset.view === "diagnostics") loadDiagnostics();
         loadMatrix();
     } catch (error) {

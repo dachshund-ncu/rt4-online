@@ -3,6 +3,9 @@
 from math import hypot, isfinite
 
 from ncu_salsa_rt4 import SpectralGridError
+from ncu_salsa_rt4.dataset import SpectralDataset
+from ncu_salsa_rt4.observation import ObservationIdentity
+from ncu_salsa_rt4.spectral_analysis import VelocityInterval, average_over_velocity
 import numpy as np
 
 from ..datasets import ViewerError
@@ -69,6 +72,53 @@ def rms_columns(dataset, spectra):
         pol: np.fromiter((dataset.desktop_noise(spectrum, field) for spectrum in spectra),
                          dtype=np.float64, count=len(spectra))
         for pol, field in SAMPLE_ARRAYS.items()
+    }
+
+
+def velocity_average_estimate(width, count):
+    # SALSA snapshots one native spectrum at a time. The result retains only per-epoch values.
+    return width * 96 + count * 896
+
+
+def velocity_average(dataset, lower, upper):
+    if lower is None or upper is None or not isfinite(lower) or not isfinite(upper) or lower > upper:
+        raise ViewerError("invalid_velocity_interval", "Enter finite From and To velocities with From at or below To.", 400)
+    requested = VelocityInterval(lower, upper)
+    spectra, warnings = physical_series(dataset)
+    count = len(spectra)
+    amplitude = {pol: np.full(count, np.nan) for pol in POLARIZATIONS}
+    rms = {pol: np.full(count, np.nan) for pol in POLARIZATIONS}
+    start = np.full(count, np.nan)
+    end = np.full(count, np.nan)
+    channels = np.zeros(count, dtype=np.float64)
+    for index, spectrum in enumerate(spectra):
+        identity = ObservationIdentity(dataset.observation_ids[index], index, spectrum.fits_original_fname)
+        record = spectrum.to_record(identity=identity)
+        row, = average_over_velocity(SpectralDataset((record,)), requested).rows
+        selected = row.selected
+        if not selected.count:
+            continue
+        start[index], end[index], channels[index] = selected.minimum, selected.maximum, selected.count
+        for (pol, field), value in zip(SAMPLE_ARRAYS.items(), row.flux):
+            amplitude[pol][index] = value
+            rms[pol][index] = dataset.desktop_noise(spectrum, field)
+    return {
+        "operation": "average over velocity",
+        "axes": {"time": TIME, "velocity": NATIVE_VELOCITY},
+        "amplitude_unit": unit_contract(spectra[0]),
+        "observation_ids": list(dataset.observation_ids),
+        "mjd": np.asarray([s.mjd for s in spectra], dtype=np.float64),
+        "warnings": warnings,
+        "velocity_bounds": [lower, upper],
+        "velocity_bounds_convention": "inclusive native channel centers",
+        "velocity_start": start,
+        "velocity_end": end,
+        "channel_count": channels,
+        "weighting": "equal native channel weights",
+        "rms_scope": "per_observation",
+        "amplitude": amplitude,
+        "rms": rms,
+        **dataset.noise_provenance(),
     }
 
 

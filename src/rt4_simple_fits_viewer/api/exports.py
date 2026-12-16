@@ -10,7 +10,8 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from ..datasets import ViewerError
 from .analysis import (average_estimate, averaged_spectrum, diagnostic_data, diagnostic_estimate, epoch_slice,
-                       integrated_light_curve, integration_estimate, physical_integration)
+                       integrated_light_curve, integration_estimate, physical_integration, velocity_average,
+                       velocity_average_estimate)
 from .services import POLARIZATIONS, SAMPLE_ARRAYS, native_light_curve, physical_light_curve, series
 
 RULE = "# ----------------------------------------------\n"
@@ -177,20 +178,27 @@ def integrated_table(dataset, start, stop, lower, upper, extension, separator, i
 
 
 def physical_table(dataset, start, stop, result, extension, separator, include_iso):
-    integrated = "channel_count" in result
+    integrated = "integrated_unit" in result
+    averaged = "rms_scope" in result
     labels = ["observation_id", "FITS_filename", "MJD_UTC", "velocity_convention", "selection_rule", "value_unit",
-              "noise_estimator", "noise_region_policy", "uncertainty_propagation"]
+              "noise_estimator", "noise_region_policy", "rms_scope" if averaged else "uncertainty_propagation"]
     unit = result["integrated_unit"] if integrated else result["amplitude_unit"]["unit"]
-    if integrated:
+    if integrated or averaged:
         labels.extend(("velocity_min_km_s", "velocity_max_km_s", "sampled_min_km_s", "sampled_max_km_s",
                        "native_channel_count"))
         lower, upper = result["velocity_bounds"]
         details = ((lower, upper, first, last, int(count)) for first, last, count in zip(
             result["velocity_start"], result["velocity_end"], result["channel_count"]))
-        operation = "integrate inclusive native channel centers, with at least two centers for a trapezoid"
-        rule = "inclusive_native_centers"
-        propagation = "independent_sample_noise_trapezoid_weights"
-        suffix = f"integrated_velocity_{lower!r}_to_{upper!r}{range_suffix(dataset, start, stop)}"
+        if integrated:
+            operation = "integrate inclusive native channel centers, with at least two centers for a trapezoid"
+            rule = "inclusive_native_centers"
+            propagation = "independent_sample_noise_trapezoid_weights"
+            suffix = f"integrated_velocity_{lower!r}_to_{upper!r}{range_suffix(dataset, start, stop)}"
+        else:
+            operation = "arithmetic mean of inclusive native channel centers, with per-observation RMS"
+            rule = "arithmetic_mean_inclusive_native_centers"
+            propagation = result["rms_scope"]
+            suffix = f"averaged_velocity_{lower!r}_to_{upper!r}"
     else:
         labels.extend(("requested_velocity_km_s", "native_channel", "native_velocity_km_s"))
         velocity = result["requested_velocity"]
@@ -205,7 +213,8 @@ def physical_table(dataset, start, stop, result, extension, separator, include_i
     convention = "radio_LSRK_SALSA_RT4"
     unit = unit or ("undeclared_amplitude_unit*km/s" if integrated else "undeclared")
     output = StringIO()
-    fields = (*labels, *FLUX_FIELDS)
+    flux_columns = tuple(field for pol in POLARIZATIONS for field in (pol, f"{pol}_rms")) if averaged else FLUX_FIELDS
+    fields = (*labels, *flux_columns)
     if extension == "txt":
         output.writelines(f"# {line}\n" for line in (operation, result["rms_method"], "nan marks unavailable numeric values"))
         output.write("# " + "\t".join(fields) + "\n")
@@ -269,7 +278,10 @@ def validate_selection(kind, selection, extension, separator, include_iso):
     entries = []
     for entry in selection:
         if kind in ("physical-light", "physical-integrated"):
-            fields = ("velocity",) if kind == "physical-light" else ("first", "last", "velocity_min", "velocity_max")
+            if kind == "physical-light":
+                fields = ("velocity",) if isinstance(entry, dict) and "velocity" in entry else ("velocity_min", "velocity_max")
+            else:
+                fields = ("first", "last", "velocity_min", "velocity_max")
             bounds = fields if kind == "physical-light" else fields[2:]
             if (not isinstance(entry, dict) or set(entry) != set(fields) or
                 any(type(entry[key]) is not str for key in fields if key not in bounds) or
@@ -303,7 +315,8 @@ def export_estimate(dataset, kind, ids):
         compute = 0
     elif kind == "physical-light":
         rows = [len(dataset.observation_ids)] * len(ids)
-        compute = rows[0] * 768
+        compute = (velocity_average_estimate(dataset.max_channel_count, rows[0]) if any(len(entry) == 2 for entry in ids)
+                   else rows[0] * 768)
     else:
         rows = []
         compute = 0
@@ -339,7 +352,7 @@ def scientific_export(dataset, kind, selection, extension, separator=",", includ
             return
         for entry in ids:
             if kind == "physical-light":
-                result = physical_light_curve(dataset, entry[0])
+                result = physical_light_curve(dataset, entry[0]) if len(entry) == 1 else velocity_average(dataset, *entry)
                 yield entry, physical_table(dataset, 0, len(dataset.observation_ids), result, extension, separator, include_iso)
                 continue
             if isinstance(entry, str):

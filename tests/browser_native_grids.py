@@ -4,6 +4,7 @@ import argparse
 from csv import DictReader
 from datetime import datetime, timedelta
 from hashlib import sha256
+from io import StringIO
 import json
 from pathlib import Path
 import socket
@@ -14,7 +15,7 @@ from zipfile import ZipFile
 
 from astropy.io import fits
 from ncu_salsa_rt4 import FitsSpectrum
-from ncu_salsa_rt4.noise import POOLED_NOISE
+from ncu_salsa_rt4.noise import POOLED_NOISE, desktop_noise
 import numpy as np
 
 from browser_analysis import verify as compatible_analysis
@@ -194,6 +195,108 @@ def verify_workspace_layout(browser, downloads):
     print("Workspace controls passed at 1366 × 820, including identical two-member exports before, during and after hiding.")
 
 
+def verify_velocity_average(browser, downloads, spectra, observation_ids):
+    form = "#velocity-average-form"
+    chart = "#light-workspace-chart"
+    axis = spectra[0].velocity_table
+
+    def select_channel(channel):
+        browser.click("#tab-dynamic")
+        browser.zoom_channel(channel, half_width=16)
+        browser.pointer([{"type": "pointerMove", "x": 10, "y": 10}])
+        browser.heatmap_click(0, channel, exact=True)
+
+    def open_form():
+        browser.click("#tab-light")
+        browser.click("#open-velocity-average")
+        return browser.js("""
+            const form = document.getElementById('velocity-average-form');
+            return [...form.querySelectorAll('input')].map(field => field.value);
+        """)
+
+    def add_curve():
+        count = browser.js(f"return document.querySelector('{chart}').scientificPlot.traces.length")
+        browser.click(f"{form} [type=submit]")
+        return browser.until(f"""
+            const p = document.querySelector('{chart}').scientificPlot;
+            if (document.getElementById('velocity-average-dialog').open || p.traces.length !== {count + 1}) return false;
+            const trace = p.traces.at(-1);
+            return {{unit: p.frame.labels.y.title, x: [...trace.x], y: [...trace.y], rms: [...trace.error],
+                     details: trace.sampleDetails(0), label: trace.valueLabel}};
+        """, "Averaging did not add a plotted trace")
+
+    plotted = {}
+    center_bounds = tuple(float(value) for value in axis[[399, 401]])
+    edge_bounds = tuple(float(value) for value in axis[[0, 1]])
+    for channel, bounds, count in ((400, center_bounds, 3), (0, edge_bounds, 2)):
+        select_channel(channel)
+        assert tuple(map(float, open_form())) == bounds
+        plotted[bounds] = add_curve()
+        assert plotted[bounds]["details"].startswith(f"{count} native channels"), (channel, bounds, plotted[bounds])
+
+    select_channel(400)
+    browser.choose_observation(3)
+    browser.until("return document.getElementById('channel-readout').textContent.includes('No coverage')",
+                  "Uncovered observation did not retain the current velocity")
+    assert open_form() == ["", ""]
+    manual = (float(axis[400]), float(axis[400]))
+    browser.js("""
+        const fields = document.getElementById('velocity-average-form').elements;
+        fields.lower.value = arguments[0];
+        fields.upper.value = arguments[1];
+    """, *manual)
+    plotted[manual] = add_curve()
+    assert plotted[manual]["details"].startswith("1 native channel ·")
+
+    browser.click("#light-workspace-tools [popovertarget=trace-manager]")
+    assert browser.js("""
+        const labels = [...document.querySelectorAll('#trace-manager-list li label:first-child')];
+        return labels.length === 5 && labels.filter(label => label.textContent.startsWith('Mean ·')).length === 3;
+    """)
+    browser.key("Escape")
+    with ZipFile(download(browser, downloads, "light", "csv", include_iso=True)) as bundle:
+        average_files = [name for name in bundle.namelist() if "_averaged_velocity_" in name]
+        assert len(average_files) == 3 and len(bundle.namelist()) == 5
+        series = [list(DictReader(StringIO(bundle.read(name).decode()))) for name in average_files]
+    for rows in series:
+        bounds = tuple(float(rows[0][field]) for field in ("velocity_min_km_s", "velocity_max_km_s"))
+        lower, upper = bounds
+        trace = plotted[bounds]
+        assert trace["unit"] == "Amplitude (Jy)" and trace["label"] == "Mean amplitude"
+        assert [row["observation_id"] for row in rows] == observation_ids
+        assert [float(row["MJD_UTC"]) for row in rows] == trace["x"] == [s.mjd for s in spectra]
+        counts = []
+        for index, (row, spectrum) in enumerate(zip(rows, spectra, strict=True)):
+            native = spectrum.velocity_table
+            mask = (native >= lower) & (native <= upper)
+            selected = native[mask]
+            counts.append(len(selected))
+            assert row["value_unit"] == "Jy" and row["rms_scope"] == "per_observation"
+            assert [float(row[key]) for key in ("velocity_min_km_s", "velocity_max_km_s")] == [lower, upper]
+            assert int(row["native_channel_count"]) == len(selected)
+            if len(selected):
+                assert [float(row[key]) for key in ("sampled_min_km_s", "sampled_max_km_s")] == [selected[0], selected[-1]]
+            else:
+                assert row["sampled_min_km_s"] == row["sampled_max_km_s"] == "nan"
+            for pol, field in (("I", "i_tab"), ("V", "v_tab"), ("LHC", "lhc_tab"), ("RHC", "rhc_tab")):
+                samples = getattr(spectrum, field)
+                if len(selected):
+                    mean = float(np.mean(samples[mask], dtype=np.float64))
+                    rms = desktop_noise(samples)
+                    assert float(row[pol]) == mean and float(row[f"{pol}_rms"]) == rms
+                    if pol == "I":
+                        assert trace["y"][index] == mean and trace["rms"][index] == rms
+                else:
+                    assert row[pol] == row[f"{pol}_rms"] == "nan"
+                    assert trace["y"][index] is trace["rms"][index] is None
+        if bounds == center_bounds:
+            assert counts[0] == 3 and counts[2] == 0 and any(count not in (0, 3) for count in counts)
+        print("Native velocity mean passed for", bounds, "with channel counts", counts)
+    browser.click("#tab-dynamic")
+    browser.click("#reset-zoom")
+    browser.pointer([{"type": "pointerMove", "x": 10, "y": 10}])
+
+
 def verify_native(browser, downloads, paths):
     upload(browser, paths)
     spectra = [FitsSpectrum(str(path), noise_estimator=POOLED_NOISE) for path in paths]
@@ -324,6 +427,7 @@ def verify_native(browser, downloads, paths):
     print("Native map and light curve passed. Local channels:", [row["native_channel"] for row in rows])
 
     verify_workspace_layout(browser, downloads)
+    verify_velocity_average(browser, downloads, spectra, timing["ids"])
     browser.zoom_channel(350, half_width=16)
     browser.heatmap_click(0, 350, exact=True)
     browser.key("d")
