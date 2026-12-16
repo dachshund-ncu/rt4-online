@@ -4,7 +4,8 @@ class LinePlot {
     constructor(node, options = {}) {
         this.options = options;
         this.traces = [];
-        this.hidden = new Set();
+        this.hidden = options.hidden ?? new Set();
+        this.selectedTrace = null;
         this.frame = new PlotFrame(node, {
             headerHeight: (width, height) => this.legendHeight(width, height),
             paint: frame => this.paint(frame),
@@ -16,25 +17,12 @@ class LinePlot {
             },
             error: options.error,
         });
-        if (options.toggleLegend) {
-            this.legendControls = document.createElement("div");
-            this.legendControls.className = "plot-legend";
-            this.legendControls.setAttribute("role", "group");
-            this.legendControls.setAttribute("aria-label", "Curve visibility");
-            this.legendControls.addEventListener("click", event => {
-                const button = event.target.closest("button");
-                if (button) this.toggleTrace(button.dataset.traceId);
-            }, {signal: this.frame.abort.signal});
-            this.legendButtons = new Map();
-            node.append(this.legendControls);
-        }
     }
 
     setData(traces, labels, showLegend, selection, fitIndices = null) {
         this.traces = traces;
         this.showLegend = showLegend;
         this.selection = selection;
-        this.hidden = new Set(traces.filter(trace => this.hidden.has(trace.id)).map(trace => trace.id));
         this.fit(labels, fitIndices);
     }
 
@@ -74,10 +62,7 @@ class LinePlot {
     legendHeight(width, height) {
         this.legend = [];
         this.legendOverflow = 0;
-        if (!this.showLegend || !this.traces.length) {
-            this.updateLegendControls();
-            return 32;
-        }
+        if (!this.showLegend || !this.traces.length) return 32;
         const ctx = this.frame.ink;
         ctx.font = "11px system-ui, sans-serif";
         const maxWidth = Math.max(50, width - 34);
@@ -96,39 +81,7 @@ class LinePlot {
             x = right + 8;
         }
         this.legendOverflow = this.traces.length - this.legend.length;
-        this.updateLegendControls();
         return 32 + Math.min(row + 1, maxRows) * 20;
-    }
-
-    updateLegendControls() {
-        if (!this.legendControls) return;
-        const ids = new Set();
-        for (const {trace, x, y, right} of this.legend) {
-            ids.add(trace.id);
-            let button = this.legendButtons.get(trace.id);
-            if (!button) {
-                button = document.createElement("button");
-                button.type = "button";
-                button.dataset.traceId = trace.id;
-                this.legendButtons.set(trace.id, button);
-                this.legendControls.append(button);
-            }
-            button.title = trace.name;
-            button.setAttribute("aria-label", trace.name);
-            button.setAttribute("aria-pressed", String(!this.hidden.has(trace.id)));
-            button.style.cssText = `left:${x - 3}px;top:${y - 9}px;width:${right - x + 5}px`;
-        }
-        for (const [id, button] of this.legendButtons) {
-            if (ids.has(id)) continue;
-            button.remove();
-            this.legendButtons.delete(id);
-        }
-    }
-
-    toggleTrace(id) {
-        if (this.hidden.has(id)) this.hidden.delete(id);
-        else this.hidden.add(id);
-        this.fit();
     }
 
     paint(frame) {
@@ -175,8 +128,9 @@ class LinePlot {
         }
     }
 
-    drawTrace(frame, {x, y, error, color, connected, points}) {
+    drawTrace(frame, {id, x, y, error, color, connected, points}) {
         const ctx = frame.ink;
+        const emphasized = id === this.selectedTrace;
         const [low, high] = frame.range.x;
         const first = Math.max(0, plotGeometry.boundary(x, low) - Number(connected));
         const end = Math.min(x.length, plotGeometry.boundary(x, high, true) + Number(connected));
@@ -184,7 +138,7 @@ class LinePlot {
         const yPixel = frame.y.toPixel;
         ctx.strokeStyle = ctx.fillStyle = color;
         if (connected) {
-            ctx.lineWidth = 1.5;
+            ctx.lineWidth = emphasized ? 2.5 : 1.5;
             ctx.beginPath();
             let started = false;
             for (let i = first; i < end; i++) {
@@ -219,13 +173,14 @@ class LinePlot {
             ctx.restore();
         }
         if (points) {
+            const radius = emphasized ? 4 : 3;
             ctx.beginPath();
             for (let i = first; i < end; i++) {
                 if (!Number.isFinite(y[i])) continue;
                 const px = xPixel(x[i]);
                 const py = yPixel(y[i]);
-                ctx.moveTo(px + 3, py);
-                ctx.arc(px, py, 3, 0, Math.PI * 2);
+                ctx.moveTo(px + radius, py);
+                ctx.arc(px, py, radius, 0, Math.PI * 2);
             }
             ctx.fill();
         }
@@ -284,7 +239,6 @@ class LinePlot {
         this.frame.dispose();
         this.traces = [];
         this.legend = [];
-        this.legendButtons?.clear();
         this.marker = null;
     }
 }

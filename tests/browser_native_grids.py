@@ -10,6 +10,7 @@ import socket
 import sys
 from tempfile import TemporaryDirectory
 from urllib.request import urlopen
+from zipfile import ZipFile
 
 from astropy.io import fits
 from ncu_salsa_rt4 import FitsSpectrum
@@ -57,6 +58,140 @@ def upload(browser, paths):
 def read_csv(path):
     with path.open(newline="") as stream:
         return list(DictReader(stream))
+
+
+def workspace_state(browser, key):
+    return browser.js("""
+        const plot = document.getElementById(`${arguments[0]}-workspace-chart`).scientificPlot;
+        return {range: plot.frame.range, defaults: plot.frame.defaults, selected: plot.selectedTrace,
+                traces: plot.traces.map(trace => trace.id), hidden: [...plot.hidden]};
+    """, key)
+
+
+def verify_trace_manager(browser, downloads, key, selected):
+    def exported_tables():
+        with ZipFile(download(browser, downloads, key, "csv")) as bundle:
+            assert len(bundle.namelist()) == 2
+            return [(name, bundle.read(name)) for name in bundle.namelist()]
+
+    chart = f"#{key}-workspace-chart"
+    manage = f"#{key}-workspace-tools [popovertarget=trace-manager]"
+    browser.click(f"#tab-{key}")
+    browser.until(f"return document.querySelector('{chart}').scientificPlot?.traces.length === 2",
+                  f"Two collected {key} traces did not render")
+    browser.click(f"{chart} [data-plot-action=in]")
+    initial = workspace_state(browser, key)
+    assert initial["range"] != initial["defaults"] and initial["hidden"] == [] and initial["selected"] is None
+    tables = exported_tables()
+
+    browser.js("""
+        const plot = document.querySelector(arguments[0]).scientificPlot;
+        const paint = plot.paint.bind(plot), drawTrace = plot.drawTrace.bind(plot);
+        plot.paint = frame => { plot.paintedIds = []; paint(frame); };
+        plot.drawTrace = (frame, trace) => { plot.paintedIds.push(trace.id); drawTrace(frame, trace); };
+    """, chart)
+    browser.click(manage)
+    assert browser.js("return document.querySelectorAll('#trace-manager-list li').length") == 2
+    row = f"#trace-manager-list li:nth-child({selected + 1})"
+    browser.click(f"{row} input[type=radio]")
+    initial["selected"] = initial["traces"][selected]
+    assert workspace_state(browser, key) == initial
+    browser.click(f"{row} input[type=checkbox]")
+    remaining = initial["traces"][1 - selected]
+    browser.until(f"return document.querySelector('{chart}').scientificPlot.paintedIds?.join() === {json.dumps(remaining)}",
+                  "Hiding a trace did not redraw the other trace on its own")
+    assert workspace_state(browser, key) == {**initial, "hidden": [initial["selected"]]}
+    browser.click("#trace-manager [popovertargetaction=hide]")
+    other = "light" if key == "spectrum" else "spectrum"
+    browser.click(f"#tab-{other}")
+    assert workspace_state(browser, other)["hidden"] == []
+    browser.click(f"#tab-{key}")
+    assert workspace_state(browser, key) == {**initial, "hidden": [initial["selected"]]}
+    assert exported_tables() == tables
+
+    browser.click(manage)
+    assert browser.js("return document.querySelector(arguments[0]).checked", f"{row} input[type=radio]")
+    browser.click(f"{row} input[type=checkbox]")
+    browser.until(f"return document.querySelector('{chart}').scientificPlot.paintedIds?.join() === {json.dumps(','.join(initial['traces']))}",
+                  "Restoring a trace did not redraw both traces")
+    browser.key("Escape")
+    assert not browser.js("return document.querySelector('#trace-manager').matches(':popover-open')")
+    assert workspace_state(browser, key) == initial
+    assert exported_tables() == tables
+    return initial
+
+
+def verify_workspace_layout(browser, downloads):
+    assert browser.js("""
+        const rail = document.querySelector('[aria-orientation=vertical]');
+        const tabs = [...rail.querySelectorAll('[role=tab]')].map(tab => tab.getBoundingClientRect());
+        const plot = document.querySelector('#dynamic-spectrum-chart').getBoundingClientRect();
+        return innerWidth === 1366 && innerHeight === 820 && tabs.length === 4 &&
+            tabs.every((tab, i) => tab.right < plot.left && (!i || tab.top > tabs[i-1].bottom)) &&
+            !document.querySelector('#file-selector-list') && !document.getElementById('observation-chooser').open;
+    """)
+    browser.click("#tab-dynamic")
+    browser.key("Down")
+    assert browser.js("return document.activeElement.id === 'tab-spectrum' && document.getElementById('view-panels').dataset.view === 'spectrum'")
+    browser.key("Up")
+    browser.js("""
+        const pol = document.querySelector('#polarization');
+        pol.value = 'V';
+        pol.dispatchEvent(new Event('change'));
+    """)
+    browser.until("return document.querySelector('#dynamic-spectrum-chart').scientificPlot.data.polarization === 'V'",
+                  "Could not set polarization before the Properties check")
+    browser.zoom_channel(400, half_width=16)
+    browser.heatmap_click(0, 400, exact=True)
+    browser.choose_observation(2)
+    browser.until("return document.getElementById('active-filename-badge').textContent === 'b-duplicate.fits'",
+                  "Could not choose the second observation at the duplicate MJD")
+    live_state = """
+        const ids = ['dynamic-spectrum-chart', 'spectrum-chart', 'light-curve-chart'];
+        const [map, ...previews] = ids.map(id => document.getElementById(id).scientificPlot);
+        return {selection: map.selection, polarization: map.data.polarization,
+                markers: previews.map(p => p.marker), ranges: [map, ...previews].map(p => p.frame.range)};
+    """
+    before = browser.js(live_state)
+    browser.click("#open-properties")
+    assert browser.js("""
+        return document.getElementById('observation-properties').open &&
+            document.getElementById('properties-filename').textContent === 'b-duplicate.fits' &&
+            document.querySelector('#header-table-container table tr') &&
+            document.getElementById('view-panels').dataset.view === 'dynamic';
+    """)
+    browser.key("Right")
+    assert browser.js(live_state) == before
+    browser.key("Escape")
+    assert browser.js("return !document.getElementById('observation-properties').open && document.activeElement.id === 'open-properties'")
+    assert browser.js(live_state) == before
+
+    for channel, ordinal in ((400, 1), (405, 2)):
+        browser.pointer([{"type": "pointerMove", "x": 10, "y": 10}])
+        browser.heatmap_click(0, channel, exact=True)
+        browser.choose_observation(ordinal)
+        for key, title in (("spectrum", "Single Spectrum"), ("light", "Light Curve")):
+            browser.heatmap_click(0, channel, button=2)
+            browser.click(f"#dynamic-menu [data-add={key}]")
+            browser.until(f"return document.getElementById('workspace-action').textContent === 'Curve added to {title} View.'",
+                          f"Could not collect the {key} trace")
+
+    spectrum = verify_trace_manager(browser, downloads, "spectrum", 0)
+    light = verify_trace_manager(browser, downloads, "light", 1)
+    browser.click("#tab-spectrum")
+    assert workspace_state(browser, "spectrum") == spectrum
+    browser.click("#tab-light")
+    assert workspace_state(browser, "light") == light
+    browser.click("#tab-dynamic")
+    browser.click("#reset-zoom")
+    browser.js("""
+        const pol = document.querySelector('#polarization');
+        pol.value = 'I';
+        pol.dispatchEvent(new Event('change'));
+    """)
+    browser.until("return document.querySelector('#dynamic-spectrum-chart').scientificPlot.data.polarization === 'I'",
+                  "Could not restore the original polarization")
+    print("Workspace controls passed at 1366 × 820, including identical two-member exports before, during and after hiding.")
 
 
 def verify_native(browser, downloads, paths):
@@ -129,7 +264,7 @@ def verify_native(browser, downloads, paths):
                      {"type": "pointerDown", "button": 0}, {"type": "pointerUp", "button": 0}])
     assert browser.js("return document.querySelector('#dynamic-spectrum-chart').scientificPlot.selection.column") == 0
 
-    browser.click("#file-selector-list button:nth-child(2)")
+    browser.choose_observation(2)
     browser.until("""
         const chart = id => document.getElementById(id).scientificPlot;
         const map = chart('dynamic-spectrum-chart'), spectrum = chart('spectrum-chart'), light = chart('light-curve-chart');
@@ -138,7 +273,7 @@ def verify_native(browser, downloads, paths):
             spectrum.marker?.y === light.traces[0].y[1] && light.marker?.x === map.x[0] &&
             document.querySelector('#active-filename-badge').textContent === 'b-duplicate.fits';
     """, "Explicit duplicate selection did not load its native spectrum")
-    browser.click("#file-selector-list button:nth-child(3)")
+    browser.choose_observation(3)
     browser.until("""
         const chart = id => document.getElementById(id).scientificPlot;
         return chart('dynamic-spectrum-chart').selection.channel === null &&
@@ -188,6 +323,7 @@ def verify_native(browser, downloads, paths):
             assert float(row[f"{pol}_error"]) == getattr(spectrum, noise)
     print("Native map and light curve passed. Local channels:", [row["native_channel"] for row in rows])
 
+    verify_workspace_layout(browser, downloads)
     browser.zoom_channel(350, half_width=16)
     browser.heatmap_click(0, 350, exact=True)
     browser.key("d")
@@ -296,7 +432,9 @@ user_pref("browser.helperApps.neverAsk.saveToDisk", "text/plain,text/csv,applica
                         if seed:
                             compatible_analysis(browser, url, None, downloads)
                         else:
-                            browser.command("WebDriver:SetWindowRect", width=1440, height=920)
+                            browser.command("WebDriver:SetWindowRect", width=1366, height=820)
+                            chrome = browser.js("return [outerWidth - innerWidth, outerHeight - innerHeight]")
+                            browser.command("WebDriver:SetWindowRect", width=1366 + chrome[0], height=820 + chrome[1])
                             browser.command("WebDriver:Navigate", url=url)
                             verify_native(browser, downloads, paths)
                         browser.command("WebDriver:DeleteSession")

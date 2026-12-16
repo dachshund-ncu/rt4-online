@@ -52,21 +52,18 @@
         {{ loader(csrf, revision, message, config.FITS_MAX_FILES, config.FITS_MAX_BYTES) }}
     </dialog>
     <div class="workspace" id="workspace">
-        <aside class="observations" aria-labelledby="observations-heading">
-            <h2 id="observations-heading" class="section-bar">Observations</h2>
-            <div id="dataset-status" class="dataset-summary" role="status">Loading observations…</div>
-            <div id="file-selector-list" aria-label="Observations"></div>
-        </aside>
+        <nav class="view-navigation" role="tablist" aria-label="Scientific views" aria-orientation="vertical">
+            {% for key, title, symbol in [('dynamic', 'Dynamic Spectrum', 'grid-3x3'), ('spectrum', 'Single Spectrum', 'chart-line'), ('light', 'Light Curve', 'chart-scatter'), ('diagnostics', 'Diagnostics', 'file-text')] %}
+            <button type="button" role="tab" id="tab-{{ key }}" aria-controls="view-panels" aria-selected="{{ 'true' if loop.first else 'false' }}" {% if not loop.first %}tabindex="-1"{% endif %} data-view="{{ key }}" title="{{ title }}">
+                {{ icon(symbol) }} <span class="view-label">{{ title }}</span>
+            </button>
+            {% endfor %}
+        </nav>
 
         <div class="work-area">
-            <nav class="tabs flex flex-wrap" role="tablist" aria-label="Scientific views">
-                <button type="button" role="tab" id="tab-dynamic" aria-selected="true" aria-controls="view-panels" data-view="dynamic">{{ icon('grid-3x3') }} Dynamic Spectrum</button>
-                <button type="button" role="tab" id="tab-spectrum" aria-selected="false" aria-controls="view-panels" tabindex="-1" data-view="spectrum">{{ icon('chart-line') }} Single Spectrum</button>
-                <button type="button" role="tab" id="tab-light" aria-selected="false" aria-controls="view-panels" tabindex="-1" data-view="light">{{ icon('chart-scatter') }} Light Curve</button>
-                <button type="button" role="tab" id="tab-properties" aria-selected="false" aria-controls="view-panels" tabindex="-1" data-view="properties">{{ icon('file-text') }} Observation Properties</button>
-                <button type="button" role="tab" id="tab-diagnostics" aria-selected="false" aria-controls="view-panels" tabindex="-1" data-view="diagnostics">{{ icon('chart-line') }} Diagnostics</button>
-            </nav>
-            <div class="toolbar flex flex-wrap items-center gap-2">
+            <div class="toolbar workspace-tools flex flex-wrap items-center gap-2">
+                <button id="open-observations" type="button" class="control" aria-haspopup="dialog" disabled>Choose observation…</button>
+                <button id="open-properties" type="button" class="control" aria-haspopup="dialog" disabled>{{ icon('file-text') }} Properties…</button>
                 <label class="flex items-center gap-2">Polarization
                     <select id="polarization" class="control" aria-label="Dynamic spectrum polarization">
                         <option>I</option><option>V</option><option>LHC</option><option>RHC</option>
@@ -124,6 +121,7 @@
                 <section class="plot-panel" data-panel="{{ key }}">
                     <h2 class="section-bar">{{ title }} View</h2>
                     <div class="toolbar flex flex-wrap items-center gap-2" id="{{ key }}-workspace-tools">
+                        <button class="control" type="button" popovertarget="trace-manager" disabled>Manage traces…</button>
                         <button class="control" type="button" data-remove disabled>Remove Last</button>
                         <button class="control" type="button" data-clear disabled>Clear</button>
                         <label><input type="checkbox" data-legend checked disabled> Show legend</label>
@@ -136,12 +134,6 @@
                     <div id="{{ key }}-workspace-chart" class="scientific-plot"></div>
                 </section>
                 {% endfor %}
-                <section class="plot-panel" data-panel="properties">
-                    <h2 class="section-bar">Observation Properties</h2>
-                    <div id="header-table-container" data-shortcut="copy">
-                        <p class="muted p-2">No observation selected</p>
-                    </div>
-                </section>
                 <section class="plot-panel" data-panel="diagnostics">
                     <h2 class="section-bar">Observation Diagnostics</h2>
                     <div class="toolbar flex flex-wrap items-center gap-2">
@@ -183,10 +175,37 @@
         </div>
     </div>
     <footer id="workspace-status" class="status-bar flex flex-wrap items-center gap-x-4 gap-y-1">
+        <span id="dataset-status" class="muted" role="status">Loading observations…</span>
         <span id="observation-readout" role="status">No observation selected</span>
         <span id="channel-readout" role="status">No channel selected</span>
         <span id="workspace-action" role="status"></span>
     </footer>
+    <dialog id="observation-chooser" aria-labelledby="observation-chooser-heading">
+        <h2 id="observation-chooser-heading">Choose observation</h2>
+        <p id="observation-series" class="muted"></p>
+        <form>
+            <select id="observation-options" class="control" aria-label="Observations" size="8" required autofocus></select>
+            <div class="flex justify-end gap-2 mt-3">
+                <button id="cancel-observations" class="control" type="button">Cancel</button>
+                <button class="control primary" type="submit">Choose</button>
+            </div>
+        </form>
+    </dialog>
+    <dialog id="observation-properties" aria-labelledby="properties-heading">
+        <h2 id="properties-heading">Observation Properties</h2>
+        <p id="properties-filename" class="muted"></p>
+        <div id="header-table-container" data-shortcut="copy"></div>
+        <form method="dialog" class="flex justify-end mt-3">
+            <button class="control" type="submit" autofocus>Close</button>
+        </form>
+    </dialog>
+    <div id="trace-manager" popover role="group" aria-labelledby="trace-manager-heading">
+        <div class="section-bar preview-toolbar">
+            <h2 id="trace-manager-heading">Collected traces</h2>
+            <button class="control" type="button" popovertarget="trace-manager" popovertargetaction="hide">Close</button>
+        </div>
+        <ul id="trace-manager-list"></ul>
+    </div>
     <div id="dynamic-menu" aria-label="Dynamic spectrum actions" hidden>
         <button type="button" data-add="spectrum">Add to Single Spectrum View</button>
         <button type="button" data-add="light">Add to Light Curve View</button>

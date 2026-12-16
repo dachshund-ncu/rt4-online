@@ -338,7 +338,7 @@ def verify_ranges(browser, url, duplicate=False):
     column = 2 if duplicate else 1
     browser.heatmap_click(column, 1245, exact=True)
     assert_selected_sample(browser, "I", column)
-    count = browser.js("return document.querySelectorAll('#file-selector-list button').length")
+    count = browser.js("return document.querySelectorAll('#observation-options option').length")
     assert browser.js("""
         const p = document.getElementById('dynamic-spectrum-chart').scientificPlot;
         return (new Set(p.data.mjd).size < p.data.mjd.length) === arguments[0] &&

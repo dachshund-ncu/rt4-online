@@ -131,6 +131,11 @@ class Browser:
     def files(self, *paths):
         self.command("WebDriver:ElementSendKeys", id=self.element("#fits-input"), text="\n".join(map(str, paths)))
 
+    def choose_observation(self, ordinal):
+        self.click("#open-observations")
+        self.click(f"#observation-options option:nth-child({ordinal})")
+        self.click("#observation-chooser button[type=submit]")
+
     def theme(self, value):
         self.js("""
             const select = document.querySelector('#theme-select');
@@ -363,24 +368,27 @@ def smoke(browser, url, screenshots, bad_file):
     assert browser.js("return document.querySelector('#dynamic-spectrum-chart').scientificPlot.frame.range.y.join()") == "-4,10"
     assert browser.js("return document.querySelector('#active-filename-badge').textContent") == SAMPLES[1].name
     calls = browser.js("return performance.getEntriesByType('resource').filter(e => e.name.includes('/api/')).length")
-    browser.click("#tab-properties")
+    browser.click("#open-properties")
     assert browser.js("return document.querySelector('#header-table-container').textContent.includes('Source name')")
+    browser.key("Escape")
     browser.click("#tab-spectrum")
     browser.until("""
         const g = document.querySelector('#spectrum-workspace-chart');
         return Math.abs(g.scientificPlot.frame.width - g.clientWidth) <= 2 && g.clientWidth > 900;
     """, "Single spectrum did not resize to its tab")
     assert browser.js("return document.querySelector('#spectrum-workspace-chart').scientificPlot.traces.map(trace => trace.name.split(' · ').at(-1)).join()") == "I,I,V"
-    browser.js("document.querySelector('#spectrum-workspace-chart .plot-legend button').focus()")
+    browser.click("#spectrum-workspace-tools [popovertarget=trace-manager]")
+    browser.js("document.querySelector('#trace-manager-list input[type=checkbox]').focus()")
     browser.key(" ")
     browser.until("""
-        const button = document.activeElement;
+        const checkbox = document.activeElement;
         const plot = document.querySelector('#spectrum-workspace-chart').scientificPlot;
-        return button.matches('.plot-legend button[aria-pressed=false]') && plot.hidden.has(button.dataset.traceId);
+        return checkbox.matches('#trace-manager-list input[type=checkbox]:not(:checked)') && plot.hidden.has(checkbox.value);
     """, "Keyboard activation did not hide the focused curve")
     browser.key(" ")
-    browser.until("return document.activeElement.matches('.plot-legend button[aria-pressed=true]')",
+    browser.until("return document.activeElement.matches('#trace-manager-list input[type=checkbox]:checked')",
                   "Keyboard activation did not restore the focused curve")
+    browser.click("#trace-manager [popovertargetaction=hide]")
     browser.click("#spectrum-workspace-tools [data-legend]")
     browser.until("return document.querySelector('#spectrum-workspace-chart').scientificPlot.legend.length === 0", "Legend toggle did not hide the legend")
     browser.click("#spectrum-workspace-tools [data-remove]")
@@ -456,7 +464,7 @@ def smoke(browser, url, screenshots, bad_file):
     browser.click("#selected-files button")
     browser.files(*SAMPLES[3:])
     browser.click("#submit-files")
-    browser.until("return document.querySelectorAll('.observation-button').length === 2", "Replacement did not load")
+    browser.until("return document.querySelectorAll('#observation-options option').length === 2", "Replacement did not load")
     assert browser.js("return document.querySelector('#viewer').dataset.datasetUrl") != old
     assert browser.js("return document.documentElement.dataset.theme") == "light"
     browser.click("#tab-light")
@@ -526,7 +534,7 @@ def smoke_object_labels(browser, alias):
         browser.until(f"return document.querySelector('#channel-readout').textContent.startsWith('Channel {channel + 1} ·')",
                       "Clicked edge channel was not selected")
         assert_selected_sample(browser, "I", 0)
-    browser.click("#file-selector-list button:nth-child(2)")
+    browser.choose_observation(2)
     assert_selected_sample(browser, "I", 1)
     browser.click("#connect-preview")
     browser.until("""
@@ -887,7 +895,7 @@ def smoke_phase_1d(browser, downloads, screenshots):
     browser.click("#tab-dynamic")
     assert_selected_sample(browser, "V", 2)
     assert not browser.js("return document.querySelector('#connect-preview').checked")
-    browser.click("#tab-properties")
+    browser.click("#open-properties")
     browser.js("""
         document.activeElement.blur();
         const row = document.querySelector('#header-table-container tr');
@@ -908,6 +916,7 @@ def smoke_phase_1d(browser, downloads, screenshots):
     browser.js("document.querySelector('#paste-test').remove()")
     browser.key("Right")
     assert browser.js("return document.querySelector('#active-filename-badge').textContent") == SAMPLES[2].name
+    browser.key("Escape")
     browser.click("form[action$='/close_dataset'] button")
     print("Firefox passed Phase 1D legends, viewport colors, connected curves, shortcuts and native file downloads")
 
@@ -1082,7 +1091,7 @@ def smoke_polish(browser, url, root, screenshots):
         browser.screenshot(screenshots / "flags-light.png")
     browser.click("#submit-files")
     browser.until(PLOTS_READY, "Flagged dataset did not open")
-    assert browser.js("return document.querySelectorAll('#file-selector-list button').length") == 4
+    assert browser.js("return document.querySelectorAll('#observation-options option').length") == 4
     revision = browser.js("return document.getElementById('viewer').dataset.datasetUrl")
     browser.click("#open-loader")
     browser.files(*SAMPLES, other)
@@ -1092,7 +1101,7 @@ def smoke_polish(browser, url, root, screenshots):
     browser.click("#submit-files")
     browser.until(f"return document.getElementById('viewer').dataset.datasetUrl !== {json.dumps(revision)}", "Replacement did not navigate")
     browser.until(PLOTS_READY, "Manual exclusion did not open")
-    assert browser.js("return document.querySelectorAll('#file-selector-list button').length") == 4
+    assert browser.js("return document.querySelectorAll('#observation-options option').length") == 4
 
     # Real pointer wheel and middle-button drag, starting with Box Zoom.
     map_frame = "document.querySelector('#dynamic-spectrum-chart').scientificPlot.frame"
@@ -1140,7 +1149,7 @@ def smoke_polish(browser, url, root, screenshots):
         return ['spectrum-chart','light-curve-chart'].every(id => !document.getElementById(id).scientificPlot.frame.manual.y)
     """)
     assert browser.js(f"return {map_frame}.range") == before
-    browser.click("#tab-properties")
+    browser.click("#open-properties")
     browser.click("#header-table-container td")
     value = browser.js("return document.activeElement.textContent")
     assert browser.js("return document.activeElement.getAttribute('aria-selected')") == "true"
@@ -1155,6 +1164,7 @@ def smoke_polish(browser, url, root, screenshots):
     browser.theme("dark")
     if screenshots:
         browser.screenshot(screenshots / "properties-dark.png")
+    browser.click("#observation-properties button[type=submit]")
     browser.click("#open-loader")
     browser.files(*SAMPLES)
     browser.drop(flag)
@@ -1176,7 +1186,7 @@ def smoke_polish(browser, url, root, screenshots):
     browser.click("#submit-files")
     browser.until(f"return document.getElementById('viewer').dataset.datasetUrl !== {json.dumps(revision)}", "No-flags replacement did not navigate")
     browser.until(PLOTS_READY, "No-flags replacement did not open")
-    assert browser.js("return document.querySelectorAll('#file-selector-list button').length") == 5
+    assert browser.js("return document.querySelectorAll('#observation-options option').length") == 5
     print("Firefox passed flag picker, exclusion counts, replacement, axis wheel, middle pan, repeated-click refit and cell clipboard.")
 
 

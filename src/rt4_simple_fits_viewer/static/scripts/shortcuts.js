@@ -18,7 +18,7 @@ const shortcutGroups = [
     {title: "Observation Properties", keys: [
         {key: "c", modifiers: "Control", alternate: "Meta", label: "Copy selected table cells", action: "copy"},
     ]},
-    {title: "Scientific Views tabs", keys: [
+    {title: "Scientific view navigation", keys: [
         {key: "ArrowLeft", label: "Previous tab", tab: -1},
         {key: "ArrowRight", label: "Next tab", tab: 1},
         {key: "ArrowUp", label: "Previous tab", tab: -1, clamp: true},

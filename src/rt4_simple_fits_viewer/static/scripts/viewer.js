@@ -18,7 +18,7 @@ async function startViewer(url) {
     };
     const workspaces = Object.fromEntries(["spectrum", "light"].map(key => [key, {
         node: byId(`${key}-workspace-chart`), tools: byId(`${key}-workspace-tools`),
-        curves: [], requests: new Set(), generation: 0, dirty: true,
+        curves: [], hidden: new Set(), selectedTrace: null, requests: new Set(), generation: 0, dirty: true,
     }]));
     const diagnostics = {
         rms: {node: byId("diagnostic-rms-chart")},
@@ -32,7 +32,7 @@ async function startViewer(url) {
     const state = {
         dataset: null, observations: new Map(), id: null, polarization: "I", velocity: null,
         channel: null, epochRange: null, velocityRange: null,
-        buttons: new Map(), selectionBounds: null,
+        selectionBounds: null,
     };
     const panels = byId("view-panels");
     const tabs = [...document.querySelectorAll("[data-view][role=tab]")];
@@ -47,6 +47,12 @@ async function startViewer(url) {
     const colorPalette = byId("color-palette");
     const connectPreview = byId("connect-preview");
     const maskGaps = byId("mask-gaps");
+    const observationChooser = byId("observation-chooser");
+    const observationOptions = byId("observation-options");
+    const chooseObservation = byId("open-observations");
+    const openProperties = byId("open-properties");
+    const traceManager = byId("trace-manager");
+    const traceList = byId("trace-manager-list");
     let menuSelection = null;
     let nextCurveId = 0;
     let cachedMatrix = null;
@@ -66,7 +72,6 @@ async function startViewer(url) {
         }
         cachedMatrix = null;
         state.observations.clear();
-        state.buttons.clear();
         state.observationIds = null;
         state.dataset = null;
     }, {once: true});
@@ -76,6 +81,7 @@ async function startViewer(url) {
 
     function selectView(button) {
         const view = button.dataset.view;
+        if (traceManager.matches(":popover-open")) traceManager.hidePopover();
         for (const tab of tabs) {
             tab.setAttribute("aria-selected", String(tab === button));
             tab.tabIndex = tab === button ? 0 : -1;
@@ -85,7 +91,6 @@ async function startViewer(url) {
         panels.querySelectorAll("[data-panel]").forEach(panel =>
             panel.toggleAttribute("data-active", panel.dataset.panel === view));
         byId("polarization").parentElement.hidden = view !== "dynamic";
-        reset.hidden = view === "properties";
         reset.title = view === "dynamic" ? "Fit the complete dynamic spectrum and reset analysis bounds" : "Fit the plots in this view";
         closeMenu();
         rangeMenu.open = false;
@@ -95,7 +100,22 @@ async function startViewer(url) {
 
     tabs.forEach(tab => on(tab, "click", () => selectView(tab)));
 
+    on(chooseObservation, "click", () => {
+        observationOptions.value = state.id;
+        observationChooser.showModal();
+    });
+    on(byId("cancel-observations"), "click", () => observationChooser.close());
+    const observationForm = observationOptions.form;
+    on(observationForm, "submit", event => {
+        event.preventDefault();
+        selectObservation(observationOptions.value);
+        observationChooser.close();
+    });
+    on(observationOptions, "dblclick", () => observationForm.requestSubmit());
+    on(openProperties, "click", () => byId("observation-properties").showModal());
+
     function showWelcome(show) {
+        if (traceManager.matches(":popover-open")) traceManager.hidePopover();
         workspacePanel.hidden = show;
         byId("workspace-status").hidden = show;
         byId("back-to-welcome").hidden = show;
@@ -111,7 +131,7 @@ async function startViewer(url) {
         move: moveSelection,
         dynamicActive: () => !workspacePanel.hidden && panels.dataset.view === "dynamic" &&
             plots.dynamic.ready && !plots.dynamic.node.hidden,
-        blocked: () => !menu.hidden || rangeMenu.open,
+        blocked: () => !menu.hidden || rangeMenu.open || traceManager.matches(":popover-open"),
         cancelZoom: () => !workspacePanel.hidden && allPlots.some(({node, chart}) =>
             node.getClientRects().length && chart?.frame.cancelZoom()),
     }, signal);
@@ -512,6 +532,50 @@ async function startViewer(url) {
 
     const curveColors = ["#467fbd", "#bf497a", "#36895a", "#b57521", "#9164bf", "#b14e48"];
 
+    function renderTraceManager(workspace) {
+        const rows = workspace.curves.map(({uid, name}, index) => {
+            const row = document.createElement("li");
+            const trace = document.createElement("label");
+            const selection = document.createElement("input");
+            selection.type = "radio";
+            selection.name = "selected-trace";
+            selection.value = uid;
+            selection.checked = workspace.selectedTrace === uid;
+            const swatch = document.createElement("span");
+            swatch.className = "trace-swatch";
+            swatch.style.backgroundColor = curveColors[index % curveColors.length];
+            swatch.setAttribute("aria-hidden", "true");
+            trace.append(selection, swatch, name);
+
+            const visibility = document.createElement("label");
+            const checkbox = document.createElement("input");
+            checkbox.type = "checkbox";
+            checkbox.value = uid;
+            checkbox.checked = !workspace.hidden.has(uid);
+            checkbox.setAttribute("aria-label", `Show ${name}`);
+            visibility.append(checkbox, "Visible");
+            row.append(trace, visibility);
+            return row;
+        });
+        const focusedIndex = [...traceList.querySelectorAll("input")].indexOf(document.activeElement);
+        traceList.replaceChildren(...rows);
+        if (focusedIndex >= 0) {
+            const replacement = traceList.querySelectorAll("input")[focusedIndex];
+            (replacement ?? traceManager.querySelector("button")).focus({preventScroll: true});
+        }
+    }
+
+    on(traceList, "change", event => {
+        const workspace = workspaces[panels.dataset.view];
+        const {type, value, checked} = event.target;
+        if (type === "radio") {
+            workspace.selectedTrace = value;
+            if (workspace.chart) workspace.chart.selectedTrace = value;
+        } else if (checked) workspace.hidden.delete(value);
+        else workspace.hidden.add(value);
+        workspace.chart?.frame.schedule();
+    });
+
     function renderWorkspace(key) {
         const workspace = workspaces[key];
         const {tools, curves} = workspace;
@@ -519,6 +583,7 @@ async function startViewer(url) {
         for (const control of tools.querySelectorAll("button, input")) control.disabled = !curves.length;
         tools.querySelector("[data-count]").textContent = curves.length
             ? `${curves.length} curve${curves.length === 1 ? "" : "s"}` : "No curves added";
+        if (panels.dataset.view === key && traceManager.matches(":popover-open")) renderTraceManager(workspace);
         if (!workspace.dirty || panels.dataset.view !== key) return;
         workspace.dirty = false;
         try {
@@ -530,8 +595,9 @@ async function startViewer(url) {
                 name, id: uid,
             }));
             const chart = workspace.chart ??= new LinePlot(workspace.node, {
-                toggleLegend: true, error: error => failWorkspace(workspace, error),
+                hidden: workspace.hidden, error: error => failWorkspace(workspace, error),
             });
+            chart.selectedTrace = workspace.selectedTrace;
             workspace.node.scientificPlot = chart;
             chart.setData(traces, {x: scatter ? canvasTimeAxis() : canvasVelocity,
                 y: {title: curves.length ? amplitudeLabel(curves[0].data) : "Amplitude"}}, legend.checked);
@@ -544,12 +610,18 @@ async function startViewer(url) {
     }
 
     for (const [key, workspace] of Object.entries(workspaces)) {
+        const manageTraces = workspace.tools.querySelector("[popovertarget]");
+        on(manageTraces, "click", () => {
+            if (!traceManager.matches(":popover-open")) renderTraceManager(workspace);
+        });
         const changed = () => {
             workspace.dirty = true;
             renderWorkspace(key);
         };
         on(workspace.tools.querySelector("[data-remove]"), "click", () => {
-            workspace.curves.pop();
+            const {uid} = workspace.curves.pop();
+            workspace.hidden.delete(uid);
+            if (workspace.selectedTrace === uid) workspace.selectedTrace = null;
             changed();
         });
         on(workspace.tools.querySelector("[data-clear]"), "click", () => {
@@ -557,6 +629,8 @@ async function startViewer(url) {
             for (const request of workspace.requests) request.abort();
             workspace.requests.clear();
             workspace.curves.length = 0;
+            workspace.hidden.clear();
+            workspace.selectedTrace = null;
             actionStatus.textContent = "";
             changed();
         });
@@ -631,15 +705,21 @@ async function startViewer(url) {
         if (!menu.hidden && !menu.contains(event.target)) closeMenu();
         if (rangeMenu.open && !rangeMenu.contains(event.target)) rangeMenu.open = false;
     });
-    on(rangeMenu, "toggle", () => {
-        if (!rangeMenu.open) return;
-        const items = rangeSummary.nextElementSibling;
-        const anchor = rangeSummary.getBoundingClientRect();
+    function placePopup(control, items) {
+        const anchor = control.getBoundingClientRect();
         const left = Math.max(4, Math.min(anchor.left, window.innerWidth - items.offsetWidth - 4));
         const top = anchor.bottom + items.offsetHeight + 4 <= window.innerHeight
             ? anchor.bottom : Math.max(4, anchor.top - items.offsetHeight);
         items.style.left = `${left}px`;
         items.style.top = `${top}px`;
+    }
+    on(rangeMenu, "toggle", () => {
+        if (rangeMenu.open) placePopup(rangeSummary, rangeSummary.nextElementSibling);
+    });
+    on(traceManager, "toggle", () => {
+        if (traceManager.matches(":popover-open")) {
+            placePopup(workspaces[panels.dataset.view].tools.querySelector("[popovertarget]"), traceManager);
+        }
     });
     on(document, "keydown", event => {
         if (event.key !== "Escape") return;
@@ -656,6 +736,9 @@ async function startViewer(url) {
     for (const type of ["resize", "scroll"]) on(window, type, () => {
         closeMenu();
         rangeMenu.open = false;
+        if (traceManager.matches(":popover-open")) {
+            placePopup(workspaces[panels.dataset.view].tools.querySelector("[popovertarget]"), traceManager);
+        }
     }, {passive: true});
 
     function showMetadata(data) {
@@ -683,6 +766,8 @@ async function startViewer(url) {
             });
         }
         byId("header-table-container").replaceChildren(table);
+        byId("properties-filename").textContent = data.observation.filename;
+        openProperties.disabled = false;
         byId("active-filename-badge").textContent = data.observation.filename;
         byId("observation-readout").textContent = `${data.observation.source} · MJD ${data.observation.mjd.toFixed(5)} UTC`;
     }
@@ -704,13 +789,8 @@ async function startViewer(url) {
 
     function selectObservation(id) {
         if (!state.observations.has(id) || (id === state.id && plots.spectrum.status.dataset.error === undefined)) return;
-        const old = state.buttons.get(state.id);
-        old?.classList.remove("active");
-        old?.setAttribute("aria-pressed", "false");
+        openProperties.disabled = true;
         state.id = id;
-        const current = state.buttons.get(id);
-        current.classList.add("active");
-        current.setAttribute("aria-pressed", "true");
         resolveSelection();
         showChannel(plots.light.data);
         updateMarkers();
@@ -997,32 +1077,20 @@ async function startViewer(url) {
         if (signal.aborted) return;
         const {observations} = state.dataset;
         state.observationIds = observations.map(item => item.id);
+        const options = document.createDocumentFragment();
         observations.forEach((item, index) => {
             state.observations.set(item.id, {...item, ordinal: index + 1});
-            const button = document.createElement("button");
-            button.type = "button";
-            button.className = "observation-button";
-            button.setAttribute("aria-pressed", "false");
-            const filename = document.createElement("span");
-            const date = document.createElement("small");
-            filename.textContent = item.filename;
-            date.textContent = `${item.utc.replace("T", " ")} UTC`;
-            button.append(filename, date);
-            button.title = `${item.filename} · ${item.utc} UTC`;
-            button.dataset.observationId = item.id;
-            on(button, "click", () => selectObservation(item.id));
-            state.buttons.set(item.id, button);
-            byId("file-selector-list").append(button);
+            options.append(new Option(`${index + 1}. ${item.filename} · ${item.utc.replace("T", " ")} UTC`, item.id));
         });
+        observationOptions.append(options);
+        chooseObservation.disabled = false;
         const sources = [...new Set(observations.map(item => item.source))];
-        const heading = document.createElement("strong");
-        heading.textContent = sources.length === 1 ? sources[0] : `${sources.length} FITS source labels`;
-        const details = document.createElement("p");
-        details.className = "muted text-xs";
+        const source = sources.length === 1 ? sources[0] : `${sources.length} FITS source labels`;
+        const summary = byId("dataset-status");
         const start = observations[0].utc.slice(0, 10);
         const end = observations.at(-1).utc.slice(0, 10);
-        details.textContent = `${observations.length} observation${observations.length === 1 ? "" : "s"} · ${start === end ? start : `${start} – ${end}`}`;
-        byId("dataset-status").replaceChildren(heading, details);
+        summary.textContent = `${observations.length} observation${observations.length === 1 ? "" : "s"}`;
+        byId("observation-series").textContent = `${source} · ${start === end ? start : `${start} – ${end}`}`;
         on(byId("polarization"), "change", event => {
             state.polarization = event.target.value;
             recolorPreviews();
