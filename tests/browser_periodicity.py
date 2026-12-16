@@ -10,6 +10,7 @@ import socket
 import sys
 from tempfile import TemporaryDirectory
 from urllib.request import urlopen
+from zipfile import ZipFile
 
 from astropy.io import fits
 import numpy as np
@@ -36,13 +37,19 @@ def fixtures(directory):
     return paths
 
 
-def download(browser, folder, kind):
+def download(browser, folder):
     before = set(folder.iterdir())
-    browser.click(f'[data-periodicity-download="{kind}"]')
+    browser.click("#periodicity-export")
     path = wait_for(lambda: next((path for path in set(folder.iterdir()) - before
-                                  if path.suffix == ".csv" and path.stat().st_size), None),
-                    f"{kind} CSV did not download")
-    text = path.read_text().splitlines()
+                                  if path.suffix == ".zip" and path.stat().st_size), None),
+                    "The periodicity ZIP did not download")
+    names = ["rt4-periodogram.csv", "rt4-spectral-window.csv", "rt4-folded-curve.csv"]
+    with ZipFile(path) as archive:
+        assert archive.namelist() == names and archive.testzip() is None
+        return [read_csv(archive.read(name).decode().splitlines()) for name in names]
+
+
+def read_csv(text):
     metadata = {}
     for line in text:
         if not line.startswith("# "):
@@ -63,6 +70,102 @@ def select_trace(browser, row):
     browser.click("#light-workspace-tools [popovertarget=trace-manager]")
     browser.click(f"#trace-manager-list li:nth-child({row}) input[type=radio]")
     browser.click("#trace-manager [popovertargetaction=hide]")
+
+
+def wait_fold(browser):
+    browser.until("""
+        return !document.getElementById('periodicity-export').disabled &&
+            document.getElementById('periodicity-fold-status').textContent.includes('Phase zero');
+    """, "The requested fold did not render")
+
+
+def folded_plot(browser):
+    return browser.js("""
+        const plot = document.getElementById('periodicity-fold').scientificPlot;
+        const t = plot.traces[0];
+        return {range: plot.frame.range.x, phase: [...t.x], flux: [...t.y], rms: [...t.error]};
+    """)
+
+
+def assert_fold_at(browser, period, reference, used_mjd):
+    wait_fold(browser)
+    value = browser.js("return Number(document.querySelector('#periodicity-fold-controls [name=period_days]').value)")
+    assert value == period, (value, period)
+    expected = sorted(((mjd - reference) / period) % 1 for mjd in used_mjd)
+    np.testing.assert_allclose(folded_plot(browser)["phase"], expected, atol=1e-14)
+
+
+def assert_markers(browser, period, visible=True):
+    browser.until(f"""
+        const period = {period};
+        return ['periodicity-gls', 'periodicity-window'].every(id => {{
+            const f = document.getElementById(id).scientificPlot.frame;
+            const px = Math.round(f.x.toPixel(period) * f.scaleX);
+            const ink = {str(visible).lower()} ?
+                f.overlayInk.getImageData(px - 2, 0, 5, f.pixelHeight) :
+                f.overlayInk.getImageData(0, 0, f.pixelWidth, f.pixelHeight);
+            return ink.data.some((value, i) => i % 4 === 3 && value > 32) === {str(visible).lower()};
+        }});
+    """, f"The active-period lines did not {'appear' if visible else 'clear'}")
+
+
+def gesture(browser, start, end=None):
+    actions = [{"type": "pointerMove", "x": start[0], "y": start[1], "origin": "viewport"},
+               {"type": "pointerDown", "button": 0}]
+    if end:
+        actions.append({"type": "pointerMove", "x": end[0], "y": end[1], "origin": "viewport", "duration": 230})
+    browser.pointer([*actions, {"type": "pointerUp", "button": 0}])
+
+
+def select_unranked_trial(browser):
+    period, point = browser.js("""
+        const node = document.getElementById('periodicity-gls');
+        node.scrollIntoView({block: 'center'});
+        const plot = node.scientificPlot;
+        const {x, y} = plot.traces[0];
+        const frame = plot.frame;
+        const i = x.findIndex((period, j) => period > 20 && period < 33 && y[j] < y[j + 1]);
+        const {left, top} = node.getBoundingClientRect();
+        const {top: hi, bottom: lo} = frame.rect;
+        const farY = frame.y.toPixel(y[i]) < (hi + lo) / 2 ? lo - 5 : hi + 5;
+        const clickX = Math.round(left + frame.x.toPixel(x[i] + 0.2 * (x[i + 1] - x[i])));
+        return [x[i], [clickX, Math.round(top + farY)]];
+    """)
+    assert period is not None
+    gesture(browser, point)
+    return period
+
+
+def assert_linked_axes(browser):
+    ranges = """
+        const a = document.getElementById('periodicity-gls').scientificPlot.frame;
+        const b = document.getElementById('periodicity-window').scientificPlot.frame;
+    """
+    assert browser.js(ranges + """
+        const rectA = a.node.getBoundingClientRect(), rectB = b.node.getBoundingClientRect();
+        return rectA.bottom < rectB.top && rectA.left + a.rect.left === rectB.left + b.rect.left &&
+               rectA.left + a.rect.right === rectB.left + b.rect.right;
+    """)
+    browser.click("#periodicity-gls [data-plot-action=in]")
+    zoomed = browser.js(ranges + """
+        return a.range.x.join() === b.range.x.join() && a.range.x[0] > a.defaults.x[0] ? a.range.x : false;
+    """)
+    assert zoomed
+    start = browser.js(ranges + """
+        b.node.scrollIntoView({block: 'center'});
+        const rect = b.node.getBoundingClientRect();
+        return [Math.round(rect.left + (b.rect.left + b.rect.right) / 2),
+                Math.round(rect.top + (b.rect.top + b.rect.bottom) / 2)];
+    """)
+    browser.click("#periodicity-window [data-plot-action=pan]")
+    gesture(browser, start, [start[0] + 75, start[1]])
+    assert browser.js(ranges + """
+        return a.range.x.join() === b.range.x.join() && a.range.x[0] < arguments[0][0];
+    """, zoomed)
+    browser.click("#periodicity-window [data-plot-action=reset]")
+    assert browser.js(ranges + """
+        return a.range.x.join() === a.defaults.x.join() && b.range.x.join() === a.range.x.join();
+    """)
 
 
 def verify(browser, downloads, paths):
@@ -109,10 +212,7 @@ def verify(browser, downloads, paths):
             browser.click("#periodicity-search [name=calibration]")
             enter_number(browser, "#periodicity-search [name=calibration_percent]", 12)
         browser.click("#periodicity-search [type=submit]")
-        browser.until("""
-            return !document.querySelector('[data-periodicity-download="folded-curve"]').disabled &&
-                document.querySelector('#periodicity-fold-status').textContent.includes('Phase zero');
-        """, "An initial period search and fold did not render")
+        wait_fold(browser)
         assert browser.js("return document.querySelector('#periodicity-row-summary').textContent") == "10 of 12 rows used"
         browser.click("#periodicity-row-summary")
         browser.until("""
@@ -120,41 +220,77 @@ def verify(browser, downloads, paths):
             return text.includes('Duplicate MJD') && text.includes('Amplitude unavailable');
         """, "The row audit omitted duplicate or uncovered rows")
         browser.click("#periodicity-row-summary")
-        browser.click("#periodicity-gls [data-plot-action=in]")
-        assert browser.js("""
-            const a = document.querySelector('#periodicity-gls').scientificPlot.frame;
-            const b = document.querySelector('#periodicity-window').scientificPlot.frame;
-            return a.range.x.join() === b.range.x.join() && a.range.x[0] > a.defaults.x[0];
-        """)
-        browser.click("#periodicity-window [data-plot-action=reset]")
-        assert browser.js("""
-            const a = document.querySelector('#periodicity-gls').scientificPlot.frame;
-            return a.range.x.join() === a.defaults.x.join();
-        """)
-        browser.click('#periodicity-peak option[value="1"]')
-        peak_period = browser.js("return document.querySelector('#periodicity-fold-controls [name=period_days]').valueAsNumber")
-        browser.until("return !document.querySelector('[data-periodicity-download=folded-curve]').disabled",
-                      "The selected peak did not refold the trace")
-        peak_meta, _ = download(browser, downloads, "folded-curve")
-        assert peak_meta["period_days"] == peak_period
+        assert_linked_axes(browser)
+        used_mjd = [mjd for i, mjd in enumerate(stored["times"]) if i not in (3, 5)]
+        anchor = stored["times"][0]
 
-        enter_number(browser, "#periodicity-fold-controls [name=period_days]", 19.25)
-        browser.until("return document.getElementById('periodicity-fold-status').textContent.startsWith('19.25 days')",
-                      "Manual period was not applied")
-        phase_before = browser.js("return document.querySelector('#periodicity-fold').scientificPlot.traces[0].x")
-        enter_number(browser, "#periodicity-fold-controls [name=phase_offset]", .25)
-        ref_mjd = stored["times"][0] + .25 * 19.25
-        browser.until(f"return document.getElementById('periodicity-fold-status').textContent.endsWith('{ref_mjd}')",
-                      "Phase offset did not move the reference")
-        assert browser.js("return document.querySelector('#periodicity-fold').scientificPlot.traces[0].x") != phase_before
+        browser.click('#periodicity-peak option[value="1"]')
+        peak_period = browser.js("return Number(document.querySelector('#periodicity-fold-controls [name=period_days]').value)")
+        assert_fold_at(browser, peak_period, anchor, used_mjd)
+        assert_markers(browser, peak_period)
+
+        trial_period = select_unranked_trial(browser)
+        assert browser.js("return document.getElementById('periodicity-peak').value") == ""
+        assert_fold_at(browser, trial_period, anchor, used_mjd)
+        assert_markers(browser, trial_period)
+
+        period_field = "#periodicity-fold-controls [name=period_days]"
+        enter_number(browser, period_field, 67.125)
+        assert_fold_at(browser, 67.125, anchor, used_mjd)
+        assert_markers(browser, 67.125, visible=False)
+
+        manual_period = 19.253187435
+        assert not browser.js("return document.getElementById('periodicity-gls').scientificPlot.traces[0].x.includes(arguments[0])",
+                              manual_period)
+        enter_number(browser, period_field, manual_period)
+        assert_fold_at(browser, manual_period, anchor, used_mjd)
+        assert_markers(browser, manual_period)
+
+        start, end = browser.js("""
+            const slider = document.getElementById('periodicity-offset-slider');
+            slider.scrollIntoView({block: 'center'});
+            const r = slider.getBoundingClientRect();
+            return [.18, .67].map(f => [Math.round(r.left + f * r.width), Math.round(r.top + r.height / 2)]);
+        """)
+        gesture(browser, start, end)
+        controls = """
+            return [Number(document.querySelector('[name=phase_offset]').value),
+                    Number(document.getElementById('periodicity-offset-slider').value)];
+        """
+        spin, slider = browser.js(controls)
+        assert 0 < spin == slider < 1
+        assert_fold_at(browser, manual_period, anchor + slider * manual_period, used_mjd)
+
+        offset = .25123456789012345
+        enter_number(browser, "#periodicity-fold-controls [name=phase_offset]", offset)
+        assert browser.js(controls) == [offset, offset]
+        ref_mjd = anchor + offset * manual_period
+        assert_fold_at(browser, manual_period, ref_mjd, used_mjd)
+        assert_markers(browser, manual_period)
         assert browser.js("return scienceCalls.filter(call => call.endsWith('/search')).length") == index + 1
         assert browser.js("return !scienceCalls.some(call => call.includes('/averaged-light-curve') || call.includes('/light-curve?'))")
 
-        gls_metadata, trials = download(browser, downloads, "periodogram")
+        fold_calls = browser.js("return scienceCalls.filter(call => call.endsWith('/fold')).length")
+        single_cycle = folded_plot(browser)
+        assert single_cycle["range"] == [0, 1]
+        browser.click("#periodicity-two-cycles")
+        doubled = folded_plot(browser)
+        assert doubled == {"range": [0, 2],
+                           "phase": single_cycle["phase"] + [phase + 1 for phase in single_cycle["phase"]],
+                           "flux": single_cycle["flux"] * 2, "rms": single_cycle["rms"] * 2}
+        browser.click("#periodicity-two-cycles")
+        assert folded_plot(browser) == single_cycle
+        browser.click("#periodicity-two-cycles")
+
         if index:
             browser.click("#periodicity-weighted-window")
-        window_metadata, window = download(browser, downloads, "spectral-window")
-        fold_metadata, folded = download(browser, downloads, "folded-curve")
+        browser.click("#periodicity-gls [data-plot-action=in]")
+        assert browser.js("""
+            const f = document.getElementById('periodicity-gls').scientificPlot.frame;
+            return f.range.x[0] > f.defaults.x[0] && f.range.x[1] < f.defaults.x[1];
+        """)
+        (gls_metadata, trials), (window_metadata, window), (fold_metadata, folded) = download(browser, downloads)
+        assert browser.js("return scienceCalls.filter(call => call.endsWith('/fold')).length") == fold_calls
         for metadata in [gls_metadata, window_metadata, fold_metadata]:
             assert metadata["source_type"] == trace_type and metadata["amplitude_unit"] == "Jy"
             assert metadata["weighted"] and metadata["calibration"] == bool(index)
@@ -166,19 +302,20 @@ def verify(browser, downloads, paths):
         assert {k for k in trials[0]} >= {"period_days", "frequency_day^-1", "Baluev_FAP"}
         canvas = browser.js("""
             const getTrace = id => document.getElementById(id).scientificPlot.traces[0];
-            const gls = getTrace('periodicity-gls'), window = getTrace('periodicity-window'), fold = getTrace('periodicity-fold');
-            return {period: [...gls.x], power: [...gls.y], window: [...window.y], phase: fold.x,
-                folded: fold.y, uncertainty: fold.error, pixels: document.querySelector('#periodicity-gls canvas').height};
+            const gls = getTrace('periodicity-gls'), window = getTrace('periodicity-window');
+            return {period: [...gls.x], power: [...gls.y], window: [...window.y],
+                pixels: document.querySelector('#periodicity-gls canvas').height};
         """)
         assert canvas["pixels"] > 150
         for row, wrow, period, power, wp in zip(reversed(trials), reversed(window), canvas["period"],
                                                  canvas["power"], canvas["window"], strict=True):
             assert float(row["period_days"]) == float(wrow["period_days"]) == period
+            assert row["frequency_day^-1"] == wrow["frequency_day^-1"]
             np.testing.assert_allclose(float(row["period_days"]) * float(row["frequency_day^-1"]), 1., atol=2e-16)
             assert float(row["GLS_standard_power"]) == power and float(wrow["window_power"]) == wp
 
-        assert fold_metadata["phase_reference_mjd"] == ref_mjd and fold_metadata["period_days"] == 19.25
-        assert fold_metadata["phase_offset"] == .25
+        assert fold_metadata["phase_reference_mjd"] == ref_mjd and fold_metadata["period_days"] == manual_period
+        assert fold_metadata["phase_offset"] == offset
         assert len({row["observation_id"] for row in folded}) == len(folded) == len(paths)
         assert [row["exclusion_reason"] for row in folded if row["status"] == "excluded"] == [
             "duplicate_mjd", "invalid_amplitude",
@@ -188,18 +325,18 @@ def verify(browser, downloads, paths):
             assert float(row["amplitude"]) == sample if sample is not None else row["amplitude"] == "nan"
             assert float(row["stored_rms"]) == rms if rms is not None else row["stored_rms"] == "nan"
             if row["status"] == "used":
-                np.testing.assert_allclose(float(row["phase"]), ((mjd - ref_mjd) / 19.25) % 1, atol=1e-14)
+                np.testing.assert_allclose(float(row["phase"]), ((mjd - ref_mjd) / manual_period) % 1, atol=1e-14)
         used = sorted((float(row["phase"]), float(row["amplitude"]), float(row["effective_uncertainty"]))
                       for row in folded if row["status"] == "used")
-        assert used == list(zip(canvas["phase"], canvas["folded"], canvas["uncertainty"], strict=True))
+        assert used == list(zip(single_cycle["phase"], single_cycle["flux"], single_cycle["rms"], strict=True))
         assert folded[3]["retained_observation_id"] == folded[2]["observation_id"]
         assert folded[5]["channel_count"] == "0"
         browser.click("#close-periodicity")
         assert workspace_state(browser, "light") == before
-        print(f"{trace_type}: {len(trials)} trials, 10/12 used rows, linked axes and all three datasets exported.")
+        print(f"{trace_type}: {len(trials)} trials, 10/12 used rows, linked axes, grid and manual period markers, and all three ZIP members.")
 
     assert browser.js("return scienceCalls.filter(call => call.endsWith('/search')).length") == 2
-    print("Phase offsets, peak selection, manual period and downloads did not rerun GLS or regenerate either trace.")
+    print("Both offset controls, two cycles, and ZIP export passed with one GLS search per collected trace.")
 
 
 def main():
@@ -226,7 +363,7 @@ user_pref("network.trr.mode", 5);
 user_pref("browser.download.folderList", 2);
 user_pref("browser.download.dir", {json.dumps(str(downloads))});
 user_pref("browser.download.useDownloadDir", true);
-user_pref("browser.helperApps.neverAsk.saveToDisk", "text/csv");
+user_pref("browser.helperApps.neverAsk.saveToDisk", "application/zip");
 """)
         paths = fixtures(root)
         before = hashes([*SAMPLES, *paths])

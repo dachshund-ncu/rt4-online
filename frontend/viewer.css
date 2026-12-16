@@ -292,14 +292,15 @@
   .periodicity-controls input[type="number"] { width: 132px; }
   .periodicity-controls select { max-width: min(265px, calc(100vw - 65px)); }
   .periodicity-controls .periodicity-check { display: flex; gap: 5px; align-items: center; min-height: 28px; }
+  .periodicity-offset label { margin-bottom: 3px; }
+  .periodicity-offset input[type="range"] { width: 113px; accent-color: var(--accent); }
+  .periodicity-offset input[type="number"] { width: 109px; }
   #periodicity-rows { font-size: 12px; margin-bottom: 8px; }
   #periodicity-exclusions { list-style: disc; margin-left: 20px; max-height: 125px; overflow: auto; }
-  .periodicity-plots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
+  .periodicity-plots { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-bottom: 8px; }
   #periodicity-dialog .scientific-plot { height: 224px; min-height: 0; }
+  #periodicity-dialog .periodicity-plots .scientific-plot { height: clamp(176px, 24dvh, 224px); }
   #periodicity-dialog .toolbar { padding-inline: 5px; }
-  @media (max-width: 700px) {
-    .periodicity-plots { grid-template-columns: minmax(0, 1fr); }
-  }
   .status-bar { min-height: 31px; border-top: 1px solid var(--outline); background: var(--panel); padding: 5px 10px; font-size: 12px; }
   @media (max-width: 850px) {
     .workspace { height: auto; grid-template-columns: 44px minmax(0, 1fr); min-height: 0; }

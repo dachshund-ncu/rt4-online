@@ -1,7 +1,10 @@
 <dialog id="periodicity-dialog" aria-labelledby="periodicity-heading">
     <header class="flex flex-wrap items-center justify-between gap-2">
         <h2 id="periodicity-heading">Periodicity Analysis</h2>
-        <button id="close-periodicity" class="control" type="button">Close</button>
+        <div class="flex items-center gap-2">
+            <button id="periodicity-export" class="control" type="button" disabled>Export all…</button>
+            <button id="close-periodicity" class="control" type="button">Close</button>
+        </div>
     </header>
     <p id="periodicity-trace" class="muted"></p>
     <form id="periodicity-search" class="periodicity-controls">
@@ -23,15 +26,13 @@
             <section aria-labelledby="periodogram-heading">
                 <header class="toolbar flex flex-wrap items-center justify-between gap-2">
                     <h3 id="periodogram-heading">GLS Periodogram</h3>
-                    <button class="control" type="button" data-periodicity-download="periodogram">Download CSV</button>
                 </header>
                 <div id="periodicity-gls" class="scientific-plot"></div>
             </section>
             <section aria-labelledby="window-heading">
                 <header class="toolbar flex flex-wrap items-center justify-between gap-2">
-                    <h3 id="window-heading">Spectral Window</h3>
+                    <h3 id="window-heading">Sampling Window</h3>
                     <label><input id="periodicity-weighted-window" type="checkbox"> Weighted window</label>
-                    <button class="control" type="button" data-periodicity-download="spectral-window">Download CSV</button>
                 </header>
                 <div id="periodicity-window" class="scientific-plot"></div>
             </section>
@@ -39,13 +40,19 @@
         <section aria-labelledby="folded-heading">
             <header class="toolbar flex flex-wrap items-center justify-between gap-2">
                 <h3 id="folded-heading">Folded Light Curve</h3>
-                <button class="control" type="button" data-periodicity-download="folded-curve" disabled>Download CSV</button>
+                <label><input id="periodicity-two-cycles" form="periodicity-fold-controls" type="checkbox"> Show two cycles</label>
             </header>
             <form id="periodicity-fold-controls" class="periodicity-controls">
-                <label>Periodogram peak<select id="periodicity-peak" class="control"><option value="">Manual period</option></select></label>
+                <label>Periodogram peak<select id="periodicity-peak" class="control"><option value="">Other period</option></select></label>
                 <label>Period (days)<input name="period_days" class="control" type="number" step="any" min="0" required></label>
                 <label>Phase anchor (UTC MJD)<input name="phase_anchor_mjd" class="control" type="number" step="any" required></label>
-                <label>Phase offset (cycles)<input name="phase_offset" class="control" type="number" step="any" min="0" max="1" value="0" required></label>
+                <div class="periodicity-offset">
+                    <label for="periodicity-offset-slider">Phase offset (cycles)</label>
+                    <div class="flex items-center gap-2">
+                        <input id="periodicity-offset-slider" type="range" min="0" max="1" step="any" value="0">
+                        <input name="phase_offset" class="control" type="number" min="0" max="1" step="any" value="0" required aria-label="Phase offset in cycles">
+                    </div>
+                </div>
                 <button class="control" type="submit">Fold</button>
             </form>
             <p id="periodicity-fold-status" class="plot-status" role="status"></p>

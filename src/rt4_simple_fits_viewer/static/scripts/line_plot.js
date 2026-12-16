@@ -9,9 +9,16 @@ class LinePlot {
         this.frame = new PlotFrame(node, {
             headerHeight: (width, height) => this.legendHeight(width, height),
             paint: frame => this.paint(frame),
-            overlay: (frame, ink) => this.drawMarker(frame, ink),
+            overlay: (frame, ink) => {
+                this.drawMarker(frame, ink);
+                options.overlay?.(frame, ink);
+            },
             hover: point => this.hover(point),
             click: point => {
+                if (options.clickX) {
+                    if (this.frame.inside(point)) options.clickX(this.frame.axis("x").fromPixel(point.x));
+                    return;
+                }
                 const match = this.nearest(point);
                 if (match) this.options.click?.(match.index);
             },
