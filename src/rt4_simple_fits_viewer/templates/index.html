@@ -80,6 +80,7 @@
                     <h2 class="section-bar">Dynamic Spectrum</h2>
                     <div class="toolbar scientific-tools">
                         <label><input id="log-colors" type="checkbox" disabled> Log colors</label>
+                        <label><input id="mask-gaps" type="checkbox" checked disabled> Mask gaps &gt; 30 d</label>
                         <label>Palette
                             <select class="control" id="color-palette" disabled></select>
                         </label>
@@ -94,7 +95,8 @@
                             </div>
                         </details>
                         <button id="average-epochs" type="button" class="control" disabled>Average epochs</button>
-                        <button id="integrate-interval" type="button" class="control" title="Integrate the channels inside the selected velocity bounds" disabled>Integrate interval</button>
+                        <button id="integrate-velocity" type="button" class="control" title="Integrate each observation over native channel centers inside the selected velocity bounds, including the endpoints" disabled>Integrate velocity</button>
+                        <button id="integrate-interval" type="button" class="control" title="On compatible grids, integrate the channels strictly inside the reference channel bounds" disabled>Integrate reference channels</button>
                         <button id="average-channels" type="button" class="control" title="Channel averaging is pending the SALSA and RT4SV++ scientific audit." disabled>Average channels (AOV)</button>
                         <span id="scientific-range" class="muted text-xs" role="status"></span>
                     </div>
@@ -172,7 +174,7 @@
                                 <h3>Integrated Light Curve</h3>
                                 <button class="control" data-export="integrated" type="button" disabled>Export…</button>
                             </div>
-                            <p id="integration-range" class="plot-status" role="status">Use Integrate interval in Dynamic Spectrum.</p>
+                            <p id="integration-range" class="plot-status" role="status">Use an integration action in Dynamic Spectrum.</p>
                             <div id="diagnostic-integrated-chart" class="scientific-plot" aria-label="Integrated intensity versus observation time"></div>
                         </section>
                     </div>

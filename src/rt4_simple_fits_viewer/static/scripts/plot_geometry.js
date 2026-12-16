@@ -42,6 +42,35 @@ const plotGeometry = (() => {
         return Math.min(edges.length - 2, boundary(edges, coordinate, true) - 1);
     }
 
+    function temporalCoverage(mjd, maximumGap) {
+        const centers = [];
+        const representatives = [];
+        for (const [index, time] of mjd.entries()) {
+            if (centers.at(-1) === time) continue;
+            centers.push(time);
+            representatives.push(index);
+        }
+        const outer = edges(centers);
+        const lower = outer.slice(0, -1);
+        const upper = outer.slice(1);
+        for (let i = 0; i + 1 < centers.length; i++) {
+            if (centers[i + 1] - centers[i] > maximumGap) {
+                upper[i] = Math.min(upper[i], centers[i] + maximumGap / 2);
+                lower[i + 1] = Math.max(lower[i + 1], centers[i + 1] - maximumGap / 2);
+            }
+        }
+        return {
+            edges: outer, centers, representatives, lower, upper,
+            at(time) {
+                const index = bin(outer, time);
+                if (index < 0) return -1;
+                if (time >= lower[index] && time <= upper[index]) return representatives[index];
+                if (index && time >= lower[index - 1] && time <= upper[index - 1]) return representatives[index - 1];
+                return -1;
+            },
+        };
+    }
+
     function visibleBins(edges, [low, high]) {
         if (high <= edges[0] || low >= edges.at(-1)) return null;
         return [Math.max(0, boundary(edges, low, true) - 1), Math.min(edges.length - 2, boundary(edges, high) - 1)];
@@ -94,5 +123,5 @@ const plotGeometry = (() => {
         return Number.isFinite(digits) ? value.toFixed(digits) : String(value);
     }
 
-    return {axis, boundary, edges, bin, visibleBins, fitRange, expand, ticks, label};
+    return {axis, boundary, edges, bin, temporalCoverage, visibleBins, fitRange, expand, ticks, label};
 })();

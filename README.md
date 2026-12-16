@@ -30,7 +30,7 @@ rt4fv 'sample_data/*.fits'
 
 The server listens on `127.0.0.1:5000` by default. Use `--port` to select another port or `--no-browser` to open the viewer manually.
 
-Select an observation from the file list, dynamic spectrum, or light curve. Clicking the dynamic or single spectrum selects a velocity for the light curve. The curve displays the nearest sampled channel and SALSA's full-spectrum RMS. Zooming the dynamic spectrum also updates the visible range of the corresponding companion plot.
+Select an observation from the file list, dynamic spectrum, or light curve. Clicking the dynamic or single spectrum selects a radio velocity. The light curve uses the covered native channel and SALSA noise estimate from each observation. The dynamic spectrum uses physical UTC MJD and masks cadence gaps longer than 30 days by default. Zooming it also updates the visible range of the corresponding companion plot. [Native grids, integration and exports](docs/rt4svpp-online-native-grids.md)
 
 Use **Replace Dataset** to load a different series. If any file fails validation, the active dataset stays open. Use **Close Dataset** to release it immediately. Datasets belong to the current browser session and are held in memory while the server is running.
 

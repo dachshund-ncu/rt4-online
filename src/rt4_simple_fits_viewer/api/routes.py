@@ -8,10 +8,11 @@ from werkzeug.wsgi import wrap_file
 from ..datasets import ViewerError
 from ..main.routes import current_revision
 from .analysis import (average_estimate, averaged_spectrum, diagnostic_data, diagnostic_estimate, epoch_slice,
-                       integrated_light_curve, integration_estimate)
+                       integrated_light_curve, integration_estimate, physical_integration)
 from .binary import ARRAY_MEDIA_TYPE, array_packet
 from .exports import EXPORT_KINDS, export_estimate, scientific_export, validate_selection
-from .services import POLARIZATIONS, light_curve_data, matrix_data, observation, spectrum_data
+from .services import (POLARIZATIONS, light_curve_data, matrix_data, native_map_data, observation,
+                       physical_light_curve, spectrum_data)
 
 bp = Blueprint("api", __name__, url_prefix="/api/datasets/<dataset_id>/revisions/<revision>")
 BASE = 256 * 1024
@@ -146,6 +147,10 @@ def dynamic_spectrum(dataset_id, revision):
     if pol not in POLARIZATIONS:
         raise ViewerError("invalid_polarization", "Choose I, V, LHC or RHC.", 400)
     width, epochs = data.max_channel_count, len(data.observation_ids)
+    if request.args.get("layout") == "native":
+        return array_response(dataset_id, revision, "native-map",
+                              BASE + data.sample_count * 24 + epochs * 512,
+                              lambda: native_map_data(data, pol))
     # SALSA builds a double matrix. Allow a second buffer for narrowing Float32
     # inputs or changing byte order. Axis checks and the directory are lower order.
     return array_response(dataset_id, revision, "dynamic",
@@ -160,8 +165,11 @@ def light_curve(dataset_id, revision):
     if velocity is None:
         raise ViewerError("invalid_velocity", "Enter a finite velocity in km/s.", 400)
     epochs = len(data.observation_ids)
-    axes = BASE + data.max_channel_count * 64
+    if request.args.get("layout") == "native":
+        return array_response(dataset_id, revision, "physical-light", BASE + epochs * 768,
+                              lambda: physical_light_curve(data, velocity))
     # SALSA constructs typed columns and a table. Packing strided columns may copy them.
+    axes = BASE + data.max_channel_count * 64
     return array_response(dataset_id, revision, "light", axes + epochs * 768,
                           lambda: light_curve_data(data, velocity))
 
@@ -187,10 +195,17 @@ def diagnostics(dataset_id, revision):
 def integration(dataset_id, revision):
     data = owned_dataset(dataset_id, revision)
     start, stop = epoch_slice(data, request.args.get("first"), request.args.get("last"))
+    estimate = BASE + integration_estimate(data.max_channel_count, stop - start)
+    if "velocity_min" in request.args or "velocity_max" in request.args:
+        if "lower" in request.args or "upper" in request.args:
+            raise ViewerError("invalid_integration", "Choose velocity bounds or reference channel bounds.", 400)
+        lower = request.args.get("velocity_min", type=float)
+        upper = request.args.get("velocity_max", type=float)
+        return array_response(dataset_id, revision, "physical-integrated", estimate,
+                              lambda: physical_integration(data, start, stop, lower, upper))
     lower = request.args.get("lower", type=int)
     upper = request.args.get("upper", type=int)
-    return array_response(dataset_id, revision, "integrated",
-                          BASE + integration_estimate(data.max_channel_count, stop - start),
+    return array_response(dataset_id, revision, "integrated", estimate,
                           lambda: integrated_light_curve(data, start, stop, lower, upper))
 
 
@@ -219,7 +234,7 @@ def export_data(dataset_id, revision, kind):
                     kind == "spectrum" and any(isinstance(entry, str) for entry in ids))
                 native = kind not in ("light", "spectrum-preview") and (
                     kind != "spectrum" or any(not isinstance(entry, str) for entry in ids))
-                provenance = dataset.noise_provenance(common_width=common)
+                provenance = dataset.noise_provenance(common_width=common, salsa=kind == "physical-light")
                 response.headers["RT4-Noise-Estimator"] = provenance["noise_estimator"]
                 response.headers["RT4-Noise-Region-Policy"] = provenance["noise_region_policy"]
                 response.headers["RT4-Noise-Window-Reference"] = (

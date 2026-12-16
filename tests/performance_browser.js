@@ -79,7 +79,12 @@ HeatmapGL.prototype.draw = function (...args) {
 
 benchmark.stats = region => {
     const plot = document.getElementById("dynamic-spectrum-chart").scientificPlot;
-    return dynamicColorScale.statistics(plot.data.amplitude, plot.data.color_rms, region);
+    if (!region) return null;
+    const rows = region.rows ?? plot.time.representatives
+        .filter(column => column >= region.columns[0] && column <= region.columns[1])
+        .map(column => [column, region.channels[0], Math.min(region.channels[1], plot.rows[column].centers.length - 1)])
+        .filter(([, first, last]) => first <= last);
+    return plot.colorStatistics(rows, null);
 };
 
 benchmark.complete = async plot => {

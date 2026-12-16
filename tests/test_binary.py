@@ -12,7 +12,7 @@ from science_response import decode, read_science
 from rt4_simple_fits_viewer.api.desktop import spectral_rms
 from rt4_simple_fits_viewer.api.services import SAMPLE_ARRAYS
 
-from test_viewer import SAMPLES, dataset_url, mutation, upload
+from test_viewer import SAMPLES, amended, dataset_url, mutation, upload
 
 
 ARRAYS = {"Accept": ARRAY_MEDIA_TYPE}
@@ -68,6 +68,54 @@ def test_spectrum_and_light_binary_native_equivalence(client, tmp_path):
     for pol in SAMPLE_ARRAYS:
         np.testing.assert_array_equal(actual["amplitude"][pol], expected[pol])
         np.testing.assert_array_equal(actual["rms"][pol], expected[f"{pol}_rms"])
+
+
+@pytest.mark.parametrize(("cards", "code"), [
+    ({"MOLECULE": "another transition"}, "transition_mismatch"),
+    ({"FREQ": 6668520000.0}, "transition_mismatch"),
+    ({"TUNIT1": "Jy"}, "unit_mismatch"),
+    ({"SPECSYS": "BARYCENT"}, "velocity_frame_mismatch"),
+    ({"VELREF": 1}, "velocity_frame_mismatch"),
+    ({"HIERARCH GRIDMATCH": False}, "incompatible_grid"),
+])
+def test_native_operations_reject_incompatible_declarations(tmp_path, cards, code):
+    client = create_app([SAMPLES[0], amended(tmp_path, **cards)], {"TESTING": True}).test_client()
+    manifest = client.get(dataset_url(client)).json
+    first, last = (item["id"] for item in manifest["observations"])
+    for endpoint, query in (
+        ("dynamic_url", {"layout": "native"}),
+        ("light_curve_url", {"layout": "native", "velocity": 0}),
+        ("integration_url", {"first": first, "last": last, "velocity_min": -1, "velocity_max": 1}),
+    ):
+        response = client.get(manifest[endpoint], query_string=query)
+        assert response.status_code == 422 and response.json["error"]["code"] == code
+
+
+def test_physical_boundaries_and_session_scoping():
+    app = create_app([SAMPLES[0]], {"TESTING": True})
+    client = app.test_client()
+    manifest = client.get(dataset_url(client)).json
+    axis = FitsSpectrum(str(SAMPLES[0])).velocity_table
+    middle = axis[100] + (axis[101] - axis[100]) / 2
+    low = axis[0] - (axis[1] - axis[0]) / 2
+    high = axis[-1] + (axis[-1] - axis[-2]) / 2
+    for velocity, channel in ((middle, 102), (low, 1), (high, len(axis)), (np.nextafter(high, np.inf), None)):
+        query = {"layout": "native", "velocity": float(velocity)}
+        data = read_science(client, manifest["light_curve_url"], query_string=query)
+        if channel is None:
+            assert np.isnan(data["native_channel"][0]) and np.isnan(data["amplitude"]["I"][0])
+        else:
+            assert data["native_channel"] == [channel]
+            assert data["native_velocity"] == [axis[channel - 1]]
+    obs = manifest["observations"][0]["id"]
+    query = {"first": obs, "last": obs, "velocity_min": float(axis[100]),
+             "velocity_max": float(np.nextafter(axis[101], -np.inf))}
+    for upper in (query["velocity_max"], query["velocity_min"]):
+        result = read_science(client, manifest["integration_url"], query_string={**query, "velocity_max": upper})
+        assert result["channel_count"] == [1]
+        assert result["velocity_start"] == result["velocity_end"] == [axis[100]]
+        assert np.isnan(result["amplitude"]["I"][0]) and np.isnan(result["rms"]["I"][0])
+    assert app.test_client().get(manifest["integration_url"], query_string=query).status_code == 404
 
 
 def test_float64_fits_keeps_native_precision(tmp_path):

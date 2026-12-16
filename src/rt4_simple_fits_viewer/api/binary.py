@@ -14,11 +14,14 @@ AMPLITUDE = tuple(f"amplitude.{pol}" for pol in POLARIZATIONS)
 RMS = tuple(f"rms.{pol}" for pol in POLARIZATIONS)
 ARRAY_FIELDS = {
     "dynamic": ("velocity", "mjd", "amplitude", "color_rms"),
+    "native-map": ("velocity", "mjd", "amplitude", "color_rms"),
     "spectrum": ("velocity", *AMPLITUDE),
     "light": ("mjd", *AMPLITUDE, *RMS),
+    "physical-light": ("mjd", *AMPLITUDE, *RMS, "native_channel", "native_velocity"),
     "average": ("velocity", *AMPLITUDE, *RMS),
     "diagnostics": ("mjd", *RMS, "tsys"),
     "integrated": ("mjd", *AMPLITUDE, *RMS, "velocity_start", "velocity_end"),
+    "physical-integrated": ("mjd", *AMPLITUDE, *RMS, "velocity_start", "velocity_end", "channel_count"),
 }
 
 

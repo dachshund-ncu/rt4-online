@@ -274,6 +274,7 @@ class LinePlot {
         return [
             trace.name,
             trace.mjd ? `Time: ${trace.mjd[index]} MJD UTC` : `Velocity: ${trace.x[index]} km/s`,
+            ...(trace.sampleDetails ? [trace.sampleDetails(index)] : []),
             `${trace.valueLabel ?? "Intensity"}: ${trace.y[index]}`,
             ...(Number.isFinite(trace.error?.[index]) ? [`${trace.errorLabel ?? "RMS"}: ${trace.error[index]}`] : []),
         ];

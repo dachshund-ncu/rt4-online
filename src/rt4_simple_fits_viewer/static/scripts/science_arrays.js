@@ -7,11 +7,14 @@ const scienceArrays = (() => {
     const errors = polarizations.map(pol => `rms.${pol}`);
     const fields = {
         dynamic: ["velocity", "mjd", "amplitude", "color_rms"],
+        "native-map": ["velocity", "mjd", "amplitude", "color_rms"],
         spectrum: ["velocity", ...amplitudes],
         light: ["mjd", ...amplitudes, ...errors],
+        "physical-light": ["mjd", ...amplitudes, ...errors, "native_channel", "native_velocity"],
         average: ["velocity", ...amplitudes, ...errors],
         diagnostics: ["mjd", ...errors, "tsys"],
         integrated: ["mjd", ...amplitudes, ...errors, "velocity_start", "velocity_end"],
+        "physical-integrated": ["mjd", ...amplitudes, ...errors, "velocity_start", "velocity_end", "channel_count"],
     };
     const littleEndian = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
     const align = (offset, bytes) => Math.ceil(offset / bytes) * bytes;
@@ -45,7 +48,7 @@ const scienceArrays = (() => {
             const name = names[index];
             const mayUseFloat32 = name.startsWith("amplitude.") || name === "amplitude";
             if (!object(entry) || entry.name !== name || (entry.dtype !== "<f8" && !(mayUseFloat32 && entry.dtype === "<f4")) ||
-                !Array.isArray(entry.shape) || entry.shape.length !== (name === "amplitude" ? 2 : 1) ||
+                !Array.isArray(entry.shape) || entry.shape.length !== (packet.kind === "dynamic" && name === "amplitude" ? 2 : 1) ||
                 !entry.shape.every(size => Number.isSafeInteger(size) && size > 0)) throw invalid();
             const Type = entry.dtype === "<f4" ? Float32Array : Float64Array;
             const [group, pol] = name.split(".");
@@ -63,7 +66,7 @@ const scienceArrays = (() => {
         if (packet.kind !== "spectrum" && (!Array.isArray(data.observation_ids) ||
             data.observation_ids.length !== epochs.length ||
             !data.observation_ids.every((id, i) => id === epochs[i]))) throw invalid();
-        if (["average", "diagnostics", "integrated"].includes(packet.kind) &&
+        if (["average", "diagnostics", "integrated", "physical-integrated"].includes(packet.kind) &&
             (data.epoch_range?.first?.id !== epochs[0] || data.epoch_range?.last?.id !== epochs.at(-1) ||
                 data.epoch_range?.first_epoch !== expected.firstEpoch || data.epoch_range?.last_epoch !== expected.lastEpoch)) throw invalid();
         if (packet.kind === "dynamic") {
@@ -72,6 +75,12 @@ const scienceArrays = (() => {
                 plans[3].length !== epochs.length || !Array.isArray(data.dimensions) ||
                 data.dimensions.length !== 2 || data.dimensions[0] !== "velocity" ||
                 data.dimensions[1] !== "observation") throw invalid();
+        } else if (packet.kind === "native-map") {
+            if (data.polarization !== expected.polarization || plans[1].length !== epochs.length ||
+                plans[2].length !== plans[0].length || plans[3].length !== epochs.length ||
+                !Array.isArray(data.channel_counts) || data.channel_counts.length !== epochs.length ||
+                !data.channel_counts.every(count => Number.isSafeInteger(count) && count > 0) ||
+                data.channel_counts.reduce((total, count) => total + count, 0) !== plans[0].length) throw invalid();
         } else if (packet.kind === "spectrum") {
             if (data.observation?.id !== expected.observationId ||
                 plans.some(plan => plan.length !== plans[0].length)) throw invalid();
@@ -84,6 +93,11 @@ const scienceArrays = (() => {
             if (data.channel_bounds?.[0] !== expected.lower || data.channel_bounds?.[1] !== expected.upper ||
                 data.sampled_channels?.[0] !== expected.lower + 1 || data.sampled_channels?.[1] !== expected.upper - 1 ||
                 plans.some(plan => plan.length !== epochs.length)) throw invalid();
+        } else if (packet.kind === "physical-integrated") {
+            if (data.velocity_bounds?.[0] !== expected.velocityMin || data.velocity_bounds?.[1] !== expected.velocityMax ||
+                plans.some(plan => plan.length !== epochs.length)) throw invalid();
+        } else if (packet.kind === "physical-light") {
+            if (data.requested_velocity !== expected.velocity || plans.some(plan => plan.length !== epochs.length)) throw invalid();
         } else if (!Number.isSafeInteger(data.channel) || data.channel < 1 ||
                    data.requested_velocity !== expected.velocity || !Number.isFinite(data.selected_velocity) ||
                    plans.some(plan => plan.length !== epochs.length)) throw invalid();

@@ -3,13 +3,17 @@
 from math import isfinite
 
 from ncu_salsa_rt4 import SpectralGridError
+from ncu_salsa_rt4.fits_cube import LEGACY_REST_TOLERANCE_HZ
+from ncu_salsa_rt4.fits_spectrum import REST_TOLERANCE_HZ
 import numpy as np
 
 from ..datasets import ViewerError
 
 POLARIZATIONS = ("I", "V", "LHC", "RHC")
 SAMPLE_ARRAYS = dict(zip(POLARIZATIONS, ("i_tab", "v_tab", "lhc_tab", "rhc_tab")))
+NOISE_FIELDS = ("rmsIhc", "rmsVhc", "rmsLhc", "rmsRhc")
 VELOCITY = {"unit": "km/s", "convention": "radio", "reference": "SALSA RT4 VSYS + DOPP_VTO"}
+NATIVE_VELOCITY = {**VELOCITY, "frame": "LSRK"}
 TIME = {"format": "MJD", "scale": "UTC", "unit": "d"}
 
 
@@ -46,19 +50,46 @@ def spectrum_data(dataset, observation_id):
     }
 
 
+def series_warnings(spectra):
+    if len({s.get_header_data()["Molecule"].strip().casefold() for s in spectra}) != 1:
+        raise ViewerError("transition_mismatch", "Select observations from the same spectral transition for joint analysis.")
+    declared = {unit.effective for s in spectra for unit in s._unit_declarations}
+    if len(declared) != 1:
+        raise ViewerError("unit_mismatch", "Joint analysis requires consistent FITS amplitude-unit declarations.")
+    for spectrum in spectra:
+        cards = getattr(spectrum, "viewer_properties", {})
+        for hdu in (0, 1):
+            if (cards.get(f"HDU {hdu} SPECSYS", "LSRK").strip().upper() != "LSRK" or
+                cards.get(f"HDU {hdu} VELREF", "257").strip() != "257" or
+                cards.get(f"HDU {hdu} VELDEF", "RADIO-LSR").strip().upper() not in ("RADIO-LSR", "RADI-LSR")):
+                raise ViewerError("velocity_frame_mismatch", "Joint analysis supports the RT4 radio velocity convention and LSRK frame.")
+    warnings = []
+    if len({s.sourcename for s in spectra}) > 1:
+        warnings.append("FITS OBJECT labels differ across observations. Physical source identity is unverified.")
+    if declared == {None}:
+        warnings.append("FITS amplitude units are undeclared for this series.")
+    return warnings
+
+
 def series(dataset, start=0, stop=None):
     cube = dataset.cube(start, stop)
-    if len({s.get_header_data()["Molecule"].strip().casefold() for s in cube.spectra}) != 1:
-        raise ViewerError("transition_mismatch", "Select observations from the same spectral transition for joint analysis.")
-    declared = {units(s) for s in cube.spectra}
-    if len(declared) != 1 or any(len(group) > 1 for group in declared):
-        raise ViewerError("unit_mismatch", "Joint analysis requires consistent FITS amplitude-unit declarations.")
-    warnings = []
-    if len({s.sourcename for s in cube.spectra}) > 1:
-        warnings.append("FITS OBJECT labels differ across observations. Physical source identity is unverified.")
-    if not next(iter(declared)):
-        warnings.append("FITS amplitude units are undeclared for this series.")
-    return cube, warnings
+    return cube, series_warnings(cube.spectra)
+
+
+def physical_series(dataset, start=0, stop=None):
+    spectra = dataset._spectra[start:stop]
+    warnings = series_warnings(spectra)
+    reference = spectra[0]
+    modern = next((s for s in spectra if s._has_polarization_rest), None)
+    for spectrum in spectra:
+        # Match the pinned SALSA transition tolerances without requiring shared channels.
+        if (abs(spectrum._rest_frequency_hz - reference._rest_frequency_hz) > LEGACY_REST_TOLERANCE_HZ or
+            spectrum._has_polarization_rest and
+                abs(spectrum._rest_frequency_hz - modern._rest_frequency_hz) > REST_TOLERANCE_HZ):
+            raise ViewerError("transition_mismatch", "Joint analysis requires compatible FITS rest frequencies.")
+        if spectrum._polarization_grid_mismatches:
+            raise ViewerError("incompatible_grid", "Circular polarizations must share a native velocity grid within each observation.")
+    return spectra, warnings
 
 
 def shared_result(dataset, cube, warnings, mjd):
@@ -121,5 +152,72 @@ def light_curve_data(dataset, velocity):
         "channel": channel + 1,
         "amplitude": {pol: frame[pol].to_numpy() for pol in POLARIZATIONS},
         "rms": {pol: frame[f"{pol}_rms"].to_numpy() for pol in POLARIZATIONS},
+        **dataset.noise_provenance(salsa=True),
+    }
+
+
+def native_map_data(dataset, polarization):
+    spectra, warnings = physical_series(dataset)
+    field = SAMPLE_ARRAYS[polarization]
+    # One packed row per observation, including epochs at identical times.
+    counts = [len(s.velocity_table) for s in spectra]
+    return {
+        "axes": {"velocity": NATIVE_VELOCITY, "time": TIME},
+        "amplitude_unit": unit_contract(spectra[0]),
+        "observation_ids": list(dataset.observation_ids),
+        "mjd": np.asarray([s.mjd for s in spectra], dtype=np.float64),
+        "warnings": warnings,
+        **dataset.noise_provenance(),
+        "polarization": polarization,
+        "channel_counts": counts,
+        "velocity": np.concatenate([s.velocity_table for s in spectra]),
+        "amplitude": np.concatenate([getattr(s, field) for s in spectra]),
+        "color_rms": np.asarray([dataset.desktop_noise(s, field) for s in spectra], dtype=np.float64),
+    }
+
+
+def covered_channel(axis, velocity):
+    lower = axis[0] - (axis[1] - axis[0]) / 2
+    upper = axis[-1] + (axis[-1] - axis[-2]) / 2
+    if not lower <= velocity <= upper:
+        return None
+    right = int(np.searchsorted(axis, velocity, side="right"))
+    if right == 0 or right == len(axis):
+        return min(right, len(axis) - 1)
+    left = right - 1
+    midpoint = axis[left] + (axis[right] - axis[left]) / 2
+    return right if velocity >= midpoint else left
+
+
+def physical_light_curve(dataset, velocity):
+    if not isfinite(velocity):
+        raise ViewerError("invalid_velocity", "Enter a finite velocity in km/s.", 400)
+    spectra, warnings = physical_series(dataset)
+    count = len(spectra)
+    channel = np.full(count, np.nan)
+    sampled = np.full(count, np.nan)
+    amplitude = {pol: np.full(count, np.nan) for pol in POLARIZATIONS}
+    rms = {pol: np.full(count, np.nan) for pol in POLARIZATIONS}
+    for index, spectrum in enumerate(spectra):
+        axis = spectrum.velocity_table
+        local = covered_channel(axis, velocity)
+        if local is None:
+            continue
+        channel[index], sampled[index] = local + 1, axis[local]
+        for pol, field, noise in zip(POLARIZATIONS, SAMPLE_ARRAYS.values(), NOISE_FIELDS):
+            amplitude[pol][index] = getattr(spectrum, field)[local]
+            rms[pol][index] = getattr(spectrum, noise)
+    return {
+        "axes": {"velocity": NATIVE_VELOCITY, "time": TIME},
+        "amplitude_unit": unit_contract(spectra[0]),
+        "observation_ids": list(dataset.observation_ids),
+        "mjd": np.asarray([s.mjd for s in spectra], dtype=np.float64),
+        "warnings": warnings,
+        "requested_velocity": velocity,
+        "bin_convention": "midpoint edges, ties to higher velocity, outer edges included",
+        "native_channel": channel,
+        "native_velocity": sampled,
+        "amplitude": amplitude,
+        "rms": rms,
         **dataset.noise_provenance(salsa=True),
     }

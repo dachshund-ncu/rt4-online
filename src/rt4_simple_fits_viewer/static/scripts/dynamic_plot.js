@@ -36,6 +36,7 @@ class DynamicSpectrum {
 
     initializeGraphics() {
         try {
+            if (this.data && !this.rectangular) return;
             this.gpu = new HeatmapGL(this.graphics, this.options.tileLimit);
             this.upload();
             this.frame.node.dataset.graphics = "webgl2";
@@ -49,7 +50,15 @@ class DynamicSpectrum {
     }
 
     upload() {
-        if (this.data) this.gpu.load(this.data.amplitude, this.x.length, this.y.length);
+        if (!this.data) return;
+        const {amplitude} = this.data;
+        const rowMajor = new amplitude.constructor(amplitude.length);
+        for (let column = 0; column < this.x.length; column++) {
+            for (let channel = 0; channel < this.y.length; channel++) {
+                rowMajor[channel * this.x.length + column] = amplitude[this.rows[column].offset + channel];
+            }
+        }
+        this.gpu.load(rowMajor, this.x.length, this.y.length);
     }
 
     fallback(reason) {
@@ -65,15 +74,32 @@ class DynamicSpectrum {
         if (!this.bitmap) throw new Error("Graphics are unavailable. Enable browser graphics and reload the workspace.");
     }
 
-    setData(data, x, labels) {
+    setData(data, labels) {
         this.data = data;
-        this.x = x;
-        this.y = data.velocity;
-        this.xEdges = plotGeometry.edges(this.x);
-        this.yEdges = plotGeometry.edges(this.y);
+        this.x = data.mjd;
+        this.time = plotGeometry.temporalCoverage(this.x, 30);
+        this.xEdges = this.time.edges;
+        let offset = 0;
+        let minimum = Infinity;
+        let maximum = -Infinity;
+        this.rows = data.channel_counts.map(count => {
+            const centers = data.velocity.subarray(offset, offset + count);
+            const edges = plotGeometry.edges(centers);
+            const row = {centers, edges, offset};
+            offset += count;
+            minimum = Math.min(minimum, edges[0]);
+            maximum = Math.max(maximum, edges.at(-1));
+            return row;
+        });
+        this.y = this.rows[0].centers;
+        this.yEdges = this.rows[0].edges;
+        this.rectangular = this.time.centers.length === this.x.length && this.rows.every(({centers}) =>
+            centers.length === this.y.length && centers.every((center, index) => center === this.y[index]));
         this.lookup = null;
         this.statistics = null;
-        if (this.gpu) {
+        if (!this.rectangular) {
+            this.fallback("Native velocity grids or shared epochs");
+        } else if (this.gpu) {
             try {
                 this.upload();
             } catch (error) {
@@ -82,27 +108,59 @@ class DynamicSpectrum {
         } else if (!this.contextLost && this.graphics.getContext("webgl2")) {
             this.initializeGraphics();
         }
-        this.frame.setDefaults({x: [this.xEdges[0], this.xEdges.at(-1)], y: [this.yEdges[0], this.yEdges.at(-1)]}, labels);
+        this.frame.setDefaults({x: [this.xEdges[0], this.xEdges.at(-1)], y: [minimum, maximum]}, labels);
+    }
+
+    setGapMask(enabled) {
+        this.time = plotGeometry.temporalCoverage(this.x, enabled ? 30 : Infinity);
+        this.lookup = null;
+        this.frame.schedule();
     }
 
     region() {
-        const columns = plotGeometry.visibleBins(this.xEdges, this.frame.range.x);
-        const channels = plotGeometry.visibleBins(this.yEdges, this.frame.range.y);
-        return columns && channels ? {columns, channels} : null;
+        const {x, y} = this.frame.range;
+        const times = plotGeometry.visibleBins(this.xEdges, x);
+        const rows = [];
+        if (times) {
+            for (let epoch = times[0]; epoch <= times[1]; epoch++) {
+                if (this.time.upper[epoch] <= x[0] || this.time.lower[epoch] >= x[1]) continue;
+                const column = this.time.representatives[epoch];
+                const channels = plotGeometry.visibleBins(this.rows[column].edges, y);
+                if (channels) rows.push([column, ...channels]);
+            }
+        }
+        return rows.length ? {
+            rows, columns: [rows[0][0], rows.at(-1)[0]], channels: rows[0].slice(1),
+        } : null;
     }
 
     normalize(palette, logarithmic) {
         const region = this.region();
-        const key = region && `${region.columns.join(",")}:${region.channels.join(",")}`;
+        const key = region?.rows.join(":") ?? null;
         if (this.statistics?.key !== key) {
-            const values = dynamicColorScale.statistics(this.data.amplitude, this.data.color_rms, region, this.scratch);
-            this.statistics = {key, values};
+            this.statistics = {key, values: this.colorStatistics(region?.rows)};
         }
         this.color = {
             bounds: dynamicColorScale.bounds(this.statistics.values, logarithmic),
             palette: dynamicColorScale.palettes[palette], logarithmic,
         };
         this.frame.schedule();
+    }
+
+    colorStatistics(rows, scratch = this.scratch) {
+        if (!rows?.length) return null;
+        let size = 0, count = 0, noise = 0;
+        for (const [column, first, last] of rows) {
+            size += last - first + 1;
+            const rms = this.data.color_rms[column];
+            if (Number.isFinite(rms) && rms >= 0) noise += (rms - noise) / ++count;
+        }
+        return dynamicColorScale.sampleStatistics(this.data.amplitude, size, noise, scratch, collect => {
+            for (const [column, first, last] of rows) {
+                const offset = this.rows[column].offset;
+                for (let index = offset + first; index <= offset + last; index++) collect(this.data.amplitude[index]);
+            }
+        });
     }
 
     setSelection(column, channel) {
@@ -113,13 +171,15 @@ class DynamicSpectrum {
     hit(point) {
         const frame = this.frame;
         if (!this.data || !frame.inside(point)) return null;
-        const column = plotGeometry.bin(this.xEdges, frame.x.fromPixel(point.x));
-        const channel = plotGeometry.bin(this.yEdges, frame.y.fromPixel(point.y));
-        return column >= 0 && channel >= 0 ? {column, channel} : null;
+        const column = this.time.at(frame.x.fromPixel(point.x));
+        if (column < 0) return null;
+        const channel = plotGeometry.bin(this.rows[column].edges, frame.y.fromPixel(point.y));
+        const cell = {column, channel};
+        return channel >= 0 && Number.isFinite(this.sample(cell)) ? cell : null;
     }
 
     sample({column, channel}) {
-        return this.data.amplitude[channel * this.x.length + column];
+        return this.data.amplitude[this.rows[column].offset + channel];
     }
 
     select(point) {
@@ -133,7 +193,7 @@ class DynamicSpectrum {
         const value = this.sample(cell);
         return Number.isFinite(value) ? [
             `Time: ${this.data.mjd[cell.column]} MJD UTC`,
-            `Velocity: ${this.y[cell.channel].toFixed(6)} km/s`,
+            `Velocity: ${this.rows[cell.column].centers[cell.channel].toFixed(6)} km/s`,
             `Intensity: ${value}`,
         ] : null;
     }
@@ -141,12 +201,15 @@ class DynamicSpectrum {
     selectionGeometry() {
         const {column, channel} = this.selection ?? {};
         const {x, y} = this.frame;
-        if (!x || !this.data || !Number.isInteger(column) || !Number.isInteger(channel) ||
-            !(column >= 0 && column < this.x.length && channel >= 0 && channel < this.y.length)) return null;
+        const row = this.rows?.[column];
+        if (!x || !row || !Number.isInteger(channel) || channel < 0 || channel >= row.centers.length) return null;
+        const time = this.x[column];
+        const epoch = plotGeometry.boundary(this.time.centers, time);
         return {
-            x: x.toPixel(this.x[column]), y: y.toPixel(this.y[channel]),
-            left: x.toPixel(this.xEdges[column]), right: x.toPixel(this.xEdges[column + 1]),
-            top: y.toPixel(this.yEdges[channel + 1]), bottom: y.toPixel(this.yEdges[channel]),
+            x: x.toPixel(time), y: y.toPixel(row.centers[channel]),
+            left: x.toPixel(this.time.lower[epoch]), right: x.toPixel(this.time.upper[epoch]),
+            top: y.toPixel(row.edges[channel + 1]), bottom: y.toPixel(row.edges[channel]),
+            representative: this.time.representatives[epoch] === column,
         };
     }
 
@@ -163,7 +226,7 @@ class DynamicSpectrum {
             ctx.lineTo(x, plot.bottom);
             ctx.moveTo(plot.left, y);
             ctx.lineTo(plot.right, y);
-            ctx.rect(left, top, right - left, bottom - top);
+            if (selected.representative) ctx.rect(left, top, right - left, bottom - top);
             ctx.stroke();
         }
     }
@@ -176,7 +239,7 @@ class DynamicSpectrum {
         const y = new Int32Array(pixelHeight);
         for (let i = 0; i < x.length; i++) {
             const point = (i + 0.5) / scaleX;
-            x[i] = point < rect.left || point > rect.right ? -1 : plotGeometry.bin(this.xEdges, frame.x.fromPixel(point));
+            x[i] = point < rect.left || point > rect.right ? -1 : this.time.at(frame.x.fromPixel(point));
         }
         for (let i = 0; i < y.length; i++) {
             const point = (y.length - i - 0.5) / scaleY;
@@ -212,13 +275,18 @@ class DynamicSpectrum {
         data.fill(0);
         const {palette, logarithmic, bounds} = this.color;
         const [low, high] = logarithmic ? bounds.map(Math.log) : bounds;
-        for (let y = 0; y < height; y++) {
-            const row = bins.y[height - 1 - y];
-            if (row < 0) continue;
-            for (let x = 0; x < width; x++) {
-                const column = bins.x[x];
-                if (column < 0) continue;
-                let value = this.data.amplitude[row * this.x.length + column];
+        for (let start = 0, end; start < width; start = end) {
+            const column = bins.x[start];
+            end = start + 1;
+            while (end < width && bins.x[end] === column) end++;
+            if (column < 0) continue;
+            const {edges, offset: rowOffset} = this.rows[column];
+            for (let y = 0; y < height; y++) {
+                const point = (y + 0.5) / frame.scaleY;
+                if (point < frame.rect.top || point > frame.rect.bottom) continue;
+                const channel = this.rectangular ? bins.y[height - 1 - y] : plotGeometry.bin(edges, frame.y.fromPixel(point));
+                if (channel < 0) continue;
+                let value = this.data.amplitude[rowOffset + channel];
                 if (!Number.isFinite(value)) continue;
                 if (logarithmic) value = value > 0 ? Math.log(value) : -Infinity;
                 const fraction = Math.max(0, Math.min(1, (value - low) / (high - low)));
@@ -227,9 +295,16 @@ class DynamicSpectrum {
                 const left = palette[index - 1];
                 const right = palette[index];
                 const t = (fraction - left[0]) / (right[0] - left[0]);
-                const offset = (y * width + x) * 4;
-                for (let c = 1; c <= 3; c++) data[offset + c - 1] = left[c] + t * (right[c] - left[c]);
-                data[offset + 3] = 255;
+                const red = left[1] + t * (right[1] - left[1]);
+                const green = left[2] + t * (right[2] - left[2]);
+                const blue = left[3] + t * (right[3] - left[3]);
+                for (let x = start; x < end; x++) {
+                    const offset = (y * width + x) * 4;
+                    data[offset] = red;
+                    data[offset + 1] = green;
+                    data[offset + 2] = blue;
+                    data[offset + 3] = 255;
+                }
             }
         }
         this.bitmap.putImageData(this.image, 0, 0);

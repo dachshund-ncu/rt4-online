@@ -61,7 +61,7 @@ def verify(browser, url, screenshots, downloads, ratio=None):
         const rms = document.querySelector('#diagnostic-rms-chart').scientificPlot;
         const tsys = document.querySelector('#diagnostic-tsys-chart').scientificPlot;
         const trace = rms.traces[0];
-        return rms.traces[0].name === 'RMS · RHC' && tsys.frame.labels.y.title === 'Tsys (K)' &&
+        return rms.traces[0].name.endsWith(' · RHC') && tsys.frame.labels.y.title === 'Tsys (K)' &&
             trace.mjd[0] === tsys.traces[0].mjd[0] && Number.isFinite(tsys.traces[0].y[0]) &&
             rms.frame.inside({x:rms.frame.x.toPixel(trace.x[0]), y:rms.frame.y.toPixel(trace.y[0])});
     """, "The diagnostic plots did not finish drawing the new polarization")

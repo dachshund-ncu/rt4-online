@@ -53,18 +53,21 @@ const dynamicColorScale = (() => {
             }
         }
         const capacity = (last - first + 1) * (top - bottom + 1);
-        const Type = matrix instanceof Float32Array ? Float32Array : Float64Array;
+        return sampleStatistics(matrix, capacity, noise, scratch, collect => {
+            for (let row = bottom; row <= top; row++) {
+                for (let column = first; column <= last; column++) collect(matrix[row * rms.length + column]);
+            }
+        });
+    }
+
+    function sampleStatistics(amplitude, capacity, noise, scratch, visit) {
+        const Type = amplitude instanceof Float32Array ? Float32Array : Float64Array;
         const reusable = scratch && capacity * Type.BYTES_PER_ELEMENT <= 8 * 1024 * 1024;
         const samples = reusable && scratch.buffer instanceof Type && scratch.buffer.length >= capacity
             ? scratch.buffer : new Type(capacity);
         if (reusable) scratch.buffer = samples;
         let size = 0;
-        for (let row = bottom; row <= top; row++) {
-            for (let column = first; column <= last; column++) {
-                const sample = matrix[row * rms.length + column];
-                if (Number.isFinite(sample)) samples[size++] = sample;
-            }
-        }
+        visit(sample => { if (Number.isFinite(sample)) samples[size++] = sample; });
         if (!size) return null;
         return {noise, percentile: nth(samples, size, size - 1 - Math.floor(size / 1000))};
     }
@@ -83,5 +86,5 @@ const dynamicColorScale = (() => {
             ? [lower, upper] : fallback;
     }
 
-    return {palettes, statistics, bounds};
+    return {palettes, statistics, sampleStatistics, bounds};
 })();

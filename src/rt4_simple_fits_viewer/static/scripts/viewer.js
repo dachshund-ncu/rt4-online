@@ -32,7 +32,7 @@ async function startViewer(url) {
     const state = {
         dataset: null, observations: new Map(), id: null, polarization: "I", velocity: null,
         channel: null, epochRange: null, velocityRange: null,
-        separateEpochs: false, buttons: new Map(), selectionBounds: null,
+        buttons: new Map(), selectionBounds: null,
     };
     const panels = byId("view-panels");
     const tabs = [...document.querySelectorAll("[data-view][role=tab]")];
@@ -46,6 +46,7 @@ async function startViewer(url) {
     const logColors = byId("log-colors");
     const colorPalette = byId("color-palette");
     const connectPreview = byId("connect-preview");
+    const maskGaps = byId("mask-gaps");
     let menuSelection = null;
     let nextCurveId = 0;
     let cachedMatrix = null;
@@ -66,7 +67,7 @@ async function startViewer(url) {
         cachedMatrix = null;
         state.observations.clear();
         state.buttons.clear();
-        state.observationIds = state.ordinals = null;
+        state.observationIds = null;
         state.dataset = null;
     }, {once: true});
     window.addEventListener("pageshow", event => {
@@ -129,19 +130,25 @@ async function startViewer(url) {
         const epochs = data => ({first: data.epoch_range.first.id, last: data.epoch_range.last.id});
         const values = {
             "spectrum-preview": () => [state.id],
-            "light-preview": () => [plots.light.data.channel],
+            "light-preview": () => [{velocity: plots.light.data.requested_velocity}],
             spectrum: () => workspaces.spectrum.curves.map(({data}) => data.observation?.id ?? epochs(data)),
-            light: () => workspaces.light.curves.map(curve => curve.data.channel),
+            light: () => workspaces.light.curves.map(({data}) => ({velocity: data.requested_velocity})),
             rms: () => [epochs(diagnostics.rms.data)],
             tsys: () => [epochs(diagnostics.tsys.data)],
             diagnostics: () => [epochs(diagnostics.rms.data)],
             integrated: () => {
                 const data = diagnostics.integrated.data;
+                if (!data.channel_bounds) {
+                    const [velocity_min, velocity_max] = data.velocity_bounds;
+                    return [{...epochs(data), velocity_min, velocity_max}];
+                }
                 const [lower, upper] = data.channel_bounds;
                 return [{...epochs(data), lower, upper}];
             },
         }[key]();
-        const kind = key === "light-preview" ? "light" : key;
+        let kind = key;
+        if (key === "light-preview" || key === "light") kind = "physical-light";
+        if (key === "integrated" && !diagnostics.integrated.data.channel_bounds) kind = "physical-integrated";
         return {url: state.dataset.export_urls[kind], timeSeries: !kind.startsWith("spectrum"), values};
     }, signal);
 
@@ -171,8 +178,7 @@ async function startViewer(url) {
         plot.status.textContent = failureText(error);
         setPlotControls(key, false);
         if (key === "light") {
-            readout.textContent = "Channel unavailable";
-            state.velocity = null;
+            readout.textContent = "Light curve unavailable";
         }
         if (key === "dynamic") clearTimeout(colorTimer);
         plot.chart?.dispose();
@@ -196,26 +202,21 @@ async function startViewer(url) {
         return declared.length ? "Amplitude (conflicting units)" : "Amplitude (unit undeclared)";
     }
 
+    function activeIndex() {
+        return state.observations.get(state.id).ordinal - 1;
+    }
+
     function selectionMarker(key, data) {
-        const matrix = plots.dynamic.data;
         const channel = state.channel;
-        let x = null;
-        let y = null;
-        if (matrix?.polarization === state.polarization && channel !== null) {
-            const column = state.observations.get(state.id).ordinal - 1;
-            const intensity = plots.dynamic.chart.sample({column, channel});
-            if (Number.isFinite(intensity)) {
-                if (key === "spectrum" && data.observation.id === state.id) {
-                    x = data.velocity[channel];
-                    y = intensity;
-                } else if (key === "light" && data.channel === channel + 1) {
-                    const observation = state.observations.get(state.id);
-                    x = state.separateEpochs ? observation.ordinal : data.mjd[column];
-                    y = intensity;
-                }
-            }
+        if (key === "spectrum" && data.observation.id === state.id && channel !== null) {
+            return {x: data.velocity[channel], y: data.amplitude[state.polarization][channel]};
         }
-        return {x, y};
+        if (key === "light" && data.requested_velocity === state.velocity) {
+            const index = activeIndex();
+            const value = data.amplitude[state.polarization][index];
+            if (Number.isFinite(value)) return {x: data.mjd[index], y: value};
+        }
+        return null;
     }
 
     function updateMarkers() {
@@ -242,7 +243,8 @@ async function startViewer(url) {
 
     function readArrays(kind, endpoint, identifier, requestSignal) {
         return scienceArrays.read(endpoint, {
-            kind, datasetId: state.dataset.dataset_id, revision: state.dataset.revision,
+            kind: kind === "light" ? "physical-light" : kind,
+            datasetId: state.dataset.dataset_id, revision: state.dataset.revision,
             observationIds: state.observationIds,
             ...(kind === "spectrum" ? {observationId: identifier} : {velocity: identifier}),
         }, requestSignal ? AbortSignal.any([signal, requestSignal]) : signal);
@@ -264,7 +266,7 @@ async function startViewer(url) {
             plot.chart ??= new LinePlot(plot.node, {
                 click: index => {
                     if (key === "light") selectObservation(plot.data.observation_ids[index]);
-                    else selectChannel(index, plots.dynamic.data?.velocity ?? plot.data.velocity);
+                    else if (plot.data.observation.id === state.id) selectChannel(index, plot.data.velocity);
                 },
                 error: error => failPlot(key, error),
             });
@@ -285,7 +287,8 @@ async function startViewer(url) {
 
     function setPlotControls(key, enabled) {
         if (key === "dynamic") {
-            for (const control of [logColors, colorPalette, byId("average-epochs"), byId("integrate-interval"),
+            for (const control of [logColors, colorPalette, maskGaps, byId("average-epochs"), byId("integrate-interval"),
+                byId("integrate-velocity"),
                 ...rangeMenu.querySelectorAll("button")]) {
                 control.disabled = !enabled;
             }
@@ -295,19 +298,25 @@ async function startViewer(url) {
         }
     }
 
-    function previewName(key, data) {
-        if (key === "light") return `Channel ${data.channel} · ${data.selected_velocity.toFixed(3)} km/s`;
+    function previewName(key, data, digits = 3) {
+        if (key === "light") {
+            const channel = data.native_channel[0];
+            const label = Number.isFinite(channel) && data.native_channel.every(value => value === channel)
+                ? `Channel ${channel}` : "Radio velocity";
+            return `${label} · ${data.requested_velocity.toFixed(digits)} km/s`;
+        }
         const ordinal = state.observations.get(data.observation.id).ordinal;
         return `[${ordinal - 1}] ${data.observation.utc} · ${state.polarization}`;
     }
 
     function canvasTrace(data, polarization, scatter, color, connected) {
         return {
-            x: scatter ? (state.separateEpochs ? Float64Array.from(data.observation_ids,
-                id => state.observations.get(id).ordinal) : data.mjd) : data.velocity,
+            x: scatter ? data.mjd : data.velocity,
             y: data.amplitude[polarization],
             error: scatter ? data.rms[polarization] : null,
             mjd: scatter ? data.mjd : null,
+            sampleDetails: scatter ? index =>
+                `Native channel ${data.native_channel[index]} · ${data.native_velocity[index].toFixed(6)} km/s` : null,
             points: scatter,
             connected: !scatter || connected,
             color,
@@ -317,9 +326,7 @@ async function startViewer(url) {
     const canvasVelocity = {title: "Radio velocity (km/s)"};
 
     function diagnosticTrace(data, values, name, color, valueLabel, connected) {
-        const x = state.separateEpochs ? Float64Array.from(data.observation_ids,
-            id => state.observations.get(id).ordinal) : data.mjd;
-        return {id: name, name, x, y: values, mjd: data.mjd, points: true, connected, color, valueLabel};
+        return {id: name, name, x: data.mjd, y: values, mjd: data.mjd, points: true, connected, color, valueLabel};
     }
 
     function updateDiagnosticMarkers() {
@@ -359,6 +366,8 @@ async function startViewer(url) {
             const unit = integrated.integrated_unit ?? "amplitude unit undeclared × km/s";
             const label = `Integrated intensity (${unit})`;
             const trace = diagnosticTrace(integrated, integrated.amplitude[pol], `Integrated · ${pol}`, colors[pol], label, connect);
+            if (integrated.channel_count) trace.sampleDetails = index =>
+                `${integrated.channel_count[index]} native channels · ${integrated.velocity_start[index].toFixed(6)} to ${integrated.velocity_end[index].toFixed(6)} km/s`;
             drawDiagnostic(diagnostics.integrated, {...trace, error: integrated.rms[pol], errorLabel: "Integrated uncertainty"}, label);
         }
         updateDiagnosticMarkers();
@@ -402,34 +411,52 @@ async function startViewer(url) {
     on(connectDiagnostics, "change", drawDiagnostics);
     on(document, "viewer-theme", drawDiagnostics);
 
-    on(byId("integrate-interval"), "click", async () => {
+    on(byId("integrate-interval"), "click", () => integrate(false));
+    on(byId("integrate-velocity"), "click", () => integrate(true));
+
+    async function integrate(physical) {
         const plot = diagnostics.integrated;
         const {endpoint, ...epochs} = selectedEpochRange();
-        const [start, end] = state.selectionBounds?.y ?? [0, plots.dynamic.data.velocity.length - 1];
-        const lower = start + 1;
-        const upper = end + 1;
-        if (upper - lower < 3) {
-            actionStatus.textContent = "Choose velocity bounds with at least two channels strictly between them.";
-            return;
+        const map = plots.dynamic.chart;
+        const axis = map.rows[epochs.firstEpoch - 1];
+        const [velocityMin, velocityMax] = state.selectionBounds?.y ?? fullSelectionBounds().y;
+        let lower, upper;
+        if (!physical) {
+            const bounds = state.selectionBounds?.y;
+            lower = bounds ? plotGeometry.bin(axis.edges, bounds[0]) + 1 : 1;
+            upper = bounds ? plotGeometry.bin(axis.edges, bounds[1]) + 1 : axis.centers.length;
+            if (lower < 1 || upper - lower < 3) {
+                actionStatus.textContent = "Choose reference channel bounds with at least two channels strictly between them.";
+                return;
+            }
         }
         plot.request?.abort();
         const controller = plot.request = new AbortController();
         const requestSignal = AbortSignal.any([signal, controller.signal]);
         const target = new URL(state.dataset.integration_url, location.href);
-        target.search = new URLSearchParams({...endpoint, lower, upper});
+        const bounds = physical ? {velocity_min: velocityMin, velocity_max: velocityMax} : {lower, upper};
+        target.search = new URLSearchParams({...endpoint, ...bounds});
         actionStatus.textContent = "Integrating selected epochs…";
         try {
             const data = await scienceArrays.read(target, {
-                kind: "integrated", datasetId: state.dataset.dataset_id, revision: state.dataset.revision,
-                ...epochs, lower, upper,
+                kind: physical ? "physical-integrated" : "integrated",
+                datasetId: state.dataset.dataset_id, revision: state.dataset.revision,
+                ...epochs, lower, upper, velocityMin, velocityMax,
             }, requestSignal);
             if (requestSignal.aborted) return;
             plot.data = data;
             document.querySelector('[data-export="integrated"]').disabled = false;
-            const [a, b] = data.sampled_channels;
-            const span = [data.velocity_start[0], data.velocity_end[0]].map(value => value.toFixed(4)).join(" to ");
-            byId("integration-range").textContent =
-                `Epochs ${epochs.firstEpoch}–${epochs.lastEpoch} · Bounds ${lower}–${upper} (exclusive) · Sampled channels ${a}–${b} · ${span} km/s`;
+            const epochsLabel = `Epochs ${epochs.firstEpoch}–${epochs.lastEpoch}`;
+            if (physical) {
+                const available = data.channel_count.reduce((count, channels) => count + Number(channels >= 2), 0);
+                byId("integration-range").textContent =
+                    `${epochsLabel} · ${velocityMin.toFixed(4)} to ${velocityMax.toFixed(4)} km/s · Inclusive native centers · ${available}/${data.mjd.length} integrals available`;
+            } else {
+                const [a, b] = data.sampled_channels;
+                const span = [data.velocity_start[0], data.velocity_end[0]].map(value => value.toFixed(4)).join(" to ");
+                byId("integration-range").textContent =
+                    `${epochsLabel} · Bounds ${lower}–${upper} (exclusive) · Sampled channels ${a}–${b} · ${span} km/s`;
+            }
             selectView(byId("tab-diagnostics"));
             drawDiagnostics();
             reset.disabled = false;
@@ -437,7 +464,7 @@ async function startViewer(url) {
         } catch (error) {
             if (!requestSignal.aborted) actionStatus.textContent = failureText(error);
         }
-    });
+    }
 
     function drawPreview(key) {
         const {chart, data} = plots[key];
@@ -445,10 +472,20 @@ async function startViewer(url) {
         const trace = canvasTrace(data, state.polarization, scatter, traceColors()[state.polarization], connectPreview.checked);
         const selection = plotSelection(scatter ? "x" : "y");
         const linked = scatter ? state.epochRange : state.velocityRange;
-        const refit = plots[key].refit && (scatter ? data.channel === state.channel + 1 :
+        const refit = plots[key].refit && (scatter ? data.requested_velocity === state.velocity :
             data.observation.id === state.id);
-        const visible = refit && linked && plotGeometry.visibleBins(
-            plots.dynamic.chart[scatter ? "xEdges" : "yEdges"], linked);
+        let visible = null;
+        if (refit && linked) {
+            if (scatter) {
+                const {edges, representatives} = plots.dynamic.chart.time;
+                const cells = plotGeometry.visibleBins(edges, linked);
+                if (cells) {
+                    visible = [representatives[cells[0]], (representatives[cells[1] + 1] ?? trace.x.length) - 1];
+                }
+            } else {
+                visible = plotGeometry.visibleBins(plotGeometry.edges(trace.x), linked);
+            }
+        }
         chart.setData([{...trace, id: "preview", name: previewName(key, data)}],
             {x: scatter ? canvasTimeAxis() : canvasVelocity, y: {title: amplitudeLabel(data)}}, true, selection, visible || null);
         if (!plots[key].ready || refit) {
@@ -535,6 +572,7 @@ async function startViewer(url) {
     function curveEndpoint(velocity) {
         const endpoint = new URL(state.dataset.light_curve_url, location.href);
         endpoint.searchParams.set("velocity", velocity);
+        endpoint.searchParams.set("layout", "native");
         return endpoint;
     }
 
@@ -545,12 +583,12 @@ async function startViewer(url) {
 
     function openMenu(event) {
         const matrix = plots.dynamic.data;
-        if (matrix?.polarization !== state.polarization) return;
+        if (matrix?.polarization !== state.polarization || state.velocity === null) return;
         event.preventDefault();
         menuSelection = {
             datasetId: state.dataset.dataset_id, revision: state.dataset.revision,
-            id: state.id, channel: state.channel, polarization: state.polarization,
-            velocity: matrix.velocity[state.channel],
+            id: state.id, polarization: state.polarization,
+            velocity: state.velocity,
         };
         menu.hidden = false;
         menu.style.left = `${Math.max(4, Math.min(event.clientX, window.innerWidth - menu.offsetWidth - 4))}px`;
@@ -575,7 +613,7 @@ async function startViewer(url) {
                 : curveEndpoint(selected.velocity), isSpectrum ? selected.id : selected.velocity, request.signal);
             if (signal.aborted || request.signal.aborted || workspace.generation !== generation || data.dataset_id !== selected.datasetId ||
                 data.revision !== selected.revision) return;
-            const label = isSpectrum ? `[${state.observations.get(selected.id).ordinal - 1}] ${data.observation.utc}` : `Channel ${data.channel} · ${data.selected_velocity.toFixed(4)} km/s`;
+            const label = isSpectrum ? `[${state.observations.get(selected.id).ordinal - 1}] ${data.observation.utc}` : previewName("light", data, 4);
             workspace.curves.push({data, polarization: selected.polarization,
                 name: `${label} · ${selected.polarization}`, uid: String(nextCurveId++)});
             workspace.dirty = true;
@@ -649,6 +687,21 @@ async function startViewer(url) {
         byId("observation-readout").textContent = `${data.observation.source} · MJD ${data.observation.mjd.toFixed(5)} UTC`;
     }
 
+    function resolveSelection(axis = plots.dynamic.chart?.rows[activeIndex()]?.centers) {
+        const index = axis && state.velocity !== null ? plotGeometry.bin(plotGeometry.edges(axis), state.velocity) : -1;
+        state.channel = index >= 0 ? index : null;
+    }
+
+    function showChannel(data) {
+        if (data?.requested_velocity !== state.velocity) return;
+        const index = activeIndex();
+        const channel = data.native_channel[index];
+        const requested = state.velocity.toFixed(4);
+        readout.textContent = Number.isFinite(channel)
+            ? `Channel ${channel} · ${data.native_velocity[index].toFixed(4)} km/s · Requested ${requested} km/s`
+            : `No coverage at ${requested} km/s for this observation`;
+    }
+
     function selectObservation(id) {
         if (!state.observations.has(id) || (id === state.id && plots.spectrum.status.dataset.error === undefined)) return;
         const old = state.buttons.get(state.id);
@@ -658,10 +711,13 @@ async function startViewer(url) {
         const current = state.buttons.get(id);
         current.classList.add("active");
         current.setAttribute("aria-pressed", "true");
+        resolveSelection();
+        showChannel(plots.light.data);
         updateMarkers();
         refresh("spectrum", state.observations.get(id).spectrum_url, id, data => {
             showMetadata(data);
-            if (state.channel === null) selectChannel(Math.floor(data.velocity.length / 2), data.velocity);
+            if (state.velocity === null) selectChannel(Math.floor(data.velocity.length / 2), data.velocity);
+            else resolveSelection(data.velocity);
         });
     }
 
@@ -669,13 +725,15 @@ async function startViewer(url) {
         const velocity = axis?.[channel];
         if (!Number.isInteger(channel) || !Number.isFinite(velocity)) return;
         state.channel = channel;
-        updateMarkers();
-        if (state.velocity === velocity) return;
+        const reload = state.velocity !== velocity || plots.light.status.dataset.error !== undefined;
         state.velocity = velocity;
+        updateMarkers();
+        if (!reload) {
+            showChannel(plots.light.data);
+            return;
+        }
         readout.textContent = "Reading channel…";
-        refresh("light", curveEndpoint(velocity), velocity, data => {
-            readout.textContent = `Channel ${data.channel} · ${data.selected_velocity.toFixed(4)} km/s`;
-        });
+        refresh("light", curveEndpoint(velocity), velocity, showChannel);
     }
 
     for (const name of Object.keys(dynamicColorScale.palettes)) colorPalette.add(new Option(name));
@@ -708,20 +766,20 @@ async function startViewer(url) {
     }
 
     function canvasTimeAxis() {
-        return state.separateEpochs
-            ? {
-                title: "Observation number",
-                ticks: ([low, high], count) => plotGeometry.ticks(
-                    [Math.max(1, low), Math.min(high, state.dataset.observations.length)], count, 1),
-            }
-            : {title: "Time (MJD UTC)", decimals: 4};
+        return {title: "Time (MJD UTC)", decimals: 4};
     }
+
+    on(maskGaps, "change", () => {
+        plots.dynamic.chart.setGapMask(maskGaps.checked);
+        scheduleColorUpdate(0);
+    });
 
     async function loadMatrix() {
         const plot = plots.dynamic;
         const endpoint = new URL(state.dataset.dynamic_url, location.href);
         const polarization = state.polarization;
         endpoint.searchParams.set("pol", polarization);
+        endpoint.searchParams.set("layout", "native");
         plot.request?.abort();
         const request = plot.request = new AbortController();
         plot.status.textContent = "Loading…";
@@ -730,7 +788,7 @@ async function startViewer(url) {
         try {
             const data = plot.data?.polarization === polarization ? plot.data :
                 cachedMatrix?.polarization === polarization ? cachedMatrix : await scienceArrays.read(endpoint, {
-                kind: "dynamic", datasetId: state.dataset.dataset_id, revision: state.dataset.revision,
+                kind: "native-map", datasetId: state.dataset.dataset_id, revision: state.dataset.revision,
                 observationIds: state.observationIds, polarization,
             }, AbortSignal.any([signal, request.signal]));
             if (signal.aborted || request.signal.aborted) return;
@@ -742,11 +800,11 @@ async function startViewer(url) {
                     plot.node.focus({preventScroll: true});
                     for (const key of ["spectrum", "light"]) plots[key].refit = true;
                     selectObservation(plot.data.observation_ids[column]);
-                    selectChannel(channel, plot.data.velocity);
+                    selectChannel(channel, chart.rows[column].centers);
                     for (const key of ["spectrum", "light"]) {
                         const plot = plots[key];
                         const current = key === "spectrum" ? plot.data?.observation.id === state.id :
-                            plot.data?.channel === state.channel + 1;
+                            plot.data?.requested_velocity === state.velocity;
                         if (plot.ready && current) drawPreview(key);
                     }
                 },
@@ -770,8 +828,9 @@ async function startViewer(url) {
                 const old = plot.data;
                 cachedMatrix = old?.amplitude.buffer.byteLength <= 32 * 1024 * 1024 ? old : null;
                 plot.data = data;
-                chart.setData(data, state.separateEpochs ? state.ordinals : data.mjd, {x: canvasTimeAxis(), y: canvasVelocity});
-                setMapDefaults();
+                chart.setData(data, {x: canvasTimeAxis(), y: canvasVelocity});
+                chart.setGapMask(maskGaps.checked);
+                chart.frame.limits = chart.frame.defaults;
                 if (!old) fitLinkedPreviews();
             }
             chart.normalize(colorPalette.value, logColors.checked);
@@ -782,20 +841,26 @@ async function startViewer(url) {
             plot.status.textContent = data.warnings.join(" ");
             setPlotControls("dynamic", true);
             showScientificRange();
-            if (state.channel === null) selectChannel(Math.floor(data.velocity.length / 2), data.velocity);
+            if (state.velocity !== null) resolveSelection();
             updateMarkers();
         } catch (error) {
             if (!request.signal.aborted) failPlot("dynamic", error);
         }
     }
 
-    function fullSelectionBounds(matrix) {
-        return {x: [0, matrix.observation_ids.length - 1], y: [0, matrix.velocity.length - 1]};
+    function fullSelectionBounds() {
+        const {rows} = plots.dynamic.chart;
+        let lower = Infinity, upper = -Infinity;
+        for (const {centers} of rows) {
+            lower = Math.min(lower, centers[0]);
+            upper = Math.max(upper, centers.at(-1));
+        }
+        return {x: [0, rows.length - 1], y: [lower, upper]};
     }
 
     function showScientificRange() {
-        const {x, y} = state.selectionBounds ?? fullSelectionBounds(plots.dynamic.data);
-        byId("scientific-range").textContent = `Epochs ${x[0] + 1}–${x[1] + 1} · Channels ${y[0] + 1}–${y[1] + 1}`;
+        const {x, y} = state.selectionBounds ?? fullSelectionBounds();
+        byId("scientific-range").textContent = `Epochs ${x[0] + 1}–${x[1] + 1} · ${y[0].toFixed(4)} to ${y[1].toFixed(4)} km/s`;
     }
 
     function selectedEpochRange() {
@@ -832,20 +897,12 @@ async function startViewer(url) {
     });
 
     function plotSelection(axis) {
-        const {chart, data} = plots.dynamic;
-        if (!chart || !data) return null;
-        const indices = fullSelectionBounds(data)[axis];
-        const edges = chart[`${axis}Edges`];
-        return {indices, range: [edges[indices[0]], edges[indices[1] + 1]]};
-    }
-
-    function setMapDefaults() {
-        const {frame} = plots.dynamic.chart;
-        // Navigation limits and reset defaults always describe the full data.
-        // Explicit analysis indices never constrain either linked camera.
-        const ranges = {x: plotSelection("x").range, y: plotSelection("y").range};
-        frame.limits = ranges;
-        frame.setDefaults(ranges, frame.labels);
+        const {chart} = plots.dynamic;
+        if (!chart) return null;
+        const count = axis === "x" ? state.observationIds.length :
+            (plots.spectrum.data?.observation.id === state.id ? plots.spectrum.data.velocity.length :
+                chart.rows[activeIndex()].centers.length);
+        return {indices: [0, count - 1], range: chart.frame.defaults[axis]};
     }
 
     function fitLinkedPreviews(keys = ["spectrum", "light"]) {
@@ -858,9 +915,15 @@ async function startViewer(url) {
 
     function applySelectionBounds(axis, side, index) {
         const {chart} = plots.dynamic;
-        const edges = chart[`${axis}Edges`];
         const range = [...chart.frame.range[axis]];
-        range[side] = edges[index + side];
+        if (axis === "x") {
+            const time = chart.x[index];
+            const epoch = plotGeometry.boundary(chart.time.centers, time);
+            range[side] = chart.xEdges[epoch + side];
+        } else {
+            const {edges} = chart.rows[activeIndex()];
+            range[side] = edges[state.channel + side];
+        }
         // The camera may be disjoint from the analysis interval. If the new
         // edge crosses its opposite edge, use the full extent on that side.
         if (range[0] >= range[1]) range[1 - side] = chart.frame.defaults[axis][1 - side];
@@ -873,7 +936,7 @@ async function startViewer(url) {
 
     function moveSelection(epochs, channels) {
         const matrix = plots.dynamic.data;
-        const limits = state.selectionBounds ?? fullSelectionBounds(matrix);
+        const limits = state.selectionBounds ?? fullSelectionBounds();
         const step = (index, direction, [first, last]) => {
             const next = index + direction;
             if (next < first || next > last) return direction > 0 ? first : last;
@@ -883,22 +946,28 @@ async function startViewer(url) {
             const column = step(matrix.observation_ids.indexOf(state.id), epochs, limits.x);
             selectObservation(matrix.observation_ids[column]);
         }
-        if (channels) selectChannel(step(state.channel, channels, limits.y), matrix.velocity);
+        if (channels) {
+            const {centers} = plots.dynamic.chart.rows[activeIndex()];
+            const first = plotGeometry.boundary(centers, limits.y[0]);
+            const last = plotGeometry.boundary(centers, limits.y[1], true) - 1;
+            if (first <= last) selectChannel(step(state.channel ?? (channels > 0 ? first - 1 : last + 1),
+                channels, [first, last]), centers);
+        }
     }
 
     rangeMenu.querySelectorAll("[data-bound]").forEach(button => on(button, "click", () => {
-        const matrix = plots.dynamic.data;
-        const limits = state.selectionBounds ?? fullSelectionBounds(matrix);
+        const limits = state.selectionBounds ?? fullSelectionBounds();
         const [axis, side] = {
             "first-epoch": ["x", 0], "last-epoch": ["x", 1],
             "lower-velocity": ["y", 0], "upper-velocity": ["y", 1],
         }[button.dataset.bound];
-        const index = axis === "x" ? matrix.observation_ids.indexOf(state.id) : state.channel;
+        const index = axis === "x" ? activeIndex() : state.channel;
         if (!Number.isInteger(index) || index < 0) return;
+        const value = axis === "x" ? index : plots.dynamic.chart.rows[activeIndex()].centers[index];
         // Keep the previous valid scientific interval when an endpoint
         // would invert it, but still honor the requested camera boundary.
-        if (side === 0 ? index <= limits[axis][1] : index >= limits[axis][0]) {
-            limits[axis][side] = index;
+        if (side === 0 ? value <= limits[axis][1] : value >= limits[axis][0]) {
+            limits[axis][side] = value;
             state.selectionBounds = limits;
         }
         if (rangeMenu.open) rangeSummary.focus();
@@ -928,8 +997,6 @@ async function startViewer(url) {
         if (signal.aborted) return;
         const {observations} = state.dataset;
         state.observationIds = observations.map(item => item.id);
-        state.separateEpochs = new Set(observations.map(item => item.mjd)).size !== observations.length;
-        if (state.separateEpochs) state.ordinals = Float64Array.from(observations, (_, i) => i + 1);
         observations.forEach((item, index) => {
             state.observations.set(item.id, {...item, ordinal: index + 1});
             const button = document.createElement("button");

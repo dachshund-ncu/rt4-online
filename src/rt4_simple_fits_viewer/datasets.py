@@ -40,12 +40,14 @@ class Dataset:
 
     common_channel_count: int = field(init=False)
     max_channel_count: int = field(init=False)
+    sample_count: int = field(init=False)
     _index: dict = field(init=False, repr=False, compare=False)
 
     def __post_init__(self):
         widths = [len(spectrum.velocity_table) for spectrum in self._spectra]
         object.__setattr__(self, "common_channel_count", min(widths))
         object.__setattr__(self, "max_channel_count", max(widths))
+        object.__setattr__(self, "sample_count", sum(widths))
         object.__setattr__(self, "_index", dict(zip(self.observation_ids, range(len(widths)))))
 
     def noise_provenance(self, *, salsa=False, common_width=False):
@@ -130,8 +132,14 @@ def original_properties(path):
               "AZ": "deg", "Z": "deg", "TSYS": "K", "TSYS1": "K", "TSYS2": "K"}
     with FITS(str(path)) as fits:
         header = fits[1].read_header()
-        return {key + (f" ({unit})" if unit else ""): str(header[key])
-                for key, unit in fields.items() if key in header}
+        primary = fits[0].read_header()
+        properties = {key + (f" ({unit})" if unit else ""): str(header[key])
+                      for key, unit in fields.items() if key in header}
+        for key in ("SPECSYS", "VELREF", "VELDEF"):
+            for hdu, cards in enumerate((primary, header)):
+                if key in cards:
+                    properties[f"HDU {hdu} {key}"] = str(cards[key])
+        return properties
 
 
 def load_dataset(sources, *, max_files=None, max_bytes=None, max_samples=None, reservation=None,

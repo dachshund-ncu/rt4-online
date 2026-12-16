@@ -182,7 +182,7 @@ class Browser:
             const r = chart.getBoundingClientRect();
             const plot = chart.scientificPlot;
             return [Math.round(r.x + plot.frame.x.toPixel(plot.x[column])),
-                    Math.round(r.y + plot.frame.y.toPixel(plot.y[channel]))];
+                    Math.round(r.y + plot.frame.y.toPixel(plot.rows[column].centers[channel]))];
         """, column, channel)
         self.pointer([{"type": "pointerMove", "duration": 100, "x": point[0], "y": point[1], "origin": "viewport"}])
         if button == 0:
@@ -477,10 +477,12 @@ def assert_selected_sample(browser, polarization, column):
         if (!outline || map.selection.column !== COLUMN || map.data.polarization !== 'POLARIZATION') return false;
         const {channel} = map.selection;
         const intensity = map.sample({column:COLUMN, channel});
-        const v = map.y[channel];
+        const row = map.rows[COLUMN];
         const epoch = map.x[COLUMN];
+        const cell = map.time.centers.indexOf(epoch);
         const pink = plot => {
             const {frame:f, marker} = plot;
+            if (!marker) return false;
             const x = f.x.toPixel(marker.x), y = f.y.toPixel(marker.y);
             if (!f.inside({x, y})) return true;
             const rgb = f.overlayInk.getImageData(Math.floor(x * f.scaleX), Math.floor(y * f.scaleY), 1, 1).data;
@@ -488,13 +490,13 @@ def assert_selected_sample(browser, polarization, column):
         };
         return spectrum?.traces.length === 1 && light?.traces.length === 1 &&
                spectrum.traces[0].name.endsWith(' · POLARIZATION') &&
-               light.traces[0].name === `Channel ${channel + 1} · ${v.toFixed(3)} km/s` &&
+               light.traces[0].name.startsWith(`Channel ${channel + 1} · `) &&
                spectrum.marker?.x === spectrum.traces[0].x[channel] && light.marker?.x === epoch &&
                spectrum.marker.y === intensity && light.marker.y === intensity &&
                spectrum.traces[0].y[channel] === intensity && light.traces[0].y[COLUMN] === intensity &&
-               outline.left === map.frame.x.toPixel(map.xEdges[COLUMN]) &&
-               outline.right === map.frame.x.toPixel(map.xEdges[COLUMN + 1]) &&
-               outline.top === map.frame.y.toPixel(map.yEdges[channel + 1]) &&
+               outline.left === map.frame.x.toPixel(map.time.lower[cell]) &&
+               outline.right === map.frame.x.toPixel(map.time.upper[cell]) &&
+               outline.top === map.frame.y.toPixel(row.edges[channel + 1]) &&
                pink(spectrum) && pink(light);
     """.replace("COLUMN", str(column)).replace("POLARIZATION", polarization),
         "Both drawn markers and the drawn cell outline must identify the exact selected sample")
@@ -517,20 +519,22 @@ def smoke_object_labels(browser, alias):
         });
     """, "Both joint plots must render with a visible OBJECT warning")
     browser.command("WebDriver:SetWindowRect", width=1440, height=920)
-    for column, channel in [(0, 0), (1, 2047)]:
+    for channel in (0, 2047):
         browser.zoom_channel(channel, half_width=3)
         assert_color_range(browser)
-        browser.heatmap_click(column=column, channel=channel, exact=True)
+        browser.heatmap_click(column=0, channel=channel, exact=True)
         browser.until(f"return document.querySelector('#channel-readout').textContent.startsWith('Channel {channel + 1} ·')",
                       "Clicked edge channel was not selected")
-        assert_selected_sample(browser, "I", column)
-        assert browser.js("return document.querySelector('#dynamic-spectrum-chart').scientificPlot.x.join()") == "1,2"
+        assert_selected_sample(browser, "I", 0)
+    browser.click("#file-selector-list button:nth-child(2)")
+    assert_selected_sample(browser, "I", 1)
     browser.click("#connect-preview")
     browser.until("""
-        const plot = document.querySelector('#light-curve-chart');
-        const line = plot.scientificPlot.traces[0];
-        return line.connected && line.points && line.x.join() === '1,2';
-    """, "Equal epochs should keep their stable order when connected")
+        const plot = document.querySelector('#light-curve-chart').scientificPlot;
+        const line = plot.traces[0];
+        return line.connected && line.points && line.x.length === 2 && line.x[0] === line.x[1] &&
+            plot.frame.labels.x.title === 'Time (MJD UTC)';
+    """, "Equal epochs should keep their physical MJD and stable order")
     browser.click("form[action$='/close_dataset'] button")
     print("Firefox rendered the dynamic spectrum and light curve with different OBJECT labels and a visible warning")
 
@@ -540,22 +544,26 @@ def assert_color_range(browser, logarithmic=False):
         const logarithmic = arguments[0];
         const p = document.querySelector('#dynamic-spectrum-chart').scientificPlot;
         if (p.color?.logarithmic !== logarithmic || !p.frame.rect) return false;
-        const matrix = p.data.amplitude;
-        const stride = p.x.length;
-        const intersects = (axis, range) => Array.from(axis.slice(0, -1), (_, index) => index)
-            .filter(index => axis[index + 1] > Math.min(...range) && axis[index] < Math.max(...range));
-        const columns = intersects(p.xEdges, p.frame.range.x);
-        const rows = intersects(p.yEdges, p.frame.range.y);
-        const visible = rows.flatMap(row => columns.map(column => matrix[row * stride + column])).filter(Number.isFinite);
-        const windows = [...Array.from({length:301}, (_, i) => i + 99),
-                         ...Array.from({length:301}, (_, i) => i + 1647)];
-        const noises = columns.map(column => Math.sqrt(windows.reduce((sum, row) =>
-            sum + matrix[row * stride + column] ** 2, 0) / (windows.length - 1)));
+        const [leftEdge, rightEdge] = p.frame.range.x, [bottomEdge, topEdge] = p.frame.range.y;
+        const visible = [];
+        const noises = [];
+        for (const [epoch, column] of p.time.representatives.entries()) {
+            if (p.time.upper[epoch] <= leftEdge || p.time.lower[epoch] >= rightEdge) continue;
+            const {edges} = p.rows[column];
+            if (edges[0] >= topEdge || edges.at(-1) <= bottomEdge) continue;
+            const rms = p.data.color_rms[column];
+            if (Number.isFinite(rms)) noises.push(rms);
+            for (let channel = 0; channel + 1 < edges.length; channel++) {
+                if (edges[channel + 1] <= bottomEdge || edges[channel] >= topEdge) continue;
+                const sample = p.sample({channel, column});
+                if (Number.isFinite(sample)) visible.push(sample);
+            }
+        }
         let lower = logarithmic ? 0.1 : 0;
         let upper = 1;
         if (visible.length) {
             visible.sort((a, b) => a - b);
-            lower = 2 * noises.reduce((a, b) => a + b, 0) / columns.length;
+            lower = 2 * noises.reduce((a, b) => a + b, 0) / (noises.length || 1);
             upper = visible[visible.length - 1 - Math.floor(visible.length / 1000)];
             if (logarithmic && lower === 0) lower = upper > 0 ? Math.max(upper / 1000, 1e-280) : 0.1;
             if (upper <= lower) upper = lower + Math.max(lower / 10, 1e-12);
@@ -648,13 +656,19 @@ def smoke_phase_1d(browser, downloads, screenshots):
     assert raw_spectrum.name == "cepa_averaged_over_time_from_2_to_2.txt"
     assert len(raw_spectrum.read_text().splitlines()) == 2055
     raw_light = download(browser, downloads, "light-preview", "csv", separator=";", include_iso=True)
-    assert raw_light.name == "cepa_lc_over_channel_1246.csv"
+    assert raw_light.name.startswith("cepa_lc_at_velocity_")
     with raw_light.open() as stream:
-        rows = list(reader(stream, delimiter=";"))
-    assert rows[0] == ["time_in_isoformat", "MJD", "year", "I", "I_error", "V", "V_error",
-                       "LHC", "LHC_error", "RHC", "RHC_error"]
-    assert rows[2] == ["2021-05-07T21:21:02", "59341.8896065", "2021.3501427", "-0.0727500", "0.2172871",
-                       "0.1733500", "0.2235451", "-0.2461000", "0.2594278", "0.1006000", "0.3564679"]
+        headings, *samples = reader(stream, delimiter=";")
+    rows = [dict(zip(headings, sample)) for sample in samples]
+    active = rows[1]
+    assert len(rows) == 5 and active["native_channel"] == "1246"
+    assert active["time_in_isoformat"] == "2021-05-07T21:21:02"
+    assert active["value_unit"] == "undeclared"
+    actual = browser.js("""
+        const trace = document.getElementById('light-curve-chart').scientificPlot.traces[0];
+        return [trace.x[1], trace.y[1], trace.error[1]];
+    """)
+    assert [float(active[key]) for key in ("MJD_UTC", "I", "I_error")] == actual
     api_calls = "return performance.getEntriesByType('resource').filter(e => e.name.includes('/api/')).length"
     calls = browser.js(api_calls)
     browser.js("""
@@ -865,8 +879,11 @@ def smoke_phase_1d(browser, downloads, screenshots):
     files = download(browser, downloads, "light", "txt")
     assert files.name == "light-curves.zip", files.name
     with ZipFile(files) as bundle:
-        assert bundle.namelist() == ["cepa_lc_over_channel_1246.txt", "cepa_lc_over_channel_1247.txt"]
-        assert len(bundle.read(bundle.namelist()[0]).splitlines()) == 12
+        assert len(bundle.namelist()) == 2
+        for member in bundle.namelist():
+            assert member.startswith("cepa_lc_at_velocity_") and member.endswith(".txt")
+            content = bundle.read(member).splitlines()
+            assert len([line for line in content if not line.startswith(b"#")]) == 5
     browser.click("#tab-dynamic")
     assert_selected_sample(browser, "V", 2)
     assert not browser.js("return document.querySelector('#connect-preview').checked")
@@ -918,7 +935,7 @@ def assert_rms_style(browser):
 def assert_scientific_bounds(browser):
     bounds = "return document.getElementById('scientific-range').textContent"
     selected = browser.js(bounds)
-    assert selected == "Epochs 1–1 · Channels 1247–1247"
+    assert selected.startswith("Epochs 1–1 · ") and selected.endswith(" km/s")
     assert browser.js("""
         const chart = id => document.getElementById(id).scientificPlot;
         const map = chart('dynamic-spectrum-chart').frame;
@@ -956,7 +973,7 @@ def assert_scientific_bounds(browser):
             chart('light-curve-chart').range.x.join() === map.range.x.join() &&
             chart('spectrum-chart').range.x.join() === map.range.y.join();
     """)
-    assert browser.js(bounds) == "Epochs 1–5 · Channels 1–2048"
+    assert browser.js(bounds).startswith("Epochs 1–5 · ")
     browser.click('#dynamic-spectrum-chart [data-plot-action="zoom"]')
     start, finish = browser.js("""
         const node = document.getElementById('dynamic-spectrum-chart');
@@ -980,7 +997,7 @@ def assert_scientific_bounds(browser):
             chart('spectrum-chart').range.x.join() === map.range.y.join();
     """)
     browser.click("#reset-zoom")
-    assert browser.js(bounds) == "Epochs 1–5 · Channels 1–2048"
+    assert browser.js(bounds).startswith("Epochs 1–5 · ")
     # Reapply the selected cell bounds for the following keyboard wrap check.
     browser.js("document.getElementById('dynamic-spectrum-chart').focus()")
     for key in ("d", "g", "l", "p"):

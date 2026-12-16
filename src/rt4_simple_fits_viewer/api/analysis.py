@@ -6,7 +6,8 @@ from ncu_salsa_rt4 import SpectralGridError
 import numpy as np
 
 from ..datasets import ViewerError
-from .services import POLARIZATIONS, SAMPLE_ARRAYS, TIME, VELOCITY, observation, series, unit_contract
+from .services import (NATIVE_VELOCITY, POLARIZATIONS, SAMPLE_ARRAYS, TIME, VELOCITY, observation, physical_series,
+                       series, unit_contract)
 
 
 def epoch_slice(dataset, first, last):
@@ -111,6 +112,11 @@ def integration_estimate(width, count):
     return width * 96 + count * 896
 
 
+def trapezoid_noise_weight(axis):
+    half_widths = np.diff(axis) / 2
+    return hypot(half_widths[0], half_widths[-1], np.linalg.norm(half_widths[:-1] + half_widths[1:]))
+
+
 def integrated_light_curve(dataset, start, stop, lower, upper):
     if type(lower) is not int or type(upper) is not int or lower < 1 or upper - lower < 3:
         raise ViewerError("invalid_integration", "Choose channel bounds with at least two channels strictly between them.", 400)
@@ -130,9 +136,8 @@ def integrated_light_curve(dataset, start, stop, lower, upper):
         # Translate SALSA's exclusive one-based bounds to the corresponding NumPy slice.
         axis = spectrum.velocity_table[lower:upper - 1]
         sampled_spans[index] = axis[0], axis[-1]
-        half_widths = np.diff(axis) / 2
         # The two endpoints have one half-width each, interior samples belong to two trapezoids.
-        weights[index] = hypot(half_widths[0], half_widths[-1], np.linalg.norm(half_widths[:-1] + half_widths[1:]))
+        weights[index] = trapezoid_noise_weight(axis)
     axis = cube.get_vel_array()
     amplitude = unit_contract(cube.spectra[0])
     return {
@@ -155,4 +160,46 @@ def integrated_light_curve(dataset, start, stop, lower, upper):
         "integrated_unit": f'{amplitude["unit"]} km/s' if amplitude["unit"] else None,
         "warnings": warnings,
         "axes": {"time": TIME, "velocity": VELOCITY},
+    }
+
+
+def physical_integration(dataset, start, stop, lower, upper):
+    if lower is None or upper is None or not isfinite(lower) or not isfinite(upper) or lower > upper:
+        raise ViewerError("invalid_integration", "Choose finite radio velocity bounds in order from low to high.", 400)
+    spectra, warnings = physical_series(dataset, start, stop)
+    count = len(spectra)
+    samples = np.full((count, 4), np.nan)
+    spans = np.full((count, 2), np.nan)
+    weights = np.full(count, np.nan)
+    channels = np.zeros(count, dtype=np.float64)
+    for index, spectrum in enumerate(spectra):
+        axis = spectrum.velocity_table
+        first = int(np.searchsorted(axis, lower, side="left"))
+        end = int(np.searchsorted(axis, upper, side="right"))
+        channels[index] = end - first
+        if first < end:
+            spans[index] = axis[first], axis[end - 1]
+        if end - first >= 2:
+            samples[index] = spectrum.get_integrated_flux_density(first, end + 1)[1:]
+            weights[index] = trapezoid_noise_weight(axis[first:end])
+    amplitude = unit_contract(spectra[0])
+    return {
+        "operation": "physical velocity integration",
+        "epoch_range": epoch_range(dataset, start, stop),
+        "observation_ids": list(dataset.observation_ids[start:stop]),
+        "velocity_bounds": [lower, upper],
+        "velocity_bounds_convention": "inclusive native channel centers",
+        "velocity_start": spans[:, 0],
+        "velocity_end": spans[:, 1],
+        "channel_count": channels,
+        "integration_method": "SALSA trapezoidal integration on each observation's native radio velocity grid",
+        **dataset.noise_provenance(),
+        "uncertainty_propagation": "independent sample noise propagated through trapezoid weights",
+        "mjd": np.asarray([s.mjd for s in spectra], dtype=np.float64),
+        "amplitude": {pol: samples[:, index] for index, pol in enumerate(POLARIZATIONS)},
+        "rms": {pol: values * weights for pol, values in rms_columns(dataset, spectra).items()},
+        "amplitude_unit": amplitude,
+        "integrated_unit": f'{amplitude["unit"]} km/s' if amplitude["unit"] else None,
+        "warnings": warnings,
+        "axes": {"time": TIME, "velocity": NATIVE_VELOCITY},
     }

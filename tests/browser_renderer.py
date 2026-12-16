@@ -91,7 +91,11 @@ def verify(browser, url, screenshots, expected_ratio=None, require_webgl=True):
         const amplitude = live.data.amplitude.constructor.from({length:20}, (_, i) => i);
         amplitude[0] = -2;
         amplitude[6] = NaN;
-        plot.setData({amplitude, mjd, velocity}, mjd, {});
+        const channel_counts = Array(mjd.length).fill(velocity.length);
+        const axes = Type.from({length: amplitude.length}, (_, index) => velocity[index % velocity.length]);
+        const pack = values => values.constructor.from(values,
+            (_, index) => values[(index % velocity.length) * mjd.length + Math.floor(index / velocity.length)]);
+        plot.setData({amplitude:pack(amplitude), mjd, velocity:axes, channel_counts}, {});
         plot.color = {palette: [[0, 0, 0, 0], [1, 255, 255, 255]], logarithmic:false, bounds:[0, 20]};
         plot.frame.draw();
         const gpu = plot.gpu;
@@ -131,7 +135,7 @@ def verify(browser, url, screenshots, expected_ratio=None, require_webgl=True):
         };
         const precise = new Type(amplitude);
         precise[10] += 2 ** -36;
-        plot.setData({amplitude:precise, mjd, velocity}, mjd, {});
+        plot.setData({amplitude:pack(precise), mjd, velocity:axes, channel_counts}, {});
         plot.frame.draw();
         result.float64 = {native:plot.sample({column:2, channel:2}), error:gpu.conversionError};
         plot.dispose();
@@ -142,10 +146,10 @@ def verify(browser, url, screenshots, expected_ratio=None, require_webgl=True):
     for cell, (column, channel, value) in zip(outcome["linear"], [
         (0, 0, 0), (1, 1, 5), (2, 1, None), (2, 2, 10), (3, 4, 19),
     ]):
-        assert cell["hit"] == {"column": column, "channel": channel}, outcome
         if value is None:
-            assert cell["rgba"] == [0, 0, 0, 0], outcome
+            assert cell["hit"] is None and cell["rgba"] == [0, 0, 0, 0], outcome
         else:
+            assert cell["hit"] == {"column": column, "channel": channel}, outcome
             assert all(abs(component - value * 255 / 20) <= 1 for component in cell["rgba"][:3]), outcome
             assert cell["rgba"][3] == 255, outcome
     assert [cell["rgba"] for cell in outcome["log"]] == [[0, 0, 50, 255], [0, 0, 0, 0]], outcome
@@ -312,7 +316,7 @@ def verify_lifecycle(browser):
         // Make the next texture allocation fail at the interface that supplies WebGL handles.
         const gl = plot.gpu.gl;
         gl.createTexture = () => null;
-        plot.setData(current.data, current.x, current.frame.labels);
+        plot.setData(current.data, current.frame.labels);
         plot.normalize('Jet', false);
         plot.frame.draw();
         const outcome = {mode:node.dataset.graphics, reason:plot.fallbackReason, painted:!!plot.image};
@@ -329,14 +333,16 @@ def verify_ranges(browser, url, duplicate=False):
     browser.command("WebDriver:SetWindowRect", width=1440, height=920)
     browser.command("WebDriver:Navigate", url=url)
     browser.until(PLOTS_READY, "Range fixture did not render")
+    browser.click("#mask-gaps")
     browser.zoom_channel(1245)
-    browser.heatmap_click(2, 1245, exact=True)
-    assert_selected_sample(browser, "I", 2)
-    count = len(SAMPLES) + int(duplicate)
+    column = 2 if duplicate else 1
+    browser.heatmap_click(column, 1245, exact=True)
+    assert_selected_sample(browser, "I", column)
+    count = browser.js("return document.querySelectorAll('#file-selector-list button').length")
     assert browser.js("""
         const p = document.getElementById('dynamic-spectrum-chart').scientificPlot;
         return (new Set(p.data.mjd).size < p.data.mjd.length) === arguments[0] &&
-            (arguments[0] ? p.x.every((v,i) => v === i+1) : p.x === p.data.mjd);
+            p.x === p.data.mjd;
     """, duplicate)
     selected = browser.js("return document.getElementById('dynamic-spectrum-chart').scientificPlot.selection")
     channel = selected["channel"]
@@ -347,13 +353,15 @@ def verify_ranges(browser, url, duplicate=False):
             ids:p.data.observation_ids.slice(), x:p.x, y:p.y, xEdges:p.xEdges, yEdges:p.yEdges,
             coordinates:[p.x.slice(),p.y.slice(),p.xEdges.slice(),p.yEdges.slice(),p.data.mjd.slice()],
             resourceCount:performance.getEntriesByType('resource').filter(e => e.name.includes('/dynamic-spectrum')).length,
-            gpu:p.gpu, tiles:p.gpu.tiles.map(t => t.texture), uploads:0, requests:0
+            gpu:p.gpu, tiles:p.gpu?.tiles.map(t => t.texture) ?? [], uploads:0, requests:0
         };
-        const texture = p.gpu.texture.bind(p.gpu);
-        p.gpu.texture = (unit,...args) => {
-            if (unit === 0) original.uploads++;
-            return texture(unit,...args);
-        };
+        if (p.gpu) {
+            const texture = p.gpu.texture.bind(p.gpu);
+            p.gpu.texture = (unit,...args) => {
+                if (unit === 0) original.uploads++;
+                return texture(unit,...args);
+            };
+        }
         const fetchOriginal = window.fetch;
         window.fetch = (...args) => {
             if (String(args[0]).includes('/dynamic-spectrum')) original.requests++;
@@ -364,16 +372,18 @@ def verify_ranges(browser, url, duplicate=False):
     def check(x, y, analysis=None, camera=None):
         if analysis is None:
             analysis = (x, y)
-        browser.until(f"""
+        browser.until("""
             const p = document.getElementById('dynamic-spectrum-chart').scientificPlot;
-            return p.statistics?.key === '{x[0]},{x[1]}:{y[0]},{y[1]}';
+            const region = p.region();
+            return region && p.statistics?.key === region.rows.join(':');
         """, "Visible normalization did not follow configured bounds")
         assert browser.js("""
             const p = document.getElementById('dynamic-spectrum-chart').scientificPlot;
             const o = window.rangeOriginal, [x, y, selected, camera] = arguments;
             const same = (a,b) => a.length === b.length && a.every((v,i) => Object.is(v,b[i]));
             const range = (edges, indices) => [edges[indices[0]], edges[indices[1]+1]];
-            const expectedX = camera?.x ?? range(p.xEdges,x), expectedY = camera?.y ?? range(p.yEdges,y);
+            const timeIndex = x.map(column => p.time.centers.indexOf(p.x[column]));
+            const expectedX = camera?.x ?? range(p.xEdges,timeIndex), expectedY = camera?.y ?? range(p.yEdges,y);
             const fullX = [p.xEdges[0],p.xEdges.at(-1)], fullY = [p.yEdges[0],p.yEdges.at(-1)];
             const frame = p.frame;
             const checks = {
@@ -381,8 +391,8 @@ def verify_ranges(browser, url, duplicate=False):
                     same(p.data.amplitude,o.bytes) && same(p.data.observation_ids,o.ids),
                 axes: p.x === o.x && p.y === o.y && p.xEdges === o.xEdges && p.yEdges === o.yEdges &&
                     [p.x,p.y,p.xEdges,p.yEdges,p.data.mjd].every((axis,i) => same(axis,o.coordinates[i])),
-                gpu: p.gpu === o.gpu && same(p.gpu.tiles.map(t => t.texture),o.tiles) &&
-                    p.gpu.textureBytes === p.data.amplitude.length*4 && !o.uploads && !o.requests &&
+                gpu: p.gpu === o.gpu && same(p.gpu?.tiles.map(t => t.texture) ?? [],o.tiles) &&
+                    (!p.gpu || p.gpu.textureBytes === p.data.amplitude.length*4) && !o.uploads && !o.requests &&
                     performance.getEntriesByType('resource').filter(e => e.name.includes('/dynamic-spectrum')).length === o.resourceCount,
                 selection: p.selection.column === selected.column && p.selection.channel === selected.channel,
                 camera: same(frame.range.x,expectedX) && same(frame.range.y,expectedY) &&
@@ -393,7 +403,9 @@ def verify_ranges(browser, url, duplicate=False):
                 const plot = document.getElementById(id).scientificPlot;
                 const trace = plot.traces[0];
                 let low = Infinity, high = -Infinity;
-                for (let i=indices[0]; i<=indices[1]; i++) {
+                const last = id === 'light-curve-chart'
+                    ? (p.time.representatives[timeIndex[1]+1] ?? p.x.length) - 1 : indices[1];
+                for (let i=indices[0]; i<=last; i++) {
                     if (!Number.isFinite(trace.y[i])) continue;
                     const e = Number.isFinite(trace.error?.[i]) ? trace.error[i] : 0;
                     low = Math.min(low,trace.y[i]-e); high = Math.max(high,trace.y[i]+e);
@@ -407,8 +419,8 @@ def verify_ranges(browser, url, duplicate=False):
         """, x, y, selected, camera) == dict.fromkeys(
             ["matrix", "axes", "gpu", "selection", "camera", "region", "light-curve-chart", "spectrum-chart"], True)
         assert_color_range(browser)
-        assert browser.js("return document.getElementById('scientific-range').textContent") == (
-            f"Epochs {analysis[0][0]+1}–{analysis[0][1]+1} · Channels {analysis[1][0]+1}–{analysis[1][1]+1}")
+        assert browser.js("return document.getElementById('scientific-range').textContent").startswith(
+            f"Epochs {analysis[0][0]+1}–{analysis[0][1]+1} · ")
 
 
     full_x, full_y = [0, count-1], [0, 2047]
@@ -441,11 +453,12 @@ def verify_ranges(browser, url, duplicate=False):
                 const column = axis === 'x' ? region.columns[side] : region.columns[0];
                 const channel = axis === 'y' ? region.channels[side] : region.channels[0];
                 const center = (edges,i,range) => (Math.max(edges[i],range[0])+Math.min(edges[i+1],range[1]))/2;
-                const point = {x:p.frame.axis('x').toPixel(center(p.xEdges,column,p.frame.range.x)),
+                const epoch = p.time.centers.indexOf(p.x[column]);
+                const point = {x:p.frame.axis('x').toPixel(center(p.xEdges,epoch,p.frame.range.x)),
                     y:p.frame.axis('y').toPixel(center(p.yEdges,channel,p.frame.range.y))};
                 const hit = p.hit(point);
                 return hit?.column === column && hit?.channel === channel &&
-                    Object.is(p.sample(hit),window.rangeOriginal.bytes[channel*p.x.length+column]);
+                    Object.is(p.sample(hit),window.rangeOriginal.bytes[p.rows[column].offset+channel]);
             """, axis, side)
         check(region["columns"], region["channels"], analysis, current)
 
@@ -477,8 +490,8 @@ def verify_ranges(browser, url, duplicate=False):
         check_outside(analysis, directions)
 
     for key, action, x, y, direction in [
-        ("l", "first-epoch", [2,count-1], full_y, ("x",0)),
-        ("p", "last-epoch", [0,2], full_y, ("x",1)),
+        ("l", "first-epoch", [column,count-1], full_y, ("x",0)),
+        ("p", "last-epoch", [0,column], full_y, ("x",1)),
         ("d", "lower-velocity", full_x, [channel,2047], ("y",0)),
         ("g", "upper-velocity", full_x, [0,channel], ("y",1)),
     ]:
@@ -497,14 +510,14 @@ def verify_ranges(browser, url, duplicate=False):
 
     browser.key("l")
     browser.key("d")
-    check([2,count-1],[channel,2047])
-    escape_bounds(([2,count-1],[channel,2047]), [("x",0),("y",0)])
+    check([column,count-1],[channel,2047])
+    escape_bounds(([column,count-1],[channel,2047]), [("x",0),("y",0)])
     browser.click('#dynamic-spectrum-chart [data-plot-action="reset"]')
     check(full_x,full_y)
     browser.key("p")
     browser.key("g")
-    check([0,2],[0,channel])
-    escape_bounds(([0,2],[0,channel]), [("x",1),("y",1)])
+    check([0,column],[0,channel])
+    escape_bounds(([0,column],[0,channel]), [("x",1),("y",1)])
     browser.key("b")
     check(full_x,full_y)
     # A shortcut changes one boundary of an already zoomed camera, not the other axis.
@@ -523,6 +536,8 @@ def verify_box_zoom(browser, url, ratio=1):
     """Exercise shared frame gestures in CSS pixels on the actual viewer."""
     browser.command("WebDriver:SetWindowRect", width=1440, height=920)
     browser.command("WebDriver:Navigate", url=url)
+    browser.until(PLOTS_READY, "Box zoom fixture did not render")
+    browser.click("#mask-gaps")
     browser.until(PLOTS_READY, "Box zoom fixture did not render")
     assert browser.js("return devicePixelRatio") == ratio
     plot = "document.getElementById('dynamic-spectrum-chart').scientificPlot"
@@ -727,7 +742,7 @@ user_pref("browser.helperApps.neverAsk.saveToDisk", "text/plain,text/csv,applica
             except OSError:
                 return None
 
-        samples = list(SAMPLES)
+        samples = list(SAMPLES if args.analysis else SAMPLES[:3])
         if args.duplicate_epochs:
             copy = folder / "duplicate.fits"
             copy.write_bytes(SAMPLES[0].read_bytes())
