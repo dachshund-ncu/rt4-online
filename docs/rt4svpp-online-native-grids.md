@@ -18,6 +18,39 @@ The linked curve and the Light Curve workspace use the server’s covered-bin lo
 
 Joint operations require compatible spectral transitions, rest frequencies, polarization grids within each observation, amplitude units and velocity frames. Historical files with jointly undeclared units remain supported and explicitly labeled. Conflicting units, partial unit declarations and incompatible explicit frames block joint science. Separately readable FITS remain accessible through the observation list. **Average channels (AOV)** remains disabled. SALSA derives velocities using both frequency endpoints of its grid. Desktop 2.20 uses bandwidth divided by channel count. The prior same-FITS Cep A comparison found a `0.04390272 km/s` difference at one endpoint. All results here use the pinned SALSA axes, including native centers used for integration. [Pilot audit and velocity comparison](rt4svpp-online-2.20-pilot-audit.md#scientific-comparisons) · [Desktop 2.20 velocity bins](https://github.com/dachshund-ncu/rt4svpp/blob/5c4a3b8f91e8a17c22dbd86469270536a6723077/data/velocity_grid.h)
 
+## Large selection and monitoring follow-up
+
+The original series and affected laptop were unavailable in this session. The original expected count, `change` event, `FileList` count, admitted count and rejected filename remain unverified. The following reproduction used the normal loopback `rt4fv` launcher on a Fedora 44 desktop with an Intel Core i5-11400F and KDE Plasma 6.8.4 on Wayland. The headed probes used Firefox 162.0 under XWayland, `xdg-desktop-portal-kde` 6.8.4, KDE Frameworks KIO 6.33.0, Qt 6.11.3 and GTK 3.24.52.
+
+### Native picker reproduction
+
+In **Choose files…**, enter a folder with 1,025 disposable FITS copies named `monitoring-probe-native-selection-0000.fits` through `monitoring-probe-native-selection-1024.fits`. Focus the KDE file list, press Ctrl+A once, then press **Open**. With the list sorted by descending filename, the chooser's **Name** field ends in `"monitoring-pro` where `"monitoring-probe-native-selection-0312.fits"` should start. The quoted list would be 47,149 characters. The break exactly matches the default 32,767-character Qt line edit limit. The modal title was **Cannot open file**. Its message was `The file "<test directory>/monitoring-pro" could not be found`, with the full temporary path in place of `<test directory>`. [Qt line edit limit](https://doc.qt.io/qt-6/qlineedit.html#maxLength-prop) · [KDE report 490327](https://bugs.kde.org/show_bug.cgi?id=490327)
+
+| Native chooser | Expected FITS files | Input `change` | `FileList` count | Posted parts | Admitted observations |
+| --- | ---: | --- | ---: | ---: | ---: |
+| KDE portal | 1,025 | None | Unavailable | 0 | 0 |
+| Firefox GTK | 1,025 | One trusted event | 1,025 | 1,025 | 1,025 |
+
+The verified workaround is to use Firefox's GTK file chooser. In a separate Firefox profile, `widget.use-xdg-desktop-portal.file-picker=0` affects the file chooser only. The KDE reproduction used `1` in its own disposable profile. With GTK, one Ctrl+A and **Open** delivered the full set of basenames, and **Load Dataset** returned HTTP 200. The observation list included `monitoring-probe-native-selection-0312.fits`, whose name KDE had truncated. The test made no system or regular-profile settings changes.
+
+The failure occurs before the browser delivers any files. The viewer already retains the selected `File` objects and appends them directly to multipart data. The server applies its resource checks and validates the resulting candidate dataset before publishing its revision. [Browser upload](../src/rt4_simple_fits_viewer/static/scripts/loading.js) · [Server admission](../src/rt4_simple_fits_viewer/main/routes.py)
+
+### Genuine Cep A observations
+
+The five bundled, unmodified Cep A FITS observations loaded through the native GTK chooser and the normal `rt4fv` launcher. One Ctrl+A and **Open** produced one trusted `change` event with five files. The browser posted five files and the server admitted five observations. Pointer-wheel zoom and middle-button pan moved both axes. A map click requested `6.72918774532276 km/s`, and selecting each of the five observations in the list retained that request. The linked spectrum marker, light-curve marker and CSV agreed with an independent read of the FITS files using the pinned SALSA revision `f4bac30279d120b29acb9d840cd32f215eccd5a5`. The CSV had five observation IDs, with exact native centers, amplitudes and uncertainties for all four polarizations.
+
+| FITS file | UTC MJD | Native channel | Sampled radio velocity (km/s) | Stokes I (native amplitude) |
+| --- | ---: | ---: | ---: | ---: |
+| `cepa_58739554_AVR.fits` | 58739.55372685185 | 1246 | 6.72918774532276 | −0.051100000739097595 |
+| `cepa_5934189_AVR.fits` | 59341.88960648148 | 1246 | 6.72918774532276 | −0.07275000214576721 |
+| `cepa_59386675_AVR.fits` | 59386.675474537034 | 1246 | 6.72918774532276 | −0.08499999344348907 |
+| `cepa_5965361.fits` | 59653.60543981481 | 1246 | 6.729187847436996 | 0.4141599237918854 |
+| `cepa_59701919.fits` | 59701.91431712963 | 1246 | 6.729187847436996 | 0.05936791002750397 |
+
+These observations have two numerically distinct 2,048-channel grids. All five covered the plotted request and used channel 1246. Two direct requests to the same revision compared the native light-curve packet with its CSV export. At `6.7511498794696285 km/s`, the first three epochs used channel 1247 and the last two used 1246. At `−47.97836116973809 km/s`, all five epochs remained present. The first three had unavailable channels, velocities, amplitudes and uncertainties. The last two covered channel 1, where the edge mask makes the amplitudes unavailable.
+
+No genuine series with differing channels or uncovered epochs at a selectable map center was available. The derived-fixture results below cover those browser interactions. All 86 Python tests passed in the locked environment.
+
 ## Local verification
 
 Online started clean at `5c7c7972c3234782ab6f4c66e34c4216b97c3c3c` and was tested with this uncommitted implementation. Desktop was read at tag `2.20` (`5c4a3b8f91e8a17c22dbd86469270536a6723077`). The installed SALSA pin and clean scientific reference were `f4bac30279d120b29acb9d840cd32f215eccd5a5`. Browser tests used Firefox 162.0 on the local Intel Core i7-13650HX Fedora laptop with the normal loopback `rt4fv --no-browser --port PORT` launcher.
