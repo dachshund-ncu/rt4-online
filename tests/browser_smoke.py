@@ -44,7 +44,9 @@ if constrained:
     @app.before_request
     def compete_for_matrix_memory():
         if request.endpoint == "api.dynamic_spectrum" and len(routes.current_revision().dataset.observation_ids) > 1:
-            g.competing_science = app.extensions["resources"].begin("science", memory=930 * 1024)
+            # With the 1.2 safety factor this leaves 550 KiB, below the five-file
+            # native map's 598.2 KiB even when the spectrum has already finished.
+            g.competing_science = app.extensions["resources"].begin("science", memory=1000 * 1024)
 
     @app.teardown_request
     def release_competing_memory(_error):

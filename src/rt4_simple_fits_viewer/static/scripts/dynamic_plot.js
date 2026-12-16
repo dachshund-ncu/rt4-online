@@ -1,5 +1,15 @@
 "use strict";
 
+// Keep native channel order intact. Only the raster walk needs increasing edges.
+function rasterEdges(edges) {
+    const ascending = edges[0] < edges.at(-1);
+    if (!Number.isFinite(edges[0])) return null;
+    for (let i = 1; i < edges.length; i++) {
+        if (!Number.isFinite(edges[i]) || (ascending ? edges[i] <= edges[i - 1] : edges[i] >= edges[i - 1])) return null;
+    }
+    return ascending ? edges : edges.slice().reverse();
+}
+
 class DynamicSpectrum {
     constructor(node, options) {
         this.options = options;
@@ -85,10 +95,10 @@ class DynamicSpectrum {
         this.rows = data.channel_counts.map(count => {
             const centers = data.velocity.subarray(offset, offset + count);
             const edges = plotGeometry.edges(centers);
-            const row = {centers, edges, offset};
+            const row = {centers, edges, offset, ordered: rasterEdges(edges)};
             offset += count;
-            minimum = Math.min(minimum, edges[0]);
-            maximum = Math.max(maximum, edges.at(-1));
+            minimum = Math.min(minimum, (row.ordered ?? edges)[0]);
+            maximum = Math.max(maximum, (row.ordered ?? edges).at(-1));
             return row;
         });
         this.y = this.rows[0].centers;
@@ -236,17 +246,50 @@ class DynamicSpectrum {
         const key = [pixelWidth, pixelHeight, scaleX, scaleY, ...Object.values(rect), ...range.x, ...range.y].join(",");
         if (this.lookup?.key === key) return this.lookup;
         const x = new Int32Array(pixelWidth);
-        const y = new Int32Array(pixelHeight);
+        const y = new Int32Array(pixelHeight).fill(-1);
+        const velocity = this.gpu ? null : new Float64Array(pixelHeight);
         for (let i = 0; i < x.length; i++) {
             const point = (i + 0.5) / scaleX;
             x[i] = point < rect.left || point > rect.right ? -1 : this.time.at(frame.x.fromPixel(point));
         }
+        // Bottom to top, in the same pixel order as the shared WebGL lookup.
+        let first = pixelHeight, end = 0;
         for (let i = 0; i < y.length; i++) {
             const point = (y.length - i - 0.5) / scaleY;
-            y[i] = point < rect.top || point > rect.bottom ? -1 : plotGeometry.bin(this.yEdges, frame.y.fromPixel(point));
+            if (point < rect.top || point > rect.bottom) continue;
+            first = Math.min(first, i);
+            end = i + 1;
+            const value = frame.y.fromPixel(point);
+            if (velocity) velocity[i] = value;
+            else y[i] = plotGeometry.bin(this.yEdges, value);
         }
-        this.lookup = {x, y, key};
+        this.lookup = {x, y, key, velocity, first, end};
+        // Shared grids need one mapping per viewport. Mixed grids reuse y
+        // as scratch for each visible run without caching a full matrix.
+        if (velocity && this.rectangular) this.mapChannels(this.rows[0], this.lookup);
         return this.lookup;
+    }
+
+    mapChannels({edges, ordered}, {velocity, y, first, end}) {
+        if (!ordered) {
+            for (let i = first; i < end; i++) y[i] = plotGeometry.bin(edges, velocity[i]);
+            return;
+        }
+        const last = ordered.length - 2;
+        let channel = -1;
+        for (let i = first; i < end; i++) {
+            const value = velocity[i];
+            if (!(value >= ordered[0] && value <= ordered[last + 1])) {
+                y[i] = -1;
+                continue;
+            }
+            // Start at the first covered pixel. Interior ties go to the
+            // higher velocity bin, and the final outer edge stays inclusive.
+            if (channel < 0) channel = plotGeometry.bin(ordered, value);
+            while (channel < last && value >= ordered[channel + 1]) channel++;
+            while (channel > 0 && value < ordered[channel]) channel--;
+            y[i] = ordered === edges ? channel : last - channel;
+        }
     }
 
     paint(frame) {
@@ -280,13 +323,12 @@ class DynamicSpectrum {
             end = start + 1;
             while (end < width && bins.x[end] === column) end++;
             if (column < 0) continue;
-            const {edges, offset: rowOffset} = this.rows[column];
-            for (let y = 0; y < height; y++) {
-                const point = (y + 0.5) / frame.scaleY;
-                if (point < frame.rect.top || point > frame.rect.bottom) continue;
-                const channel = this.rectangular ? bins.y[height - 1 - y] : plotGeometry.bin(edges, frame.y.fromPixel(point));
+            const row = this.rows[column];
+            if (!this.rectangular) this.mapChannels(row, bins);
+            for (let y = height - bins.end; y < height - bins.first; y++) {
+                const channel = bins.y[height - 1 - y];
                 if (channel < 0) continue;
-                let value = this.data.amplitude[rowOffset + channel];
+                let value = this.data.amplitude[row.offset + channel];
                 if (!Number.isFinite(value)) continue;
                 if (logarithmic) value = value > 0 ? Math.log(value) : -Infinity;
                 const fraction = Math.max(0, Math.min(1, (value - low) / (high - low)));

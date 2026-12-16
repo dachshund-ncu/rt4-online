@@ -365,6 +365,13 @@ class PlotFrame {
                     const shift = axis.fromPixel(drag.start[key]) - axis.fromPixel(point[key]);
                     return [key, drag.ranges[key].map(value => value + shift)];
                 }));
+                // Compare the accepted camera before changing manual ranges or
+                // scheduling work. An already queued paint must still run.
+                if (["x", "y"].every(key => {
+                    const range = plotGeometry.fitRange(ranges[key], this.limits[key]);
+                    return range[0] === this.range[key][0] && range[1] === this.range[key][1];
+                })) return;
+                drag.panned = true;
                 this.setRange(ranges, true);
             } else this.schedule(false);
         }, {signal});
@@ -395,14 +402,14 @@ class PlotFrame {
                 // Both dimensions must qualify. A thin or clipped rectangle
                 // is neither an axis zoom nor a sample-selection click.
                 if (ranges.x && ranges.y) this.setRange(ranges, true);
-            } else this.options.change?.(this, []);
+            } else if (drag.panned) this.options.change?.(this, []);
             this.schedule(false);
         }, {signal});
         for (const name of ["pointercancel", "lostpointercapture"]) node.addEventListener(name, event => {
             if (this.drag?.id !== event.pointerId) return;
-            const mode = this.drag.mode;
+            const {panned} = this.drag;
             this.endDrag();
-            if (mode === "pan") this.options.change?.(this, []);
+            if (panned) this.options.change?.(this, []);
             this.schedule(false);
         }, {signal});
         node.addEventListener("pointerleave", () => { this.tooltip.hidden = true; }, {signal});

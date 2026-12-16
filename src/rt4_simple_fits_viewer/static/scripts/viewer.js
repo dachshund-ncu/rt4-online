@@ -966,7 +966,10 @@ async function startViewer(url) {
         clearTimeout(colorTimer);
         colorTimer = setTimeout(() => {
             const plot = plots.dynamic;
-            if (!plot.ready || plot.node.hidden || plot.chart.frame.drag) return;
+            if (!plot.ready || plot.node.hidden) return;
+            const drag = plot.chart.frame.drag;
+            // A clamped pan has no range change or release update to replace this timer.
+            if (drag && (drag.mode !== "pan" || drag.panned)) return;
             try {
                 plot.chart.normalize(colorPalette.value, logColors.checked);
             } catch (error) {

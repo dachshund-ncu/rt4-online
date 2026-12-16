@@ -86,3 +86,111 @@ uv run --locked --offline --no-sync python build/rendering-audit/audit.py dense 
 uv run --locked --offline --no-sync python build/rendering-audit/summarize.py
 python3 build/rendering-audit/inspect-profile.py
 ```
+
+## First Canvas 2D patch
+
+The first wide wheel step reached its first composite in **28.1 ms** at the median, down from **52.9 ms**. Sustained wide zoom and moving near-full pan both reached a median of **12 camera frames for 12 inputs**. A fully clamped pan submitted **zero map bitmaps**. The first-step and narrow-burst p95 results were less consistent.
+
+The baseline numbers come from the original desktop audit at `b052a326ba46355abd23a31a31ffc2d04edb943b`. The repeat measured the uncommitted patch on `6890618a13ec8e093582b663c905dbf4eaf7d6d3`, which added only this audit to the baseline. The measured Git blob IDs are `3114abf6f5b1ce9287f9fdbaf34c7465d89c434f` for `dynamic_plot.js`, `209766ed5651bc38ef21c2cfe0a4eff830826c20` for `plot_frame.js` and `c2b20a44edd57419ed8bf6470968dc8dbf78d867` for `viewer.js`.
+
+Canvas now stores each in-bounds pixel center's velocity as a Float64 in the viewport lookup. For each visible time run, it searches once at the first covered pixel, then walks the row's native edges. One screen-height channel buffer serves all the runs. Descending rows use a reversed copy of the edges and map the results back to native indices. Nonfinite, repeated or nonmonotonic edges retain the previous per-pixel lookup. Shared grids can reuse one mapping for the viewport.
+
+Pan compares both fitted ranges with the current camera before scheduling a paint. A fully clamped drag leaves pending work alone, including normalization that becomes due while the pointer is down. Only a pan that moved the camera sends a final range notification on release or cancellation. The 85 ms delay, percentile calculation, renderer choice, data and picking paths are unchanged.
+
+### Pixel checks
+
+Desktop Firefox compared the patch against the original `drawBitmap` and `pixelBins` from the baseline revision, at identical viewports and color bounds. Both the submitted RGBA bytes and Canvas readback matched at every byte position across **48 images**.
+
+- **24 G107 images** covered six views (full, one zoom step, near-full, centered narrow, dense narrow and the 12-step zoom scale), each with masking on and off, linear Jet and logarithmic Thermal.
+- **24 controlled images** covered exact interior and outer edge hits, clipped pixel centers, uncovered velocities, NaN and infinite amplitudes, duplicate times, a masked gap, both screen directions and scale factors 1, 1.25 and 2. The original binary lookup assumes increasing physical edges. For the descending-row cases the baseline used the equivalent increasing row with its samples in corresponding physical order. The patch received the descending row directly.
+- The [Canvas regression](../tests/dynamic_plot.test.cjs) also checks unsafe rows, single-channel and shared grids, lookup counts and reuse across paints. The [Firefox native-grid regression](../tests/browser_native_grids.py) counts actual raster calls, bitmap writes, range notifications and color updates during a clamped drag.
+
+### Desktop Firefox before and after
+
+The repeat used the same desktop, foreground Firefox 162.0 with hardware WebRender on the RTX 4070, Canvas 2D, 1366 × 820 at DPR 1, 724 × 544 bitmap, 573 × 441 plot, Stokes I, linear Jet and 30-day mask. The launcher admitted all 3,612 G107 files. The input digest above matched before and after. The camera and color bounds after each moving timing trial matched the corresponding baseline result.
+
+The original 24 ms gesture schedule, starting views and loading/settling checks applied throughout. Each main case had eight timing trials and six independent compositor trials. Each dense control had six and four. One narrow pan timing trial received seven extra desktop pointer moves. It was replaced with a fresh trial at the prescribed cadence. All retained bursts and pans delivered exactly 12 motions. Slow trials with the prescribed inputs are included.
+
+Each arrow runs from **baseline → patch**. Intervals and latencies are **p50/p95 in ms**. Camera counts are median distinct changed views submitted during motion, excluding the trailing color pass. A dash means no applicable interval or no new map composite.
+
+| Gesture | Camera frames | Bitmap-write interval | Composite interval |
+| --- | ---: | ---: | ---: |
+| One wheel step, full | 1 → 1 | — | — |
+| One wheel step, narrow | 1 → 1 | — | — |
+| 12 wheel steps, full | 9 → 12 | 34/43 → 24/25 | 30.5/39.5 → 24.2/26.5 |
+| 12 wheel steps, narrow | 12 → 12 | 23/24.7 → 24/25 | 24.3/24.6 → 24.2/30.3 |
+| Pan, full and clamped | 0 → 0 | 37/42 → — | 36.5/42.6 → — |
+| Pan, near-full and movable | 8 → 12 | 38/44 → 24/25 | 42.3/48.7 → 24.3/30.1 |
+| Pan, narrow | 12 → 12 | 24/25 → 24/25 | 24.3/24.7 → 24.3/24.7 |
+| One wheel step, dense narrow | 1 → 1 | — | — |
+| 12 wheel steps, dense narrow | 12 → 12 | 23/24 → 24/25 | 24.2/24.5 → 24.2/24.5 |
+| Pan, dense narrow | 12 → 12 | 24/25 → 24/25 | 24.3/30.1 → 24.3/30.2 |
+
+| Gesture | First input to first composite | Last event to final composite | First input to final composite |
+| --- | ---: | ---: | ---: |
+| One wheel step, full | 52.9/56.1 → 28.1/61.7 | 219.9/221.7 → 195.7/209.9 | 219.9/221.7 → 195.7/209.9 |
+| One wheel step, narrow | 14.1/18.8 → 11.6/12.7 | 98.2/100.7 → 93.2/96.8 | 98.2/100.7 → 93.2/96.8 |
+| 12 wheel steps, full | 53.4/56.0 → 26.6/28.6 | 124.3/128.4 → 105.6/116.6 | 404.5/417.7 → 369.6/379.9 |
+| 12 wheel steps, narrow | 15.7/18.2 → 10.2/14.8 | 93.4/95.9 → 95.0/117.5 | 357.9/359.9 → 358.6/381.0 |
+| Pan, full and clamped | 43.8/46.7 → — | 131.8/134.0 → — | 456.0/467.5 → — |
+| Pan, near-full and movable | 53.8/55.2 → 26.3/28.1 | 198.6/199.9 → 170.8/178.1 | 509.6/522.9 → 446.8/459.3 |
+| Pan, narrow | 18.9/21.3 → 11.6/13.2 | 102.3/103.4 → 94.4/96.8 | 377.8/379.4 → 364.2/366.7 |
+| One wheel step, dense narrow | 25.7/26.4 → 14.9/16.0 | 110.9/111.1 → 97.9/100.4 | 110.9/111.1 → 97.9/100.4 |
+| 12 wheel steps, dense narrow | 25.5/25.7 → 15.0/18.5 | 97.8/101.5 → 94.9/97.2 | 361.9/365.5 → 358.9/361.2 |
+| Pan, dense narrow | 26.9/28.8 → 12.4/15.6 | 112.0/115.5 → 97.4/100.4 | 396.9/399.6 → 369.4/370.7 |
+
+**Clamped pan** went from 73 bitmap writes over eight timing trials (median eight during motion and nine including the trailing pass) to **zero**. The six compositor trials went from 57 writes to zero. The separate trusted-input check also wrote zero bitmaps. The instrumented drag regression confirmed zero calls to `drawBitmap` or `normalize` for a settled map. A reset queued during a held, clamped pan still produced its initial paint and exactly one color update.
+
+**Where time changed.** The detailed pass counted 534 visible runs and 441 in-bounds Y pixels on the first full zoom step. Those runs now need at most 534 initial native searches versus 235,494 per-pixel searches. Median raster plus submission fell from 35.5 to 8.5 ms on that step, from 31 to 8 ms during the wide burst, and from 36 to 9 ms during moving near-full pan. The first wide bitmap arrived in 10/12.6 ms versus 36/41.3 ms. The two full-step normalizations still took 92 and 95 ms over 5,475,816 candidate samples. Near-full pan took 69 and 71 ms to normalize. That work and the existing delay still dominate final wide-view latency.
+
+**Composite checks and limitations.** All 333 main and 112 dense map writes in the marker runs matched renderer composites. The original 45 ms matching cutoff would discard two late uploads. Inspection confirmed the full 6,905,568-byte camera payload after each write and before the next write, 62.4 and 95.8 ms to composite end. A 120 ms cutoff retained both and reproduced the original baseline statistics exactly. In separate compositor screenshots, all 11 consecutive camera transitions changed the map interior during each of the full burst, narrow burst and near-full pan. The full burst also changed on the trailing color frame.
+
+**Regressions and uncertainty.** The first full-step composite p95 rose from 56.1 to 61.7 ms. The narrow burst's composite interval p95 rose from 24.6 to 30.3 ms and its last-input-to-final p95 rose from 95.9 to 117.5 ms. Long Firefox refresh gaps coincided with the two delayed uploads above. The first full-step trial took 71.7 ms to composite despite writing its camera bitmap in about 9 ms. With six compositor trials the cause of these tail changes is inconclusive. In timing-only trials one wide burst submitted eight camera frames and one narrow burst submitted nine. The remaining bursts submitted all 12. One narrow burst in the compositor pass also submitted nine. Narrow and dense burst bitmap intervals increased by about 1 ms at the median, near the 24 ms offered cadence. The dense pan composite p95 differed by 0.1 ms.
+
+### Regression results
+
+All 90 application tests and three Node test files passed. Firefox passed native-grid selection, masking, AOV and integration, WebGL lifecycle and Canvas fallback, ordinary and duplicate-epoch ranges, box zoom at DPR 1 and 2, analysis, periodicity, the main smoke suite and the polish checks. The wheel installed through both pip and uv against the locked environment. Both installs served the measured scripts and opened the bundled FITS workspace.
+
+The original main smoke run timed out waiting for a simulated memory rejection on both revisions. Its disposable server left 634 KiB available for a 598.2 KiB native map, so rejection depended on concurrent preview work. Increasing only the test's competing reservation from 930 to 1,000 KiB leaves 550 KiB after the safety factor. The full suite then passed on both revisions with the same assertions. Application limits, loading and the G107 audit setup were unchanged.
+
+### Repeating the patch measurements
+
+Run from the viewer root. The full-series capture and comparison scripts are local to the audit PC under the ignored `build/rendering-patch/` directory, alongside the original `build/rendering-audit/` captures. The patch driver keeps the original `timing.js` byte for byte. It accepts a settled clamped pan with zero writes, verifies that the camera stayed fixed and requires an actual pointer release. The diagnostic pass counts time runs as the upper bound on initial searches. The gesture definitions and Firefox setup are given above.
+
+```sh
+runs=build/rendering-patch
+mkdir -p "$runs/tmp"
+export TMPDIR="$PWD/$runs/tmp" UV_CACHE_DIR="$PWD/$runs/uv-cache"
+export XDG_CACHE_HOME="$PWD/$runs/desktop-cache" PYTHONDONTWRITEBYTECODE=1
+scripts=src/rt4_simple_fits_viewer/static/scripts
+git hash-object "$scripts/dynamic_plot.js" "$scripts/plot_frame.js" "$scripts/viewer.js"
+git show b052a326ba46355abd23a31a31ffc2d04edb943b:src/rt4_simple_fits_viewer/static/scripts/dynamic_plot.js > "$runs/baseline.js"
+uv run --locked --offline --no-sync python "$runs/pixels.py"
+uv run --locked --offline --no-sync python "$runs/audit.py" timing --repeat 8
+uv run --locked --offline --no-sync python "$runs/audit.py" markers --repeat 6
+uv run --locked --offline --no-sync python "$runs/audit.py" profile
+uv run --locked --offline --no-sync python "$runs/audit.py" dense --repeat 6
+uv run --locked --offline --no-sync python "$runs/replace-interrupted.py"
+uv run --locked --offline --no-sync python "$runs/summarize.py"
+python3 "$runs/verify-metrics.py"
+python3 "$runs/compare.py"
+python3 "$runs/inspect-profile.py"
+```
+
+The following regressions run from the checked-in source and bundled fixtures independently of the desktop audit captures.
+
+```sh
+node --test tests/*.test.cjs
+uv run --locked python -m pytest -q
+uv run --locked python tests/browser_native_grids.py
+uv run --locked python tests/browser_renderer.py
+uv run --locked python tests/browser_renderer.py --no-webgl
+uv run --locked python tests/browser_renderer.py --ranges
+uv run --locked python tests/browser_renderer.py --ranges --duplicate-epochs
+uv run --locked python tests/browser_renderer.py --box-zoom --device-pixel-ratio 1
+uv run --locked python tests/browser_renderer.py --box-zoom --device-pixel-ratio 2
+uv run --locked python tests/browser_renderer.py --analysis
+uv run --locked python tests/browser_periodicity.py
+uv run --locked python tests/browser_smoke.py
+uv run --locked python tests/browser_smoke.py --polish-only
+```

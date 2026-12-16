@@ -423,8 +423,57 @@ def verify_velocity_average(browser, downloads, spectra, observation_ids):
     browser.pointer([{"type": "pointerMove", "x": 10, "y": 10}])
 
 
+def verify_clamped_pan(browser):
+    browser.until("""
+        const p = document.getElementById('dynamic-spectrum-chart').scientificPlot;
+        return p.bitmap && !p.frame.animation;
+    """, "Native map did not settle")
+    x, y = browser.js("""
+        const node = document.getElementById('dynamic-spectrum-chart'), p = node.scientificPlot;
+        const r = node.getBoundingClientRect(), f = p.frame;
+        const calls = window.panCalls = {change: 0, normalize: 0, drawBitmap: 0, putImageData: 0};
+        const change = f.options.change;
+        const hooks = [[f.options, 'change'], [p, 'normalize'], [p, 'drawBitmap'], [p.bitmap, 'putImageData']];
+        for (const [object, key] of hooks) {
+            const original = object[key];
+            object[key] = function (...args) {
+                calls[key]++;
+                return original.apply(this, args);
+            };
+        }
+        window.restorePanHooks = () => {
+            for (const [object, key] of hooks) delete object[key];
+            f.options.change = change;
+        };
+        return [Math.round(r.left + (f.rect.left + f.rect.right) / 2),
+                Math.round(r.top + (f.rect.top + f.rect.bottom) / 2)];
+    """)
+    start = [{"type": "pointerMove", "x": x, "y": y}, {"type": "pointerDown", "button": 1}]
+    move = {"type": "pointerMove", "x": x - 26, "y": y + 16, "duration": 120}
+    release = [{"type": "pointerUp", "button": 1}, {"type": "pause", "duration": 150}]
+    try:
+        browser.pointer([*start, move, *release])
+        assert browser.js("return window.panCalls") == dict(change=0, normalize=0, drawBitmap=0, putImageData=0)
+
+        # Reset explicitly requests a paint and an 85 ms trailing color update.
+        # Both must finish even while the next fully clamped drag is held.
+        browser.pointer(start)
+        browser.js("document.getElementById('dynamic-spectrum-chart').scientificPlot.frame.reset()")
+        browser.pointer([move])
+        browser.until("""
+            const f = document.getElementById('dynamic-spectrum-chart').scientificPlot.frame;
+            return f.drag?.moved && window.panCalls.normalize === 1 && !f.animation;
+        """, "Clamped pan dropped an already pending normalization")
+        browser.pointer(release)
+        assert browser.js("return window.panCalls") == dict(change=1, normalize=1, drawBitmap=2, putImageData=2)
+    finally:
+        browser.js("window.restorePanHooks()")
+    print("Clamped pan skipped the bitmap and preserved a pending color update.")
+
+
 def verify_native(browser, downloads, paths):
     upload(browser, paths)
+    verify_clamped_pan(browser)
     spectra = [FitsSpectrum(str(path), noise_estimator=POOLED_NOISE) for path in paths]
     timing = browser.js("""
         const p = document.getElementById('dynamic-spectrum-chart').scientificPlot;
