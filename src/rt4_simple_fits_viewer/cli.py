@@ -4,6 +4,7 @@ from math import ceil
 import webbrowser
 from threading import Timer
 from rt4_simple_fits_viewer import create_app
+from rt4_simple_fits_viewer.archive import ArchiveConfigError
 from waitress import serve
 import glob
 
@@ -40,6 +41,9 @@ def main():
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=5000)
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--archive-root", help="Read-only reduced FITS directory")
+    parser.add_argument("--archive-manifest", help="Existing rt4-archive-pilot-v1 JSON manifest")
+    parser.add_argument("--archive-dataset", action="append", help="Allowlisted G107 pilot dataset ID")
 
     args = parser.parse_args()
 
@@ -52,7 +56,13 @@ def main():
     if args.host in ("0.0.0.0", "::"):
         browser_host = "localhost"
     trusted_hosts = ["localhost", "127.0.0.1", "[::1]", browser_host]
-    app = create_app(initial_fits=fits_paths, config={"TRUSTED_HOSTS": trusted_hosts})
+    try:
+        app = create_app(initial_fits=fits_paths, config={
+            "TRUSTED_HOSTS": trusted_hosts, "ARCHIVE_ROOT": args.archive_root,
+            "ARCHIVE_MANIFEST": args.archive_manifest, "ARCHIVE_DATASETS": args.archive_dataset,
+        })
+    except ArchiveConfigError as exc:
+        parser.error(str(exc))
     url = f"http://{browser_host}:{args.port}"
 
     if not args.no_browser:

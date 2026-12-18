@@ -18,6 +18,7 @@ from ncu_salsa_rt4.noise import (
     SALSA_FITS_POLICY, desktop_noise,
 )
 
+from .archive import ArchiveMember, ArchiveMemberError
 
 STORAGE_FULL = (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC))
 
@@ -93,6 +94,15 @@ class Dataset:
 @contextmanager
 def input_path(source, local, directory, size, remaining, reservation):
     """Provide CFITSIO a path, with bounded scratch for streamed or gzip/bzip2 input."""
+    if isinstance(source, ArchiveMember):
+        reservation.resize(memory=remaining + size + 256 * 1024, temp=size)
+        path = Path(directory) / "spectrum.fits"
+        try:
+            source.stage(path)
+            yield path, size
+        finally:
+            path.unlink(missing_ok=True)
+        return
     with (source.open("rb") if local else nullcontext(source.stream)) as stream:
         stream.seek(0)
         magic = stream.read(3)
@@ -153,6 +163,11 @@ def load_dataset(sources, *, max_files=None, max_bytes=None, max_samples=None, r
         raise ViewerError("too_many_files", f"Choose at most {max_files} FITS files.", 413)
     sizes = []
     for source in sources:
+        if isinstance(source, ArchiveMember):
+            if reservation is None:
+                raise ValueError("Archive loading requires a resource reservation.")
+            sizes.append(source.size_bytes)
+            continue
         try:
             size = source.stat().st_size if isinstance(source, Path) else source.stream.seek(0, SEEK_END)
         except OSError:
@@ -201,6 +216,8 @@ def _decode_dataset(sources, sizes, max_samples, reservation, directory, noise_e
                     reservation.resize(memory=pending + max(decoded * 4, rows * (2 * fields + 96)) + 256 * 1024)
                     spectrum = FitsSpectrum(str(path), noise_estimator=salsa_estimator)
                     spectrum.viewer_properties = original_properties(path)
+                    if isinstance(source, ArchiveMember) and spectrum.mjd != source.mjd_utc:
+                        raise ArchiveMemberError(f"Archive member {name} disagrees with the manifest UTC MJD.")
                 reservation.resize(memory=pending + 256 * 1024)
         except EOFError:
             raise ViewerError("invalid_fits", f"{name} contains a truncated compressed FITS stream.") from None

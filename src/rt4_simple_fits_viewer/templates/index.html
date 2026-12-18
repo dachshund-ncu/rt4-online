@@ -7,6 +7,9 @@
             <img src="{{ url_for('static', filename=brand.icon) }}" alt="" width="24" height="24">
             <strong>{{ brand.name }}</strong>
         </span>
+        {% if archive_choices %}
+        <button type="button" class="control" id="open-archive" aria-haspopup="dialog">Archive</button>
+        {% endif %}
         {% if dataset_url %}
         <button type="button" id="open-loader" class="control">{{ icon('folder-open') }} Open Dataset…</button>
         <button type="button" id="back-to-welcome" class="control" data-shortcut="welcome">Back to Welcome</button>
@@ -29,6 +32,30 @@
     </div>
 </header>
 <main id="viewer" data-dataset-url="{{ dataset_url or '' }}">
+    {% if archive_choices %}
+    <dialog id="archive-dialog" aria-labelledby="archive-title">
+        <h2 id="archive-title">Archive</h2>
+        <form id="archive-form" method="post" action="{{ url_for('main.open_archive') }}">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="revision" value="{{ revision }}">
+            {% for id, count in archive_choices.items() %}
+            <label class="flex items-center gap-3">
+                <input type="radio" name="dataset_id" value="{{ id }}" required>
+                <span><strong>G107 / 6.7 GHz</strong><br>
+                    <span class="muted">g107p29 · CH3OH 6668 · {{ "{:,}".format(count) }} observations</span>
+                </span>
+            </label>
+            {% endfor %}
+            {% if revision %}<p class="mt-3">Opening this dataset will replace your current workspace.</p>{% endif %}
+            <p id="archive-status" role="status" class="mt-3"></p>
+            <div class="flex justify-end gap-2 mt-3">
+                <button type="button" id="cancel-archive" class="control">Cancel</button>
+                <button type="submit" class="control primary" disabled>Open in RT4SV++</button>
+            </div>
+        </form>
+    </dialog>
+    <script defer src="{{ url_for('static', filename='scripts/archive.js') }}"></script>
+    {% endif %}
     <section class="welcome" id="welcome" {% if dataset_url %}hidden{% endif %}>
         <div class="welcome-intro flex items-center gap-3">
             <img src="{{ url_for('static', filename=brand.icon) }}" alt="" width="46" height="46">

@@ -1,0 +1,298 @@
+"""Read-only inventory of reduced RT4 files. No catalog or workspace mutation."""
+
+import argparse
+import bz2
+from collections import Counter, defaultdict
+import csv
+import gzip
+from hashlib import sha256
+import json
+from math import isfinite
+import os
+from pathlib import Path
+import re
+from shutil import copyfileobj
+import stat
+from tempfile import TemporaryDirectory
+from zlib import error as ZlibError
+
+from fitsio import FITS
+from ncu_salsa_rt4 import FitsLoadError, FitsSpectrum
+from ncu_salsa_rt4.fits_spectrum import REST_TOLERANCE_HZ
+
+from .flags import FITS_NAME
+
+
+# Exact settings confirmed in the pilot. The 70 Hz difference is within
+# SALSA's legacy tolerance. Do not extend that tolerance to modern grids.
+LINES = {
+    "CH3OH 6668": (6_668_518_000, 6_668_518_070),
+    "CH3OH 12178": (12_178_595_000,),
+}
+BANDS = {"m_band": "CH3OH 6668", "x_band": "CH3OH 12178"}
+NAME = re.compile(r"([^_]+)_(?:[0-9]{6,8}(?:_AVR)?|[0-9]{5}noedt)\.fits", re.IGNORECASE)
+REST_KEYS = ("FREQ", "RESTFRQ", "RESTFREQ", "FREQ1", "FREQ2")
+CARDS = (*REST_KEYS, "OBJECT", "MOLECULE", "DATE-OBS", "TIME", "TIMESYS", "MJD-OBS",
+         "SRC_RA", "SRC_DEC", "EQUINOX", "AZ", "Z", "FRQ_MID", "FRQ_RANG")
+PROVENANCE = {
+    "source_label": "HDU 1 OBJECT (physical source unverified)",
+    "transition": "HDU 1 MOLECULE checked against RT4 FREQ in Hz and all supplied rest cards",
+    "verified_settings_hz": LINES,
+    "mjd_utc": "SALSA FitsSpectrum from HDU 1 DATE-OBS, UTC, days",
+    "hints": "Directory names and filename prefix only",
+}
+
+
+def walk(directory, relative=Path()):
+    """Open children relative to a pinned directory, never dereference a link."""
+    try:
+        names = sorted(os.listdir(directory))
+    except OSError as exc:
+        yield relative, "error", exc.strerror
+        return
+    for name in names:
+        path = relative / name
+        try:
+            mode = os.stat(name, dir_fd=directory, follow_symlinks=False).st_mode
+            if stat.S_ISDIR(mode):
+                child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
+                try:
+                    yield path, "directory", None
+                    yield from walk(child, path)
+                finally:
+                    os.close(child)
+            elif stat.S_ISLNK(mode):
+                yield path, "error", "Symlink skipped"
+            elif not stat.S_ISREG(mode):
+                yield path, "error", "Non-regular entry skipped"
+            elif FITS_NAME.search(name):
+                yield path, "fits", directory
+            else:
+                yield path, "auxiliary", None
+        except OSError as exc:
+            yield path, "error", exc.strerror
+
+
+def stage_file(directory, name, stage, row):
+    """Hash original bytes and give CFITSIO only a private, literal path."""
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    with os.fdopen(fd, "rb") as source:
+        before = os.fstat(fd)
+        if not stat.S_ISREG(before.st_mode):
+            raise ValueError("File type changed during scan")
+        digest = sha256()
+        with stage.open("wb") as target:
+            while block := source.read(256 * 1024):
+                digest.update(block)
+                target.write(block)
+        after = os.fstat(fd)
+        if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+            raise ValueError("File changed during scan")
+    row.update(size_bytes=before.st_size, sha256=digest.hexdigest())
+    with stage.open("rb") as raw:
+        opener = {b"\x1f\x8b": gzip.open, b"BZ": bz2.open}.get(raw.read(2))
+    if not opener:
+        return stage
+    expanded = stage.with_name("expanded.fits")
+    with opener(stage, "rb") as source, expanded.open("wb") as target:
+        copyfileobj(source, target)
+    return expanded
+
+
+def numeric(value):
+    return type(value) in (float, int) and isfinite(value)
+
+
+def read_cards(hdu, index, reasons):
+    # FITSHDR's dictionary interface silently collapses repeated keywords.
+    values = {}
+    for card in hdu.read_header_list():
+        key = card["name"]
+        if key not in CARDS:
+            continue
+        if key in values:
+            reasons.append(f"Repeated HDU {index} {key} card")
+        value = card["value"]
+        if isinstance(value, complex) or isinstance(value, float) and not isfinite(value):
+            reasons.append(f"Invalid HDU {index} {key} value")
+            value = repr(value)
+        values[key] = value
+    return values
+
+
+def header_issues(cards, primary, metadata, band, prefix):
+    source, line, hz = metadata.source_name, metadata.molecule, metadata.rest_frequency_hz
+    if source.strip().upper() in {"UNKNOWN", "UNDEFINED", "N/A", "NONE", "?"}:
+        yield "Unresolved OBJECT"
+    if prefix and prefix != source:
+        yield "Filename label disagrees with OBJECT"
+    if line not in LINES:
+        yield "Unrecognized MOLECULE transition"
+    elif hz not in LINES[line]:
+        yield "FREQ outside verified settings for MOLECULE"
+    elif metadata.has_polarization_rest and hz != LINES[line][0]:
+        yield "Legacy-only FREQ with polarization rest cards"
+    if band in BANDS and BANDS[band] != line:
+        yield "Band directory disagrees with MOLECULE"
+    if ("FREQ1" in cards) != ("FREQ2" in cards):
+        yield "Incomplete FREQ1/FREQ2 pair"
+    for issue in metadata.polarization_grid_mismatches:
+        yield f"Polarization grid conflict ({issue})"
+    for hdu, header in enumerate((primary, cards)):
+        for key in REST_KEYS:
+            if key in header and (not numeric(header[key]) or abs(header[key] - hz) > REST_TOLERANCE_HZ):
+                yield f"HDU {hdu} {key} disagrees with RT4 FREQ"
+        for key in ("OBJECT", "DATE-OBS", "MOLECULE"):
+            if key in header and header[key] != cards[key]:
+                yield f"HDU {hdu} {key} disagrees with HDU 1"
+        if "TIMESYS" in header and header["TIMESYS"] != "UTC":
+            yield f"HDU {hdu} TIMESYS is not UTC"
+        if "TIME" in header and header["TIME"] != metadata.iso_time:
+            yield f"HDU {hdu} TIME disagrees with DATE-OBS"
+        if "MJD-OBS" in header and (not numeric(header["MJD-OBS"]) or
+                                   abs(header["MJD-OBS"] - metadata.mjd) > 1e-9):
+            yield f"HDU {hdu} MJD-OBS disagrees with DATE-OBS"
+
+
+def read_observation(directory, path, stage):
+    row = {"path": path.as_posix(), "reasons": []}
+    match = NAME.fullmatch(path.name)
+    prefix = match[1] if match else None
+    if prefix:
+        row["filename_label"] = prefix
+    try:
+        staged = stage_file(directory, path.name, stage, row)
+        with FITS(str(staged)) as fits:
+            if len(fits) != 2:
+                row["reasons"].append("Expected a primary HDU and one RT4 spectrum extension")
+            for hdu, field in enumerate(("primary", "header")):
+                values = read_cards(fits[hdu], hdu, row["reasons"])
+                if values:
+                    row[field] = values
+        metadata = FitsSpectrum(str(staged)).to_record().metadata
+        row["mjd_utc"] = float(metadata.mjd)
+        row["reasons"].extend(header_issues(row["header"], row.get("primary", {}), metadata,
+                                            path.parent.name, prefix))
+    except FitsLoadError as exc:
+        # Keep the failing field and SALSA explanation without temporary paths.
+        detail = str(exc).partition(", ")[2].splitlines()[0]
+        row["reasons"].append(detail.replace(str(staged), path.name))
+    except (OSError, EOFError, ValueError, IndexError, TypeError, OverflowError, ZlibError) as exc:
+        row["reasons"].append(f"Unreadable FITS ({type(exc).__name__})")
+    return row
+
+
+def dataset(label, line, rows):
+    key = json.dumps([label, line], separators=(",", ":")).encode("ascii")
+    rows.sort(key=lambda row: (row["mjd_utc"], row["path"]))
+    return {
+        "dataset_id": "rt4-v1-" + sha256(key).hexdigest(),
+        "object": label, "physical_source_id": None, "transition": line,
+        "observation_count": len(rows),
+        "rest_frequencies_hz": sorted({row["header"]["FREQ"] for row in rows}),
+        "first_mjd_utc": rows[0]["mjd_utc"], "last_mjd_utc": rows[-1]["mjd_utc"],
+        "observations": rows,
+    }
+
+
+def inventory(root, stage):
+    directories = Counter({".": 0})
+    auxiliary, skipped, observations = [], [], []
+    labels = defaultdict(Counter)
+    locations = defaultdict(set)
+    copies = defaultdict(list)
+    descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        for path, kind, value in walk(descriptor):
+            if kind == "directory":
+                directories[path.as_posix()] = 0
+            elif kind == "auxiliary":
+                auxiliary.append(path.as_posix())
+            elif kind == "error":
+                skipped.append({"path": path.as_posix(), "reason": value})
+            else:
+                folder = path.parent.as_posix()
+                directories[folder] += 1
+                row = read_observation(value, path, stage)
+                observations.append(row)
+                if "sha256" in row:
+                    copies[row["sha256"]].append(row["path"])
+                label = row.get("header", {}).get("OBJECT")
+                if isinstance(label, str) and label.strip():
+                    labels[folder][label] += 1
+                    if path.parent.name in BANDS:
+                        locations[label].add(path.parent.parent.as_posix())
+    finally:
+        os.close(descriptor)
+
+    groups = defaultdict(list)
+    review = []
+    for row in observations:
+        header = row.get("header", {})
+        label = header.get("OBJECT")
+        if len(locations.get(label, ())) > 1:
+            row["reasons"].append("OBJECT appears in multiple source directories")
+        if row["reasons"]:
+            review.append(row)
+        else:
+            del row["reasons"]
+            groups[label, header["MOLECULE"]].append(row)
+    datasets = [dataset(*key, groups[key]) for key in sorted(groups)]
+    duplicates = [{"sha256": digest, "paths": sorted(paths)}
+                  for digest, paths in sorted(copies.items()) if len(paths) > 1]
+    summary = {
+        "fits_files": len(observations), "auxiliary_files": len(auxiliary),
+        "datasets": len(datasets), "candidate_files": len(observations) - len(review),
+        "review_files": len(review), "skipped_entries": len(skipped),
+        "duplicate_groups": len(duplicates),
+    }
+    return {
+        "manifest": {"schema": "rt4-archive-pilot-v1", "provenance": PROVENANCE, "datasets": datasets},
+        "inventory": {"summary": summary, "fits_per_directory": directories,
+                      "objects_per_directory": labels, "auxiliary_paths": auxiliary},
+        "review": {"files": review, "skipped": skipped,
+                   "multiple_labels": {k: v for k, v in labels.items() if len(v) > 1},
+                   "multiple_locations": {k: sorted(v) for k, v in locations.items() if len(v) > 1}},
+        "copies": duplicates,
+    }
+
+
+def run(root, output):
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError("--root must be a directory, not a symlink")
+    root = root.resolve(strict=True)
+    output = output.parent.resolve(strict=True) / output.name
+    if output.is_relative_to(root):
+        raise ValueError("Reports must be outside --root")
+    # Exclusive directory creation also prevents overwriting hard links to inputs.
+    output.mkdir(mode=0o700)
+    with TemporaryDirectory(dir=output) as scratch:
+        reports = inventory(root, Path(scratch) / "observation.fits")
+    for name, report in reports.items():
+        with (output / f"{name}.json").open("x", encoding="utf-8") as file:
+            json.dump(report, file, sort_keys=True, indent=2, allow_nan=False)
+            file.write("\n")
+    with (output / "datasets.csv").open("x", encoding="utf-8", newline="") as file:
+        fields = ["object", "transition", "observation_count", "first_mjd_utc", "last_mjd_utc", "dataset_id"]
+        writer = csv.DictWriter(file, fieldnames=fields, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(reports["manifest"]["datasets"])
+    return reports["inventory"]["summary"]
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--root", type=Path, required=True, help="Reduced FITS tree (read only)")
+    parser.add_argument("--dry-run", action="store_true", required=True, help="Only produce candidate reports")
+    parser.add_argument("--output-dir", type=Path, default=Path("rt4-archive-pilot"),
+                        help="New directory outside the tree (default: rt4-archive-pilot)")
+    args = parser.parse_args(argv)
+    try:
+        summary = run(args.root, args.output_dir)
+    except (ValueError, OSError) as exc:
+        parser.error(str(exc))
+    print(json.dumps(summary, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()

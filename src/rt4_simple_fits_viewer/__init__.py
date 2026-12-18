@@ -3,6 +3,7 @@ from secrets import token_hex
 
 from flask import Flask
 
+from .archive import configured_archive
 from .resources import Admission, MiB
 from .uploads import ViewerRequest
 from .workspaces import Workspaces
@@ -38,6 +39,9 @@ def create_app(initial_fits=None, config=None) -> Flask:
     )
     if config:
         app.config.update(config)
+    archive = configured_archive(app.config)
+    if archive:
+        app.extensions["archive"] = archive
     app.extensions["workspaces"] = Workspaces()
     app.extensions["resources"] = Admission(app.config)
 

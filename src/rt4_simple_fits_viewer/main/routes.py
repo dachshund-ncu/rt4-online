@@ -2,10 +2,11 @@
 
 from secrets import compare_digest, token_hex
 
-from flask import Blueprint, current_app, jsonify, redirect, render_template, request, session, url_for
+from flask import Blueprint, abort, current_app, jsonify, redirect, render_template, request, session, url_for
 from werkzeug.exceptions import RequestEntityTooLarge
 from ncu_salsa_rt4.noise import POOLED_NOISE
 
+from ..archive import ArchiveMemberError
 from ..datasets import STORAGE_FULL, ViewerError, load_dataset
 from ..flags import filter_uploads, FITS_NAME, MAX_FLAG_BYTES
 from ..uploads import READ_BLOCK, UploadSpool
@@ -54,6 +55,7 @@ def render_view(revision=None, message=None, status=200):
         dataset_url = url_for("api.dataset", dataset_id=revision.dataset.id, revision=revision.revision)
     return render_template(
         "index.html", brand=BRAND, dataset_url=dataset_url,
+        archive_choices={key: len(rows) for key, rows in current_app.extensions.get("archive", {}).items()},
         revision=revision.revision if revision else "",
         csrf=session.get("csrf", ""), message=message,
     ), status
@@ -157,6 +159,28 @@ def load_fits_file():
     if request.accept_mimetypes.best_match(["text/html", "application/json"]) == "application/json":
         return jsonify(location=url_for("main.index"), **({"excluded": excluded, "remaining": len(uploads)} if flags else {}))
     return redirect(url_for("main.index"), code=303)
+
+
+@bp.post("/archive/open")
+def open_archive():
+    archive = current_app.extensions.get("archive")
+    if not archive:
+        abort(404)
+    if request.mimetype != "application/x-www-form-urlencoded":
+        abort(415)
+    try:
+        expected = check_mutation()
+        ids = request.form.getlist("dataset_id")
+        if len(ids) != 1 or ids[0] not in archive:
+            raise ViewerError("archive_unavailable", "This archive dataset is unavailable.", 404)
+        admit(expected, archive[ids[0]])
+    except ArchiveMemberError as exc:
+        return jsonify(error={"code": "archive_member", "message": str(exc)}), 409
+    except ViewerError as exc:
+        return jsonify(error={"code": exc.code, "message": str(exc)}), exc.status
+    except MemoryError:
+        return jsonify(error={"code": "operation_memory", "message": "Insufficient memory to open the archive dataset."}), 503
+    return jsonify(location=url_for("main.index"))
 
 
 @bp.post("/close_dataset")
