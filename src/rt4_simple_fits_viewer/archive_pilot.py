@@ -6,6 +6,7 @@ from collections import Counter, defaultdict
 import csv
 import gzip
 from hashlib import sha256
+from io import BytesIO
 import json
 from math import isfinite
 import os
@@ -20,7 +21,9 @@ from fitsio import FITS
 from ncu_salsa_rt4 import FitsLoadError, FitsSpectrum
 from ncu_salsa_rt4.fits_spectrum import REST_TOLERANCE_HZ
 
-from .flags import FITS_NAME
+from .archive import FLAG_FILENAME
+from .datasets import ViewerError
+from .flags import FITS_NAME, MAX_FLAG_BYTES, exclusions
 
 
 # Exact settings confirmed in the pilot. The 70 Hz difference is within
@@ -68,7 +71,7 @@ def walk(directory, relative=Path()):
             elif FITS_NAME.search(name):
                 yield path, "fits", directory
             else:
-                yield path, "auxiliary", None
+                yield path, "auxiliary", directory
         except OSError as exc:
             yield path, "error", exc.strerror
 
@@ -195,12 +198,69 @@ def dataset(label, line, rows):
     }
 
 
+def read_sidecar(directory, path):
+    fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    with os.fdopen(fd, "rb") as stream:
+        before = os.fstat(fd)
+        if not stat.S_ISREG(before.st_mode):
+            raise ValueError("Flag file is not a regular file")
+        raw = stream.read(MAX_FLAG_BYTES + 1)
+        digest = sha256(raw)
+        # Pin even an oversized sidecar. A reviewed snapshot must never open
+        # as unflagged just because its file exceeds the parser limit.
+        while block := stream.read(256 * 1024):
+            digest.update(block)
+        size = stream.tell()
+        after = os.fstat(fd)
+    if before.st_size != size or before.st_mtime_ns != after.st_mtime_ns:
+        raise ValueError("Flag file changed during scan")
+    return {"path": path.as_posix(), "size_bytes": size, "sha256": digest.hexdigest()}, raw
+
+
+def associate_flags(datasets, sidecars, labels, issues):
+    """Keep automatic association local to one directory and literal candidate."""
+    by_folder = defaultdict(list)
+    for entry in datasets:
+        folders = {Path(row["path"]).parent for row in entry["observations"]}
+        if len(folders) == 1:
+            by_folder[next(iter(folders))].append(entry)
+        elif folders.intersection(sidecars):
+            issues.append({"dataset_id": entry["dataset_id"], "reason": "Members span multiple directories",
+                           "paths": sorted(sidecars[p][0]["path"] for p in folders.intersection(sidecars))})
+
+    for parent, (record, raw) in sidecars.items():
+        candidates = by_folder[parent]
+        if not candidates:
+            issues.append({**record, "reason": "No single-directory candidate here"})
+            continue
+        try:
+            names = exclusions(BytesIO(raw))
+        except ViewerError as exc:
+            issues.append({**record, "reason": str(exc)})
+            names = set()
+        shared = len(candidates) > 1 or len(labels[parent.as_posix()]) > 1
+        for entry in candidates:
+            basenames = [Path(row["path"]).name for row in entry["observations"]]
+            matched = [name for name in basenames if name in names]
+            if shared and not matched:
+                issues.append({**record, "dataset_id": entry["dataset_id"],
+                               "reason": "Shared directory without an exact match for this candidate"})
+                continue
+            entry["flag_file"] = record
+            leftovers = sorted(names.difference(basenames))
+            if leftovers or len(matched) == len(basenames):
+                issues.append({**record, "dataset_id": entry["dataset_id"], "unmatched": leftovers,
+                               "reason": "All observations flagged" if len(matched) == len(basenames)
+                               else "Unmatched flag names"})
+
+
 def inventory(root, stage):
     directories = Counter({".": 0})
     auxiliary, skipped, observations = [], [], []
     labels = defaultdict(Counter)
     locations = defaultdict(set)
     copies = defaultdict(list)
+    sidecars, flag_issues = {}, []
     descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         for path, kind, value in walk(descriptor):
@@ -208,6 +268,11 @@ def inventory(root, stage):
                 directories[path.as_posix()] = 0
             elif kind == "auxiliary":
                 auxiliary.append(path.as_posix())
+                if path.name == FLAG_FILENAME:
+                    try:
+                        sidecars[path.parent] = read_sidecar(value, path)
+                    except (OSError, ValueError) as exc:
+                        flag_issues.append({"path": path.as_posix(), "reason": str(exc)})
             elif kind == "error":
                 skipped.append({"path": path.as_posix(), "reason": value})
             else:
@@ -238,6 +303,7 @@ def inventory(root, stage):
             del row["reasons"]
             groups[label, header["MOLECULE"]].append(row)
     datasets = [dataset(*key, groups[key]) for key in sorted(groups)]
+    associate_flags(datasets, sidecars, labels, flag_issues)
     duplicates = [{"sha256": digest, "paths": sorted(paths)}
                   for digest, paths in sorted(copies.items()) if len(paths) > 1]
     summary = {
@@ -245,12 +311,14 @@ def inventory(root, stage):
         "datasets": len(datasets), "candidate_files": len(observations) - len(review),
         "review_files": len(review), "skipped_entries": len(skipped),
         "duplicate_groups": len(duplicates),
+        "datasets_with_flags": sum("flag_file" in entry for entry in datasets),
+        "flag_review_items": len(flag_issues),
     }
     return {
         "manifest": {"schema": "rt4-archive-pilot-v1", "provenance": PROVENANCE, "datasets": datasets},
         "inventory": {"summary": summary, "fits_per_directory": directories,
                       "objects_per_directory": labels, "auxiliary_paths": auxiliary},
-        "review": {"files": review, "skipped": skipped,
+        "review": {"files": review, "skipped": skipped, "flag_files": flag_issues,
                    "multiple_labels": {k: v for k, v in labels.items() if len(v) > 1},
                    "multiple_locations": {k: sorted(v) for k, v in locations.items() if len(v) > 1}},
         "copies": duplicates,

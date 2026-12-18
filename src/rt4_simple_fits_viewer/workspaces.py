@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from .api.periodicity import PeriodicityWorkspace
 from .datasets import Dataset, ViewerError
+from .flags import ArchiveFlags
 
 
 @dataclass(frozen=True)
@@ -14,6 +15,7 @@ class Revision:
     dataset: Dataset
     revision: str
     periodicity: PeriodicityWorkspace = field(default_factory=PeriodicityWorkspace, compare=False, repr=False)
+    flags: ArchiveFlags | None = None
 
 
 class Workspaces:
@@ -38,7 +40,7 @@ class Workspaces:
             self._entries[owner] = entry[0], now
             return entry[0]
 
-    def replace(self, owner, expected, dataset, *, ttl, capacity):
+    def replace(self, owner, expected, dataset, *, ttl, capacity, flags=None):
         with self._lock:
             now = monotonic()
             self._expire(now, ttl)
@@ -51,6 +53,6 @@ class Workspaces:
                 return None
             if entry is None and capacity is not None and len(self._entries) >= capacity:
                 raise ViewerError("workspace_limit", "All workspace slots are in use. Close a dataset or try again later.", 503)
-            revision = Revision(dataset, uuid4().hex)
+            revision = Revision(dataset, uuid4().hex, flags=flags)
             self._entries[owner] = revision, now
             return revision

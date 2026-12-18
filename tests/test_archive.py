@@ -36,9 +36,10 @@ def pilot(tmp_path):
     with fits.open(SAMPLES[0]) as hdus:
         hdus[1].header.update(OBJECT="Beta", MOLECULE="CH3OH 12178", FREQ=12178595000, RESTFRQ=12178595000)
         hdus.writeto(other / "x.fits")
-    (band / "flagged_obs.dat").write_text("a.fits\n")
     output = tmp_path / "reports"
     run(root, output)
+    # A legacy snapshot must ignore even a matching sidecar on disk.
+    (band / "flagged_obs.dat").write_text("a.fits\n")
     config = dict(TESTING=True, ARCHIVE_ROOT=root, ARCHIVE_MANIFEST=output / "manifest.json",
                   ARCHIVE_APPROVALS=tmp_path / "approvals.json")
     first, second, hidden = entries(config)

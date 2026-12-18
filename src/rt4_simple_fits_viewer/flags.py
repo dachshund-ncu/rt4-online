@@ -1,9 +1,12 @@
-"""Desktop-compatible upload flag lists; entries are names, never paths."""
+"""Desktop flag lists and immutable, session-local archive selections."""
 
+from dataclasses import dataclass, replace
+from io import BytesIO
 import re
 from pathlib import PureWindowsPath
 
-from .datasets import ViewerError
+from .archive import FLAG_FILENAME
+from .datasets import Dataset, ViewerError
 
 MAX_FLAG_BYTES = 1024 * 1024
 FITS_NAME = re.compile(r"\.(fits|fit|fts|fz)(\.(gz|bz2))?$", re.IGNORECASE)
@@ -31,12 +34,62 @@ def exclusions(stream):
     return names
 
 
+def unflagged(items, excluded, key):
+    remaining = [item for item in items if key(item) not in excluded]
+    if not remaining:
+        raise ViewerError("all_excluded", "No FITS observations remain after exclusions.")
+    return remaining
+
+
 def filter_uploads(uploads, flag=None):
     fits = [file for file in uploads if FITS_NAME.search(basename(file.filename))]
     if flag is None:
         return fits, 0
     names = exclusions(flag.stream)
-    remaining = [file for file in fits if basename(file.filename) not in names]
-    if not remaining:
-        raise ViewerError("all_excluded", "No FITS observations remain after exclusions.")
+    remaining = unflagged(fits, names, lambda file: basename(file.filename))
     return remaining, len(fits) - len(remaining)
+
+
+def archive_exclusions(sidecar, reservation):
+    if sidecar is None:
+        return set()
+    if sidecar.size_bytes > MAX_FLAG_BYTES:
+        raise ViewerError("flag_too_large", f"{FLAG_FILENAME} exceeds the 1 MiB limit.", 413)
+    reservation.resize(memory=40 * sidecar.size_bytes + 64 * 1024)
+    try:
+        names = exclusions(BytesIO(sidecar.verified_bytes()))
+    except ViewerError as exc:
+        raise ViewerError(exc.code, f"{FLAG_FILENAME}: {exc}", exc.status) from exc
+    reservation.materialized()
+    return names
+
+
+@dataclass(frozen=True)
+class ArchiveFlags:
+    """Keep excluded spectra available for restoration, outside the science selection."""
+
+    original: Dataset
+    archived: frozenset[str]
+    excluded: frozenset[str]
+    unmatched: int
+
+    @classmethod
+    def initial(cls, dataset, names):
+        filenames = [s.fits_original_fname for s in dataset._spectra]
+        flagged = frozenset(oid for oid, name in zip(dataset.observation_ids, filenames, strict=True)
+                            if name in names)
+        return cls(dataset, flagged, flagged, len(names.difference(filenames)))
+
+    def edited(self, ids):
+        excluded = frozenset(ids)
+        if not excluded.issubset(self.original.observation_ids):
+            raise ViewerError("unknown_observation", "Unknown observation in flag selection.")
+        return replace(self, excluded=excluded)
+
+    def active_dataset(self):
+        full = self.original
+        if not self.excluded:
+            return full
+        ids = tuple(unflagged(full.observation_ids, self.excluded, lambda oid: oid))
+        spectra = tuple(full.spectrum(oid) for oid in ids)
+        return replace(full, observation_ids=ids, _spectra=spectra, export_source_label=spectra[-1].sourcename)

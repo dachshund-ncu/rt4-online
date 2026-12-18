@@ -287,6 +287,9 @@
   .trace-swatch { flex: none; width: 12px; height: 8px; border-radius: 3px; }
   #flag-dialog { width: min(460px, calc(100vw - 24px)); }
   #flag-dialog select { width: 100%; margin: 10px 0; }
+  #archive-flags fieldset { height: min(42dvh, 360px); overflow: auto; min-width: 0; }
+  #archive-flags label { padding: 4px; overflow-wrap: anywhere; }
+  #archive-flags label:has(:checked) { background: var(--surface); font-weight: 650; }
   #periodicity-dialog { width: min(1120px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); }
   #periodicity-dialog h2 { margin: 0; }
   #periodicity-dialog h3 { font-weight: 650; }

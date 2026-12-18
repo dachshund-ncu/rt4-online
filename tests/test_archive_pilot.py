@@ -37,6 +37,14 @@ def test_exact_labels_and_verified_lines_with_legacy_rounding(tmp_path):
         ("CepA", "CH3OH 6668"), ("cepa", "CH3OH 12178"), ("cepa", "CH3OH 6668"),
     ]
     dataset = manifest["datasets"][-1]
+    assert dataset["flag_file"] == {
+        "path": "109.871+2.114/m_band/flagged_obs.dat",
+        "size_bytes": len(newer.name), "sha256": sha256(newer.name.encode()).hexdigest(),
+    }
+    assert all("flag_file" not in other for other in manifest["datasets"][:-1])
+    issue, = read(output, "review")["flag_files"]
+    assert issue["dataset_id"] == manifest["datasets"][0]["dataset_id"]
+    assert "Shared directory" in issue["reason"]
     assert dataset["physical_source_id"] is None
     assert dataset["observation_count"] == 2
     assert dataset["rest_frequencies_hz"] == [6668518000, 6668518070]
@@ -152,3 +160,18 @@ def test_cli_requires_explicit_dry_run_and_rejects_unsafe_destinations(tmp_path)
     summary = run(root, output)
     assert summary["fits_files"] == 0 and summary["skipped_entries"] == 2
     assert {r["path"] for r in read(output, "review")["skipped"]} == {"folder", "link.fits"}
+
+
+def test_multidirectory_candidate_does_not_inherit_first_sidecar(tmp_path):
+    root = tmp_path / "input"
+    for name in ("left", "right"):
+        folder = root / name
+        folder.mkdir(parents=True)
+        copyfile(SAMPLES[0], folder / "same.fits")
+    (root / "left/flagged_obs.dat").write_text("same.fits")
+    output = tmp_path / "reports"
+    run(root, output)
+    entry, = read(output, "manifest")["datasets"]
+    assert "flag_file" not in entry
+    assert any(r.get("dataset_id") == entry["dataset_id"] and "multiple directories" in r["reason"]
+               for r in read(output, "review")["flag_files"])

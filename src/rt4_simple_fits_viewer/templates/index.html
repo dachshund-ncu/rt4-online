@@ -57,6 +57,24 @@
             </div>
         </form>
     </dialog>
+    {% if flag_count is not none %}
+    <dialog id="archive-flags" aria-labelledby="archive-flags-title">
+        <h2 id="archive-flags-title">Observation flags</h2>
+        <p>Checked observations are excluded from plots, analysis and exports. Applying changes resets the plots and analysis in this session.</p>
+        <form method="post" action="{{ dataset_url }}/archive-flags">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="revision" value="{{ revision }}">
+            <input type="search" class="control mt-3" aria-label="Filter by filename" placeholder="Filter by filename">
+            <fieldset class="mt-3" aria-label="Excluded observations"></fieldset>
+            <p role="status" class="mt-3"></p>
+            <div class="flex justify-end gap-2 mt-3">
+                <button type="reset" class="control">Restore archived flags</button>
+                <button type="button" class="control">Cancel</button>
+                <button type="submit" class="control primary">Apply flags</button>
+            </div>
+        </form>
+    </dialog>
+    {% endif %}
     <script defer src="{{ url_for('static', filename='scripts/archive.js') }}"></script>
     {% endif %}
     <section class="welcome" id="welcome" {% if dataset_url %}hidden{% endif %}>
@@ -93,6 +111,9 @@
         <div class="work-area">
             <div class="toolbar workspace-tools flex flex-wrap items-center gap-2">
                 <button id="open-observations" type="button" class="control" aria-haspopup="dialog" disabled>Choose observation…</button>
+                {% if flag_count is not none %}
+                <button id="open-archive-flags" type="button" class="control" aria-haspopup="dialog">Flags ({{ flag_count }})…</button>
+                {% endif %}
                 <button id="open-properties" type="button" class="control" aria-haspopup="dialog" disabled>{{ icon('file-text') }} Properties…</button>
                 <label class="flex items-center gap-2">Polarization
                     <select id="polarization" class="control" aria-label="Dynamic spectrum polarization">

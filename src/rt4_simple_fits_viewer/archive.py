@@ -12,6 +12,7 @@ import stat
 
 
 SHA256 = re.compile(r"[0-9a-f]{64}")
+FLAG_FILENAME = "flagged_obs.dat"
 
 
 class ArchiveConfigError(ValueError):
@@ -23,12 +24,11 @@ class ArchiveMemberError(ValueError):
 
 
 @dataclass(frozen=True)
-class ArchiveMember:
+class ArchiveFile:
     root: Path
     path: Path
     size_bytes: int
     sha256: str
-    mjd_utc: float
 
     @property
     def filename(self):
@@ -49,8 +49,8 @@ class ArchiveMember:
         finally:
             os.close(directory)
 
-    def stage(self, target):
-        """Check the very bytes passed to SALSA, without reopening the source."""
+    def verified_bytes(self):
+        """Return the checked bytes without reopening the source."""
         try:
             with self._open() as source:
                 info = os.fstat(source.fileno())
@@ -61,7 +61,15 @@ class ArchiveMember:
             raise ArchiveMemberError(f"Archive member {self.filename} is missing, unsafe or unreadable.") from None
         if len(data) != self.size_bytes or sha256(data).hexdigest() != self.sha256:
             raise ArchiveMemberError(f"Archive member {self.filename} failed SHA-256 verification.")
-        target.write_bytes(data)
+        return data
+
+
+@dataclass(frozen=True)
+class ArchiveMember(ArchiveFile):
+    mjd_utc: float
+
+    def stage(self, target):
+        target.write_bytes(self.verified_bytes())
 
 
 @dataclass(frozen=True)
@@ -70,6 +78,7 @@ class ApprovedDataset:
     transition_label: str
     display_label: str | None
     members: tuple[ArchiveMember, ...]
+    flag_file: ArchiveFile | None
 
 
 def entry_sha256(entry):
@@ -167,6 +176,13 @@ def validate_entry(entry):
         if previous is not None and mjd < previous:
             raise ArchiveConfigError(f"Dataset {key} is not in chronological order at member {number}.")
         previous = mjd
+    if "flag_file" in entry:
+        flag = entry["flag_file"]
+        expected = Path(rows[0]["path"]).with_name(FLAG_FILENAME).as_posix()
+        if (not isinstance(flag, dict) or flag.get("path") != expected
+                or type(flag.get("size_bytes")) is not int or flag["size_bytes"] < 0
+                or not isinstance(flag.get("sha256"), str) or not SHA256.fullmatch(flag["sha256"])):
+            raise ArchiveConfigError(f"Dataset {key} requires a valid {FLAG_FILENAME} record beside the first member.")
 
 
 def configured_archive(config):
@@ -198,7 +214,10 @@ def configured_archive(config):
             raise ArchiveConfigError(f"Snapshot mismatch for {key}. Review the manifest entry and its approval.")
         members = tuple(ArchiveMember(root, Path(row["path"]), row["size_bytes"], row["sha256"],
                                       row["mjd_utc"]) for row in entry["observations"])
-        archive[key] = ApprovedDataset(entry["object"], entry["transition"], approval.get("display_label"), members)
+        flag = entry.get("flag_file")
+        sidecar = ArchiveFile(root, Path(flag["path"]), flag["size_bytes"], flag["sha256"]) if flag else None
+        archive[key] = ApprovedDataset(entry["object"], entry["transition"], approval.get("display_label"),
+                                       members, sidecar)
     return archive
 
 
@@ -215,6 +234,7 @@ def inspect_main(argv=None):
             result = entry
         else:
             result = {key: entry[key] for key in ("dataset_id", "object", "transition", "observation_count")}
+            result["flag_file"] = entry.get("flag_file")
             result["entry_sha256"] = entry_sha256(entry)
         print(json.dumps(result, indent=2, sort_keys=True, allow_nan=False))
     except ValueError as exc:

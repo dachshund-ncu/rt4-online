@@ -10,7 +10,7 @@ The candidate manifest describes what the dry run found. A separate operator-mai
 
 Keep the existing `--archive-root` and `--archive-manifest` paths. Replace `--archive-dataset ID` with `--archive-approvals FILE`. For `create_app(config=...)`, keep `ARCHIVE_ROOT` and `ARCHIVE_MANIFEST` and replace `ARCHIVE_DATASETS` with `ARCHIVE_APPROVALS`, a path to the approvals file. The old ID-only configuration is rejected.
 
-From `/home/michu/git/rt4-simple-fits-viewer`, this command uses the [G107 example approvals file](rt4-archive-approvals.example.json) and the existing dry run. The example carries the original G107 ID and digest unchanged. It is only read when explicitly configured.
+From `/home/michu/git/rt4-simple-fits-viewer`, this command uses the [G107 example approvals file](rt4-archive-approvals.example.json) and the existing dry run. The example carries the original G107 ID and digest unchanged. This opens an **unflagged** snapshot. See [archived observation flags](#archived-observation-flags) for migration. It is only read when explicitly configured.
 
 ```sh
 uv run --locked rt4fv \
@@ -43,7 +43,7 @@ Use a UTF-8 JSON object with `schema` equal to `rt4-archive-approvals-v1` and a 
 | Field | Requirement | Meaning |
 | --- | --- | --- |
 | `dataset_id` | Required, unique, nonblank string | Exact candidate ID. It must match one and only one manifest entry. |
-| `entry_sha256` | Required, 64 lowercase hexadecimal digits | Expected SHA-256 of that complete candidate entry, including ordered membership, metadata, file sizes and file hashes. |
+| `entry_sha256` | Required, 64 lowercase hexadecimal digits | Expected SHA-256 of that complete candidate entry, including ordered membership, metadata, file sizes, file hashes and any declared flag file. |
 | `display_label` | Optional, nonblank string | Chooser title only. The literal source label, transition and observation count remain visible. It does not alter FITS metadata, source identity or the digest. |
 
 The ID persists across membership changes. The digest selects one snapshot of that ID. The [server and inspection command](../src/rt4_simple_fits_viewer/archive.py) both hash the UTF-8 bytes of `json.dumps(entry, sort_keys=True, separators=(",", ":"), allow_nan=False)` with Python's default ASCII escaping. This preserves the original pilot serialization for valid JSON. Array order matters, including the order of equal-MJD observations. Object key order and JSON file formatting do not affect the result. The SHA-256 of the entire manifest recorded below identifies the inventory run and cannot be used as an entry pin.
@@ -77,9 +77,9 @@ uv run --locked rt4-archive-inspect --manifest "$manifest" --dataset-id "$id"
 
 The generated manifest lives in the ignored `build/rt4-archive-pilot/` directory on this machine. Neither configuration file is implicitly supplied by the wheel. The server retains only approved choices and their ordered member lists. It never runs the initializer, scans directories or hashes FITS on startup or page views.
 
-On open, the [workspace route](../src/rt4_simple_fits_viewer/main/routes.py) checks the selected ID against the same approved collection used by the chooser. The [admission path](../src/rt4_simple_fits_viewer/datasets.py) enforces load concurrency, memory, temporary space, file, byte and sample limits. This Linux pilot opens relative paths beneath the configured root without following links. It checks regular-file type, byte count and SHA-256, then stages those same bytes one file at a time for SALSA and verifies the decoded UTC MJD. Only after every member passes and the expected revision still matches does the server replace the workspace. Archive paths stay server-side. No aliases, flags, review files or unlisted FITS participate.
+On open, the [workspace route](../src/rt4_simple_fits_viewer/main/routes.py) checks the selected ID against the same approved collection used by the chooser. The [admission path](../src/rt4_simple_fits_viewer/datasets.py) enforces load concurrency, memory, temporary space, file, byte and sample limits. This Linux pilot opens relative paths beneath the configured root without following links. It checks regular-file type, byte count and SHA-256, then stages those same bytes one file at a time for SALSA and verifies the decoded UTC MJD. Only after every member passes and the expected revision still matches does the server replace the workspace. Archive paths stay server-side. The viewer reads only the approved FITS and any explicitly pinned flag file. It never follows paths in flag records or consults nearby lists, aliases or review files.
 
-### Verification
+### Verification of the original unflagged pilot
 
 ```sh
 uv run --locked python -m pytest -q
@@ -96,6 +96,75 @@ All **140 application tests passed**, including [39 archive access checks](../te
 
 Zoom and reset worked. The chooser independently selected `g107p29_59813202.fits` and `g107p29_59813noedt.fits` at UTC MJD 59813.19805555556, then the final observation. A missing member under a disposable empty root preserved a seeded workspace's revision, selection and zoom. Separate launches without archive options opened all five sample files via browser upload and CLI glob. The pip and uv wheel installations passed dependency checks. The pip-installed launcher also passed the real G107 check and the full standalone Firefox smoke suite, including replacement failures, plotting, downloads and resource limits.
 
+## Archived observation flags
+
+### Desktop 2.20 and Online matching
+
+The reference was the local Desktop tag `2.20` at `5c4a3b8f91e8a17c22dbd86469270536a6723077`. See [observation_flags.cpp](../../rt4svpp/data/observation_flags.cpp) for resolution and parsing, [spectral_container.cpp](../../rt4svpp/data/spectral_container.cpp) for load and append, and [observation_io.cpp](../../rt4svpp/data/observation_io.cpp) for input order.
+
+* Desktop looks beside the first resolved input for the default `flagged_obs.dat`. An absent default means no exclusions. Desktop can also accept a manually chosen list. Its flag action appends a basename for subsequent loads.
+* On Linux, split on LF, remove one trailing CR per line, skip empty lines and take the final component after `/`. Compare **exact, case-sensitive basenames**. Spaces and tabs matter. There is no comment syntax, suffix substitution, alias resolution, MJD comparison, time unit or tolerance. A final newline is optional.
+* Duplicate keys are redundant. One key excludes every occurrence with that name. Equal MJDs with different filenames remain independent. Unmatched names, even numeric strings, exclude nothing. A list excluding the entire selection fails. An embedded byte below 32 other than TAB after line splitting and CR removal invalidates the list.
+* Online uses the [existing upload parser](../src/rt4_simple_fits_viewer/flags.py) with its 1 MiB maximum and strict UTF-8. Linux Desktop accepted an invalid UTF-8 byte in a test record as an unmatched byte string. Online rejects it to avoid interpreting a damaged name. Empty files are valid. Standalone uploads retain their optional flag chooser and pre-decode exclusions. CLI globs do not search for flags.
+
+### Manifest and operator migration
+
+The `rt4-archive-pilot-v1` dataset entry may now contain this additional field. The G107 example uses the full root-relative path and the digest of the original 22 bytes.
+
+```json
+{
+  "flag_file": {
+    "path": "107.29+5.64/m_band/flagged_obs.dat",
+    "size_bytes": 22,
+    "sha256": "ff76feb70015b1826c7b3cc4e6faa22b698345842fb7435b376df2521b2c35fd"
+  }
+}
+```
+
+The [initializer](../src/rt4_simple_fits_viewer/archive_pilot.py) keeps every FITS occurrence in the manifest. For automatic association all members must share a directory with the exact sidecar. In a directory with several candidate groups or literal OBJECT labels, each candidate needs an exact basename match to receive that file. A single unambiguous directory can have a list with no matches. The record pins the whole file, including unmatched lines. Parent directories, neighboring bands and possible aliases supply no defaults. Multiple directories, shared folders with no matching name, orphan lists, malformed lists, unmatched keys and fully excluded candidates need review. Check both `review.json` fields `flag_files` and `skipped` before approval.
+
+**Omission means unflagged**, even if a file appears later on disk. A declared record must name `flagged_obs.dat` beside the first manifest member. The original entry serialization includes that entire record. A change to the path, size or digest changes the entry pin while preserving the dataset ID. Old manifests continue to work with their original approvals.
+
+1. [Run the initializer](#run-the-initializer) into a fresh output directory. Review the sidecar bytes, matches and leftovers alongside the full membership diff using [the inspection procedure](#review-a-candidate-and-update-a-pin). Use `manifest=build/rt4-archive-flags/manifest.json` for the flagged run on this machine.
+2. If accepted, put the new entry digest in the operator-owned approvals file manually. For this G107 run the inspected entry digest was `25caddc8e5ed9e409c1c30af26039d1d0cc7332bbe0e6093c0465d1a1f800079`. The shipped example still pins the original unflagged entry. Neither the viewer nor the inspector edits approvals.
+3. Restart with the reviewed pair. For example, with operator approvals at `build/operator-approvals.json`, run the following command.
+
+```sh
+uv run --locked rt4fv \
+  --archive-root /home/michu/Data/metvar_archive/fits_sources \
+  --archive-manifest build/rt4-archive-flags/manifest.json \
+  --archive-approvals build/operator-approvals.json
+```
+
+### Workspace behavior
+
+Opening verifies the declared sidecar through the same no-follow file access as FITS. The parser receives exactly the bytes checked against its size and SHA-256. A missing, changed, unreadable or malformed declared file fails the open. Startup reads only configuration and manifest data. Every FITS, including an excluded occurrence, still passes integrity checks, resource limits and admission so that it can be restored. Desktop skips decoding excluded observations. Online retains them in memory and publishes only the active ordered selection to the existing science services.
+
+The Archive chooser shows the original count. **Flags (N)…** shows the current number excluded. Open it to search filenames, check or clear individual occurrences, or choose **Restore archived flags**. **Apply flags** creates a fresh revision in the owning session and resets plots and analysis. The revision-scoped `archive-flags` API lists original observation IDs, archived and current states, and a count of distinct unmatched keys. Changes require the signed session, CSRF token and expected revision. The selected IDs drive the ordinary dataset used for observation selection, spectra, light curves, diagnostics, averages, integration and exports. A failed edit leaves the previous revision intact. Reopening Archive verifies the snapshot anew and resets overrides. The viewer writes no flags, FITS or configuration files.
+
+### Flag verification on the supplied copy
+
+The dry run in `build/rt4-archive-flags/` produced manifest SHA-256 `0b356549fe34d16770c8fcfdee910991dd60787e5147029e1e3e041f885463ec`. Removing only `flag_file` from the 401 entries reproduced every previous entry exactly. Of 140 lists, 137 attached to 137 candidates. There were 35 review items across candidates and files, comprising 18 shared-folder cases without a match, 16 lists with unmatched keys and one folder without a candidate. The three unassigned lists were in `108.184+5.519/m_band`, `25.411+0.105/m_band` and `45.467+0.053/m_band`. Historical names cannot safely identify which aliases or reprocessed files the observer intended.
+
+For **g107p29 / CH3OH 6668**, the one M-band record matched `g107p29_59967885.fits` (occurrence 3,111, UTC MJD 59967.880428240744). **Zero leftovers**. The X-band records `xc107p29_59597272.fits` and `xc107p29_59682896.fits` belong to a separate file and were outside this selection. Only G107 M-band received a disposable test approval.
+
+A local C++ probe linked the tagged Desktop data sources, passed all 3,339 manifest paths in order to `spectral_container::load` and printed each surviving `observation(i).filename`. Online returned the identical ordered 3,338 filenames and preserved both equal-MJD observations. In the [disposable comparison](../tests/test_archive_flags.py), four identical-epoch inputs named `tie.fits`, `tie.fits`, `other.fits` and `spaced .fits` yielded only the last two in both loaders. Path-prefixed and repeated keys excluded both copies. Case differences, leading whitespace, numeric text and an unknown name stayed unmatched. Both rejected embedded NUL, a second CR and complete exclusion.
+
+Repeat the Firefox check using the reviewed approvals file. Optionally add `--desktop-filenames FILE` with the ordered Desktop output, one surviving basename per line.
+
+```sh
+uv run --locked python tests/browser_archive.py \
+  --root /home/michu/Data/metvar_archive/fits_sources \
+  --manifest build/rt4-archive-flags/manifest.json \
+  --approvals build/operator-approvals.json
+```
+
+Firefox opened G107 without uploading FITS, selected both tied epochs, zoomed and reset. Restoring the archived occurrence brought the total to 3,339. Excluding the first occurrence then left 3,338. Before and after this swap the ordered IDs in the scientific responses, times, native grids and 6,836,224 samples per polarization agreed with the respective selections and direct FITS loads.
+
+All **158 application tests** passed, including 62 archive checks. Three Node test suites passed. Tests checked independent sessions, restoring individual copies, reopening the original selection, stale revisions and CSRF. They verified active IDs in the native map, light curve, diagnostics, mean and integration responses and the row count in integrated CSV. Missing, linked, resized, hash-mismatched or unusable sidecars preserved the active workspace. A change to the sidecar alone required explicit reapproval. Pairing the original example approval with the new G107 manifest also failed at startup as expected.
+
+The pip-installed wheel with locked dependencies and the offline uv wheel installation passed dependency checks. Firefox exercised both the new flagged and original unflagged snapshots, failed replacement with an intact selection and zoom, standalone upload, CLI glob and the full standalone browser smoke suite. A repeat inventory produced all five reports byte for byte. Before and after verification, all 59,821 archive files had identical paths, sizes, modification times, inodes and SHA-256 values. Checksums also agreed for the original manifest, example approvals and five bundled FITS.
+
 ## Run the initializer
 
 From the viewer repository on Linux, choose a **new output directory** with an existing parent outside the input tree.
@@ -103,7 +172,7 @@ From the viewer repository on Linux, choose a **new output directory** with an e
 ```sh
 uv run --locked rt4-archive-init --dry-run \
   --root /home/michu/Data/metvar_archive/fits_sources \
-  --output-dir build/rt4-archive-pilot
+  --output-dir build/rt4-archive-flags
 ```
 
 Both `--root` and `--dry-run` are mandatory. The default destination is `./rt4-archive-pilot`. Use a different directory for each run. The CLI rejects a symlink root, resolves the output parent before checking containment and refuses to reuse an existing destination. It opens input children relative to directory descriptors with no symlink traversal. It lists skipped links and special files in the review report. It hashes the original bytes and uses private scratch files inside the output directory so CFITSIO only sees staged filenames. Scratch is removed after scanning.
@@ -121,7 +190,7 @@ The copy had **59,821 regular files**, no symlinks, and 334 top-level directory 
 
 The ordinary digit strings were 6–8 characters long. The three five-digit `noedt` names belonged to `g107p29`, `g11p904` and `g192p60`. Prefixes include compact coordinate-like labels, `cepa`, `w3oh`, `s231` and several X-band naming conventions. Numeric filename fragments never supply an epoch. Even byte-identical copies can have different digit strings.
 
-Each FITS was 25,920 bytes, totaling 1,537,989,120 bytes. The other 485 files included 320 `lista`, 140 `flagged_obs.dat`, other lists, ASCII exports and Python scripts. Four files were at the root and one `lista` directly under `109.871+2.114`. The scan uses the [viewer suffix rule](../src/rt4_simple_fits_viewer/flags.py) for FITS candidates, including compressed inputs. Auxiliary paths are inventoried without executing scripts or interpreting lists.
+Each FITS was 25,920 bytes, totaling 1,537,989,120 bytes. The other 485 files included 320 `lista`, 140 `flagged_obs.dat`, other lists, ASCII exports and Python scripts. Four files were at the root and one `lista` directly under `109.871+2.114`. The scan uses the [viewer suffix rule](../src/rt4_simple_fits_viewer/flags.py) for FITS candidates, including compressed inputs. Only the exact auxiliary name `flagged_obs.dat` is parsed. The initializer never executes scripts.
 
 ## Evidence and grouping policy
 
@@ -147,9 +216,9 @@ The 70 Hz difference between the M-band settings is within [SALSA’s 100 Hz leg
 
 | File | Contents |
 | --- | --- |
-| `manifest.json` | `rt4-archive-pilot-v1`, shared evidence rules and accepted datasets sorted by exact `object`, then `transition`. Each has `dataset_id`, null `physical_source_id`, `rest_frequencies_hz`, `observation_count`, inclusive `first_mjd_utc` and `last_mjd_utc`, and `observations`. |
+| `manifest.json` | `rt4-archive-pilot-v1`, shared evidence rules and accepted datasets sorted by exact `object`, then `transition`. Each has `dataset_id`, null `physical_source_id`, `rest_frequencies_hz`, `observation_count`, inclusive `first_mjd_utc` and `last_mjd_utc`, `observations` and an optional `flag_file`. |
 | `datasets.csv` | Complete one-row-per-label-and-transition summary with counts, MJD limits and dataset IDs. |
-| `review.json` | Excluded `files` with relative paths, available evidence and `reasons`. `skipped` covers traversal exceptions. `multiple_locations` and `multiple_labels` expose source conflicts and possible aliases. The latter is advisory. |
+| `review.json` | Excluded `files` with relative paths, available evidence and `reasons`. `flag_files` records sidecar issues separately. `skipped` covers traversal exceptions. `multiple_locations` and `multiple_labels` expose source conflicts and possible aliases. The latter is advisory. |
 | `copies.json` | Every repeated FITS SHA-256 and its sorted paths across candidates and review. No preferred copy is chosen. |
 | `inventory.json` | Counts, direct FITS counts per directory including zeros, exact object histograms and auxiliary paths. |
 
@@ -179,6 +248,6 @@ The 401 literal labels represent 331 directories across both lines. The CSV list
 
 There were 59 band directories with multiple labels, 38 still containing separate candidate labels after exclusions. In 114 candidate groups the recorded source coordinate pairs vary, including formatting differences. A maintainer needs to approve alias and coordinate associations, historical quality-list semantics, and any preferred-product policy. The candidate grouping alone gives no assurance of common grids, units or scientific suitability for joint analysis.
 
-All **31 equal-MJD pairs** within candidates remained in the manifest. Twenty-seven pairs differed in bytes, four matched exactly. The four matching pairs span `g11p034`, `g11p904`, `g174p201` and `g183p34`. There were 59,332 distinct FITS digests overall. All 59,336 paths were accounted for exactly once between manifest and review. Independent checks of byte counts and hashes agreed with the input copy. The manifest SHA-256 was `1899a8dfee6fb72d94286b07413b37f6c65ea95e83732a5dad920c4aff8d6eab`.
+All **31 equal-MJD pairs** within candidates remained in the manifest. Twenty-seven pairs differed in bytes, four matched exactly. The four matching pairs span `g11p034`, `g11p904`, `g174p201` and `g183p34`. There were 59,332 distinct FITS digests overall. All 59,336 paths were accounted for exactly once between manifest and review. Independent checks of byte counts and hashes agreed with the input copy. The original unflagged manifest SHA-256 was `1899a8dfee6fb72d94286b07413b37f6c65ea95e83732a5dad920c4aff8d6eab`.
 
-The locked CLI and a pip-installed wheel using the same pinned dependencies produced byte-identical copies of all five reports. All 101 application tests passed. Run `uv run --locked python -m pytest -q tests/test_archive_pilot.py` for the focused regressions. Use `diff -r` on two fresh output directories to compare complete runs.
+For the original inventory, the locked CLI and a pip-installed wheel using the same pinned dependencies produced byte-identical copies of all five reports. All 101 application tests passed. Run `uv run --locked python -m pytest -q tests/test_archive_pilot.py` for the focused regressions. Use `diff -r` on two fresh output directories to compare complete runs.

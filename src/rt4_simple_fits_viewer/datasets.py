@@ -191,7 +191,9 @@ def _decode_dataset(sources, sizes, max_samples, reservation, directory, noise_e
     for source, size in zip(sources, sizes):
         local = isinstance(source, Path)
         filename = source.name if local else source.filename.rsplit("/", 1)[-1]
-        name = PureWindowsPath(filename).name
+        # Manifest members already have exact POSIX basenames. A colon in
+        # one of those names must not be interpreted as a drive prefix.
+        name = filename if isinstance(source, ArchiveMember) else PureWindowsPath(filename).name
         try:
             if reservation is None:
                 spectrum = FitsSpectrum(str(source) if local else source, noise_estimator=salsa_estimator)

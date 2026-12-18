@@ -6,9 +6,9 @@ from flask import Blueprint, abort, current_app, jsonify, redirect, render_templ
 from werkzeug.exceptions import RequestEntityTooLarge
 from ncu_salsa_rt4.noise import POOLED_NOISE
 
-from ..archive import ArchiveMemberError
+from ..archive import ApprovedDataset, ArchiveMemberError
 from ..datasets import STORAGE_FULL, ViewerError, load_dataset
-from ..flags import filter_uploads, FITS_NAME, MAX_FLAG_BYTES
+from ..flags import ArchiveFlags, archive_exclusions, filter_uploads, FITS_NAME, MAX_FLAG_BYTES
 from ..uploads import READ_BLOCK, UploadSpool
 
 bp = Blueprint("main", __name__)
@@ -29,16 +29,21 @@ def current_revision():
     return current_app.extensions["workspaces"].current(owner, current_app.config["WORKSPACE_TTL"])
 
 
-def replace_revision(expected, dataset):
+def replace_revision(expected, dataset, *, flags=None):
     return current_app.extensions["workspaces"].replace(
         session["workspace"], expected, dataset,
         ttl=current_app.config["WORKSPACE_TTL"],
         capacity=current_app.config["WORKSPACE_CAPACITY"],
+        flags=flags,
     )
 
 
 def admit(expected, sources, noise_estimator=POOLED_NOISE):
     with current_app.extensions["resources"].begin("load") as reservation:
+        names = None
+        if isinstance(sources, ApprovedDataset):
+            names = archive_exclusions(sources.flag_file, reservation)
+            sources = sources.members
         dataset = load_dataset(
             sources,
             max_files=current_app.config["FITS_MAX_FILES"],
@@ -46,6 +51,9 @@ def admit(expected, sources, noise_estimator=POOLED_NOISE):
             max_samples=current_app.config["FITS_MAX_SAMPLES"],
             reservation=reservation, noise_estimator=noise_estimator,
         )
+        if names is not None:
+            flags = ArchiveFlags.initial(dataset, names)
+            return replace_revision(expected, flags.active_dataset(), flags=flags)
         return replace_revision(expected, dataset)
 
 
@@ -56,6 +64,7 @@ def render_view(revision=None, message=None, status=200):
     return render_template(
         "index.html", brand=BRAND, dataset_url=dataset_url,
         archive_choices=current_app.extensions.get("archive"),
+        flag_count=len(revision.flags.excluded) if revision and revision.flags else None,
         revision=revision.revision if revision else "",
         csrf=session.get("csrf", ""), message=message,
     ), status
@@ -173,7 +182,7 @@ def open_archive():
         ids = request.form.getlist("dataset_id")
         if len(ids) != 1 or ids[0] not in archive:
             raise ViewerError("archive_unavailable", "This archive dataset is unavailable.", 404)
-        admit(expected, archive[ids[0]].members)
+        admit(expected, archive[ids[0]])
     except ArchiveMemberError as exc:
         return jsonify(error={"code": "archive_member", "message": str(exc)}), 409
     except ViewerError as exc:

@@ -9,7 +9,7 @@ from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.wsgi import wrap_file
 
 from ..datasets import ViewerError
-from ..main.routes import current_revision
+from ..main.routes import check_mutation, current_revision, replace_revision
 from .analysis import (average_estimate, averaged_spectrum, diagnostic_data, diagnostic_estimate, epoch_slice,
                        integrated_light_curve, integration_estimate, physical_integration, velocity_average,
                        velocity_average_estimate)
@@ -116,6 +116,32 @@ def binary_body(ticket, dataset_id, revision, kind, data):
 def array_response(dataset_id, revision, kind, binary_estimate, produce):
     return reserved_response("science", binary_estimate,
                              lambda ticket: binary_body(ticket, dataset_id, revision, kind, produce()))
+
+
+@bp.route("/archive-flags", methods=["GET", "POST"])
+def archive_flags(dataset_id, revision):
+    flags = owned_revision(dataset_id, revision).flags
+    if flags is None:
+        raise ViewerError("not_archive", "This workspace has no archive observations.", 404)
+    original = flags.original
+    count = len(original.observation_ids)
+    if request.method == "POST":
+        if request.mimetype != "application/x-www-form-urlencoded":
+            raise ViewerError("invalid_flags", "Expected a flag selection form.", 415)
+        if check_mutation() != revision:
+            raise ViewerError("stale_workspace", "Reload the workspace before changing flags.", 409)
+        with current_app.extensions["resources"].begin("load", memory=BASE + count * 512):
+            edited = flags.edited(request.form.getlist("excluded"))
+            replace_revision(revision, edited.active_dataset(), flags=edited)
+        return jsonify(location=url_for("main.index"))
+
+    def selection():
+        return dict(unmatched=flags.unmatched, observations=[
+            dict(observation(original, oid), archived=oid in flags.archived, excluded=oid in flags.excluded)
+            for oid in original.observation_ids
+        ])
+
+    return science_response(dataset_id, revision, BASE + count * 4096, selection)
 
 
 @bp.get("")
