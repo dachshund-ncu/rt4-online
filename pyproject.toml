@@ -19,6 +19,7 @@ dev = ["pytest"]
 [project.scripts]
 rt4fv = "rt4_simple_fits_viewer.cli:main"
 rt4-archive-init = "rt4_simple_fits_viewer.archive_pilot:main"
+rt4-archive-inspect = "rt4_simple_fits_viewer.archive:inspect_main"
 ssddr-online = "rt4_simple_fits_viewer.ssddr.cli:main"
 
 [build-system]

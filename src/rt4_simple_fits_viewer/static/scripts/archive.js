@@ -5,6 +5,7 @@
     const form = document.getElementById("archive-form");
     const status = document.getElementById("archive-status");
     const submit = form.querySelector("[type=submit]");
+    const choices = form.querySelector("fieldset");
     const cancel = document.getElementById("cancel-archive");
 
     document.getElementById("open-archive").addEventListener("click", () => {
@@ -20,7 +21,7 @@
         event.preventDefault();
         if (submit.disabled) return;
         const body = new URLSearchParams(new FormData(form));
-        submit.disabled = cancel.disabled = true;
+        choices.disabled = submit.disabled = cancel.disabled = true;
         status.textContent = "Verifying and opening archive observations…";
         try {
             const response = await fetch(form.action, {method: "POST", body, headers: {Accept: "application/json"}});
@@ -33,6 +34,6 @@
         } catch {
             status.textContent = "Could not confirm the archive load. Reload the page to check your workspace.";
         }
-        submit.disabled = cancel.disabled = false;
+        choices.disabled = submit.disabled = cancel.disabled = false;
     });
 })();

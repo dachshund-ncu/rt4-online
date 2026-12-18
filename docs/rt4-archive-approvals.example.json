@@ -1,0 +1,10 @@
+{
+  "schema": "rt4-archive-approvals-v1",
+  "approvals": [
+    {
+      "dataset_id": "rt4-v1-550983986534b33bcf46b1b5f9a492f2da890c89053f63f1334944aa365aed1e",
+      "entry_sha256": "770fc854d5dd389a025e5c0f2168920645504d95ffa67fe2938515924d1b5e76",
+      "display_label": "G107 / 6.7 GHz"
+    }
+  ]
+}

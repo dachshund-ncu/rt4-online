@@ -2,46 +2,99 @@
 
 On 18 December 2026 the read-only inventory of `/home/michu/Data/metvar_archive/fits_sources` proposed **401 datasets with 56,622 file occurrences**. Another **2,714 FITS files** need review. All 59,336 FITS files decoded. A dataset here groups a literal observation label and a verified RT4 transition setting. Physical source identification remains open.
 
-## Open the G107 pilot in RT4SV++ Online
+## Open approved snapshots in RT4SV++ Online
 
-From `/home/michu/git/rt4-simple-fits-viewer`, start the local viewer with the existing dry-run manifest. This is the complete allowlist for the pilot.
+The candidate manifest describes what the dry run found. A separate operator-maintained JSON file grants access to specific snapshots. Only entries in that file appear in **Archive** or can be opened through the server.
+
+### Migrate the G107 pilot
+
+Keep the existing `--archive-root` and `--archive-manifest` paths. Replace `--archive-dataset ID` with `--archive-approvals FILE`. For `create_app(config=...)`, keep `ARCHIVE_ROOT` and `ARCHIVE_MANIFEST` and replace `ARCHIVE_DATASETS` with `ARCHIVE_APPROVALS`, a path to the approvals file. The old ID-only configuration is rejected.
+
+From `/home/michu/git/rt4-simple-fits-viewer`, this command uses the [G107 example approvals file](rt4-archive-approvals.example.json) and the existing dry run. The example carries the original G107 ID and digest unchanged. It is only read when explicitly configured.
 
 ```sh
 uv run --locked rt4fv \
   --archive-root /home/michu/Data/metvar_archive/fits_sources \
-  --archive-manifest /home/michu/git/rt4-simple-fits-viewer/build/rt4-archive-pilot/manifest.json \
-  --archive-dataset rt4-v1-550983986534b33bcf46b1b5f9a492f2da890c89053f63f1334944aa365aed1e
+  --archive-manifest build/rt4-archive-pilot/manifest.json \
+  --archive-approvals docs/rt4-archive-approvals.example.json
 ```
 
-Open **Archive** in the header, select **G107 / 6.7 GHz**, then click **Open in RT4SV++**. The browser sends the configured ID, session CSRF token and expected workspace revision in a small form-encoded POST to `/archive/open`. The server reads the files from disk. A successful open starts a fresh viewer revision. The same dialog is available from a loaded workspace.
+Open **Archive** in the header, select **G107 / 6.7 GHz**, then click **Open in RT4SV++**. The browser sends the dataset ID, session CSRF token and expected workspace revision to `/archive/open` in one form-encoded POST. The server reads the selected FITS from disk. A successful open publishes a new session-owned workspace revision. On failure the dialog displays an error and the existing plots stay available.
 
-The launcher defaults to `http://127.0.0.1:5000/`. To run without archive support, omit all three options. For the welcome screen and browser upload, run `uv run --locked rt4fv`. To start with the bundled spectra, run `uv run --locked rt4fv 'sample_data/*.fits'`. The quotes let the launcher expand the glob.
+The launcher defaults to `http://127.0.0.1:5000/`. Omit all three archive options for standalone mode. Run `uv run --locked rt4fv` for the welcome screen and browser upload, or `uv run --locked rt4fv 'sample_data/*.fits'` for a launcher-expanded glob. Archive controls are absent and archive POSTs return 404 in standalone mode.
 
-### Server configuration and integrity
+### Approvals file format
 
-The equivalent `create_app(config=...)` keys are `ARCHIVE_ROOT`, `ARCHIVE_MANIFEST` and `ARCHIVE_DATASETS`. The last is a list or tuple containing the single ID above. Without configuration the Archive entry is absent and archive POSTs return 404. Partial configuration, a different allowlist, an invalid root or manifest, an ambiguous entry or a mismatched snapshot stops startup with an error. This local Linux pilot requires directory-relative file opens with symlink traversal disabled.
+```json
+{
+  "schema": "rt4-archive-approvals-v1",
+  "approvals": [
+    {
+      "dataset_id": "rt4-v1-550983986534b33bcf46b1b5f9a492f2da890c89053f63f1334944aa365aed1e",
+      "entry_sha256": "770fc854d5dd389a025e5c0f2168920645504d95ffa67fe2938515924d1b5e76",
+      "display_label": "G107 / 6.7 GHz"
+    }
+  ]
+}
+```
 
-The generated manifest lives in the ignored `build/rt4-archive-pilot/` directory on this machine. It is separate from the installed wheel. The server reads that JSON once at startup and retains only the selected member list. It never runs the initializer, scans directories or hashes FITS on startup or page views. Restart the server to read a changed manifest.
+Use a UTF-8 JSON object with `schema` equal to `rt4-archive-approvals-v1` and a nonempty `approvals` array. Use one object per approved dataset, in the desired chooser order. Unknown fields and duplicate JSON keys are rejected.
 
-- The only accepted entry has `OBJECT=g107p29`, `MOLECULE=CH3OH 6668` and exactly **3,339** declared and listed occurrences. G107 is a display label. No physical source association is inferred.
-- Because the dataset ID survives membership changes, the [server](../src/rt4_simple_fits_viewer/archive.py) also checks the selected entry's SHA-256, `770fc854d5dd389a025e5c0f2168920645504d95ffa67fe2938515924d1b5e76`. This hashes `json.dumps(entry, sort_keys=True, separators=(",", ":")).encode()`. It covers order, metadata, relative paths and file digests. A revised G107 entry needs deliberate review and a new pin. Changes to unrelated entries do not require rehashing their files.
-- On open, the [existing admission path](../src/rt4_simple_fits_viewer/datasets.py) enforces load concurrency, memory, temporary space, file, byte and sample limits. The server opens each relative path beneath the configured root without following links. It checks regular-file type, byte count and SHA-256, then stages those same bytes one file at a time for SALSA. It verifies the decoded UTC MJD. No aliases, flags, review files or unlisted FITS participate.
-- The [workspace route](../src/rt4_simple_fits_viewer/main/routes.py) publishes only after all members pass and the expected revision still matches. Archive paths stay server-side. The viewer keeps its usual session-owned dataset, revision and observation IDs. A failure shows a message in the dialog and leaves the current plots available. Close and replacement use the normal workspace lifecycle.
+| Field | Requirement | Meaning |
+| --- | --- | --- |
+| `dataset_id` | Required, unique, nonblank string | Exact candidate ID. It must match one and only one manifest entry. |
+| `entry_sha256` | Required, 64 lowercase hexadecimal digits | Expected SHA-256 of that complete candidate entry, including ordered membership, metadata, file sizes and file hashes. |
+| `display_label` | Optional, nonblank string | Chooser title only. The literal source label, transition and observation count remain visible. It does not alter FITS metadata, source identity or the digest. |
 
-### Verification with the real pilot
+The ID persists across membership changes. The digest selects one snapshot of that ID. The [server and inspection command](../src/rt4_simple_fits_viewer/archive.py) both hash the UTF-8 bytes of `json.dumps(entry, sort_keys=True, separators=(",", ":"), allow_nan=False)` with Python's default ASCII escaping. This preserves the original pilot serialization for valid JSON. Array order matters, including the order of equal-MJD observations. Object key order and JSON file formatting do not affect the result. The SHA-256 of the entire manifest recorded below identifies the inventory run and cannot be used as an entry pin.
+
+### Review a candidate and update a pin
+
+1. Keep the approvals file outside the archive root and separate from any generated reports. For ongoing use, make an operator-owned copy of the example and pass its path to `--archive-approvals`. Preserve the previously approved manifest for comparison. Look up the exact ID in `datasets.csv`.
+2. Inspect the proposed entry with the read-only helper. The following example prints the original G107 summary and digest. Set `manifest` to the new candidate manifest when reviewing an update.
+
+```sh
+id=rt4-v1-550983986534b33bcf46b1b5f9a492f2da890c89053f63f1334944aa365aed1e
+manifest=build/rt4-archive-pilot/manifest.json
+uv run --locked rt4-archive-inspect --manifest "$manifest" --dataset-id "$id"
+```
+
+3. Use `--full` to inspect every row. For example, with a second dry run in `build/next-inventory`, compare both snapshots in Bash or Zsh. Check the original source and transition cards, ordered paths, epoch coverage, additions and removals, equal epochs, sizes, hashes and any related review or copy reports.
+
+```sh
+previous=build/rt4-archive-pilot/manifest.json
+manifest=build/next-inventory/manifest.json
+diff -u \
+  <(uv run --locked rt4-archive-inspect --manifest "$previous" --dataset-id "$id" --full) \
+  <(uv run --locked rt4-archive-inspect --manifest "$manifest" --dataset-id "$id" --full)
+uv run --locked rt4-archive-inspect --manifest "$manifest" --dataset-id "$id"
+```
+
+4. If the change is accepted, manually replace **only** that ID's `entry_sha256` in the operator file with the reviewed digest. For a newly approved ID add a separate object. Leave all other pins intact. To decline an update, continue using the previously approved manifest and approvals together. The inspector reads only the supplied manifest and writes its result to standard output. It never writes approvals or opens FITS.
+5. Restart `rt4fv` with the reviewed manifest and operator approvals paths. Both files are read once per startup. A missing or ambiguous approved ID, duplicate approval, malformed digest, invalid selected entry or pin mismatch stops startup before serving any datasets. Changing an unrelated candidate leaves the approved pins valid. There is no automatic approval, pin update or hot reload.
+
+### Server integrity and scope
+
+The generated manifest lives in the ignored `build/rt4-archive-pilot/` directory on this machine. Neither configuration file is implicitly supplied by the wheel. The server retains only approved choices and their ordered member lists. It never runs the initializer, scans directories or hashes FITS on startup or page views.
+
+On open, the [workspace route](../src/rt4_simple_fits_viewer/main/routes.py) checks the selected ID against the same approved collection used by the chooser. The [admission path](../src/rt4_simple_fits_viewer/datasets.py) enforces load concurrency, memory, temporary space, file, byte and sample limits. This Linux pilot opens relative paths beneath the configured root without following links. It checks regular-file type, byte count and SHA-256, then stages those same bytes one file at a time for SALSA and verifies the decoded UTC MJD. Only after every member passes and the expected revision still matches does the server replace the workspace. Archive paths stay server-side. No aliases, flags, review files or unlisted FITS participate.
+
+### Verification
 
 ```sh
 uv run --locked python -m pytest -q
 uv run --locked python tests/browser_archive.py \
   --root /home/michu/Data/metvar_archive/fits_sources \
-  --manifest build/rt4-archive-pilot/manifest.json
+  --manifest build/rt4-archive-pilot/manifest.json \
+  --approvals docs/rt4-archive-approvals.example.json
+uv run --locked python tests/browser_smoke.py
 ```
 
-All **117 application tests passed**, including [16 focused archive cases](../tests/test_archive.py). These use disposable FITS to exercise invalid configuration, changed membership, traversal and symlinks, missing files, same-size content changes, admission limits, session isolation and failed replacement. The wheel passed pip and uv dependency checks.
+All **140 application tests passed**, including [39 archive access checks](../tests/test_archive.py). The chooser listed two disposable datasets in approval order. Both opened, a third candidate remained hidden and unavailable, and the optional display title left the original FITS label intact. Changes to membership, metadata, ordering or a per-file hash failed with the old pin. Explicitly updating that pin allowed startup. A mismatched file hash still stopped the open. Changes to an unapproved entry left the approved selection available. A separate mixed check opened a temporary copy of G107 and a synthetic dataset in one session, then rejected a second synthetic candidate without changing the workspace. G107 remains the only real entry in the example.
 
-[Firefox 162.0 verification](../tests/browser_archive.py) used a disposable profile and the ordinary local launcher, including the pip-installed wheel. The archive action issued one form-encoded POST with no FITS upload. The chooser listed 3,339 observations with distinct IDs and 3,338 distinct UTC MJDs. The browser session's revision-scoped manifest and native RT4B responses matched a direct load of the same ordered paths. Filenames, ISO timestamps, MJDs, native velocity grids and **6,838,272 amplitude samples per polarization** agreed exactly for I, V, LHC and RHC.
+[Firefox 162.0 verification](../tests/browser_archive.py) used a disposable profile and the ordinary local launcher. The archive action issued one form-encoded POST with no FITS upload. G107 opened with 3,339 distinct observation IDs and 3,338 distinct UTC MJDs. The browser session's revision-scoped manifest and native RT4B responses matched a direct load of the same ordered paths. Filenames, ISO timestamps, MJDs, native velocity grids and **6,838,272 amplitude samples per polarization** agreed exactly for I, V, LHC and RHC.
 
-Zoom and reset worked. The chooser independently selected `g107p29_59813202.fits` and `g107p29_59813noedt.fits` at UTC MJD 59813.19805555556, then the final observation. A missing member under a disposable empty root preserved a seeded workspace's revision, selection and zoom. Separate launches without archive options opened all five sample files via browser upload and CLI glob.
+Zoom and reset worked. The chooser independently selected `g107p29_59813202.fits` and `g107p29_59813noedt.fits` at UTC MJD 59813.19805555556, then the final observation. A missing member under a disposable empty root preserved a seeded workspace's revision, selection and zoom. Separate launches without archive options opened all five sample files via browser upload and CLI glob. The pip and uv wheel installations passed dependency checks. The pip-installed launcher also passed the real G107 check and the full standalone Firefox smoke suite, including replacement failures, plotting, downloads and resource limits.
 
 ## Run the initializer
 

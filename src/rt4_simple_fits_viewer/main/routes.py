@@ -55,7 +55,7 @@ def render_view(revision=None, message=None, status=200):
         dataset_url = url_for("api.dataset", dataset_id=revision.dataset.id, revision=revision.revision)
     return render_template(
         "index.html", brand=BRAND, dataset_url=dataset_url,
-        archive_choices={key: len(rows) for key, rows in current_app.extensions.get("archive", {}).items()},
+        archive_choices=current_app.extensions.get("archive"),
         revision=revision.revision if revision else "",
         csrf=session.get("csrf", ""), message=message,
     ), status
@@ -173,7 +173,7 @@ def open_archive():
         ids = request.form.getlist("dataset_id")
         if len(ids) != 1 or ids[0] not in archive:
             raise ViewerError("archive_unavailable", "This archive dataset is unavailable.", 404)
-        admit(expected, archive[ids[0]])
+        admit(expected, archive[ids[0]].members)
     except ArchiveMemberError as exc:
         return jsonify(error={"code": "archive_member", "message": str(exc)}), 409
     except ViewerError as exc:

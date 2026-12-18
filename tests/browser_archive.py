@@ -11,7 +11,6 @@ from urllib.request import Request, urlopen
 import numpy as np
 from werkzeug.wrappers import Response
 
-from rt4_simple_fits_viewer.archive import PILOT_ID
 from rt4_simple_fits_viewer.datasets import load_dataset
 from browser_smoke import Browser, PLOTS_READY, SAMPLES, free_port, process, wait_for
 from science_response import decode
@@ -57,7 +56,10 @@ def viewport(browser):
 
 def choose_archive(browser):
     browser.click("#open-archive")
+    assert browser.js("return document.querySelectorAll('#archive-dialog input[type=radio]').length") == 1
     assert browser.js("return document.querySelector('#archive-dialog strong').textContent") == "G107 / 6.7 GHz"
+    assert "g107p29 · CH3OH 6668 · 3,339 observations" in browser.js(
+        "return document.querySelector('#archive-dialog .muted').textContent")
     browser.click("#archive-dialog input[type=radio]")
     browser.click("#archive-form button[type=submit]")
 
@@ -82,7 +84,7 @@ def failed_replacement(browser):
 
 def archive(browser, url, args):
     entries = json.loads(args.manifest.read_text())["datasets"]
-    entry, = [d for d in entries if d["dataset_id"] == PILOT_ID]
+    entry, = [d for d in entries if (d["object"], d["transition"]) == ("g107p29", "CH3OH 6668")]
     rows = entry["observations"]
     browser.js("""
         const posts = [];
@@ -104,7 +106,7 @@ def archive(browser, url, args):
     choose_archive(browser)
     wait_for(lambda: browser.js(PLOTS_READY), "G107 did not render", timeout=90)
     assert browser.js("return JSON.parse(sessionStorage.getItem('archive-posts'))") == [
-        ["/archive/open", True, ["csrf", "dataset_id", "revision"], PILOT_ID]]
+        ["/archive/open", True, ["csrf", "dataset_id", "revision"], entry["dataset_id"]]]
     assert not browser.js("return sessionStorage.getItem('archive-xhr')")
     assert browser.js("return document.querySelector('#observation-options').length") == 3339
     print("G107 opened with a single form-encoded POST and no FITS upload.", flush=True)
@@ -128,6 +130,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--manifest", type=Path, required=True)
+    parser.add_argument("--approvals", type=Path, required=True)
     parser.add_argument("--firefox", default="firefox")
     parser.add_argument("--launcher", type=Path, default=Path(sys.executable).with_name("rt4fv"))
     args = parser.parse_args()
@@ -160,7 +163,8 @@ user_pref("network.trr.mode", 5);
                 browser.command("WebDriver:SetWindowRect", width=1440, height=920)
                 missing = directory / "empty-root"
                 missing.mkdir()
-                pilot = ["--archive-manifest", str(args.manifest.absolute()), "--archive-dataset", PILOT_ID]
+                pilot = ["--archive-manifest", str(args.manifest.absolute()),
+                         "--archive-approvals", str(args.approvals.absolute())]
                 pattern = str(SAMPLES[0].parent / "*.fits")
                 for mode, flags in (
                     ("archive", ["--archive-root", str(args.root.absolute()), *pilot]),

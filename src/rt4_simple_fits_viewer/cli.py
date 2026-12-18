@@ -43,7 +43,7 @@ def main():
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--archive-root", help="Read-only reduced FITS directory")
     parser.add_argument("--archive-manifest", help="Existing rt4-archive-pilot-v1 JSON manifest")
-    parser.add_argument("--archive-dataset", action="append", help="Allowlisted G107 pilot dataset ID")
+    parser.add_argument("--archive-approvals", help="Server-side rt4-archive-approvals-v1 JSON file")
 
     args = parser.parse_args()
 
@@ -59,7 +59,7 @@ def main():
     try:
         app = create_app(initial_fits=fits_paths, config={
             "TRUSTED_HOSTS": trusted_hosts, "ARCHIVE_ROOT": args.archive_root,
-            "ARCHIVE_MANIFEST": args.archive_manifest, "ARCHIVE_DATASETS": args.archive_dataset,
+            "ARCHIVE_MANIFEST": args.archive_manifest, "ARCHIVE_APPROVALS": args.archive_approvals,
         })
     except ArchiveConfigError as exc:
         parser.error(str(exc))

@@ -1,4 +1,4 @@
-"""Archive admission uses disposable FITS and a small pinned pilot entry."""
+"""Approval and admission checks on disposable reduced FITS and manifests."""
 
 from hashlib import sha256
 import json
@@ -12,73 +12,99 @@ from rt4_simple_fits_viewer.archive_pilot import run
 from test_viewer import SAMPLES, dataset_url, upload
 
 
+def digest(entry):
+    # Independent reference for the original pilot pin.
+    return sha256(json.dumps(entry, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def entries(config):
+    return json.loads(config["ARCHIVE_MANIFEST"].read_text())["datasets"]
+
+
 @pytest.fixture
-def pilot(tmp_path, monkeypatch):
+def pilot(tmp_path):
     root = tmp_path / "readonly"
-    band = root / "107.29+5.64" / "m_band"
+    band = root / "example" / "m_band"
+    other = root / "another" / "x_band"
     band.mkdir(parents=True)
-    for name, az in (("b.fits", 2), ("a.fits", 1)):
+    other.mkdir(parents=True)
+    for name, label, az in (("b.fits", "Alpha", 2), ("a.fits", "Alpha", 1), ("c.fits", "Private", 3)):
         with fits.open(SAMPLES[0]) as hdus:
-            hdus[1].header["OBJECT"] = "g107p29"
+            hdus[1].header["OBJECT"] = label
             hdus[1].header["AZ"] = az
             hdus.writeto(band / name)
+    with fits.open(SAMPLES[0]) as hdus:
+        hdus[1].header.update(OBJECT="Beta", MOLECULE="CH3OH 12178", FREQ=12178595000, RESTFRQ=12178595000)
+        hdus.writeto(other / "x.fits")
     (band / "flagged_obs.dat").write_text("a.fits\n")
     output = tmp_path / "reports"
     run(root, output)
-    manifest = output / "manifest.json"
-    entry, = json.loads(manifest.read_text())["datasets"]
-    assert entry["dataset_id"] == archive.PILOT_ID
-    encoded = json.dumps(entry, sort_keys=True, separators=(",", ":")).encode()
-    monkeypatch.setattr(archive, "PILOT_SHA256", sha256(encoded).hexdigest())
-    monkeypatch.setattr(archive, "PILOT_COUNT", 2)
-    # This file is outside the manifest and must never be discovered.
+    config = dict(TESTING=True, ARCHIVE_ROOT=root, ARCHIVE_MANIFEST=output / "manifest.json",
+                  ARCHIVE_APPROVALS=tmp_path / "approvals.json")
+    first, second, hidden = entries(config)
+    assert [d["object"] for d in (first, second, hidden)] == ["Alpha", "Beta", "Private"]
+    config["ARCHIVE_APPROVALS"].write_text(json.dumps({
+        "schema": "rt4-archive-approvals-v1",
+        "approvals": [
+            {"dataset_id": second["dataset_id"], "entry_sha256": digest(second)},
+            {"dataset_id": first["dataset_id"], "entry_sha256": digest(first), "display_label": "<Demo>"},
+        ],
+    }))
     (band / "extra.fits").write_bytes(b"unlisted")
-    return dict(TESTING=True, ARCHIVE_ROOT=root, ARCHIVE_MANIFEST=manifest,
-                ARCHIVE_DATASETS=[archive.PILOT_ID])
+    return config
 
 
-def open_request(client, **changes):
+def open_request(client, dataset_id, **changes):
     with client.session_transaction() as session:
-        form = dict(csrf=session["csrf"], revision="", dataset_id=archive.PILOT_ID)
+        form = dict(csrf=session["csrf"], revision="", dataset_id=dataset_id)
     return client.post("/archive/open", data={**form, **changes})
 
 
-def test_disabled_and_incomplete_archive(tmp_path):
+def test_disabled_and_incomplete_archive():
     client = create_app().test_client()
     page = client.get("/").data
     assert b'open-archive' not in page and b'archive.js' not in page
-    assert open_request(client).status_code == 404
+    assert open_request(client, "unknown").status_code == 404
     assert upload(client, SAMPLES[0]).status_code == 303
     with pytest.raises(archive.ArchiveConfigError, match="together"):
-        create_app(config={"ARCHIVE_ROOT": tmp_path})
+        create_app(config={"ARCHIVE_ROOT": SAMPLES[0].parent})
 
 
-def test_archive_is_session_owned_and_only_opens_the_allowlisted_id(pilot):
+def test_chooser_and_open_share_the_approvals(pilot):
+    first, second, hidden = [d["dataset_id"] for d in entries(pilot)]
     app = create_app(config=pilot)
     client = app.test_client()
-    page = client.get("/").data
-    assert b"G107 / 6.7 GHz" in page and str(pilot["ARCHIVE_ROOT"]).encode() not in page
-    assert open_request(client, dataset_id="not-listed").status_code == 404
-    assert open_request(client, dataset_id=[archive.PILOT_ID, "another"]).status_code == 404
-    assert open_request(client, csrf="wrong").status_code == 403
-    assert open_request(client, revision="stale").status_code == 409
-    assert client.post("/archive/open", json={"dataset_id": archive.PILOT_ID}).status_code == 415
-    assert open_request(client).json == {"location": "/"}
+    page = client.get("/").text
+    assert page.index(second) < page.index(first)
+    assert "<strong>Beta</strong>" in page and "CH3OH 12178 · 1 observation" in page
+    assert "&lt;Demo&gt;" in page and "Alpha · CH3OH 6668 · 2 observations" in page
+    assert str(pilot["ARCHIVE_ROOT"]) not in page and hidden not in page and "Private" not in page
+    assert open_request(client, hidden).status_code == 404
+    assert open_request(client, [first, second]).status_code == 404
+    assert open_request(client, first, csrf="wrong").status_code == 403
+    assert open_request(client, first, revision="stale").status_code == 409
+    assert client.post("/archive/open", json={"dataset_id": first}).status_code == 415
+    assert open_request(client, first).json == {"location": "/"}
     url = dataset_url(client)
     observations = client.get(url).json["observations"]
     assert [r["filename"] for r in observations] == ["a.fits", "b.fits"]
+    assert [r["source"] for r in observations] == ["Alpha", "Alpha"]
     assert observations[0]["mjd"] == observations[1]["mjd"]
     assert observations[0]["id"] != observations[1]["id"]
-    assert str(pilot["ARCHIVE_ROOT"]).encode() not in client.get(url).data
+    assert str(pilot["ARCHIVE_ROOT"]) not in client.get(url).text
     assert app.test_client().get(url).status_code == 404
-    assert open_request(client).status_code == 409
-    assert dataset_url(client) == url
+    assert open_request(client, second).status_code == 409
     revision = url.rsplit("/", 1)[-1]
-    assert open_request(client, revision=revision).status_code == 200
+    assert open_request(client, hidden, revision=revision).status_code == 404
+    assert dataset_url(client) == url
+    assert open_request(client, second, revision=revision).status_code == 200
     assert dataset_url(client) != url
+    item, = client.get(dataset_url(client)).json["observations"]
+    assert (item["source"], item["filename"]) == ("Beta", "x.fits")
 
 
-def test_manifest_is_cached_and_member_reads_are_deferred(pilot, monkeypatch):
+def test_manifest_and_approvals_are_cached_and_reads_deferred(pilot, monkeypatch):
+    first = entries(pilot)[0]["dataset_id"]
     with monkeypatch.context() as patch:
         def unexpected_open(member):
             pytest.fail(f"Opened {member.filename} before selection")
@@ -86,18 +112,18 @@ def test_manifest_is_cached_and_member_reads_are_deferred(pilot, monkeypatch):
         patch.setattr(archive.ArchiveMember, "_open", unexpected_open)
         client = create_app(config=pilot).test_client()
         pilot["ARCHIVE_MANIFEST"].unlink()
+        pilot["ARCHIVE_APPROVALS"].unlink()
         assert client.get("/").status_code == 200
-        assert open_request(client, dataset_id="not-listed").status_code == 404
-    assert open_request(client).status_code == 200
+        assert open_request(client, "not-listed").status_code == 404
+    assert open_request(client, first).status_code == 200
     assert client.get("/").status_code == 200
 
 
 @pytest.mark.parametrize("issue", ["missing", "content", "size", "link", "parent-link"])
 def test_failed_archive_open_preserves_workspace(pilot, tmp_path, issue):
-    band = pilot["ARCHIVE_ROOT"] / "107.29+5.64" / "m_band"
+    band = pilot["ARCHIVE_ROOT"] / "example" / "m_band"
     path = band / "b.fits"
-    app = create_app(config=pilot)
-    client = app.test_client()
+    client = create_app(config=pilot).test_client()
     client.get("/")
     assert upload(client, SAMPLES[0]).status_code == 303
     current = dataset_url(client)
@@ -114,7 +140,7 @@ def test_failed_archive_open_preserves_workspace(pilot, tmp_path, issue):
     else:
         external = band.rename(tmp_path / "outside")
         band.symlink_to(external, target_is_directory=True)
-    response = open_request(client, revision=current.rsplit("/", 1)[-1])
+    response = open_request(client, entries(pilot)[0]["dataset_id"], revision=current.rsplit("/", 1)[-1])
     assert response.status_code == 409
     assert response.json["error"]["code"] == "archive_member"
     assert str(tmp_path).encode() not in response.data
@@ -129,33 +155,131 @@ def test_failed_archive_open_preserves_workspace(pilot, tmp_path, issue):
 def test_archive_obeys_load_limits(pilot, limit):
     client = create_app(config={**pilot, limit: 1}).test_client()
     client.get("/")
-    assert open_request(client).status_code == 413
+    assert open_request(client, entries(pilot)[0]["dataset_id"]).status_code == 413
     assert dataset_url(client) == ""
 
 
-def test_invalid_config_and_manifest_fail_at_startup(pilot):
-    for changes in ({"ARCHIVE_DATASETS": ["not-listed"]}, {"ARCHIVE_DATASETS": []},
-                    {"ARCHIVE_ROOT": pilot["ARCHIVE_MANIFEST"]}, {"ARCHIVE_MANIFEST": "missing.json"}):
+def test_invalid_config_and_documents_fail_at_startup(pilot):
+    for changes in ({"ARCHIVE_DATASETS": ["obsolete"]}, {"ARCHIVE_APPROVALS": None},
+                    {"ARCHIVE_ROOT": pilot["ARCHIVE_MANIFEST"]}, {"ARCHIVE_MANIFEST": "missing.json"},
+                    {"ARCHIVE_APPROVALS": pilot["ARCHIVE_MANIFEST"]}):
         with pytest.raises(archive.ArchiveConfigError):
             create_app(config={**pilot, **changes})
-    manifest = pilot["ARCHIVE_MANIFEST"]
-    original = manifest.read_text()
-    for bad in ("{", "{}", "null", original.replace("pilot-v1", "pilot-v2")):
-        manifest.write_text(bad)
-        with pytest.raises(archive.ArchiveConfigError):
-            create_app(config=pilot)
-    for field, value in (("observation_count", 1), ("object", "g107p29m"),
-                         ("transition", "CH3OH 12178"), ("dataset_id", "unlisted")):
-        doc = json.loads(original)
-        doc["datasets"][0][field] = value
-        manifest.write_text(json.dumps(doc))
-        with pytest.raises(archive.ArchiveConfigError):
-            create_app(config=pilot)
-    doc = json.loads(original)
-    doc["datasets"][0]["observations"].reverse()
-    manifest.write_text(json.dumps(doc))
-    with pytest.raises(archive.ArchiveConfigError, match="ordering"):
+    for key in ("ARCHIVE_MANIFEST", "ARCHIVE_APPROVALS"):
+        path = pilot[key]
+        original = path.read_text()
+        for bad in ("{", "{}", "null", original.replace("-v1", "-v2"),
+                    original.replace('"schema":', '"schema":"ignored","schema":')):
+            path.write_text(bad)
+            with pytest.raises(archive.ArchiveConfigError):
+                create_app(config=pilot)
+        path.write_text(original)
+
+
+@pytest.mark.parametrize("issue", ["empty", "duplicate", "missing-id", "missing-digest", "label",
+                                   "short", "not-hex", "wrong-type", "extra-field"])
+def test_malformed_approvals(pilot, issue):
+    path = pilot["ARCHIVE_APPROVALS"]
+    doc = json.loads(path.read_text())
+    approval = doc["approvals"][-1]
+    if issue == "empty":
+        doc["approvals"].clear()
+    elif issue == "duplicate":
+        doc["approvals"].append(approval)
+    elif issue == "missing-id":
+        del approval["dataset_id"]
+    elif issue == "missing-digest":
+        del approval["entry_sha256"]
+    elif issue == "label":
+        approval["display_label"] = " "
+    elif issue == "extra-field":
+        approval["object"] = "alias"
+    else:
+        approval["entry_sha256"] = {"short": "a" * 63, "not-hex": "z" * 64, "wrong-type": 123}[issue]
+    path.write_text(json.dumps(doc))
+    with pytest.raises(archive.ArchiveConfigError, match="(?i)approval|display_label"):
         create_app(config=pilot)
+
+
+@pytest.mark.parametrize("issue", ["missing", "ambiguous"])
+def test_approved_id_must_resolve_once(pilot, issue):
+    path = pilot["ARCHIVE_MANIFEST"]
+    doc = json.loads(path.read_text())
+    entry = doc["datasets"][0]
+    if issue == "missing":
+        doc["datasets"].remove(entry)
+    else:
+        doc["datasets"].append(entry)
+    path.write_text(json.dumps(doc))
+    with pytest.raises(archive.ArchiveConfigError, match=entry["dataset_id"]):
+        create_app(config=pilot)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("observation_count", 1), ("object", ""), ("transition", None),
+    ("sha256", "bad"), ("size_bytes", -1), ("mjd_utc", "unknown"),
+])
+def test_invalid_candidate_fields_fail_even_with_matching_digest(pilot, field, value):
+    path = pilot["ARCHIVE_MANIFEST"]
+    doc = json.loads(path.read_text())
+    entry = doc["datasets"][0]
+    target = entry if field in entry else entry["observations"][0]
+    target[field] = value
+    path.write_text(json.dumps(doc))
+    path = pilot["ARCHIVE_APPROVALS"]
+    pins = json.loads(path.read_text())
+    pins["approvals"][1]["entry_sha256"] = digest(entry)
+    path.write_text(json.dumps(pins))
+    with pytest.raises(archive.ArchiveConfigError, match=field):
+        create_app(config=pilot)
+
+
+@pytest.mark.parametrize("change", ["membership", "metadata", "order", "file_hash"])
+def test_snapshot_changes_require_explicit_reapproval(pilot, change):
+    manifest = pilot["ARCHIVE_MANIFEST"]
+    approvals = pilot["ARCHIVE_APPROVALS"]
+    doc = json.loads(manifest.read_text())
+    entry = doc["datasets"][0]
+    rows = entry["observations"]
+    if change == "membership":
+        rows.pop()
+        entry["observation_count"] -= 1
+    elif change == "metadata":
+        entry["review_note"] = "New provenance"
+    elif change == "order":
+        rows.reverse()  # equal MJD
+    else:
+        rows[0]["sha256"] = "0" * 64
+    manifest.write_text(json.dumps(doc))
+    old = approvals.read_bytes()
+    with pytest.raises(archive.ArchiveConfigError, match="Snapshot mismatch"):
+        create_app(config=pilot)
+    assert approvals.read_bytes() == old
+    pins = json.loads(old)
+    pins["approvals"][1]["entry_sha256"] = digest(entry)
+    approvals.write_text(json.dumps(pins))
+    client = create_app(config=pilot).test_client()
+    client.get("/")
+    response = open_request(client, entry["dataset_id"])
+    if change == "file_hash":
+        assert response.status_code == 409  # an approved pin cannot override file integrity
+    else:
+        assert response.status_code == 200
+        assert [o["filename"] for o in client.get(dataset_url(client)).json["observations"]] == [
+            row["path"].split("/")[-1] for row in rows]
+
+
+def test_unapproved_snapshot_does_not_affect_approval(pilot):
+    manifest = pilot["ARCHIVE_MANIFEST"]
+    doc = json.loads(manifest.read_text())
+    hidden = doc["datasets"][-1]
+    hidden["observations"] = []
+    hidden["object"] = "Alpha"
+    manifest.write_text(json.dumps(doc))
+    client = create_app(config=pilot).test_client()
+    assert hidden["dataset_id"] not in client.get("/").text
+    assert open_request(client, hidden["dataset_id"]).status_code == 404
+    assert open_request(client, doc["datasets"][0]["dataset_id"]).status_code == 200
 
 
 @pytest.mark.parametrize("path", ["/outside.fits", "dir/../../outside.fits", "../file", "dir\\file"])
@@ -166,3 +290,15 @@ def test_reject_unsafe_manifest_path(pilot, path):
     manifest.write_text(json.dumps(doc))
     with pytest.raises(archive.ArchiveConfigError, match="relative path"):
         create_app(config=pilot)
+
+
+def test_inspect_is_read_only(pilot, capsys):
+    entry = entries(pilot)[0]
+    files = [pilot["ARCHIVE_MANIFEST"], pilot["ARCHIVE_APPROVALS"]]
+    before = [(p.stat().st_mtime_ns, p.read_bytes()) for p in files]
+    args = ["--manifest", str(files[0]), "--dataset-id", entry["dataset_id"]]
+    archive.inspect_main(args)
+    assert json.loads(capsys.readouterr().out)["entry_sha256"] == digest(entry)
+    archive.inspect_main([*args, "--full"])
+    assert json.loads(capsys.readouterr().out) == entry
+    assert before == [(p.stat().st_mtime_ns, p.read_bytes()) for p in files]

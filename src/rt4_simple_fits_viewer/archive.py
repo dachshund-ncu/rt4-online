@@ -1,19 +1,17 @@
-"""One reviewed, server-configured RT4 pilot selection from a dry-run manifest."""
+"""Validate server-approved snapshots from an RT4 dry-run manifest."""
 
+import argparse
 from dataclasses import dataclass
 from hashlib import sha256
 import json
+from math import isfinite
 import os
 from pathlib import Path
+import re
 import stat
 
 
-PILOT_ID = "rt4-v1-550983986534b33bcf46b1b5f9a492f2da890c89053f63f1334944aa365aed1e"
-PILOT_LABEL = ("g107p29", "CH3OH 6668")
-PILOT_COUNT = 3339
-# A v1 ID identifies a label and line, not a particular membership. Pin only
-# the selected entry, so unrelated archive changes cannot change this pilot.
-PILOT_SHA256 = "770fc854d5dd389a025e5c0f2168920645504d95ffa67fe2938515924d1b5e76"
+SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
 class ArchiveConfigError(ValueError):
@@ -66,15 +64,120 @@ class ArchiveMember:
         target.write_bytes(data)
 
 
+@dataclass(frozen=True)
+class ApprovedDataset:
+    source_label: str
+    transition_label: str
+    display_label: str | None
+    members: tuple[ArchiveMember, ...]
+
+
+def entry_sha256(entry):
+    """Keep the original pilot's canonical JSON, including observation order."""
+    try:
+        encoded = json.dumps(entry, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    except ValueError as exc:
+        raise ArchiveConfigError(f"Invalid JSON in dataset {entry['dataset_id']}: {exc}") from exc
+    return sha256(encoded).hexdigest()
+
+
+def unique_fields(pairs):
+    # JSON's default last-key-wins behaviour could silently discard approvals.
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate JSON field")
+    return result
+
+
+def read_document(path, kind):
+    try:
+        with Path(path).open(encoding="utf-8") as stream:
+            return json.load(stream, object_pairs_hook=unique_fields)
+    except (TypeError, OSError, ValueError, RecursionError) as exc:
+        raise ArchiveConfigError(f"Cannot read archive {kind} {path}: {exc}") from exc
+
+
+def has_text(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def read_approvals(path):
+    document = read_document(path, "approvals")
+    if (not isinstance(document, dict) or document.get("schema") != "rt4-archive-approvals-v1"
+            or set(document) != {"schema", "approvals"} or not isinstance(document["approvals"], list)
+            or not document["approvals"]):
+        raise ArchiveConfigError("Expected rt4-archive-approvals-v1 with a nonempty approvals list.")
+    approvals = {}
+    for number, item in enumerate(document["approvals"], 1):
+        if not isinstance(item, dict) or not has_text(item.get("dataset_id")):
+            raise ArchiveConfigError(f"Approval {number} requires a dataset_id.")
+        key = item["dataset_id"]
+        if key in approvals:
+            raise ArchiveConfigError(f"Duplicate archive approval for {key}.")
+        if item.keys() - {"dataset_id", "entry_sha256", "display_label"}:
+            raise ArchiveConfigError(f"Unexpected approval fields for {key}.")
+        digest = item.get("entry_sha256")
+        if not isinstance(digest, str) or not SHA256.fullmatch(digest):
+            raise ArchiveConfigError(f"Approval for {key} requires entry_sha256 as 64 lowercase hex digits.")
+        if "display_label" in item and not has_text(item["display_label"]):
+            raise ArchiveConfigError(f"Approval for {key} requires a nonblank display_label when supplied.")
+        approvals[key] = item
+    return approvals
+
+
+def manifest_entries(path, ids):
+    """Resolve just the requested IDs. Unrelated snapshots have no effect."""
+    document = read_document(path, "manifest")
+    if (not isinstance(document, dict) or document.get("schema") != "rt4-archive-pilot-v1"
+            or not isinstance(document.get("datasets"), list)):
+        raise ArchiveConfigError("Expected an rt4-archive-pilot-v1 manifest with a datasets list.")
+    selected = {}
+    for entry in document["datasets"]:
+        key = entry.get("dataset_id") if isinstance(entry, dict) else None
+        if not isinstance(key, str) or key not in ids:
+            continue
+        if key in selected:
+            raise ArchiveConfigError(f"Ambiguous dataset ID {key} appears multiple times in the manifest.")
+        selected[key] = entry
+    for key in ids:
+        if key not in selected:
+            raise ArchiveConfigError(f"Dataset ID {key} is missing from the archive manifest.")
+    return selected
+
+
+def validate_entry(entry):
+    """Check fields the viewer consumes, without opening any FITS files."""
+    key = entry["dataset_id"]
+    rows = entry.get("observations")
+    count = entry.get("observation_count")
+    if not has_text(entry.get("object")) or not has_text(entry.get("transition")):
+        raise ArchiveConfigError(f"Dataset {key} needs an object and transition.")
+    if not isinstance(rows, list) or not rows or type(count) is not int or count != len(rows):
+        raise ArchiveConfigError(f"Invalid observation_count or observations for dataset {key}.")
+    previous = None
+    for number, row in enumerate(rows, 1):
+        path = row.get("path") if isinstance(row, dict) else None
+        if (not isinstance(path, str) or "\\" in path or "\x00" in path
+                or any(part in ("", ".", "..") for part in path.split("/"))):
+            raise ArchiveConfigError(f"Dataset {key} member {number} requires a relative path inside the archive root.")
+        size, digest, mjd = row.get("size_bytes"), row.get("sha256"), row.get("mjd_utc")
+        if (type(size) is not int or size <= 0 or not isinstance(digest, str) or not SHA256.fullmatch(digest)
+                or type(mjd) not in (int, float) or (isinstance(mjd, float) and not isfinite(mjd))):
+            raise ArchiveConfigError(f"Invalid size_bytes, sha256 or mjd_utc for dataset {key} member {number}.")
+        if previous is not None and mjd < previous:
+            raise ArchiveConfigError(f"Dataset {key} is not in chronological order at member {number}.")
+        previous = mjd
+
+
 def configured_archive(config):
-    root, manifest, allowlist = (config.get(key) for key in
-                                ("ARCHIVE_ROOT", "ARCHIVE_MANIFEST", "ARCHIVE_DATASETS"))
-    if root is None and manifest is None and allowlist is None:
+    if config.get("ARCHIVE_DATASETS") is not None:
+        raise ArchiveConfigError("Replace ARCHIVE_DATASETS with an ARCHIVE_APPROVALS file.")
+    root, manifest, path = (config.get(key) for key in
+                            ("ARCHIVE_ROOT", "ARCHIVE_MANIFEST", "ARCHIVE_APPROVALS"))
+    if root is None and manifest is None and path is None:
         return None
-    if not root or not manifest or not allowlist:
-        raise ArchiveConfigError("Set --archive-root, --archive-manifest and --archive-dataset together.")
-    if not isinstance(allowlist, (tuple, list)) or tuple(allowlist) != (PILOT_ID,):
-        raise ArchiveConfigError(f"Only the G107 / 6.7 GHz pilot dataset is supported ({PILOT_ID}).")
+    if not root or not manifest or not path:
+        raise ArchiveConfigError("Set --archive-root, --archive-manifest and --archive-approvals together.")
     if not hasattr(os, "O_NOFOLLOW") or os.open not in os.supports_dir_fd:
         raise ArchiveConfigError("Archive mode requires no-follow, directory-relative file opens.")
     try:
@@ -82,47 +185,37 @@ def configured_archive(config):
         if root.is_symlink() or not root.is_dir():
             raise ArchiveConfigError("Archive root must be an existing directory, not a symlink.")
         root = root.resolve(strict=True)
-        with Path(manifest).open(encoding="utf-8") as stream:
-            document = json.load(stream)
-    except ArchiveConfigError:
-        raise
-    except (TypeError, OSError, ValueError, RuntimeError) as exc:
-        raise ArchiveConfigError(f"Cannot read archive configuration or manifest: {exc}") from exc
-    rows = pilot_rows(document)
-    return {PILOT_ID: tuple(ArchiveMember(root, Path(row["path"]), row["size_bytes"], row["sha256"],
-                                         row["mjd_utc"]) for row in rows)}
+    except (TypeError, OSError, RuntimeError) as exc:
+        raise ArchiveConfigError(f"Cannot resolve archive root: {exc}") from exc
+
+    approvals = read_approvals(path)
+    entries = manifest_entries(manifest, approvals)
+    archive = {}
+    for key, approval in approvals.items():
+        entry = entries[key]
+        validate_entry(entry)
+        if entry_sha256(entry) != approval["entry_sha256"]:
+            raise ArchiveConfigError(f"Snapshot mismatch for {key}. Review the manifest entry and its approval.")
+        members = tuple(ArchiveMember(root, Path(row["path"]), row["size_bytes"], row["sha256"],
+                                      row["mjd_utc"]) for row in entry["observations"])
+        archive[key] = ApprovedDataset(entry["object"], entry["transition"], approval.get("display_label"), members)
+    return archive
 
 
-def pilot_rows(document):
-    """Validate the selected manifest snapshot without touching any FITS."""
-    if (not isinstance(document, dict) or document.get("schema") != "rt4-archive-pilot-v1"
-            or not isinstance(document.get("datasets"), list)):
-        raise ArchiveConfigError("Expected an rt4-archive-pilot-v1 manifest with a datasets list.")
-    selected = None
-    for entry in document["datasets"]:
-        if not isinstance(entry, dict):
-            raise ArchiveConfigError("Invalid archive dataset entry.")
-        matches_id = entry.get("dataset_id") == PILOT_ID
-        matches_label = (entry.get("object"), entry.get("transition")) == PILOT_LABEL
-        if matches_id != matches_label:
-            raise ArchiveConfigError("The configured G107 ID and g107p29 / CH3OH 6668 label disagree.")
-        if matches_id:
-            if selected is not None:
-                raise ArchiveConfigError("Duplicate G107 pilot dataset in manifest.")
-            selected = entry
-    if selected is None:
-        raise ArchiveConfigError("G107 pilot dataset missing from manifest.")
-    rows = selected.get("observations")
-    count = len(rows) if isinstance(rows, list) else None
-    if count != PILOT_COUNT or selected.get("observation_count") != PILOT_COUNT:
-        raise ArchiveConfigError(f"G107 requires {PILOT_COUNT} observations. Manifest declares "
-                                 f"{selected.get('observation_count')} and lists {count}.")
-    for row in rows:
-        path = row.get("path") if isinstance(row, dict) else None
-        if (not isinstance(path, str) or "\\" in path or "\x00" in path
-                or any(part in ("", ".", "..") for part in path.split("/"))):
-            raise ArchiveConfigError("Archive member must be a relative path inside the archive root.")
-    encoded = json.dumps(selected, sort_keys=True, separators=(",", ":")).encode()
-    if sha256(encoded).hexdigest() != PILOT_SHA256:
-        raise ArchiveConfigError("G107 manifest membership, ordering or metadata differs from the verified pilot.")
-    return rows
+def inspect_main(argv=None):
+    parser = argparse.ArgumentParser(description="Inspect one candidate snapshot without opening FITS or writing files.")
+    parser.add_argument("--manifest", required=True)
+    parser.add_argument("--dataset-id", required=True)
+    parser.add_argument("--full", action="store_true", help="Print the entire entry for review instead of the digest summary")
+    args = parser.parse_args(argv)
+    try:
+        entry = manifest_entries(args.manifest, {args.dataset_id})[args.dataset_id]
+        validate_entry(entry)
+        if args.full:
+            result = entry
+        else:
+            result = {key: entry[key] for key in ("dataset_id", "object", "transition", "observation_count")}
+            result["entry_sha256"] = entry_sha256(entry)
+        print(json.dumps(result, indent=2, sort_keys=True, allow_nan=False))
+    except ValueError as exc:
+        parser.error(str(exc))
