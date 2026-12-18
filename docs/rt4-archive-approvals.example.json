@@ -5,6 +5,11 @@
       "dataset_id": "rt4-v1-550983986534b33bcf46b1b5f9a492f2da890c89053f63f1334944aa365aed1e",
       "entry_sha256": "770fc854d5dd389a025e5c0f2168920645504d95ffa67fe2938515924d1b5e76",
       "display_label": "G107 / 6.7 GHz"
+    },
+    {
+      "dataset_id": "rt4-v1-4b4a467a7508866392ac4919025222a6d46d652d874e1acb9adee92e96344536",
+      "entry_sha256": "9f8e098df04fd94470a1636aa3d8b8f519027558e2930b9b3dfb26bc63058d48",
+      "display_label": "Cep A / 6.7 GHz"
     }
   ]
 }
