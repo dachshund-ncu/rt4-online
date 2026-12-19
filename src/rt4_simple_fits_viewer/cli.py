@@ -72,6 +72,7 @@ def launch():
     parser.add_argument("--allow-network", action="store_true",
                         help="Allow a trusted network listener in integrated mode (no authentication or TLS)")
     parser.add_argument("--allowed-cidrs", help="Comma-separated direct client networks for --allow-network")
+    parser.add_argument("--allowed-hosts", help="Comma-separated exact DNS names accepted by the integrated listener")
     parser.add_argument("--archive-root", help="Read-only reduced FITS directory")
     parser.add_argument("--archive-manifest", help="Existing rt4-archive-pilot-v1 JSON manifest")
     parser.add_argument("--archive-approvals", help="Server-side rt4-archive-approvals-v1 JSON file")
@@ -93,7 +94,8 @@ def launch():
         if args.allow_network and args.fits_files:
             parser.error("Network mode cannot seed local FITS paths. Use the archive or browser upload.")
         try:
-            listener = Listener.configure(args.host, args.port, args.allow_network, args.allowed_cidrs)
+            listener = Listener.configure(args.host, args.port, args.allow_network, args.allowed_cidrs,
+                                          args.allowed_hosts)
         except ValueError as exc:
             parser.error(str(exc))
         args.host = listener.host
@@ -102,8 +104,8 @@ def launch():
         if args.allow_network:
             print("Trusted network mode: no authentication or encryption. A wildcard binds every interface.",
                   file=sys.stderr)
-    elif args.allow_network or args.allowed_cidrs is not None:
-        parser.error("--allow-network and --allowed-cidrs require --integrated.")
+    elif args.allow_network or args.allowed_cidrs is not None or args.allowed_hosts is not None:
+        parser.error("--allow-network, --allowed-cidrs and --allowed-hosts require --integrated.")
 
     fits_paths = resolve_fits_paths(args.fits_files) if args.fits_files else []
 

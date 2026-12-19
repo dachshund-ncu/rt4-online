@@ -30,6 +30,7 @@ DEFAULTS = {
     "RT4_ARCHIVE_PORT": "8090",
     "RT4_ARCHIVE_ALLOW_NETWORK": "0",
     "RT4_ARCHIVE_ALLOWED_CIDRS": None,
+    "RT4_ARCHIVE_ALLOWED_HOSTS": None,
 }
 READY_TIMEOUT = 60
 ASTROPY_ENV = ("HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "ASTROPY_CACHE_DIR", "ASTROPY_CONFIG_DIR")
@@ -40,11 +41,14 @@ def configuration():
     path = Path.home() / ".config/rt4-pilot/archive.conf"
     if path.exists() or path.is_symlink():
         private_file(path)
-        for number, line in enumerate(path.read_text().splitlines(), 1):
-            line = line.strip()
+        for number, line in enumerate(path.read_text().split("\n"), 1):
+            line = line.lstrip()
             if not line or line.startswith("#"):
                 continue
             key, sep, value = line.partition("=")
+            # Preserve trailing controls for hostname validation.
+            if key != "RT4_ARCHIVE_ALLOWED_HOSTS":
+                value = value.rstrip()
             if not sep or key not in DEFAULTS or not value:
                 raise ValueError(f"Invalid RT4 setting on line {number} of {path}.")
             values[key] = value
@@ -118,7 +122,7 @@ def listener_for(values):
     if not values["RT4_ARCHIVE_PORT"].isdecimal():
         raise ValueError("RT4_ARCHIVE_PORT must be a decimal port number.")
     return Listener.configure(values["RT4_ARCHIVE_HOST"], int(values["RT4_ARCHIVE_PORT"]),
-                              flag == "1", values["RT4_ARCHIVE_ALLOWED_CIDRS"])
+                              flag == "1", values["RT4_ARCHIVE_ALLOWED_CIDRS"], values["RT4_ARCHIVE_ALLOWED_HOSTS"])
 
 
 def check_port(listener):
@@ -237,6 +241,8 @@ def start(values, root, state):
         args.append("--allow-network")
     if listener.networks:
         args.extend(["--allowed-cidrs", ",".join(map(str, listener.networks))])
+    if listener.allowed_hosts:
+        args.extend(["--allowed-hosts", ",".join(listener.allowed_hosts)])
 
     with lock(state / "server.lock") as lease:
         print(f"[OK] Python {sys.version.split()[0]} and archive root", flush=True)

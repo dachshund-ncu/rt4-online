@@ -33,6 +33,8 @@ def test_bad_listener(host, allow, cidrs):
 
 def test_cli_network_requires_opt_in(monkeypatch, capsys):
     for arguments in (["--integrated", "--host", "0.0.0.0"],
+                      ["--integrated", "--host", "0.0.0.0", "--allowed-hosts", "pilot"],
+                      ["--allowed-hosts", "pilot"], ["--integrated", "--allowed-hosts", "*"],
                       ["--integrated", "--host", "0.0.0.0", "--allow-net"],
                       ["--integrated", "--allow-network", "local.fits"], ["--allow-network"]):
         monkeypatch.setattr(sys, "argv", ["rt4fv", *arguments])
@@ -42,6 +44,50 @@ def test_cli_network_requires_opt_in(monkeypatch, capsys):
         assert exc.value.code == 2 and "error:" in message
         if "--allow-net" in arguments:
             assert "Spell out" in message
+
+
+@pytest.mark.parametrize("names", [
+    "", " ", "pilot,", ",pilot", "pilot,,other", "*", "*.example.org", ".example.org", "pilot.",
+    "https://pilot", "pilot/path", "user@pilot", "pilot?q", "pilot#ref", "pilot:8090",
+    "pilot\r\nX-Test: value", "pilot\t", "pi\x00lot", "pi lot", "p_il_ot", "-pilot", "pilot-",
+    "münchen", "a" * 64, ".".join(["a" * 63] * 4), "127.0.0.1", "127.1", "0x7f000001", "[::1]",
+])
+def test_invalid_allowed_hosts(names):
+    with pytest.raises(ValueError, match="allowed-hosts"):
+        Listener.configure("127.0.0.1", 8090, allowed_hosts=names)
+
+
+def test_allowed_hosts_are_exact_and_origin_specific(pilot, tmp_path, monkeypatch):
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *args, **kwargs: pytest.fail("unexpected DNS lookup"))
+    listener = Listener.configure("192.0.2.10", 8090, True, "192.0.2.0/24",
+                                  " DachStud, dachstud , Dachstud.Example.ORG ")
+    assert listener.allowed_hosts == ("dachstud", "dachstud.example.org")
+    assert listener.probe_address() == "192.0.2.10"
+    app = create_app(config={
+        **pilot, "INTEGRATED": True, "INTEGRATED_LISTENER": listener, "SSDDR_CALIBRATION_REFRESH": False,
+        "SSDDR_WORKSPACE_DIR": tmp_path / "work", "SSDDR_CALIBRATION_CACHE_DIR": tmp_path / "tables",
+    })
+    client = app.test_client()
+    peer = {"REMOTE_ADDR": "192.0.2.22"}
+    for path in ("/", "/archive", "/viewer", "/ssddr/", "/ssddr/static/review.js"):
+        for name in ("192.0.2.10", "dachstud", "DaChStUd", "dachstud.example.org"):
+            host = f"{name}:8090"
+            headers = {"Host": host, "Origin": "http://" + host, "Referer": "http://" + host + "/",
+                       "X-Forwarded-Host": "foreign.invalid", "Forwarded": "host=foreign.invalid"}
+            assert client.get(path, headers=headers, environ_overrides=peer).status_code == 200
+        denied = {"REMOTE_ADDR": "203.0.113.1"}
+        assert client.get(path, environ_overrides=denied, headers={
+            "Host": "dachstud:8090", "X-Forwarded-For": "192.0.2.22"}).status_code == 403
+    for host in ("other:8090", "dachstud", "dachstud:8091", "dachstud:08090", "dachstud.example.invalid:8090",
+                 "sub.dachstud.example.org:8090", "evildachstud:8090", "dachstud.:8090", "user@dachstud:8090",
+                 "dachstud:8090/path", "dachstud:8090,other:8090", "dachstud:8090:8090", "dachstud:8090 "):
+        assert client.get("/", environ_overrides=peer, headers={
+            "Host": host, "X-Forwarded-Host": "dachstud:8090", "Forwarded": "host=dachstud:8090"}).status_code == 400
+    for foreign in ("http://192.0.2.10:8090", "http://dachstud.example.org:8090", "http://dachstud:9000",
+                    "https://dachstud:8090", "http://foreign.invalid:8090"):
+        for header in ({"Origin": foreign}, {"Referer": foreign + "/viewer"}):
+            assert client.get("/ssddr/", environ_overrides=peer, headers={
+                "Host": "dachstud:8090", **header}).status_code == 403
 
 
 @pytest.mark.parametrize("wildcard", [True, False])
@@ -125,6 +171,14 @@ def test_configuration_precedence_and_state(tmp_path, monkeypatch):
     assert manager.configuration()["RT4_ARCHIVE_PORT"] == "8080"
     monkeypatch.setenv("RT4_ARCHIVE_PORT", "8090")
     assert manager.configuration()["RT4_ARCHIVE_PORT"] == "8090"
+    monkeypatch.delenv("RT4_ARCHIVE_ALLOWED_HOSTS", raising=False)
+    config.write_text("RT4_ARCHIVE_ALLOWED_HOSTS=pilot\t\n")
+    with pytest.raises(ValueError, match="allowed-hosts"):
+        manager.listener_for(manager.configuration())
+    config.write_text("RT4_ARCHIVE_ALLOWED_HOSTS=pilot, Pilot.Example.org \n")
+    assert manager.listener_for(manager.configuration()).allowed_hosts == ("pilot", "pilot.example.org")
+    monkeypatch.setenv("RT4_ARCHIVE_ALLOWED_HOSTS", "override")
+    assert manager.listener_for(manager.configuration()).allowed_hosts == ("override",)
     monkeypatch.setenv("RT4_ARCHIVE_ALLOW_NETWORK", "yes")
     with pytest.raises(ValueError, match="0 or 1"):
         manager.listener_for(manager.configuration())
@@ -227,8 +281,29 @@ def test_managed_lifecycle(tmp_path, monkeypatch):
         assert "already running" in run("start", ok=False)
         assert '"reused": 1' in run("refresh")
         assert pidfile.read_bytes() == initial
+        url = f"http://127.0.0.1:{os.environ['RT4_ARCHIVE_PORT']}"
+        http = build_opener(ProxyHandler({}))
+        named = Request(url, headers={"Host": f"DaChStUd:{os.environ['RT4_ARCHIVE_PORT']}"})
+        with pytest.raises(HTTPError) as failure:
+            http.open(named, timeout=5)
+        assert failure.value.code == 400
+        failure.value.close()
+        config = tmp_path / ".config/rt4-pilot/archive.conf"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text("RT4_ARCHIVE_ALLOWED_HOSTS=*\n")
+        config.chmod(0o600)
+        assert "allowed-hosts" in run("restart", ok=False)
+        assert pidfile.read_bytes() == initial
+        config.write_text("RT4_ARCHIVE_ALLOWED_HOSTS=dachstud\n")
         assert "Archive ready" in run("restart")
         assert pidfile.read_bytes() != initial
+        with http.open(named, timeout=5) as response:
+            assert response.status == 200 and b'id="applications"' in response.read()
+        suffix = Request(url, headers={"Host": f"dachstud.example.invalid:{os.environ['RT4_ARCHIVE_PORT']}"})
+        with pytest.raises(HTTPError) as failure:
+            http.open(suffix, timeout=5)
+        assert failure.value.code == 400
+        failure.value.close()
         for file in ("index.zip", "rt4fv.log", "refresh.log", "rt4fv.pid"):
             assert (state / file).stat().st_mode & 0o777 == 0o600
         log = state / "rt4fv.log"
@@ -236,8 +311,6 @@ def test_managed_lifecycle(tmp_path, monkeypatch):
         # Cross the real rotation threshold with an already-running handler.
         with log.open("ab") as stream:
             stream.truncate(operations.MAX_LOG_BYTES)
-        url = f"http://127.0.0.1:{os.environ['RT4_ARCHIVE_PORT']}"
-        http = build_opener(ProxyHandler({}))
         for path in ("/archive/open", "/ssddr/review/viewer", "/ssddr/review/private-test-id/viewer"):
             request = Request(url + path, data=b"csrf=private-test-value",
                               headers={"Cookie": "example=private-test-cookie", "Authorization": "private-test-auth"})

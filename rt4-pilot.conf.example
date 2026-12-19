@@ -10,3 +10,8 @@ RT4_ARCHIVE_ALLOW_NETWORK=0
 # RT4_ARCHIVE_HOST=192.168.10.20
 # RT4_ARCHIVE_ALLOW_NETWORK=1
 # RT4_ARCHIVE_ALLOWED_CIDRS=192.168.10.0/24
+
+# Optional exact HTTP hostnames. Keep the existing bind IP and client CIDRs.
+# RT4_ARCHIVE_ALLOWED_HOSTS=dachstud
+# To accept both spellings, use the actual fully qualified name in place of the example.
+# RT4_ARCHIVE_ALLOWED_HOSTS=dachstud,dachstud.example.org

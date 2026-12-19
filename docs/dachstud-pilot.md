@@ -78,6 +78,7 @@ Environment variables override the optional private file, then the built-in defa
 | `RT4_ARCHIVE_HOST` | `127.0.0.1` | Literal bind address or `localhost` |
 | `RT4_ARCHIVE_PORT` | `8090` | Decimal TCP port from 1 to 65535 |
 | `RT4_ARCHIVE_ALLOW_NETWORK` | `0` | Set to `1` to permit a non-loopback listener |
+| `RT4_ARCHIVE_ALLOWED_HOSTS` | unset | Optional comma-separated exact DNS names accepted in the HTTP Host header |
 | `RT4_ARCHIVE_ALLOWED_CIDRS` | unset | Optional comma-separated direct client networks. Requires network opt-in |
 
 Use absolute root and state directories without symlink components. A leading `~` expands to the home directory. Keep a separate state directory per root. The launcher sets umask 077 and creates missing state directories. Existing state must be private (0700), with owner-only regular files (0600). Keep the same state setting across commands.
@@ -117,14 +118,51 @@ RT4_ARCHIVE_ALLOWED_CIDRS=127.0.0.1/32,192.168.10.0/24 \
 ./start_archive.sh restart
 ```
 
-The same assignments can go in the private file without backslashes. One-shot environment settings do not persist across later starts. With the allowlist omitted every reachable peer can use a network listener. Use canonical CIDR prefixes with network bits only, matching the listener's IP family. For a single client use `/32` or `/128`. Include the server's own bind address in the allowed networks for the local probe. A wildcard selects an allowed local IPv4 address, preferring 127.0.0.1. No peer gets an implicit allowlist exception.
+The same assignments can go in the private file without backslashes. One-shot environment settings do not persist across later starts. With the CIDR list omitted every reachable peer can use a network listener. Use canonical CIDR prefixes with network bits only, matching the listener's IP family. For a single client use `/32` or `/128`. Include the server's own bind address in the allowed networks for the local probe. A wildcard selects an allowed local IPv4 address, preferring 127.0.0.1. No peer gets an implicit allowlist exception.
 
 The underlying foreground interface is `rt4fv --integrated --allow-network --host ADDRESS --allowed-cidrs NETWORKS` plus the [usual archive arguments](rt4-archive-pilot.md#integrated-rt4-prototype). The managed launcher supplies `--no-browser`, `--archive-root`, `--archive-index` and `--archive-enable-all`. No second HTTP service, debug server, administrative URL or system service is installed.
+
+### Enable a DNS name on the existing pilot
+
+The browser sends the name typed in the URL as the HTTP Host, even when DNS resolves it to an accepted IP. The pilot makes three independent checks.
+
+* `RT4_ARCHIVE_HOST` (`--host`) selects the interface to bind. A non-loopback address still requires explicit network opt-in.
+* `RT4_ARCHIVE_ALLOWED_HOSTS` (`--allowed-hosts`) adds exact DNS names to the accepted HTTP authorities. The port comes from the listener. Existing interface IPs remain available. Neither authorization nor the local readiness probe resolves these names.
+* `RT4_ARCHIVE_ALLOWED_CIDRS` (`--allowed-cidrs`) limits direct client addresses, including clients using approved names. A Host header alone cannot establish client identity.
+
+For a pilot already using the wildcard on port 8090, the relevant lines of `~/.config/rt4-pilot/archive.conf` can look like this. Keep the existing CIDRs and other settings. If using a specific interface, keep that address.
+
+```ini
+RT4_ARCHIVE_ALLOW_NETWORK=1
+RT4_ARCHIVE_HOST=0.0.0.0
+RT4_ARCHIVE_PORT=8090
+RT4_ARCHIVE_ALLOWED_HOSTS=dachstud
+```
+
+For both a short name and a fully qualified name, use a single assignment such as `RT4_ARCHIVE_ALLOWED_HOSTS=dachstud,dachstud.example.org`. Replace the illustrative FQDN with the real approved name. The equivalent foreground option is `--allowed-hosts dachstud,dachstud.example.org`. Names are case-insensitive. Surrounding spaces and duplicates are ignored. Use plain ASCII DNS labels without a trailing dot. Empty entries, wildcards, controls, IP addresses, URLs and explicit ports are invalid. Omitting the setting preserves the original Host policy.
+
+For **this hostname-only update**, once the patch is on the tracked branch, run the following from the clean, already synced checkout as the serving account. Save active work first. This update changes no dependencies. Keep the existing network and state settings in effect. The commands add a hostname setting only if one is missing. To change an existing list, edit its assignment instead.
+
+```sh
+git status --short
+git pull --ff-only
+umask 077
+mkdir -p "$HOME/.config/rt4-pilot"
+config="$HOME/.config/rt4-pilot/archive.conf"
+unset RT4_ARCHIVE_ALLOWED_HOSTS
+if ! grep -qs '^[[:space:]]*RT4_ARCHIVE_ALLOWED_HOSTS=' "$config"; then
+    printf '\nRT4_ARCHIVE_ALLOWED_HOSTS=dachstud\n' >> "$config"
+fi
+./start_archive.sh restart
+./start_archive.sh status
+```
+
+Environment settings take precedence over the file. Subsequent hostname changes require only `./start_archive.sh restart`. Invalid names are rejected before stopping a verified running instance. Open `http://dachstud:8090/` directly from an allowed client whose resolver knows that name. Use the same address for the whole session. The short name, FQDN and literal IP are separate browser origins even if they reach the same server.
 
 ### Request boundary and remaining risks
 
 * One Waitress listener serves the integrated shell, viewer, reducer, downloads, handoffs and static assets. [The shared middleware](../src/rt4_simple_fits_viewer/network.py) checks the direct socket peer before dispatch to either Flask app. Forwarded addresses confer no permission. A disallowed peer gets HTTP 403.
-* Host must match the selected IP and port. Wildcard binds admit concrete local IPv4 addresses enumerated at startup. Remote peers cannot use loopback Host values. Use literal addresses in the browser. Alternate DNS names and arbitrary Host values fail with HTTP 400. Restart after interface changes. Cross-origin Origin, Referer or Fetch Metadata signals are rejected, framing is same-origin only and the application grants no CORS access. A link from another site may therefore fail.
+* Host must match an accepted IP or explicit name and the listening port. Wildcard binds admit concrete local IPv4 addresses enumerated at startup. Remote peers cannot use loopback Host values. Restart after interface changes. Forwarded Host headers are ignored. Origin and Referer must agree with the actual request authority when present. Cross-origin Fetch Metadata signals are rejected, framing is same-origin only and the application grants no CORS access. A link from another site may therefore fail.
 * Header checks supplement the existing CSRF checks. Separate signed, HttpOnly, SameSite Strict cookies scope viewer and reducer workspaces. FITS downloads require an owned, current reference. Single and bulk handoffs check both sessions, CSRF values, revisions and product currency before publishing. Cookies are shared across ports on the same host. Avoid unrelated, untrusted applications on that host.
 * Network launches reject positional FITS paths and globs. HTTP clients can upload contents or select an eligible dataset ID. They cannot choose filesystem paths, rebuild the index or change approvals. Opening uses existing integrity, resource and archived flag checks. Flag overrides are private to the viewer revision. The source FITS and sidecars remain read-only.
 * The existing viewer uses resource-aware memory, temporary disk and concurrency admission. It has no default fixed file, byte, sample or viewer idle limit. Integrated Waitress uses up to eight request threads and an effectively unbounded body ceiling by default. **Waitress can buffer requests before the WSGI network and application checks.** An allowlist cannot prevent connection or buffering exhaustion. Monitor disk and memory and restrict reachability to trusted users.
@@ -171,7 +209,9 @@ The launcher reports the index and log paths. Under the state directory, each UT
 | Port busy or bind failure | Inspect `ss -ltn 'sport = :8090'` and the selected local address. Leave unrelated listeners alone. |
 | Already running, busy or stale record | Check `status`, the configured state directory and any operation in progress. A stale record can be superseded on start when the server lock is free. Never delete a lock to bypass a live instance. |
 | Refresh failure | Check `refresh.log`, read permissions and free space. Correct the cause and retry `refresh` or `start`. |
-| Probe failure or 400/403 | Check the literal address, port, direct peer ranges, same-origin URL, access to the child in `/proc` and `rt4fv.log`. Include a permitted local probe address. |
+| HTTP 400 Invalid Host | Check the exact hostname and port in the URL. List each approved name separately, check environment overrides and restart after changes. DNS resolution alone grants no permission. |
+| HTTP 403 | Check the direct peer against the CIDRs. Enter the URL directly and stay on one origin. For a rejected action check the owning session and CSRF credentials. |
+| Probe failure | Check the literal address, port, access to the child in `/proc` and `rt4fv.log`. Include a permitted local probe address. |
 | RAW preparation fails | Run `check-astronomy` as the serving account. For missing or invalid inputs run `setup-astronomy`. For a cache metadata or permission error inspect the reported cache and its ownership before retrying. Verify mode and BBCs for the observation. Calibration retrieval has separate cache and connectivity requirements. |
 | Session disappears after logout | Check host policy with the operator. There is no automatic login-session exemption. |
 
@@ -222,3 +262,11 @@ The four objects plus Astropy URL metadata used 128,718,272 logical bytes and 12
 * `uv run --locked python -m pytest -q -p no:cacheprovider` passed **241 tests** after a test-only fix to await the second session's queued preparation before teardown. The Firefox commands were `uv run --locked python tests/browser_ssddr_controls.py` and `uv run --locked python tests/browser_ssddr_baseline.py`. Separate pip and uv wheel installations passed dependency and offline initialization checks.
 
 These checks cover the local environment. The serving account's network access, storage and actual resource coverage on Dachstud still need operator verification.
+
+## Local DNS hostname verification
+
+On 19 December 2026 the full Python 3.13 suite passed **271 tests** with `uv run --locked python -m pytest -q -p no:cacheprovider`. The [pilot tests](../tests/test_pilot.py) cover config precedence, DNS-free matching, invalid entries, an unconfigured launcher rejecting a new name, a failed restart preserving the current process and a successful config-only restart. Separate pip and uv wheel installations passed dependency, CLI and Host checks.
+
+The managed launcher ran in an isolated Linux network namespace containing only loopback and synthetic addresses. Waitress accepted the literal IP, `dachstud:8090`, mixed case and the illustrative FQDN with HTTP 200. Unlisted names, suffixes, malformed authorities and wrong ports returned 400. A denied peer and requests using another approved origin in Origin or Referer returned 403. Forwarding headers changed no decision. The probes sent the names as HTTP headers over connections to a synthetic IP.
+
+Firefox 162.0 mapped `rt4-pilot.test` to loopback in a disposable profile. Archive, RT4SV++ Online, SSDDR Online, static assets, a spectrum export, a FITS download and single and bulk handoffs stayed on the named origin. The bulk test also checked independent sessions and stale products. No institutional DNS or remote server was used.
