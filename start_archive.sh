@@ -93,7 +93,7 @@ if [[ $action == refresh ]]; then exit 0; fi
 
 echo "$(date -u +%FT%TZ) launch revision=$revision" >>"$log"
 # Both the server and its log filter survive SSH logout. Neither holds the lock.
-nohup "$VIRTUAL_ENV/bin/rt4fv" --integrated --no-browser --host 127.0.0.1 \
+nohup "$VIRTUAL_ENV/bin/rt4fv" --integrated --no-browser --host 0.0.0.0\
     --port 8090 --archive-root "$root" --archive-index "$index" --archive-enable-all \
     9>&- </dev/null > >(nohup sed -u -E \
     '/cookie|csrf|authorization|password|token/Id; s@https://[^[:space:]]+@[URL omitted]@g' \
