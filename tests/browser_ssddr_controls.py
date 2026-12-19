@@ -202,7 +202,7 @@ def exercise(browser, home, downloads, integrated):
     print(home.name, "passed")
 
 
-def main():
+def main(workflow=exercise):
     with TemporaryDirectory() as tmp:
         directory = Path(tmp)
         profile = directory / "profile"
@@ -268,7 +268,7 @@ user_pref("network.trr.mode", 5);
                             browser.click('[href="#ssddr"]')
                             switch_frame(browser, "ssddr")
                         try:
-                            exercise(browser, home, downloads, integrated)
+                            workflow(browser, home, downloads, integrated)
                         except Exception:
                             print(browser.js("return document.body.innerText.slice(0,1200)"))
                             raise

@@ -1,5 +1,5 @@
 const ticks = new Intl.NumberFormat(undefined, {maximumSignificantDigits: 6, useGrouping: false});
-const channelClickTolerance = 8; // CSS pixels
+const channelClickTolerance = 18; // CSS pixels
 const intervalColors = {fit: '--accepted', edit: '--removal-color'};
 const traceColors = {
     'Scan': '--residual-color', 'Fit samples': '--continuum-color', 'Baseline': '--fit-color',

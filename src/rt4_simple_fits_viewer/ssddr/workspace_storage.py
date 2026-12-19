@@ -3,6 +3,8 @@
 from collections import Counter, OrderedDict
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from os import stat_result
+from os.path import samestat
 from pathlib import Path
 import pickle
 from secrets import token_hex
@@ -49,6 +51,7 @@ class Review:
     revision: int = 0
     download: str | None = None
     download_deadline: float = 0
+    download_stat: stat_result | None = None
     start: Start | None = None
     metadata: dict = field(default_factory=dict)
 
@@ -103,13 +106,24 @@ class Review:
     def revoke_product(self):
         self.download = None
         self.download_deadline = 0
+        self.download_stat = None
         self.result.unlink(missing_ok=True)
 
     def downloadable(self, token):
         return bool(token and self.download == token and self.download_deadline > monotonic() and self.result.is_file())
 
+    def matches_download(self):
+        try:
+            current = self.result.stat()
+        except OSError:
+            return False
+        saved = self.download_stat
+        return (saved is not None and samestat(current, saved) and current.st_size == saved.st_size
+                and current.st_mtime_ns == saved.st_mtime_ns and current.st_ctime_ns == saved.st_ctime_ns)
+
     def download_token(self, ttl):
         if self.download is None or self.download_deadline <= monotonic():
+            self.download_stat = self.result.stat()
             self.download = token_hex(24)
             self.download_deadline = monotonic() + ttl
         return self.download
@@ -215,11 +229,16 @@ class Reviews:
             self._purge()
             self._touch(owner)
 
-    def outlines(self, owner):
+    @contextmanager
+    def workspace(self, owner):
         with self.lock:
             self._purge()
             self._touch(owner)
-            return [entry.outline() for entry in self.entries.values() if entry.owner == owner]
+            yield {key: entry for key, entry in self.entries.items() if entry.owner == owner}
+
+    def outlines(self, owner):
+        with self.workspace(owner) as entries:
+            return [entry.outline() for entry in entries.values()]
 
     @contextmanager
     def current(self, owner, identifier):
@@ -276,14 +295,11 @@ class Reviews:
         self.commit(entry, candidate)
 
     def disable_calibration(self, owner):
-        with self.lock:
-            self._purge()
-            self._touch(owner)
-            entries = [item for item in self.entries.values() if item.owner == owner]
-            for item in entries:
+        with self.workspace(owner) as entries:
+            for item in entries.values():
                 if item.automatic_calibration or item.metadata.get("calibrated"):
                     self.set_calibration(item, False)
-            return [item.outline() for item in entries]
+            return [item.outline() for item in entries.values()]
 
     def commit(self, entry, workspace, previous=None):
         if previous is None:

@@ -52,6 +52,17 @@
             <div class="archive-transfer-heading"><span id="preparation-stage" role="status">Preparing observation…</span><span id="preparation-archive"></span></div>
             <progress aria-labelledby="preparation-stage preparation-archive"></progress>
           </div>
+          {% if integrated %}
+          <div id="viewer-selection" hidden>
+            <div class="workspace-tools">
+              <button type="button" id="select-completed">Select all completed</button>
+              <button type="button" id="clear-selected" disabled>Clear selection</button>
+              <span id="selected-count" role="status">0 selected</span>
+              <button type="button" id="open-selected" class="primary" lang="pl" disabled>Obejrzyj wybrane w RT4SV++ Web</button>
+            </div>
+            <p id="selection-note" role="status" hidden></p>
+          </div>
+          {% endif %}
           <div class="archive-list"><table role="grid" aria-label="Observation entries"><thead><tr><th>Archive</th><th>Status</th><th>Mode</th><th>Source</th><th>Stage / FITS / Warning</th><th>Calibration</th></tr></thead><tbody id="archive-rows"></tbody></table></div>
           <template id="archive-status-icons">{{ icon('play-solid') }}{{ icon('chart-line-solid') }}{{ icon('check-solid') }}</template>
           <template id="archive-calibration-warning"><div class="calibration-warning">{{ warning_icon() }}<span></span></div></template>

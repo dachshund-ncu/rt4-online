@@ -177,8 +177,45 @@ def assert_axis_wheel_zoom(browser):
     browser.key("b")
     browser.until("return !reviewPlots.primary.frame && !reviewPlots.overview.frame", "reset did not paint")
     assert ranges() == initial
+    assert_click_bounds(browser, marker_channels)
     assert browser.js("return scanRequests.length") == sent
     print("Firefox verified axis-only wheel zoom, linked bounds, native marker channels and page scrolling")
+
+
+def assert_click_bounds(browser, marker_channels):
+    browser.click('[data-tool="fit"]')
+    x, y = browser.js("""
+        const method = document.querySelector('#channel-selection-method');
+        method.value = 'click'; method.dispatchEvent(new Event('change'));
+        const rect = reviewPlots.primary.canvas.getBoundingClientRect();
+        return [Math.round(rect.left + rect.width / 2), Math.round(rect.top + rect.height / 2)];
+    """)
+
+    def move(dx, dy=0):
+        return dict(type="pointerMove", x=x + dx, y=y + dy, origin="viewport", duration=60)
+
+    down, up = (dict(type=kind, button=0) for kind in ("pointerDown", "pointerUp"))
+    for path in ([move(19)], [move(0, 30), move(2)]):
+        browser.pointer([move(0), down, *path, up])
+        assert browser.js("return !reviewPlots.primary.markers.length && !reviewPlots.overview.markers.length")
+
+    browser.pointer([move(0), down, move(4)])
+    browser.js("reviewPlots.primary.canvas.dispatchEvent(new PointerEvent('pointercancel'))")
+    browser.pointer([up])
+    assert browser.js("return !reviewPlots.primary.markers.length && !reviewPlots.overview.markers.length")
+
+    for drift in (move(12, 9), move(18)):
+        browser.click('[data-tool="fit"]')
+        browser.pointer([move(0), down])
+        channel = browser.js("""
+            const plot = reviewPlots.primary, start = plot.coordinate(plot.drag.x);
+            return plot.data.x.reduce((a, b) => Math.abs(b - start) < Math.abs(a - start) ? b : a);
+        """)
+        browser.pointer([drift, up])
+        browser.until("return !reviewPlots.primary.frame && !reviewPlots.overview.frame", "markers did not paint")
+        assert browser.js("return [reviewPlots.primary.markers.length, reviewPlots.overview.markers.length]") == [1, 1]
+        assert marker_channels() == [[channel], [channel]]
+    print("Firefox verified click drift, drag rejection, cancellation and linked marker pixels")
 
 
 def dismiss_calibration_download(browser):

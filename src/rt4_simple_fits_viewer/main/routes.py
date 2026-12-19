@@ -63,7 +63,7 @@ def admit(expected, sources, noise_estimator=POOLED_NOISE, *, publish_guard=null
         flags = ArchiveFlags.initial(dataset, names) if names is not None else None
         if flags is not None:
             dataset = flags.active_dataset()
-        with publish_guard():
+        with publish_guard(dataset):
             return replace_revision(expected, dataset, flags=flags)
 
 

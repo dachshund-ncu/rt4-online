@@ -5,6 +5,10 @@ const form = $('archive-form');
 const review = form.action;
 const openViewer = $('open-viewer');
 let product, expiryTimer;
+const selectionTools = window.frameElement?.viewerCredentials && $('viewer-selection');
+const products = new Map();
+const chosen = new Map();
+let productRequest = 0, checkingProducts = false, selectionTimer;
 const headers = {'X-CSRF-Token': form.dataset.csrf};
 const stages = [...document.querySelectorAll('[data-stage]')];
 const tools = [...document.querySelectorAll('[data-tool]')];
@@ -203,6 +207,14 @@ function paintArchive() {
             element.textContent = cell;
             line.append(element);
         }
+        if (selectionTools) {
+            if (item.completed) line.cells[4].append(item.calibrated ? ' · Jy' : ' · K');
+            const check = document.createElement('input');
+            check.type = 'checkbox';
+            check.value = item.id;
+            check.setAttribute('aria-label', `Select ${item.filename} for RT4SV++ Web`);
+            line.cells[0].prepend(check);
+        }
         const statusCell = line.cells[1];
         statusCell.firstChild.before($('archive-status-icons').content.children[statusIndex].cloneNode());
         const warnings = Object.keys(item.calibration_warnings || {});
@@ -219,6 +231,7 @@ function paintArchive() {
     const queued = items.filter(item => item.job?.status === 'queued').length;
     $('workspace-counts').textContent = `Not started ${pending}   ·   Queued ${queued}   ·   In progress ${items.length - completed - pending - queued}   ·   Completed ${completed}`;
     paintArchiveSelection();
+    paintSelection();
 }
 
 function desktopValues() {
@@ -886,6 +899,7 @@ function backToWorkspace() {
     scanFeedback();
     if (status.dataset.kind === 'preview') message('');
     paintControls();
+    refreshProducts();
 }
 
 function openReduction(next, firstScan) {
@@ -1085,6 +1099,7 @@ document.addEventListener('drop', event => {
 });
 
 function selectEntry(event) {
+    if (event.target.closest('input')) return false;
     const id = event.target.closest('tr[data-observation]')?.dataset.observation;
     if (busy || !id) return false;
     if (selectedEntry !== id) openWhenReady = undefined;
@@ -1468,6 +1483,106 @@ document.addEventListener('click', event => {
     for (const menu of document.querySelectorAll('.menubar details[open]')) if (!menu.contains(event.target)) menu.open = false;
 });
 
+// Keep the exact revision and reference checked by the user. An expired
+// selection must never shrink or switch to a newer reduction on its own.
+function currentProduct(item, now) {
+    const ref = products.get(item.id);
+    return item.completed && ref?.revision === item.revision && ref.expires > now ? ref : null;
+}
+
+function paintSelection() {
+    if (!selectionTools) return;
+    clearTimeout(selectionTimer);
+    const now = performance.now();
+    let nextExpiry = Infinity;
+    const locked = busy || checkingProducts;
+    for (const input of $('archive-rows').querySelectorAll('input[type=checkbox]')) {
+        const item = entries.get(input.value);
+        if (!item) continue;
+        const ref = currentProduct(item, now);
+        if (ref) nextExpiry = Math.min(nextExpiry, ref.expires);
+        input.disabled = locked || !ref;
+        input.checked = chosen.has(item.id);
+        input.title = ref ? 'Select for RT4SV++ Web' : item.completed
+            ? 'A current FITS is required. Revisit Final spectra or renew an expired link with Download FITS.'
+            : 'Finish the reduction to select it.';
+    }
+    if (Number.isFinite(nextExpiry)) selectionTimer = setTimeout(paintSelection, nextExpiry - now + 1);
+    const blocked = [...chosen.values()].find(ref => {
+        const item = entries.get(ref.id);
+        return !item || currentProduct(item, now)?.value !== ref.value;
+    });
+    $('selected-count').textContent = `${chosen.size} selected`;
+    $('open-selected').disabled = locked || !chosen.size || Boolean(blocked);
+    $('select-completed').disabled = locked || !entries.size;
+    $('clear-selected').disabled = locked || !chosen.size;
+    const note = $('selection-note');
+    note.hidden = !blocked;
+    note.textContent = blocked
+        ? `${blocked.filename} changed or expired. Clear the selection or select all completed again.` : '';
+}
+
+async function refreshProducts(selectAll = false) {
+    if (!selectionTools) return;
+    const requestId = ++productRequest;
+    checkingProducts = true;
+    paintSelection();
+    try {
+        // Final spectra may still be saving the product when the user returns.
+        await previewJob;
+        const start = performance.now();
+        const result = await json(`${review}/products`, {headers});
+        if (requestId !== productRequest) return;
+        products.clear();
+        for (const {entry, token, remaining_ms} of result.products) {
+            const {id, revision, filename} = entry;
+            if (entries.get(id)?.revision > revision) continue;
+            entries.set(id, entry);
+            products.set(id, {id, revision, filename, expires: start + remaining_ms, value: `${id}:${revision}:${token}`});
+        }
+        if (selectAll) {
+            chosen.clear();
+            const now = performance.now();
+            for (const item of entries.values()) {
+                const ref = currentProduct(item, now);
+                if (ref) chosen.set(item.id, ref);
+            }
+            message(chosen.size ? '' : 'No completed observations have a current FITS reference.');
+        }
+    } catch (error) {
+        if (requestId !== productRequest) return;
+        products.clear();
+        message(error.message, 'error');
+    } finally {
+        if (requestId === productRequest) {
+            checkingProducts = false;
+            if (workspaceVisible) paintArchive();
+        }
+    }
+}
+
+if (selectionTools) {
+    selectionTools.hidden = false;
+    $('archive-rows').addEventListener('change', event => {
+        const input = event.target;
+        if (input.type !== 'checkbox') return;
+        if (input.checked) chosen.set(input.value, products.get(input.value));
+        else chosen.delete(input.value);
+        paintSelection();
+    });
+    $('select-completed').addEventListener('click', () => refreshProducts(true));
+    $('clear-selected').addEventListener('click', () => {
+        chosen.clear();
+        paintSelection();
+    });
+    $('open-selected').addEventListener('click', () => {
+        if (busy || !chosen.size) return;
+        const body = new URLSearchParams();
+        for (const ref of chosen.values()) body.append('selection', ref.value);
+        openInViewer(`${review}/viewer`, body, true);
+    });
+}
+
 async function prepareProduct(result, valid) {
     if (!openViewer || !window.frameElement?.viewerCredentials) return;
     // Use the ordinary SSDDR export once. Visiting final spectra again must
@@ -1492,23 +1607,33 @@ function setProduct(reference) {
     expiryTimer = setTimeout(() => setProduct(null), reference.remaining_ms);
 }
 
-openViewer?.addEventListener('click', async () => {
+openViewer?.addEventListener('click', () => {
     if (busy || !product) return;
+    openInViewer(`${review}/${product.id}/viewer`, new URLSearchParams({
+        product: product.token, reduction_revision: product.revision,
+    }));
+});
+
+async function openInViewer(url, body, bulk = false) {
     busy = true;
     paintControls();
-    message('Opening the finalized FITS in RT4SV++ Online…');
+    message(bulk ? 'Opening selected FITS in RT4SV++ Online…' : 'Opening the finalized FITS in RT4SV++ Online…');
     try {
-        const body = new URLSearchParams({...window.frameElement.viewerCredentials(),
-            product: product.token, reduction_revision: product.revision});
-        const result = await json(`${review}/${product.id}/viewer`, {method: 'POST', headers, body});
+        const {csrf, revision} = window.frameElement.viewerCredentials();
+        body.set('csrf', csrf);
+        body.set('revision', revision);
+        const result = await json(url, {method: 'POST', headers, body});
         if (!result?.opened) throw new Error('The viewer could not open this FITS.');
         message('');
         window.frameElement.dispatchEvent(new Event('product-opened'));
     } catch (error) {
-        if (['unavailable', 'stale'].includes(error.result?.kind)) setProduct(null);
+        if (['unavailable', 'stale'].includes(error.result?.kind)) {
+            if (bulk) await refreshProducts();
+            else setProduct(null);
+        }
         message(error.message, 'error');
     } finally { busy = false; paintControls(); }
-});
+}
 
 function downloadFile(url, filename) {
     const anchor = document.createElement('a');
@@ -1535,6 +1660,7 @@ async function downloadFits() {
         }
         downloadFile(result.download, result.filename);
         message('FITS download started.');
+        if (workspaceVisible) refreshProducts();
     } catch (error) {
         failed(error, item.id);
     } finally { busy = false; paintControls(); }
@@ -1579,6 +1705,7 @@ $('download-all').addEventListener('click', async () => {
         downloadFile(url, 'ssddr-fits.zip');
         setTimeout(() => URL.revokeObjectURL(url), 1000);
         message('FITS collection download started.');
+        refreshProducts();
     } catch (error) {
         message(error.message, 'error');
     } finally { busy = false; paintControls(); }
@@ -1605,4 +1732,5 @@ document.addEventListener('keydown', event => {
     event.preventDefault();
 });
 paintControls();
+if (selectionTools) refreshProducts();
 for (const item of entries.values()) if (isStarting(item)) watchStart(item.id);

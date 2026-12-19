@@ -86,6 +86,18 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
     if viewer is not None:
         from ..handoff import open_product
 
+        @app.get("/review/products")
+        def review_products():
+            owner = authorized()
+            if owner is None:
+                return failure("Reload SSDDR Online before selecting results.", 403)
+            with reviews.workspace(owner) as entries:
+                return jsonify(products=[
+                    dict(entry=entry.outline(), **reference) for entry in entries.values()
+                    if (reference := product_reference(entry)) and entry.matches_download()
+                ])
+
+        @app.post("/review/viewer", defaults={"identifier": None})
         @app.post("/review/<identifier>/viewer")
         def review_viewer(identifier):
             owner = authorized()

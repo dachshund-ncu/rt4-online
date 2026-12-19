@@ -198,6 +198,12 @@ dialog dd { margin: 0; }
 #calibration-download-dialog { max-width: min(28rem, calc(100vw - 2rem)); }
 #fits-collection-dialog { max-width: min(28rem, calc(100vw - 2rem)); }
 .workspace-tools, #observation-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+#viewer-selection { border-top: 1px solid var(--line); padding: 6px 0; }
+#viewer-selection button:not(.primary) { border-color: var(--outline); }
+#selected-count { margin-left: auto; font-weight: 600; }
+#selection-note { margin: 4px 0; color: var(--warning-text); overflow-wrap: anywhere; }
+#archive-rows input[type="checkbox"] { width: 17px; height: 17px; margin: 0 10px 0 0; vertical-align: middle; accent-color: var(--accent); }
+#archive-rows input[type="checkbox"]:enabled { cursor: pointer; }
 #disable-all { margin-left: auto; border-color: var(--outline); white-space: normal; }
 #reset-dialog { max-width: min(30rem, calc(100vw - 2rem)); overflow-wrap: anywhere; }
 #reset-name { font-weight: 600; }

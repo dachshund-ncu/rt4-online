@@ -25,6 +25,19 @@ The [handoff](../src/rt4_simple_fits_viewer/handoff.py) uses one form POST to `/
 | SSDDR observation | The stored FITS belongs to the reduction workspace. Changes to export inputs revoke it. Removal, idle expiry (60 minutes by default) or server shutdown release it. |
 | Admitted viewer revision | The viewer holds decoded spectra independently. Later SSDDR edits, removal and expiry leave this revision intact. It remains private to the signed viewer session until closed, replaced, expired under a configured `WORKSPACE_TTL` or lost on server shutdown. The default viewer has no idle timeout. |
 
+### Open several completed reductions together
+
+In integrated **SSDDR Online**, return to **Observation workspace**. Check the boxes beside the RAW filenames you want to compare, or use **Select all completed** to select every eligible observation in the workspace, including rows outside the visible area. The count shows the size of the selection. Clicking a row still chooses the observation for reduction. Checking a box leaves that choice alone.
+
+Only completed observations with a stored FITS and a live product reference are selectable. Queued, preparing, failed, unfinished and **Needs finalization** entries are unavailable. If a completed entry has no FITS yet, revisit **Final spectra** and wait for the viewer action to appear. **Download FITS** can renew an expired link while the product is still current.
+
+Click **Obejrzyj wybrane w RT4SV++ Web** to open the selection as one viewer dataset. Returning to SSDDR keeps the selection and reduction work. Equal UTC MJDs and identical filenames remain separate observations. The viewer orders observations by UTC MJD and keeps request order for ties.
+
+* The viewer checks the decoded FITS using its [native series rules](../src/rt4_simple_fits_viewer/api/services.py). Choose one amplitude unit, K or Jy. The transition, rest frequencies, velocity convention and polarization grids must be compatible. Different observations keep their own native velocity grids. No conversion or resampling takes place. Different OBJECT labels retain the viewer's source warning.
+* If a checked result changes or expires, the transfer stops and SSDDR identifies the affected observation. Use **Clear selection** to choose a new subset or **Select all completed** to explicitly replace the selection with the currently eligible set. A compatibility or resource-limit error also leaves the previous viewer revision intact.
+
+The integrated workspace reads current product references from `GET /ssddr/review/products`. Selecting rows never creates or renews products. One form POST to `/ssddr/review/viewer` carries both sessions' CSRF credentials, the expected viewer revision and each selected observation's ID, reduction revision and token. The [shared handoff](../src/rt4_simple_fits_viewer/handoff.py) opens the private results together, runs viewer admission once and rechecks every product under the reducer lock before publishing. The browser transfers no FITS bytes. There is no ZIP, repeat reduction or archive operation. Standalone SSDDR retains its existing download controls.
+
 ## Manual workflow
 
 The reference is SSDDR Desktop `v1.40` at `8d977c7a6bdda296189aa783262b388b8150d93e`. The implementation started on `main` at `f5447ecba4e62195e5efae220d5dd5f1e51d5108` with the earlier online reducer in the working tree. The tagged Desktop application ran with the SALSA revision declared in its own project metadata, `f68ea4c5e3d05420b35ca39b388b2f452aa71cfb`. Online uses SALSA `0.2.2` at `f4bac30279d120b29acb9d840cd32f215eccd5a5`.
@@ -105,6 +118,22 @@ The capacity report records the original baseline, the 200-file workspace and 15
 
 ## Verification
 
+### Bulk FITS handoff
+
+Run the [bulk Firefox test](../tests/browser_ssddr_bulk.py) with the sibling SALSA RAW fixtures and [local astronomy resources](#local-astronomy-resources). It starts the existing launchers on loopback with temporary storage and a disposable archive.
+
+```sh
+uv run --locked python tests/browser_ssddr_bulk.py
+uv run --locked python tests/browser_ssddr_controls.py
+uv run --locked python -m pytest -q
+```
+
+Firefox reduced two copies of `g30p398_20160517` with different accepted pairs, completed `g12p89_20160517` and left `g23p207_20180120` in scan review. The two G30 results shared a FITS filename and UTC MJD. Selecting them preserved the active G23 row. Both appeared with distinct observation IDs. The two-result subset matched a direct load of the exact stored FITS for all 4,096 velocities and amplitudes per polarization (I, V, LHC and RHC).
+
+Selecting all three initially mixed K and Jy. The viewer kept the two-observation revision. After disabling calibration and confirming G12 again in K, **Select all completed** opened all three, matching all 6,144 velocities and amplitudes per polarization. The unfinished observation retained its scan and accepted pair across tab changes. Each successful transfer used a single form POST without a file upload or download. The archive files and index bytes stayed unchanged.
+
+A reset from another request in the same session blocked the whole selection and named G12. An independent Firefox session received HTTP 404 for both the original references and the private viewer revision. A separate three-second expiry check disabled the transfer and identified the expired entry. The standalone and integrated [single-result checks](../tests/browser_ssddr_controls.py) passed. All **216 application tests** passed, including [handoff tests](../tests/test_handoff.py) for changes during decoding, expired and renewed tokens, resource limits and incompatible declarations. The pip and uv wheel installations passed dependency and route checks.
+
 ### Calibration and reset controls
 
 Run the [Firefox workflow test](../tests/browser_ssddr_controls.py) from this repository with the [local astronomy resources](#local-astronomy-resources) and the sibling SALSA test archives available. It uses disposable workspaces and disables background table downloads.
@@ -163,7 +192,7 @@ The same browser test starts with an empty calibration cache, fetches the M-band
 
 For the Desktop 1.41 acceptance checks, add `--acceptance-141` to the frequency-switch command and point `--desktop-source` at revision `9cd1f5f`. Omit `--desktop-salsa` because that Desktop revision declares the same SALSA pin as Online. The test starts the ordinary launcher in a fresh Firefox session. It fetches the exact Desktop 1.40 M-band sources through the summary button and compares every Jy canvas sample and the downloaded FITS with an independent Desktop 1.41 reduction. For `g30p398_20160517`, BBC 3 uses 14.902710956104 Jy/K for LHC and BBC 2 uses 16.449729466420 Jy/K for RHC, both using the nearest table endpoint at MJD 59140. The second polarization reuses the acquired pair. HTTP transfer failure, table parsing failure and an uncovered BBC produce distinct errors. The same browser run checks the painted Automatic mode crosshair and verifies click and drag selection in both scan and final-spectrum fit and removal.
 
-The acceptance run checks the cold-cache dialog, a failed request and retry, and successful automatic application after one live download. It reopens a calibrated summary and verifies cache reuse across polarizations and observations. It also checks both plot legends, manual coefficient preservation and both channel bounds with real pointer drift. **Click channel bounds** accepts up to eight CSS pixels of movement and anchors the click at the initial pointer position.
+The acceptance run checks the cold-cache dialog, a failed request and retry, and successful automatic application after one live download. It reopens a calibrated summary and verifies cache reuse across polarizations and observations. It also checks both plot legends, manual coefficient preservation and both channel bounds with real pointer drift. **Click channel bounds** places one marker at the channel nearest the initial press if the pointer stays within 18 CSS pixels of that point. Moving farther away cancels the click even if the pointer comes back before release. A cancelled pointer also leaves no marker.
 
 Add `--cache-workspace` to the frequency-switch browser command to check startup acquisition and reuse across a service restart. It also checks a due refresh, an interrupted calibration source, the picker and drop progress, the workspace status icons, and the crosshair during Final Spectrum panning.
 
