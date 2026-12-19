@@ -292,12 +292,18 @@ def configured_archive(config):
     root, manifest, path = (config.get(key) for key in
                             ("ARCHIVE_ROOT", "ARCHIVE_MANIFEST", "ARCHIVE_APPROVALS"))
     index, enabled = config.get("ARCHIVE_INDEX"), config.get("ARCHIVE_ENABLED")
-    if index is not None or enabled is not None:
-        if manifest is not None or path is not None or not root or not index or not enabled:
-            raise ArchiveConfigError("Live mode needs --archive-root, --archive-index and --archive-enable "
-                                     "together, without a manifest or approvals.")
+    enable_all = config.get("ARCHIVE_ENABLE_ALL", False)
+    if not isinstance(enable_all, bool):
+        raise ArchiveConfigError("ARCHIVE_ENABLE_ALL must be a boolean.")
+    if enable_all or index is not None or enabled is not None:
+        if manifest is not None or path is not None:
+            raise ArchiveConfigError("Live archive options cannot be combined with "
+                                     "--archive-manifest or --archive-approvals.")
+        if not root or not index or not (enable_all or enabled):
+            raise ArchiveConfigError("Live mode requires --archive-root, --archive-index and either "
+                                     "--archive-enable ID or --archive-enable-all.")
         from .archive_live import LiveArchive
-        return LiveArchive(root, index, enabled)
+        return LiveArchive(root, index, enabled, enable_all=enable_all)
     if root is None and manifest is None and path is None:
         return None
     if not root or not manifest or not path:

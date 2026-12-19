@@ -36,6 +36,7 @@ def create_app(initial_fits=None, config=None) -> Flask:
         RESOURCE_TEMP_BUDGET=None,
         WORKSPACE_TTL=None,
         WORKSPACE_CAPACITY=None,
+        ARCHIVE_ENABLE_ALL=False,
     )
     if config:
         app.config.update(config)

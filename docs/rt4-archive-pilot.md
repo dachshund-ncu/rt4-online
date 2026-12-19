@@ -19,7 +19,33 @@ unzip -p "$index" index.json | python3 -m json.tool
 unzip -p "$index" review.json | python3 -m json.tool
 ```
 
-Choose the exact keys under `datasets` in `index.json`. Check their literal labels, transitions and counts. Use `unzip -p "$index" "datasets/$id.json" | python3 -m json.tool` to inspect one complete entry after setting `id`. Keep the ZIP private. It contains operator metadata, including paths and disabled candidates. The ZIP contains no FITS or sidecar payloads.
+Check the literal labels, transitions and counts under `datasets` in `index.json`. Use `unzip -p "$index" "datasets/$id.json" | python3 -m json.tool` to inspect one complete entry after setting `id` to its exact key. Keep the ZIP private. It contains operator metadata, including paths and disabled candidates. The ZIP contains no FITS or sidecar payloads.
+
+### Enable all eligible datasets
+
+Use this option when every dataset accepted by the current **and future** live index generations should be available to viewer users. With the root and index from the initialization step, launch the viewer with
+
+```sh
+uv run --locked rt4fv --archive-root "$root" --archive-index "$index" --archive-enable-all
+```
+
+The equivalent Flask factory call is
+
+```python
+from rt4_simple_fits_viewer import create_app
+
+app = create_app(config={
+    "ARCHIVE_ROOT": "/home/michu/Data/metvar_archive/fits_sources",
+    "ARCHIVE_INDEX": "build/live-archive/index.zip",
+    "ARCHIVE_ENABLE_ALL": True,
+})
+```
+
+`ARCHIVE_ENABLE_ALL` defaults to `False` and requires a boolean. Both live selection modes require a root and a live index. Startup rejects combining enable-all with `--archive-enable` (`ARCHIVE_ENABLED`) or either pinned setting, `--archive-manifest` or `--archive-approvals`.
+
+The catalogue and open route use the same published dataset map. Enable-all sorts by literal OBJECT, transition and stable ID. It uses only accepted members. Review files, withheld datasets and skipped paths remain unavailable. After a successful refresh, newly eligible IDs appear automatically and removed or withheld IDs stop opening, even from a previously loaded page. Existing workspaces keep their revisions and session-only edits. Counts in Archive still precede archived flag filtering.
+
+### Enable specific IDs
 
 For example, the following command enables the two M-band IDs used in the verification below. Replace them with your own selection. Each `--archive-enable` adds one ID in display order.
 
@@ -29,7 +55,7 @@ uv run --locked rt4fv --archive-root "$root" --archive-index "$index" \
   --archive-enable rt4-v1-4b4a467a7508866392ac4919025222a6d46d652d874e1acb9adee92e96344536
 ```
 
-The equivalent factory configuration uses `create_app(config={"ARCHIVE_ROOT": root, "ARCHIVE_INDEX": index, "ARCHIVE_ENABLED": [id1, id2]})`. Live mode requires all three settings. It rejects mixed pinned and live options. Live titles use the literal OBJECT. The enabled list stays in server configuration. Changing that list requires restarting the viewer. Changing membership only requires a refresh. A missing or withheld ID stays unavailable until a generation contains it. Disabled IDs are absent from Archive and rejected on open.
+The equivalent factory configuration uses `create_app(config={"ARCHIVE_ROOT": root, "ARCHIVE_INDEX": index, "ARCHIVE_ENABLED": [id1, id2]})`. Live titles use the literal OBJECT. Changing the explicit list requires restarting the viewer. Changing membership only requires a refresh. A missing or withheld ID stays unavailable until a generation contains it. Disabled IDs are absent from Archive and rejected on open.
 
 ### Refresh index
 
@@ -56,6 +82,21 @@ The [pilot validation rules](#evidence-and-grouping-policy) apply to the origina
 A live band-level `flagged_obs.dat` applies to the band's direct and nested members using the [existing exact basename rules](#desktop-220-and-online-matching). One key excludes every matching occurrence. A shared scope requires an exact match to attach its list to a candidate. Without a band list, a nested list can apply when all members share its directory. Competing lists, a local list spanning only part of a candidate, unsafe sidecars and malformed lists withhold affected datasets for review. Unmatched names are reported. Complete exclusion fails on open. The next refresh captures additions, changes or removal of a sidecar. Every open verifies the indexed bytes, admits even excluded FITS and initializes the normal **Flags** controls. A running workspace retains its original observations and session-only flag edits across refreshes. Reopening starts from the new generation's archived flags.
 
 ### Live verification on 19 December 2026
+
+The enable-all check used the existing local ZIP read-only. Firefox compared every catalogue ID with the current generation and listed **401 eligible datasets**. Searching for `g107p29` and `cepa` produced zero FITS opens, sidecar opens, spectrum loads or revision changes. The two opens used the existing form POST without uploading files. G107 had 3,338 active observations and one archived exclusion. Cep A had 1,548 active observations and seven exclusions.
+
+Repeat with the following command using the initialized `root` and `index`. The optional `--live-index` adds the full catalogue check to the existing pinned, disposable live and standalone browser tests.
+
+```sh
+uv run --locked python tests/browser_archive.py \
+  --root "$root" --live-index "$index" \
+  --manifest build/rt4-archive-flags/manifest.json \
+  --approvals build/operator-approvals.json
+```
+
+All **183 application tests** passed after the enable-all change. The disposable tests checked CLI and factory configuration, conflicting settings, admission limits, integrity failures and refreshes that added, removed and withheld IDs. Direct open requests agreed with catalogue visibility throughout. Both pip and uv wheel installations listed the full generation.
+
+### Initial live index verification
 
 The read-only smoke scan of the supplied root produced **401 datasets, 56,622 candidate observations, 2,714 review files and 35 flag review items**. All 401 dataset entries matched the existing flagged pilot manifest, including order, metadata, hashes and sidecar declarations. The first run took about 111 seconds. The next run reused **59,336 of 59,336 FITS** and took about 3.6 seconds on this machine. The live Flask client opened G107 with 3,338 active observations and one exclusion, then Cep A with 1,548 active observations and seven exclusions.
 

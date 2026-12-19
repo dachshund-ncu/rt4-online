@@ -4,11 +4,12 @@ import json
 import os
 from pathlib import Path
 from shutil import copyfile
+import sys
 from zipfile import ZipFile
 
 import pytest
 
-from rt4_simple_fits_viewer import archive, archive_live, archive_pilot, create_app
+from rt4_simple_fits_viewer import archive, archive_live, archive_pilot, cli, create_app
 from rt4_simple_fits_viewer.archive_live import refresh
 from rt4_simple_fits_viewer.archive_pilot import dataset_id
 from test_archive import open_request
@@ -168,9 +169,11 @@ def test_failed_refresh_leaves_previous_index_and_workspace(tree, monkeypatch, f
 
 
 @pytest.mark.parametrize("name", ["flagged_obs.dat", "a.fits", "b.fits"])
-def test_changed_member_fails_without_losing_workspace(tree, name):
+@pytest.mark.parametrize("enable_all", [False, True])
+def test_changed_member_fails_without_losing_workspace(tree, name, enable_all):
     root, index, band = tree
-    client = create_app(config=config(root, index)).test_client()
+    options = config(root, index, enabled=None if enable_all else (KEY,))
+    client = create_app(config=options | {"ARCHIVE_ENABLE_ALL": enable_all}).test_client()
     client.get("/archive")
     assert open_request(client, KEY).status_code == 200
     old = dataset_url(client)
@@ -274,3 +277,90 @@ def test_nested_local_sidecar_and_duplicate_basenames(tree):
     assert open_request(client, KEY).status_code == 200
     flags = client.get(dataset_url(client) + "/archive-flags").json["observations"]
     assert [r["filename"] for r in flags if r["archived"]] == ["a.fits", "a.fits"]
+
+
+def test_enable_all_follows_refresh_without_replacing_workspace(tree, monkeypatch):
+    root, index, band = tree
+    app = create_app(config=dict(TESTING=True, ARCHIVE_ROOT=root, ARCHIVE_INDEX=index, ARCHIVE_ENABLE_ALL=True))
+    client = app.test_client()
+    assert KEY in client.get("/archive").text
+    assert open_request(client, KEY).status_code == 200
+    old = dataset_url(client)
+    assert [r["filename"] for r in client.get(old).json["observations"]] == ["b.fits"]
+    assert mutation(client, old + "/archive-flags").status_code == 200
+    old = dataset_url(client)
+    revision = old.rsplit("/", 1)[-1]
+    before = client.get(old).json
+    assert len(before["observations"]) == 2
+
+    for member in band.glob("*.fits"):
+        member.unlink()
+    new_key = dataset_id("Alpha", "CH3OH 6668")
+    amended(band, name="new.fits", OBJECT="Alpha")
+    amended(band, name="conflict.fits", OBJECT="Alpha", RESTFRQ=12)
+    amended(band, name="rejected.fits", OBJECT="Rejected", RESTFRQ=12)
+    rejected = dataset_id("Rejected", "CH3OH 6668")
+    assert refresh(root, index)["review_files"] == 2
+    with monkeypatch.context() as patch:
+        patch.setattr(archive.ArchiveFile, "_open", lambda member: pytest.fail(member.filename))
+        page = client.get("/archive").text
+        assert new_key in page and "new.fits" in page and "conflict.fits" not in page
+        for key in (KEY, rejected):
+            assert key not in page and open_request(client, key, revision=revision).status_code == 404
+        assert dataset_url(client) == old and client.get(old).json == before
+
+    assert open_request(client, new_key, revision=revision).status_code == 200
+    current = dataset_url(client)
+    rows = client.get(current).json["observations"]
+    assert [row["filename"] for row in rows] == ["new.fits"]
+    (band / "flagged_obs.dat").write_bytes(b"bad\0")
+    assert refresh(root, index)["withheld_datasets"] == 1
+    response = open_request(client, new_key, revision=current.rsplit("/", 1)[-1])
+    assert response.status_code == 404
+    page = client.get("/archive").text
+    assert new_key not in page and "No enabled datasets" in page
+    assert dataset_url(client) == current and client.get(current).json["observations"] == rows
+
+
+def test_enable_all_config_is_explicit_and_exclusive(tree):
+    root, index, _ = tree
+    assert create_app().config["ARCHIVE_ENABLE_ALL"] is False
+    options = dict(ARCHIVE_ROOT=root, ARCHIVE_INDEX=index, ARCHIVE_ENABLE_ALL=True)
+    for changes in (dict(ARCHIVE_ROOT=None), dict(ARCHIVE_INDEX=None), dict(ARCHIVE_ENABLED=[KEY]),
+                    dict(ARCHIVE_MANIFEST=index), dict(ARCHIVE_APPROVALS=index), dict(ARCHIVE_ENABLE_ALL=False)):
+        with pytest.raises(archive.ArchiveConfigError, match="archive-|ARCHIVE_ENABLED"):
+            create_app(config=options | changes)
+    for value in ("false", "true", 1, None):
+        with pytest.raises(archive.ArchiveConfigError, match="boolean"):
+            create_app(config=options | dict(ARCHIVE_ENABLE_ALL=value))
+    limited = create_app(config=options | dict(FITS_MAX_FILES=1)).test_client()
+    limited.get("/archive")
+    assert open_request(limited, KEY).status_code == 413
+
+
+def test_enable_all_cli_and_explicit_order(tree, monkeypatch, capsys):
+    root, index, band = tree
+    amended(band, name="first.fits", OBJECT="Alpha")
+    refresh(root, index)
+    alpha = dataset_id("Alpha", "CH3OH 6668")
+    base = ["rt4fv", "--no-browser", "--archive-root", str(root), "--archive-index", str(index)]
+    apps = []
+    monkeypatch.setattr(cli, "serve", lambda app, **kwargs: apps.append(app))
+    for selection, expected in [(["--archive-enable-all"], [alpha, KEY]),
+                                (["--archive-enable", KEY, "--archive-enable", alpha], [KEY, alpha])]:
+        monkeypatch.setattr(sys, "argv", base + selection)
+        cli.main()
+        page = apps.pop().test_client().get("/archive").text
+        assert page.index(expected[0]) < page.index(expected[1])
+
+    for args, message in [
+        (["rt4fv", "--no-browser", "--archive-enable-all"], "--archive-root"),
+        (base + ["--archive-enable-all", "--archive-enable", KEY], "--archive-enable"),
+        (base + ["--archive-enable-all", "--archive-manifest", str(index)], "--archive-manifest"),
+        (base + ["--archive-enable-all", "--archive-approvals", str(index)], "--archive-approvals"),
+    ]:
+        monkeypatch.setattr(sys, "argv", args)
+        with pytest.raises(SystemExit) as exc:
+            cli.main()
+        assert exc.value.code == 2 and message in capsys.readouterr().err.split("error:")[-1]
+    assert not apps

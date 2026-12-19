@@ -62,6 +62,7 @@ OBSERVE = """
 import runpy
 import sys
 from rt4_simple_fits_viewer.workspaces import Workspaces
+from rt4_simple_fits_viewer.main import routes
 
 log = open(sys.argv[1], "w", buffering=1)
 del sys.argv[:2]
@@ -71,6 +72,12 @@ def observe(event, args):
         print(args[0], file=log)
 
 sys.addaudithook(observe)
+load = routes.load_dataset
+def track_load(*args, **kwargs):
+    print("load_dataset", file=log)
+    return load(*args, **kwargs)
+routes.load_dataset = track_load
+
 replace = Workspaces.replace
 def track(*args, **kwargs):
     revision = replace(*args, **kwargs)
@@ -167,6 +174,7 @@ def open_selected(browser, entry, log):
         ["/archive/open", True, ["csrf", "dataset_id", "revision"], entry["dataset_id"]]]
     assert not browser.js("return sessionStorage.getItem('archive-xhr')")
     events = log.read_text()[len(before):].splitlines()
+    assert events.count("load_dataset") == 1
     assert events.count("flagged_obs.dat") == int("flag_file" in entry)
     assert [e for e in events if "/" not in e and e.endswith(".fits")] == [
         Path(r["path"]).name for r in entry["observations"]]
@@ -261,16 +269,24 @@ def archive(browser, url, args, log):
     if cep:
         browse(browser, entry, cep, log)
         open_selected(browser, cep, log)
-        browser.click("#open-archive-flags")
-        browser.until("return document.querySelectorAll('#archive-flags label').length === 1555", "Missing Cep A flags")
-        names = (args.root / cep["flag_file"]["path"]).read_text().splitlines()
-        expected = [Path(row["path"]).name for row in cep["observations"] if Path(row["path"]).name in names]
-        assert browser.js("""
-            return [...document.querySelectorAll('#archive-flags input:checked')]
-                .map(item => item.parentNode.textContent.split(' · ')[1]);
-        """) == expected
-        assert browser.js("return document.querySelector('#observation-options').length") == 1555 - len(expected)
-        print(f"Cep A opened with {len(expected)} pinned exclusions.", flush=True)
+        check_archived_flags(browser, cep, args.root)
+
+
+def check_archived_flags(browser, entry, root):
+    browser.click("#open-archive-flags")
+    count = entry["observation_count"]
+    browser.until(f"return document.querySelectorAll('#archive-flags label').length === {count}",
+                  "Missing observation flags")
+    names = (root / entry["flag_file"]["path"]).read_text().splitlines()
+    expected = [Path(row["path"]).name for row in entry["observations"] if Path(row["path"]).name in names]
+    assert browser.js("""
+        return [...document.querySelectorAll('#archive-flags input:checked')]
+            .map(item => item.parentNode.textContent.split(' · ')[1]);
+    """) == expected
+    assert browser.js("return document.querySelector('#observation-options').length") == count - len(expected)
+    browser.click("#archive-flags button[type=button]")
+    print(f'{entry["object"]} opened with {len(expected)} archived exclusions and {count - len(expected)} active.',
+          flush=True)
 
 
 def live_archive(browser, band, index, refresh_command, log):
@@ -327,11 +343,37 @@ def live_archive(browser, band, index, refresh_command, log):
     print("Live refresh, nested discovery, archived flags, failed refresh and failed open passed.", flush=True)
 
 
+def all_live_datasets(browser, index, root, log):
+    with ZipFile(index) as generation:
+        listing = json.loads(generation.read("index.json"))["datasets"]
+        keys = sorted(listing, key=lambda k: (listing[k]["object"], listing[k]["transition"], k))
+        assert not log.read_text()
+        for label in ("g107p29", "cepa"):
+            key, = [k for k in keys if (listing[k]["object"], listing[k]["transition"]) == (label, "CH3OH 6668")]
+            entry = json.loads(generation.read(f"datasets/{key}.json"))
+            before = log.read_text()
+            choose_archive(browser)
+            assert browser.js("return [...document.querySelectorAll('#archive input[type=radio]')].map(r=>r.value)") == keys
+            browser.command("WebDriver:ElementSendKeys", id=browser.element("#archive-search"), text=label)
+            assert browser.js("""
+                return [...document.querySelectorAll('#archive fieldset label:not([hidden])')]
+                    .map(row => row.querySelector("input").value);
+            """) == [k for k in keys if label in listing[k]["object"].lower()]
+            browser.click(f'#archive input[value="{key}"]')
+            assert browser.js("return document.querySelector('.archive-detail h2').textContent") == label
+            assert log.read_text() == before
+            print(f"{len(keys)} live datasets listed. Search for {label} caused no FITS, sidecar or spectrum loads.",
+                  flush=True)
+            open_selected(browser, entry, log)
+            check_archived_flags(browser, entry, root)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--approvals", type=Path, required=True)
+    parser.add_argument("--live-index", type=Path, help="Also test --archive-enable-all with the full local index")
     parser.add_argument("--desktop-filenames", type=Path, help="Ordered Desktop survivors, one basename per line")
     parser.add_argument("--screenshots", type=Path)
     parser.add_argument("--firefox", default="firefox")
@@ -383,12 +425,16 @@ user_pref("network.trr.mode", 5);
                 subprocess.check_output(refresh_command)
                 with ZipFile(index) as generation:
                     key, = json.loads(generation.read("index.json"))["datasets"]
-                for mode, flags in (
+                cases = [
                     ("live", ["--archive-root", root, "--archive-index", index, "--archive-enable", key]),
                     ("archive", ["--archive-root", str(args.root.absolute()), *pilot]),
                     ("failure", ["--archive-root", str(missing), *pilot, pattern]),
                     ("upload", []), ("glob", [pattern]),
-                ):
+                ]
+                if args.live_index:
+                    cases.insert(0, ("all", ["--archive-root", args.root.absolute(), "--archive-index",
+                                             args.live_index.absolute(), "--archive-enable-all"]))
+                for mode, flags in cases:
                     port = free_port()
                     url = f"http://127.0.0.1:{port}"
 
@@ -402,12 +448,14 @@ user_pref("network.trr.mode", 5);
                     browser.command("WebDriver:DeleteAllCookies")
                     command = [str(args.launcher.absolute()), "--no-browser", "--port", str(port), *flags]
                     log = directory / "events.log"
-                    if mode in ("archive", "live"):
+                    if mode in ("archive", "live", "all"):
                         command = [str(args.launcher.absolute().with_name("python")), "-c", OBSERVE, str(log), *command]
                     with process(command, directory / "viewer.log", directory):
                         wait_for(ready, "rt4fv did not start")
                         browser.command("WebDriver:Navigate", url=url)
-                        if mode == "archive":
+                        if mode == "all":
+                            all_live_datasets(browser, args.live_index, args.root, log)
+                        elif mode == "archive":
                             archive(browser, url, args, log)
                         elif mode == "live":
                             live_archive(browser, band, index, refresh_command, log)

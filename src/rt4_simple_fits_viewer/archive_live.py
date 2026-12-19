@@ -201,12 +201,17 @@ def refresh(root, index):
 class LiveArchive:
     """Cache enabled choices, swapping the whole mapping on publication."""
 
-    def __init__(self, root, index, enabled):
-        if (not isinstance(enabled, (list, tuple)) or not enabled
-                or not all(isinstance(key, str) and DATASET_ID.fullmatch(key) for key in enabled)
-                or len(set(enabled)) != len(enabled)):
-            raise ArchiveConfigError("Enable one or more distinct rt4-v1 dataset IDs.")
-        self.enabled = tuple(enabled)
+    def __init__(self, root, index, enabled, *, enable_all=False):
+        if enable_all:
+            if enabled is not None:
+                raise ArchiveConfigError("ARCHIVE_ENABLE_ALL and ARCHIVE_ENABLED are mutually exclusive.")
+            self.enabled = None
+        else:
+            if (not isinstance(enabled, (list, tuple)) or not enabled
+                    or not all(isinstance(key, str) and DATASET_ID.fullmatch(key) for key in enabled)
+                    or len(set(enabled)) != len(enabled)):
+                raise ArchiveConfigError("Enable one or more distinct rt4-v1 dataset IDs.")
+            self.enabled = tuple(enabled)
         self.lock = Lock()
         self.version = None
         try:
@@ -233,9 +238,15 @@ class LiveArchive:
         fd = os.open(self.index, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, "rb") as stream, ZipFile(stream) as zipped:
             generation = metadata(zipped, self.root)
+            # Only the published dataset mapping defines eligible IDs. Resolve
+            # it anew on each generation, retaining explicit selection order.
+            listing = generation["datasets"]
+            keys = self.enabled
+            if keys is None:
+                keys = sorted(listing, key=lambda k: (listing[k]["object"], listing[k]["transition"], k))
             choices = {}
-            for key in self.enabled:
-                if key not in generation["datasets"]:
+            for key in keys:
+                if key not in listing:
                     continue
                 entry = json.loads(zipped.read(f"datasets/{key}.json"))
                 validate_entry(entry, live=True)

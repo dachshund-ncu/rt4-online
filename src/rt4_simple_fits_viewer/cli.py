@@ -45,8 +45,11 @@ def main():
     parser.add_argument("--archive-manifest", help="Existing rt4-archive-pilot-v1 JSON manifest")
     parser.add_argument("--archive-approvals", help="Server-side rt4-archive-approvals-v1 JSON file")
     parser.add_argument("--archive-index", help="Live index built by rt4-archive-refresh")
-    parser.add_argument("--archive-enable", action="append", metavar="ID",
-                        help="Enable this stable dataset ID in live mode (repeatable)")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--archive-enable", action="append", metavar="ID",
+                           help="Enable this stable dataset ID in live mode (repeatable)")
+    selection.add_argument("--archive-enable-all", action="store_true",
+                           help="Enable all eligible datasets in each live index generation")
 
     args = parser.parse_args()
 
@@ -64,6 +67,7 @@ def main():
             "TRUSTED_HOSTS": trusted_hosts, "ARCHIVE_ROOT": args.archive_root,
             "ARCHIVE_MANIFEST": args.archive_manifest, "ARCHIVE_APPROVALS": args.archive_approvals,
             "ARCHIVE_INDEX": args.archive_index, "ARCHIVE_ENABLED": args.archive_enable,
+            "ARCHIVE_ENABLE_ALL": args.archive_enable_all,
         })
     except ArchiveConfigError as exc:
         parser.error(str(exc))
