@@ -13,9 +13,9 @@ Use **Add observation archives…** or drop one or more complete RT4 RAW `.tar.b
 
 ## Open a completed reduction in the viewer
 
-In integrated mode, confirm both polarization summaries and resolve any unit or grid requirements. On **Final spectra**, SSDDR prepares the FITS once using its ordinary export operation. When the file is ready, **Obejrzyj w RT4SV++ Web** appears next to **Download FITS**. Only the integrated page offers this action. Standalone SSDDR continues to prepare FITS on demand for downloads.
+In integrated mode, confirm both polarization summaries and resolve any unit or grid requirements. On **Final spectra**, SSDDR prepares the FITS once using its ordinary export operation. When the file is ready, **Open in RT4SV++ Online** appears next to **Download FITS**. Only the integrated page offers this action. Standalone SSDDR continues to prepare FITS on demand for downloads.
 
-Click **Obejrzyj w RT4SV++ Web** to replace your current viewer dataset with this single observation. The application switches to **RT4SV++ Online** only after successful admission. Select **SSDDR Online** to return to the same final spectra and decisions. **Download FITS** remains available. A failed open leaves the current viewer in place and shows the error in SSDDR.
+Click **Open in RT4SV++ Online** to replace your current viewer dataset with this single observation. The application switches to **RT4SV++ Online** only after successful admission. Select **SSDDR Online** to return to the same final spectra and decisions. **Download FITS** remains available. A failed open leaves the current viewer in place and shows the error in SSDDR.
 
 The [handoff](../src/rt4_simple_fits_viewer/handoff.py) uses one form POST to `/ssddr/review/<identifier>/viewer`. The two signed session cookies, both CSRF values, the reduction and viewer revisions and the current product token must agree. The server opens the owned product, passes its stream and download name to the viewer's standard FITS admission and rechecks the product before publishing the new revision. The browser sends no paths or FITS bytes. Opening runs no reduction, FITS writer, download, ZIP creation or archive operation. There is no separate transfer store.
 
@@ -31,7 +31,7 @@ In integrated **SSDDR Online**, return to **Observation workspace**. Check the b
 
 Only completed observations with a stored FITS and a live product reference are selectable. Queued, preparing, failed, unfinished and **Needs finalization** entries are unavailable. If a completed entry has no FITS yet, revisit **Final spectra** and wait for the viewer action to appear. **Download FITS** can renew an expired link while the product is still current.
 
-Click **Obejrzyj wybrane w RT4SV++ Web** to open the selection as one viewer dataset. Returning to SSDDR keeps the selection and reduction work. Equal UTC MJDs and identical filenames remain separate observations. The viewer orders observations by UTC MJD and keeps request order for ties.
+Click **Open selected in RT4SV++ Online** to open the selection as one viewer dataset. Returning to SSDDR keeps the selection and reduction work. Equal UTC MJDs and identical filenames remain separate observations. The viewer orders observations by UTC MJD and keeps request order for ties.
 
 * The viewer checks the decoded FITS using its [native series rules](../src/rt4_simple_fits_viewer/api/services.py). Choose one amplitude unit, K or Jy. The transition, rest frequencies, velocity convention and polarization grids must be compatible. Different observations keep their own native velocity grids. No conversion or resampling takes place. Different OBJECT labels retain the viewer's source warning.
 * If a checked result changes or expires, the transfer stops and SSDDR identifies the affected observation. Use **Clear selection** to choose a new subset or **Select all completed** to explicitly replace the selection with the currently eligible set. A compatibility or resource-limit error also leaves the previous viewer revision intact.
@@ -54,6 +54,12 @@ The reference is SSDDR Desktop `v1.40` at `8d977c7a6bdda296189aa783262b388b8150d
 Use the wheel to zoom, **Zoom** or a secondary-button drag to pan, and **Set default range** to reset the summary. Scan overview and fit detail share their horizontal viewport. Scan selection overlays follow the selected bounds. **Advanced → Save scans to json** exports prepared scan samples with the active edits. The online reducer leaves missing samples as JSON `null` in that export.
 
 The Advanced BBC controls always list LHC before RHC. **Download all FITS** asks for confirmation when the workspace contains both ready and unfinished observations. The dialog gives the number of FITS files in the ZIP and the number of observations it will skip. An all-ready workspace downloads directly. An empty or all-unfinished workspace shows a readiness message.
+
+### Recover from a rejected baseline fit
+
+If SALSA rejects a fit, **Fit rejected** appears beside the scan detail or final spectrum with the polarization and diagnostic. For example, “Baseline order 10 is rank deficient on the selected samples.” means those samples cannot determine all the coefficients of the requested polynomial. SSDDR keeps the last valid spectrum, applied fit and stack. Your attempted bounds stay selected for correction. SSDDR never lowers the order automatically.
+
+Open **Interval bounds…** and choose a lower **Fit order** or widen the fitting interval. Retry with **Perform Polyfit** on a scan or **Perform Fit** on a polarization summary. The alert clears on a successful refit or when you leave that view.
 
 ### Change calibration or restart an observation
 
@@ -118,6 +124,12 @@ The capacity report records the original baseline, the 200-file workspace and 15
 
 ## Verification
 
+### Baseline rejection and recovery
+
+Run `uv run --locked python tests/browser_ssddr_baseline.py` with the sibling SALSA fixtures and [local astronomy resources](#local-astronomy-resources). In standalone and integrated Firefox, the [regression](../tests/browser_ssddr_baseline.py) fitted order 2 on LHC scan 1 of `g30p398_20160517`, then requested order 10 on channels 2000–2020. SALSA rejected the fit. The scientific operation returned HTTP 422 with `kind=baseline_rejected` and the original diagnostic. The alert appeared next to the plot. The applied order, spectrum, revision and selected bounds stayed intact. An explicit order-1 fit succeeded and cleared the alert.
+
+The test repeated rejection and recovery on the final spectrum and checked that a delayed preview error stayed off a different scan. The [server tests](../tests/test_ssddr_online.py) also checked that rejection preserved an accepted stack and that a generic error with identical text did not trigger a baseline alert.
+
 ### Bulk FITS handoff
 
 Run the [bulk Firefox test](../tests/browser_ssddr_bulk.py) with the sibling SALSA RAW fixtures and [local astronomy resources](#local-astronomy-resources). It starts the existing launchers on loopback with temporary storage and a disposable archive.
@@ -147,7 +159,7 @@ In standalone and integrated Firefox, the same workspace held a completed `g30p3
 
 For `g30p398`, the test applied a manual 2 Jy/K coefficient to both polarizations. After disabling calibration and confirming again, the LHC and RHC plot samples and FITS columns agreed exactly with a fresh SALSA reduction started with calibration off. Both columns used K, all calibration cards agreed and `CALMETH1` and `CALMETH2` were `NONE`. Turning calibration off on an edited summary also preserved the edit and restored the K samples. Obsolete download URLs and integrated viewer requests returned HTTP 404.
 
-Firefox also opened the newly finalized K product through **Obejrzyj w RT4SV++ Web**. The viewer matched the downloaded FITS for UTC MJD 57525.98121527778, the native velocity grid and all 2,048 samples per polarization for I, V, LHC and RHC.
+Firefox also opened the newly finalized K product through **Open in RT4SV++ Online**. The viewer matched the downloaded FITS for UTC MJD 57525.98121527778, the native velocity grid and all 2,048 samples per polarization for I, V, LHC and RHC.
 
 All **200 application tests** passed, including [workspace tests](../tests/test_ssddr_online.py) for session isolation, table and manual coefficients, queued and running preparations, stale exports and ZIP eligibility. Both pip and uv wheel installations passed dependency and control checks.
 

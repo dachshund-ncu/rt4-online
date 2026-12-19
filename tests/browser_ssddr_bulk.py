@@ -22,6 +22,7 @@ def exercise(browser, home, downloads, integrated):
             p.relative_to(root): (p.stat().st_mtime_ns, p.read_bytes()) for p in root.rglob("*") if p.is_file()
         }
 
+    assert browser.js("return document.querySelector('#open-selected').textContent") == 'Open selected in RT4SV++ Online'
     before = archive()
     url = browser.js("return location.origin")
     instrument(browser)

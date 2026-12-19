@@ -38,6 +38,7 @@ let finalSelectionKey;
 let selectionVersion = 0;
 let threshold = null;
 let requestNumber = 0;
+let baselineWarningView;
 let busy = false;
 let lastPlots;
 let renderedPair, renderedPol, renderedRevision, renderedObservation;
@@ -212,7 +213,7 @@ function paintArchive() {
             const check = document.createElement('input');
             check.type = 'checkbox';
             check.value = item.id;
-            check.setAttribute('aria-label', `Select ${item.filename} for RT4SV++ Web`);
+            check.setAttribute('aria-label', `Select ${item.filename} for RT4SV++ Online`);
             line.cells[0].prepend(check);
         }
         const statusCell = line.cells[1];
@@ -253,6 +254,7 @@ function desktopValues() {
 }
 
 function paintControls() {
+    if (baselineWarningView && baselineWarningView !== fitView()) clearBaselineWarning();
     $('welcome').hidden = !workspaceVisible;
     $('workspace').hidden = workspaceVisible || !state;
     $('open-archive').disabled = busy || !entries.has(selectedEntry);
@@ -544,6 +546,34 @@ function scanFeedback(text = '', retry = false) {
     $('retry-scan-preview').hidden = !retry;
 }
 
+function fitView() {
+    if (!state || workspaceVisible || mode === 'combined') return;
+    return `${state.id}/${pol}/${row().bbc}/${mode}/${mode === 'scan' ? pair : ''}`;
+}
+
+function clearBaselineWarning() {
+    baselineWarningView = undefined;
+    $('baseline-warning').hidden = true;
+    for (const graph of [plot, finalPlot]) graph.canvas.removeAttribute('aria-describedby');
+}
+
+function baselineRejected(error, view) {
+    if (error.result?.kind !== 'baseline_rejected' || !view) return false;
+    if (view !== fitView()) return true;
+    baselineWarningView = view;
+    const scan = mode === 'scan';
+    const graph = scan ? plot : finalPlot;
+    const warning = $('baseline-warning');
+    graph.canvas.parentElement.before(warning);
+    graph.canvas.setAttribute('aria-describedby', warning.id);
+    $('baseline-outcome').textContent = `${pol} · ${scan ? 'Scan ' + selected().number : 'Final spectrum'} · Fit rejected.`;
+    $('baseline-diagnostic').textContent = error.message;
+    warning.hidden = false;
+    scanFeedback();
+    message('');
+    return true;
+}
+
 function failed(error, identifier = state?.id) {
     const replacement = error.result?.state || error.result?.entry;
     if (replacement && replacement.id === identifier) {
@@ -575,6 +605,7 @@ function preview() {
     const number = ++requestNumber;
     const valid = () => number === requestNumber;
     if (!state || workspaceVisible) return;
+    const view = fitView();
     const data = {view: mode, pol, pair};
     const inputs = mode === 'scan' && scanInputs();
     if (inputs) {
@@ -616,6 +647,7 @@ function preview() {
         } catch (error) {
             if (valid()) {
                 $('scan-plots').setAttribute('aria-busy', 'false');
+                if (baselineRejected(error, view)) return;
                 if (data.parts?.includes('scan') && !['gone', 'stale'].includes(error.result?.kind)) {
                     scanFeedback(`${pol} · Scan ${selected().number} · ${error.message}`, true);
                 } else failed(error);
@@ -801,6 +833,8 @@ function inspectAmplitude(hour, value, button) {
 
 async function command(action, fields = {}, advance = false) {
     if (busy) return;
+    const view = fitView();
+    const fitting = action === 'fit_scan' || action === 'fit_final';
     const editVersion = selectionVersion;
     const accepted = mode === 'scan' && decision().status === 'accepted';
     const appliesThreshold = action === 'threshold_scan';
@@ -808,7 +842,8 @@ async function command(action, fields = {}, advance = false) {
         (appliesThreshold || (action === 'accept' || action === 'reject') && decision().status === 'undecided');
     const parts = action === 'accept' || appliesThreshold || (action === 'reject' && accepted) ? ['stack'] :
         ['fit_scan', 'edit_scan', 'reset_scan'].includes(action) ? ['scan'] : null;
-    if (mode === 'scan') {
+    // Keep the committed spectrum and its stack visible until the fit succeeds.
+    if (mode === 'scan' && !fitting) {
         const changesScan = parts?.includes('scan');
         const changesStack = appliesThreshold || (action === 'accept' ? !accepted : (action === 'reject' || changesScan) && accepted);
         if (changesScan || changesStack) {
@@ -816,7 +851,7 @@ async function command(action, fields = {}, advance = false) {
         }
     }
     busy = true;
-    ++requestNumber;
+    const number = ++requestNumber;
     paintControls();
     updateApply();
     message('Updating observation…');
@@ -826,11 +861,12 @@ async function command(action, fields = {}, advance = false) {
         result = await call('command', {pol, pair, ...fields, action, ...(parts && {parts})});
         if (!result) return;
         rememberState(result.state);
+        if (fitting && view === fitView()) clearBaselineWarning();
         if (parts) cacheScan(scanInputs(), result.plots);
         if (!state.export_current) $('exported-name').value = '';
         message('');
     } catch (error) {
-        failed(error);
+        if (number === requestNumber && !baselineRejected(error, view)) failed(error);
     } finally {
         busy = false;
     }
@@ -1503,7 +1539,7 @@ function paintSelection() {
         if (ref) nextExpiry = Math.min(nextExpiry, ref.expires);
         input.disabled = locked || !ref;
         input.checked = chosen.has(item.id);
-        input.title = ref ? 'Select for RT4SV++ Web' : item.completed
+        input.title = ref ? 'Select for RT4SV++ Online' : item.completed
             ? 'A current FITS is required. Revisit Final spectra or renew an expired link with Download FITS.'
             : 'Finish the reduction to select it.';
     }

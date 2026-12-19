@@ -7,6 +7,8 @@ import sys
 from threading import Thread
 from weakref import finalize
 
+BASELINE_REJECTED = 4
+
 
 def read_replies(stream, replies):
     try:

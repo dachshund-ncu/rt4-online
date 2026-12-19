@@ -58,7 +58,7 @@
               <button type="button" id="select-completed">Select all completed</button>
               <button type="button" id="clear-selected" disabled>Clear selection</button>
               <span id="selected-count" role="status">0 selected</span>
-              <button type="button" id="open-selected" class="primary" lang="pl" disabled>Obejrzyj wybrane w RT4SV++ Web</button>
+              <button type="button" id="open-selected" class="primary" disabled>Open selected in RT4SV++ Online</button>
             </div>
             <p id="selection-note" role="status" hidden></p>
           </div>
@@ -153,6 +153,11 @@
           <div id="scan-plots">
             <div class="plot-group spectral-pair">
               {{ plot('overview-panel', 'overview', 'Full scan spectrum') }}
+              <div id="baseline-warning" class="plot-warning" role="alert" hidden>
+                {{ warning_icon() }}
+                <span><strong id="baseline-outcome"></strong> <span id="baseline-diagnostic"></span>
+                  Try a lower polynomial order or select a wider fitting interval.</span>
+              </div>
               {{ plot('primary-panel', 'primary', 'Fit detail and edit intervals') }}
             </div>
             <div class="plot-group diagnostics">
@@ -168,7 +173,7 @@
             </div>
           </div>
           <div id="summary-plots" hidden>
-            <div class="plot-group">{{ plot('final-panel', 'final-plot', 'Final spectrum') }}</div>
+            <div class="plot-group" id="final-group">{{ plot('final-panel', 'final-plot', 'Final spectrum') }}</div>
             <div class="plot-group" id="calibration-epoch-group">
               <p id="calibration-epoch-warning" class="calibration-warning" role="status" hidden>{{ warning_icon() }}<span id="calibration-epoch-warning-text"></span></p>
               {{ plot('calibration-epoch-panel', 'epoch-plot', 'Calibration coefficient at the observation epoch') }}
@@ -182,7 +187,7 @@
           <div>
             <label for="exported-name">Exported FITS</label><input id="exported-name" readonly>
             <button type="button" id="download" class="primary">{{ icon('flag-checkered-solid') }}Download FITS</button>
-            {% if integrated %}<button type="button" id="open-viewer" lang="pl" hidden>Obejrzyj w RT4SV++ Web</button>{% endif %}
+            {% if integrated %}<button type="button" id="open-viewer" hidden>Open in RT4SV++ Online</button>{% endif %}
           </div>
           <p id="export-block"></p><button id="allow-grid" type="button" hidden>Allow index-wise pairing</button><p id="export-calibration"></p></div>
       </section>

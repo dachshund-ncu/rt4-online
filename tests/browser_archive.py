@@ -109,7 +109,7 @@ def choose_archive(browser):
     browser.until("return location.pathname === '/archive' && !!document.querySelector('#archive:not([hidden])')",
                   "Archive page did not appear")
     assert not browser.js("return !!document.querySelector('#archive-dialog')")
-    assert browser.js("return document.querySelector('#archive-form button').textContent") == "Obejrzyj w RT4SV++ Web"
+    assert browser.js("return document.querySelector('#archive-form button').textContent") == "Open in RT4SV++ Online"
 
 
 def check_summary(browser, entry):
@@ -427,7 +427,7 @@ def handoff(browser, url, raw, directory, index, downloads, log):
     switch_frame(browser, "ssddr")
     finish_reduction(browser, raw)
     browser.until("return !document.querySelector('#open-viewer').hidden", "No finalized FITS")
-    assert browser.js("return document.querySelector('#open-viewer').textContent") == "Obejrzyj w RT4SV++ Web"
+    assert browser.js("return document.querySelector('#open-viewer').textContent") == "Open in RT4SV++ Online"
     stored, = (directory / "workspaces").glob("*/review-*/result.fits")
     fingerprint = stored.stat(), stored.read_bytes()
     marker = log.read_text()

@@ -11,9 +11,10 @@ from zipfile import ZipFile
 
 import pytest
 from ncu_salsa_rt4.calibration import InvalidCalibrationError
+from ncu_salsa_rt4.reduction import BaselineSupportError
 
 from rt4_simple_fits_viewer import ssddr
-from rt4_simple_fits_viewer.ssddr import calibration_tables, review_routes
+from rt4_simple_fits_viewer.ssddr import calibration_tables, review_routes, worker
 
 
 META = dict(source="example", utc="2018-01-01T00:00:00", mjd=58119.0, channels=4096,
@@ -97,6 +98,26 @@ def action(client, headers, state, pol, name, **data):
     response = call(client, headers, state, action=name, pol=pol, **data)
     assert response.status_code == 200, response.json
     return response.json["state"]
+
+
+@pytest.mark.parametrize(("exception", "kind"), [(BaselineSupportError, "baseline_rejected"), (ValueError, None)])
+def test_rejected_baseline_keeps_committed_fit_and_stack(online, monkeypatch, exception, kind):
+    app, _, _, _ = online
+    client, headers = open_online(app)
+    state = prepare(client, headers).json["state"]
+    state = action(client, headers, state, "LHC", "fit_scan", pair="prepared.0", degree=2, edge=.01, bounds=[[200, 3500]])
+    state = action(client, headers, state, "LHC", "accept", pair="prepared.0")
+    diagnostic = "Baseline order 10 is rank deficient on the selected samples."
+
+    def reject(directory, release):
+        raise exception(diagnostic)
+
+    monkeypatch.setattr(worker, "process_view", reject)
+    monkeypatch.setattr(ssddr.ViewWorker, "run", lambda self, directory: worker.view(directory, "test"))
+    response = call(client, headers, state, action="fit_scan", pol="LHC", pair="prepared.0", parts=["scan"],
+                    degree=10, edge=.01, bounds=[[2000, 2020]])
+    assert response.status_code == 422 and response.json == {"kind": kind, "error": diagnostic}
+    assert call(client, headers, state, "open").json["state"] == state
 
 
 def test_defaults_override_stage_order_and_removed_replay(online):

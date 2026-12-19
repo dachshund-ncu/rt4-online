@@ -24,6 +24,7 @@ from . import DOWNLOAD_NAME, run_worker, stage
 from .archive import MAX_ARCHIVE_BYTES, MAX_FITS_BYTES, MAX_REVIEW_BYTES, validate_archive
 from .calibration_tables import (CalibrationCache, CalibrationDownloadError, DESKTOP_BANDS, DESKTOP_SHARES,
                                  TABLE_LIMIT, TableFiles, band_for, table_url)
+from .worker_process import BASELINE_REJECTED
 from .workspace import ReviewError, Workspace, rest_frequency, transition
 from .workspace_storage import MAX_FIRST_VIEW_BYTES, Reviews, Start
 
@@ -40,8 +41,8 @@ def stale(entry):
 
 
 def worker_failure(directory, status, message):
-    if status in (2, 3):
-        return (directory / "error.txt").read_text(encoding="utf-8"), 422 if status == 2 else 503
+    if status in (2, 3, BASELINE_REJECTED):
+        return (directory / "error.txt").read_text(encoding="utf-8"), 503 if status == 3 else 422
     return message, 500
 
 
@@ -520,7 +521,8 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
                 if entry is None or entry.revision != revision:
                     return stale(entry)
                 if status:
-                    return failure(*worker_failure(directory, status, "The scientific operation failed. Check the server log."))
+                    message, code = worker_failure(directory, status, "The scientific operation failed. Check the server log.")
+                    return failure(message, code, kind="baseline_rejected" if status == BASELINE_REJECTED else None)
                 if operation == "scans":
                     result = directory / "scans.json"
                     if not result.is_file() or not 0 < result.stat().st_size <= MAX_REVIEW_BYTES:

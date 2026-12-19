@@ -79,7 +79,7 @@ def test_catalogue_and_open_share_the_approvals(pilot):
     viewer = client.get("/").text
     assert 'href="/archive"' in viewer and 'archive-dialog' not in viewer and first not in viewer
     page = client.get("/archive").text
-    assert "Obejrzyj w RT4SV++ Web" in page and "upload-form" not in page
+    assert "Open in RT4SV++ Online" in page and "upload-form" not in page
     assert page.index(second) < page.index(first)
     assert "<strong>Beta</strong>" in page and "CH3OH 12178" in page and "1 manifest observation" in page
     assert "&lt;Demo&gt;" in page and "Alpha · CH3OH 6668" in page and "2 manifest observations" in page

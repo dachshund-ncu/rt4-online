@@ -8,8 +8,10 @@ from pathlib import Path
 import sys
 
 from ncu_salsa_rt4 import AstronomyInitializationError, initialize_astronomy
+from ncu_salsa_rt4.reduction import BaselineSupportError
 
 from .review import prepare_review, process_view
+from .worker_process import BASELINE_REJECTED
 from .workspace import ReviewError
 
 
@@ -24,7 +26,7 @@ def view(directory, producer_release):
 def report_error(directory, exc):
     print(f"SSDDR Online: {exc} ({exc.__cause__ or 'scientific operation'})", file=sys.stderr)
     (directory / "error.txt").write_text(str(exc), encoding="utf-8")
-    return 2
+    return BASELINE_REJECTED if isinstance(exc, BaselineSupportError) else 2
 
 
 def main():
