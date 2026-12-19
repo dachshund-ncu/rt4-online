@@ -56,6 +56,17 @@ def online(monkeypatch, tmp_path, request):
     storage.cleanup()
 
 
+def test_standalone_reducer_header(online):
+    app, *_ = online
+    client = app.test_client()
+    page = client.get("/").text
+    assert page.count('class="app-header"') == page.count('id="theme-select"') == 1
+    assert 'id="applications"' not in page and "data-theme-choice" not in page
+    assert "SSDDR Online" in page and 'id="menu-fit-settings"' in page
+    for asset in ("theme.js", "topbar.css", "logo-umk-en.png", "deathstardeleter.svg"):
+        assert client.get(f"/topbar/static/{asset}").status_code == 200
+
+
 def open_online(app):
     client = app.test_client()
     page = client.get("/").data

@@ -13,9 +13,6 @@ const headers = {'X-CSRF-Token': form.dataset.csrf};
 const stages = [...document.querySelectorAll('[data-stage]')];
 const tools = [...document.querySelectorAll('[data-tool]')];
 const status = $('status');
-const themes = ['dark', 'light'];
-const preferred = localStorage.getItem('ssddr-appearance');
-document.documentElement.dataset.theme = themes.includes(preferred) ? preferred : 'dark';
 const entries = new Map(JSON.parse($('initial').textContent).map(item => [item.id, item]));
 let selectedEntry = entries.keys().next().value;
 let openWhenReady;
@@ -1507,9 +1504,7 @@ function showProperties() {
 }
 $('properties').addEventListener('click', showProperties);
 $('menu-properties').addEventListener('click', showProperties);
-for (const button of document.querySelectorAll('[data-theme-choice]')) button.addEventListener('click', () => {
-    document.documentElement.dataset.theme = button.dataset.themeChoice;
-    localStorage.setItem('ssddr-appearance', button.dataset.themeChoice);
+document.addEventListener('viewer-theme', () => {
     for (const item of plots) item.draw();
 });
 for (const menu of document.querySelectorAll('.menubar details')) menu.addEventListener('click', event => {

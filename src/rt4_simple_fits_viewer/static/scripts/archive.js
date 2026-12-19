@@ -150,12 +150,14 @@ function bindCatalogue(page) {
 
     function filter(preferred) {
         const query = search.value.trim().toLowerCase();
+        // Only directory labels have an optional Galactic prefix. Keep OBJECT and aliases literal.
+        const label = query.replace(/^g(?=\d)/, "");
         let best;
         for (const row of rows) {
-            const directory = row.directory.toLowerCase();
+            const directory = row.directory.replace(/^g/i, "");
             const exact = query && row.entries.find(item => item.terms.includes(query));
             const partial = row.entries.find(item => item.terms.some(term => term.includes(query)));
-            const match = exact || partial || (directory.includes(query) && row.entries[0]);
+            const match = exact || partial || (directory.includes(label) && row.entries[0]);
             row.radio.parentNode.hidden = row.radio.disabled = !match;
             if (!match) {
                 row.radio.checked = false;
@@ -164,7 +166,7 @@ function bindCatalogue(page) {
             const saved = row.entries.find(item => item.id === preferred);
             row.match = saved || match;
             // Exact names win over substrings, even in a currently selected row.
-            const exactMatch = exact || (query && directory === query);
+            const exactMatch = exact || (query && directory === label);
             const score = saved ? 3 : exactMatch ? 2 : 1;
             if (!best || score > best.score || (score === best.score && row.radio.checked)) {
                 best = {row, score};

@@ -1,0 +1,24 @@
+{% macro topbar(title, icon, shell=false) %}
+<header class="app-header">
+    {% if shell %}
+    <nav id="applications" aria-label="RT4 applications">
+        <a href="#archive" aria-current="page"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>Archive</a>
+        <a href="#viewer"><img src="{{ icon }}" alt="" width="24" height="24">{{ title }}</a>
+        <a href="#ssddr"><img src="{{ url_for('topbar.static', filename='deathstardeleter.svg') }}" alt="" width="24" height="24">SSDDR Online</a>
+    </nav>
+    {% else %}
+    <strong class="app-name"><img src="{{ icon }}" alt="" width="26" height="26">{{ title }}</strong>
+    {{ caller() }}
+    {% endif %}
+    <div class="app-settings">
+        <span class="institution" title="Nicolaus Copernicus University">
+            <img src="{{ url_for('topbar.static', filename='logo-umk-en.png') }}" width="28" height="30" alt="">
+            <strong>NCU</strong><span>Institute of Astronomy</span>
+        </span>
+        <label><span>Theme</span><select id="theme-select" aria-label="Theme">
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+        </select></label>
+    </div>
+</header>
+{% endmacro %}

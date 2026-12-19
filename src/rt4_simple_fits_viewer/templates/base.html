@@ -4,8 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{% if archive_page %}Archive · {% endif %}{{ brand.name }}</title>
-    <script src="{{ url_for('static', filename='scripts/theme.js') }}"></script>
+    <script src="{{ url_for('topbar.static', filename='theme.js') }}"></script>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/viewer.css') }}">
+    <link rel="stylesheet" href="{{ url_for('topbar.static', filename='topbar.css') }}">
     <link rel="icon" href="{{ url_for('static', filename=brand.icon) }}" type="image/svg+xml">
     {% if archive_enabled %}
     <script defer src="{{ url_for('static', filename='scripts/archive.js') }}"></script>
@@ -30,25 +31,18 @@
 </head>
 {% set shell = config.INTEGRATED and archive_page %}
 <body{% if shell %} class="integrated"{% endif %}>
+{% from "_topbar.html" import topbar %}
 {% if shell %}
-<nav id="applications" aria-label="RT4 applications">
-    <a href="#archive" aria-current="page">Archive</a>
-    <a href="#viewer">RT4SV++ Online</a>
-    <a href="#ssddr">SSDDR Online</a>
-</nav>
+{{ topbar(brand.name, url_for('static', filename=brand.icon), shell=true) }}
 <iframe id="viewer-frame" title="RT4SV++ Online" data-csrf="{{ csrf }}" data-revision="{{ revision }}" data-url="{{ url_for('main.index') }}" inert></iframe>
 <iframe id="ssddr-frame" title="SSDDR Online" data-url="{{ request.script_root }}/ssddr/" inert></iframe>
 <script defer src="{{ url_for('static', filename='scripts/integrated.js') }}"></script>
 <div id="catalogue-view" data-url="{{ url_for('main.archive_catalogue') }}">
 <p id="catalogue-error" role="alert" hidden>Could not refresh Archive. Select Archive to retry.</p>
-{% endif %}
+{% else %}
 {% from "_loader.html" import icon %}
-<header class="app-header flex flex-wrap items-center justify-between gap-2">
-    <div class="flex min-w-0 flex-wrap items-center gap-2">
-        <span class="app-name flex items-center gap-2">
-            <img src="{{ url_for('static', filename=brand.icon) }}" alt="" width="24" height="24">
-            <strong>{{ brand.name }}</strong>
-        </span>
+{% macro viewer_tools() %}
+    <div class="viewer-tools flex flex-wrap items-center gap-2" role="group" aria-label="Viewer controls">
         {% if archive_enabled and not config.INTEGRATED %}
         <a class="control" id="return-viewer" href="{{ url_for('main.index') }}" {% if not archive_page %}hidden{% endif %}>Back to viewer</a>
         {% endif %}
@@ -68,18 +62,15 @@
             {% endif %}
         </div>
         {% endif %}
-    </div>
-    <div class="flex items-center gap-3">
-        <span class="institution" title="{{ brand.university }}"><strong>{{ brand.institution }}</strong> <span aria-hidden="true">|</span> {{ brand.department }}</span>
-        <label class="flex items-center gap-1 text-xs">Theme
-            <select id="theme-select" class="control">
-                <option value="light">Light</option>
-                <option value="dark">Dark</option>
-            </select>
-        </label>
         {% if not archive_page %}<button id="open-help" type="button" class="control">Help</button>{% endif %}
     </div>
-</header>
+{% endmacro %}
+{% if config.INTEGRATED %}
+    {{ viewer_tools() }}
+{% else %}
+    {% call topbar(brand.name, url_for('static', filename=brand.icon)) %}{{ viewer_tools() }}{% endcall %}
+{% endif %}
+{% endif %}
     {% block content %}{% endblock %}
 {% if shell %}</div>{% endif %}
 </body>

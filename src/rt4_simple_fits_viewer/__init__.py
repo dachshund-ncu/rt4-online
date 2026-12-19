@@ -5,6 +5,7 @@ from flask import Flask
 
 from .archive import ArchiveConfigError, configured_archive
 from .resources import Admission, MiB
+from .topbar import bp as topbar_bp
 from .uploads import ViewerRequest
 from .workspaces import Workspaces
 
@@ -50,6 +51,7 @@ def create_app(initial_fits=None, config=None) -> Flask:
     from .main.routes import archive_catalogue, bp as main_bp, index
     from .api.routes import bp as api_bp
 
+    app.register_blueprint(topbar_bp)
     app.register_blueprint(main_bp)
     app.register_blueprint(api_bp)
     integrated = app.config["INTEGRATED"]

@@ -52,14 +52,8 @@
 }
 
 @layer components {
-  .app-header {
-    min-height: 48px;
-    padding: 6px 12px;
-    background: var(--panel);
-    border-bottom: 1px solid var(--outline);
-  }
-  .app-name { padding-right: 9px; white-space: nowrap; }
-  .institution { color: var(--muted); font-size: 13px; white-space: nowrap; }
+  .viewer-tools { padding-block: 5px; }
+  body > .viewer-tools { padding-inline: 10px; }
   span.icon {
     display: inline-block;
     flex: none;
@@ -89,9 +83,6 @@
   .primary:hover:not(:disabled) { filter: brightness(1.13); }
   .muted { color: var(--muted); }
   .welcome { max-width: 860px; padding: 24px; margin-inline: auto; }
-  .welcome-intro { margin-bottom: 16px; }
-  .welcome h1 { font-size: 25px; font-weight: 650; }
-  .welcome-intro p { color: var(--muted); }
   .welcome-panel, dialog {
     background: var(--panel);
     border: 1px solid var(--outline);
@@ -292,7 +283,9 @@
     grid-template-rows: auto minmax(0, 1fr);
     height: 100dvh;
   }
-  #applications, #archive-bands {
+  #applications { display: flex; align-self: stretch; }
+  #applications a { display: flex; align-items: center; justify-content: center; gap: 7px; }
+  #archive-bands {
     display: flex;
     background: var(--panel);
     border-bottom: 1px solid var(--outline);
@@ -328,8 +321,10 @@
   .archive-switches label, #archive-dataset { max-width: 100%; }
   #archive-bands button { padding: 6px 16px; }
   #archive-directory { font-variant-numeric: tabular-nums; }
-  @media (max-width: 480px) {
-    #applications a { padding-inline: 5px; font-size: 12px; text-align: center; flex: auto; }
+  @media (max-width: 760px) {
+    #applications { width: 100%; }
+    #applications a { padding-inline: 4px; font-size: 12px; text-align: center; white-space: normal; flex: auto; gap: 4px; }
+    #applications :is(img, svg) { width: 19px; height: 19px; flex: none; }
   }
   #archive {
     display: grid;
@@ -436,9 +431,6 @@
     .plot-grid:not([data-view="dynamic"]) .scientific-plot { min-height: 450px; }
     .plot-grid .diagnostic-grid .scientific-plot { min-height: 285px; }
     .welcome { padding: 16px; }
-  }
-  @media (max-width: 420px) {
-    .institution { font-size: 11px; white-space: normal; }
   }
   @media (max-width: 850px) and (pointer: coarse) {
     .scientific-plot:has(.plot-axes) { touch-action: pan-y pinch-zoom; }

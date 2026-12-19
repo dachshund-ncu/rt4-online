@@ -4,7 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SSDDR Online · Simple single-dish data reduction tool</title>
+  <script src="{{ url_for('topbar.static', filename='theme.js') }}"></script>
+  <link rel="icon" href="{{ url_for('topbar.static', filename='deathstardeleter.svg') }}" type="image/svg+xml">
   <link rel="stylesheet" href="{{ url_for('static', filename='review.css') }}">
+  <link rel="stylesheet" href="{{ url_for('topbar.static', filename='topbar.css') }}">
   <script type="module" src="{{ url_for('static', filename='review.js') }}"></script>
 </head>
 {% macro icon(name) %}<span class="icon" aria-hidden="true" style="--glyph:url('{{ url_for('static', filename='desktop/' ~ name ~ '.svg') }}')"></span>{% endmacro %}
@@ -12,8 +15,9 @@
 {% macro plot(id, canvas, label) %}
 <section id="{{ id }}" class="chart-panel"><div class="legend"></div><canvas id="{{ canvas }}" aria-label="{{ label }}" role="img"></canvas></section>
 {% endmacro %}
-<body>
-  <header class="menubar">
+{% from "_topbar.html" import topbar %}
+{% macro reduction_tools() %}
+  <div class="menubar" role="group" aria-label="Reduction menus">
     <details><summary>File</summary><div class="menu"><button id="menu-open" type="button">Add observation archives…</button><button id="menu-workspace" type="button">Back to workspace</button><button id="menu-export" type="button">Download FITS…</button></div></details>
     <details><summary>Advanced</summary><div class="menu">
       <label id="bbc-lhc-controls" hidden>BBC for LHC <select id="bbc-lhc"></select></label>
@@ -25,13 +29,17 @@
       <button id="menu-tables" type="button">Load caltabs manually…</button>
       <button id="menu-scans" type="button">Save scans to json</button>
     </div></details>
-    <details><summary>Appearance</summary><div class="menu"><button type="button" data-theme-choice="dark">Dark</button><button type="button" data-theme-choice="light">Light</button></div></details>
     <details><summary>Help</summary><div class="menu"><button id="menu-help" type="button">Manual reduction shortcuts</button></div></details>
-    <div class="affiliation"><img src="{{ url_for('static', filename='desktop/logo-umk-en.png') }}" alt=""><span><b>NCU</b> | Institute of Astronomy</span></div>
-  </header>
+  </div>
+{% endmacro %}
+<body>
+  {% if integrated %}
+    {{ reduction_tools() }}
+  {% else %}
+    {% call topbar('SSDDR Online', url_for('topbar.static', filename='deathstardeleter.svg')) %}{{ reduction_tools() }}{% endcall %}
+  {% endif %}
   <main>
     <section id="welcome" class="welcome" aria-label="Observation workspace">
-      <div class="brand"><img src="{{ url_for('static', filename='desktop/deathstardeleter.svg') }}" alt=""><div><strong>SSDDR</strong><p>Simple single-dish data reduction tool</p></div></div>
       <div class="workspace-heading"><h1>Observation workspace</h1><label for="archive" class="button primary">{{ icon('satellite-dish-solid') }}Add observation archives…</label></div>
       <form id="archive-form" action="{{ url_for('review_add') }}" method="post" enctype="multipart/form-data" data-csrf="{{ csrf_token }}">
         <input id="archive" name="archive" type="file" accept=".tar.bz2" multiple aria-label="RAW observation archives" hidden>
@@ -76,7 +84,7 @@
       </form>
     </section>
     <section id="workspace" hidden aria-label="Manual reduction workspace">
-      <header class="context-bar">
+      <div class="context-bar" role="group" aria-label="Reduction controls">
         <button id="back-workspace" type="button" class="primary">{{ icon('house-solid') }}Back to workspace</button>
         <span id="observation" class="context-text"></span>
         <div id="active-tools"></div>
@@ -90,7 +98,7 @@
           <button id="properties" type="button">{{ icon('gears-solid') }}Observation properties</button>
           <button id="end-reduction" type="button">{{ icon('flag-checkered-solid') }}End data reduction</button>
         </div>
-      </header>
+      </div>
       <h1 id="work-title" class="screen-reader" aria-live="polite"></h1>
       <div id="polarization-work" class="reduction-grid" data-view="scan">
         <aside class="reduction-sidebar">

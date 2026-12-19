@@ -7,7 +7,7 @@
         {% if generated %}<p class="muted">Live index · {{ generated[:19] }} UTC</p>{% endif %}
         {% if archive_choices %}
         <label for="archive-search">Search sources</label>
-        <input id="archive-search" type="search" class="control" placeholder="Coordinates, name or transition" autocomplete="off">
+        <input id="archive-search" type="search" class="control" placeholder="Galactic label, name or transition" autocomplete="off">
         <fieldset aria-label="Source directories">
             {% for directory, entries in sources %}
             {% set first = archive_choices[entries[0][1]] %}

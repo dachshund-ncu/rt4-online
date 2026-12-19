@@ -14,11 +14,7 @@ from ..uploads import READ_BLOCK, UploadSpool
 
 bp = Blueprint("main", __name__)
 BRAND = {
-    "name": "RT4SV++",
-    "description": "RT4 Spectra Visualizer",
-    "institution": "NCU",
-    "university": "Nicolaus Copernicus University",
-    "department": "Institute of Astronomy",
+    "name": "RT4SV++ Online",
     "icon": "icons/deathstaradder.svg",
 }
 

@@ -17,6 +17,7 @@ from werkzeug.wrappers import Response
 
 from rt4_simple_fits_viewer.datasets import load_dataset
 from browser_smoke import Browser, PLOTS_READY, SAMPLES, free_port, process, wait_for
+from browser_ssddr_review import observe_review_plots
 from science_response import decode
 
 
@@ -510,6 +511,71 @@ def handoff(browser, url, raw, directory, index, downloads, log):
     print("SSDDR handoff, stale and independent sessions, stored bytes and unchanged archive passed.", flush=True)
 
 
+def check_header(browser, title=None):
+    assert browser.js("""
+        const [title] = arguments;
+        const bar = document.querySelector('body > header.app-header');
+        return document.querySelectorAll('body > header').length === 1 &&
+            document.querySelectorAll('#theme-select').length === 1 &&
+            bar.querySelector('.institution img').naturalWidth > 0 &&
+            bar.querySelector('.institution').textContent.includes('NCU') &&
+            bar.querySelector('#theme-select').value === document.documentElement.dataset.theme &&
+            [...bar.querySelectorAll('img')].every(img => img.naturalWidth && img.clientWidth) &&
+            (title ? bar.querySelector('.app-name').textContent === title && !!bar.querySelector('.app-name img')
+                   : bar.querySelectorAll('#applications a > :is(img,svg)').length === 3) &&
+            [...document.querySelectorAll('iframe[src]')].every(frame =>
+                !frame.contentDocument.querySelector('body > header, #theme-select, .brand, .affiliation, [data-theme-choice]'));
+    """, title)
+
+
+def zoom_reducer(browser):
+    browser.until("""
+        return document.querySelector('#scan-plots').getAttribute('aria-busy') === 'false' &&
+            document.querySelector('#primary').width > 0;
+    """, "Scan not ready for zoom")
+    observe_review_plots(browser)
+    browser.js("""
+        const canvas = document.querySelector('#primary');
+        const rect = canvas.getBoundingClientRect();
+        canvas.dispatchEvent(new WheelEvent('wheel', {deltaY: -120, cancelable: true,
+            clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2}));
+    """)
+    browser.until("return reviewPlots.primary.vertical.size && !reviewPlots.primary.frame", "Reducer did not zoom")
+
+
+def theme_with_both_tools(browser):
+    check_header(browser)
+    browser.js("""
+        window.mounted = [...document.querySelectorAll('iframe')].map(frame => frame.contentDocument);
+        const plot = mounted[1].defaultView.reviewPlots.primary;
+        window.beforeTheme = {pixels: plot.canvas.toDataURL(), x: plot.range(), y: plot.yView};
+    """)
+    browser.theme("dark")
+    browser.until("""
+        const plot = mounted[1].defaultView.reviewPlots.primary;
+        return plot.canvas.toDataURL() !== beforeTheme.pixels &&
+            mounted.every(doc => doc.documentElement.dataset.theme === 'dark') &&
+            getComputedStyle(document.querySelector('.app-header')).backgroundColor === 'rgb(37, 37, 37)' &&
+            getComputedStyle(document.querySelector('.archive-list')).backgroundColor === 'rgb(28, 28, 28)';
+    """, "The reducer, header or Archive did not change palette")
+    browser.click('[href="#viewer"]')
+    browser.until("""
+        return mounted[0].querySelector('#spectrum-chart').scientificPlot.frame.colors.surface === '#1c1c1c';
+    """, "Viewer did not redraw in dark mode")
+    browser.theme("light")
+    browser.click('[href="#ssddr"]')
+    browser.until("""
+        const plot = mounted[1].defaultView.reviewPlots.primary;
+        return mounted.every((doc, i) => doc === document.querySelectorAll('iframe')[i].contentDocument &&
+            doc.documentElement.dataset.theme === 'light') &&
+            JSON.stringify([plot.range(), plot.yView]) === JSON.stringify([beforeTheme.x, beforeTheme.y]) &&
+            mounted[1].querySelector('#stack-order').textContent === '1' &&
+            mounted[1].querySelector('#work-title').textContent === 'LHC · Pair 2' &&
+            plot.canvas.toDataURL() === beforeTheme.pixels;
+    """, "Theme switch lost a mounted tool, reducer decision, scan, zoom or plot palette")
+    print("Both mounted tools repainted in place and retained reduction state and zoom.", flush=True)
+
+
 def all_live_datasets(browser, args, log):
     def search(term):
         browser.js("""
@@ -529,6 +595,14 @@ def all_live_datasets(browser, args, log):
                     document.querySelector('.archive-detail h2').textContent, id];
         """)
 
+    check_header(browser)
+    browser.theme("light")
+    browser.command("WebDriver:Refresh")
+    check_header(browser)
+    assert browser.js("return document.documentElement.dataset.theme === 'light'")
+    browser.command("WebDriver:SetWindowRect", width=390, height=800)
+    assert browser.js("return document.querySelector('.app-header').scrollWidth <= innerWidth")
+    browser.command("WebDriver:SetWindowRect", width=1440, height=920)
     assert browser.js("""
         return location.pathname === '/' && !location.hash &&
             document.querySelector('#applications [aria-current]').textContent === 'Archive' &&
@@ -548,6 +622,16 @@ def all_live_datasets(browser, args, log):
 
         assert sources == sorted(set(sources), key=coordinates)
         print(f"{len(listing)} datasets, {len(sources)} numerically ordered source directories.", flush=True)
+        for label in ("109.871+2.114", "G109.871+2.114", "g109.871+2.114"):
+            search(label)
+            assert summary()[:2] == ["109.871+2.114", "MX"]
+            assert browser.js("return document.querySelectorAll('#archive fieldset label:not([hidden])').length") == 1
+        search("ch3oh 12178")
+        assert summary()[2] == "X"
+        assert browser.js("""
+            return [...document.querySelectorAll('#archive fieldset label')].every(row =>
+                row.hidden !== row.textContent.includes('CH3OH 12178'));
+        """)
         search("S252")
         assert summary()[:4] == ["188.946+0.886", "M", "M", "s252"]
         assert any(row["path"].startswith("188.946+0.886/x_band/")
@@ -567,7 +651,7 @@ def all_live_datasets(browser, args, log):
         if args.screenshots:
             browser.screenshot(args.screenshots / "integrated.png")
         assert not log.read_text()
-        print("Multi-dataset selection, review-only X, name search and band keys passed without reads.", flush=True)
+        print("Coordinate label, name, transition, multi-dataset selection and band checks passed without reads.", flush=True)
         for label in ("xcepa", "cepa", "g27p365", "g27p36", "g107p29"):
             before = log.read_text()
             if label == "cepa":
@@ -581,6 +665,7 @@ def all_live_datasets(browser, args, log):
             assert log.read_text() == before
             entry = json.loads(generation.read(f"datasets/{keys[label]}.json"))
             open_selected(browser, entry, log, integrated=True)
+            assert browser.js("return document.querySelector('#spectrum-chart').scientificPlot.frame.colors.surface === '#fff'")
             check_archived_flags(browser, entry, args.root)
             browser.choose_observation(2)
             browser.click("#dynamic-spectrum-chart [data-plot-action=in]")
@@ -589,15 +674,20 @@ def all_live_datasets(browser, args, log):
                     "document.querySelector('#active-filename-badge').textContent]"
             previous = browser.js(state)
             browser.command("WebDriver:SwitchToParentFrame")
+            check_header(browser)
             browser.click('[href="#ssddr"]')
             switch_frame(browser, "ssddr")
+            assert browser.js("return document.documentElement.dataset.theme === 'light'")
             assert browser.js("return !!document.querySelector('#archive-form [type=file]')")
             if args.raw:
                 if label == "xcepa":
                     reduce_pair(browser, args.raw)
+                    zoom_reducer(browser)
                 assert browser.js("return document.querySelector('#stack-order').textContent === '1' && " +
                                   "document.querySelector('#work-title').textContent === 'LHC · Pair 2'")
             browser.command("WebDriver:SwitchToParentFrame")
+            if label == "xcepa" and args.raw:
+                theme_with_both_tools(browser)
             browser.click('[href="#viewer"]')
             switch_frame(browser, "viewer")
             assert browser.js(state) == previous and viewport(browser) == zoomed
@@ -608,6 +698,9 @@ def all_live_datasets(browser, args, log):
                           "Archive did not refresh")
             assert summary()[4] == keys[label]
             assert browser.js("return document.querySelector('#archive-form').elements.revision.value") == previous[0].split("/")[-1]
+        browser.command("WebDriver:Refresh")
+        check_header(browser)
+        assert browser.js("return document.querySelector('#theme-select').value === 'light'")
         print("Integrated navigation retained the viewer selection, zoom, revision and reducer view.", flush=True)
 
 
@@ -714,7 +807,13 @@ user_pref("network.trr.mode", 5);
                         elif mode == "handoff":
                             handoff(browser, url, args.raw, directory, index, downloads, log)
                         elif mode == "reducer":
+                            check_header(browser, "SSDDR Online")
+                            browser.theme("light")
+                            browser.command("WebDriver:Refresh")
+                            assert browser.js("return document.querySelector('#theme-select').value === 'light'")
                             assert browser.js("return !document.querySelector('#applications, #open-viewer')")
+                            if args.screenshots:
+                                browser.screenshot(args.screenshots / "standalone-ssddr.png")
                             finish_reduction(browser, args.raw)
                             target = directory / "standalone.fits"
                             download_result(browser, downloads).rename(target)
@@ -727,11 +826,15 @@ user_pref("network.trr.mode", 5);
                         elif mode == "failure":
                             failed_replacement(browser)
                         else:
+                            check_header(browser, "RT4SV++ Online")
                             assert not browser.js("return !!document.querySelector('#open-archive')")
                             if mode == "upload":
                                 browser.files(*SAMPLES)
                                 browser.click("#submit-files")
                             browser.until(PLOTS_READY, "Standalone viewer did not render")
+                            browser.theme("light")
+                            browser.until("return document.querySelector('#spectrum-chart').scientificPlot.frame.colors.surface === '#fff'",
+                                          "Standalone plot did not adopt light theme")
                             assert browser.js("return document.querySelector('#observation-options').length") == len(SAMPLES)
                             print(f"Standalone {mode} passed.", flush=True)
                 browser.command("WebDriver:DeleteSession")

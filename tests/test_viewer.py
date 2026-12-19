@@ -67,6 +67,10 @@ def test_empty_startup_and_local_assets(app):
     assert "HttpOnly" in cookie and "SameSite=Strict" in cookie
     stylesheet = client.get("/static/css/viewer.css")
     assert stylesheet.status_code == 200 and b"tailwindcss v4.1.18" in stylesheet.data
+    assert response.text.count('class="app-header"') == response.text.count('id="theme-select"') == 1
+    assert "RT4SV++ Online" in response.text and 'id="applications"' not in response.text
+    for asset in ("theme.js", "topbar.css", "logo-umk-en.png"):
+        assert client.get(f"/topbar/static/{asset}").status_code == 200
     assert client.get("/static/scripts/bootstrap.bundle.min.js").status_code == 404
     assert client.get("/assets/plotly-6.9.0.js").status_code == 404
     for asset in ("science_arrays", "plot_frame", "plot_geometry", "heatmap_gl", "dynamic_plot", "line_plot"):

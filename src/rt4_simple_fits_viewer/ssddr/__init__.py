@@ -10,6 +10,7 @@ from threading import Lock
 
 from flask import Flask, Request, jsonify, request
 
+from ..topbar import bp as topbar_bp
 from .archive import MAX_ARCHIVE_BYTES
 from .worker_process import ViewWorker
 from .workspace import ReviewError
@@ -44,6 +45,7 @@ def run_worker(directory, astronomy_dir, *, operation):
 
 def create_app(*, astronomy_dir=None, config=None, viewer=None):
     app = Flask(__name__)
+    app.register_blueprint(topbar_bp)
     cache_home = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
     state_home = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
     app.config.from_mapping(

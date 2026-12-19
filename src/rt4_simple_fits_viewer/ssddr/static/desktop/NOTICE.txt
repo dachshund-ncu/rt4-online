@@ -3,4 +3,5 @@ The SSDDR application mark and original UI are credited to the Desktop project u
 The included Font Awesome Free 6.7.2 SVG icons are copyright 2025 Fonticons, Inc.
 They are licensed CC BY 4.0, supplied in Font-Awesome-CC-BY-4.0.txt. The web uses CSS to recolor the SVGs.
 The NCU branding asset and its upstream attribution are supplied with RT4SVPP-LICENSE.md.
+The shared topbar/static directory holds the SSDDR mark and NCU branding asset.
 Source: https://github.com/dachshund-ncu/simpleSingleDishDataReductor/tree/v1.40

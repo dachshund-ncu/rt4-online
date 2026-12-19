@@ -31,6 +31,10 @@ function bindPeriodicity(signal) {
     };
     let active;
 
+    on(document, "viewer-theme", () => {
+        for (const chart of Object.values(active?.charts ?? {})) chart.frame.schedule();
+    });
+
     function close() {
         if (!active) return;
         const {controller, endpoint, charts, offsetTimer} = active;

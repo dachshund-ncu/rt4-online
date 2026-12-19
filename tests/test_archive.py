@@ -372,6 +372,7 @@ def test_integrated_pinned_uses_existing_sessions_and_viewer_routes(pilot, tmp_p
     client = app.test_client()
     landing = client.get("/")
     assert 'id="archive"' in landing.text and 'id="applications"' in landing.text
+    assert landing.text.count('class="app-header"') == landing.text.count('id="theme-select"') == 1
     assert landing.text.count("Source directory unavailable") == 2
     assert 'data-url="/viewer"' in landing.text and 'data-url="/ssddr/"' in landing.text
     assert 'name="revision" value=""' in landing.text
@@ -387,6 +388,9 @@ def test_integrated_pinned_uses_existing_sessions_and_viewer_routes(pilot, tmp_p
     assert open_request(client, hidden["dataset_id"]).status_code == 404
     assert open_request(client, first["dataset_id"]).json == {"location": "/viewer"}
     viewer = client.get("/viewer").text
+    for frame in (viewer, reducer.text):
+        assert 'class="app-header"' not in frame and 'id="theme-select"' not in frame
+        assert "theme.js" in frame and "logo-umk-en.png" not in frame
     url = viewer.split('data-dataset-url="')[1].split('"')[0]
     assert [r["filename"] for r in client.get(url).json["observations"]] == ["a.fits", "b.fits"]
     revision = url.rsplit("/", 1)[-1]

@@ -1,0 +1,46 @@
+.app-header, .app-name, .app-settings, .institution, .app-settings label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+}
+.app-header {
+    min-height: 48px;
+    flex-wrap: wrap;
+    padding: 0 12px;
+    gap: 0 16px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--line, var(--outline));
+    font: 14px/1.45 system-ui, sans-serif;
+}
+.app-name { font-size: 15px; }
+.app-settings { margin-left: auto; gap: 18px; min-height: 46px; font-size: 13px; }
+.institution { color: var(--muted); }
+.institution img { object-fit: contain; }
+.institution span { padding-left: 8px; border-left: 1px solid var(--line, var(--outline)); }
+#theme-select {
+    display: inline-block;
+    font: inherit;
+    font-weight: 500;
+    padding: 4px 8px;
+    min-height: 30px;
+    border-radius: 8px;
+    border: 1px solid var(--line, var(--outline));
+    color: inherit;
+    background-color: var(--canvas, var(--page));
+}
+#theme-select:hover { border-color: var(--accent); }
+@media (max-width: 1040px) {
+    .institution span { display: none; }
+    .app-header { gap: 0 8px; }
+    .app-settings { gap: 10px; }
+}
+@media (max-width: 760px) {
+    .app-header { padding-inline: 8px; }
+    .app-settings label span { display: none; }
+    .app-header > [role=group] { order: 1; width: 100%; }
+}
+@media (max-width: 400px) {
+    .app-name { font-size: 13px; gap: 4px; }
+    .institution, .app-settings { gap: 4px; }
+}

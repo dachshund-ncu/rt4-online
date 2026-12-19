@@ -49,20 +49,19 @@ def frozen_regression(root, astronomy, archive, capture, reference, compare):
     print("Frozen 2017-03-18 g111p25 numerical regression passed")
 
 
-def assert_axis_wheel_zoom(browser):
+def observe_review_plots(browser):
     browser.js("""
         const probe = document.createElement('script');
         probe.type = 'module';
         probe.textContent = `
-            import {SpectrumPlot} from '/static/review_plot.js';
+            import {SpectrumPlot} from './static/review_plot.js';
             const draw = SpectrumPlot.prototype.draw;
             window.reviewPlots = {};
             SpectrumPlot.prototype.draw = function () {
                 draw.call(this);
                 if (this.data) reviewPlots[this.canvas.id] = this;
             };
-            const theme = document.documentElement.dataset.theme;
-            document.querySelector('[data-theme-choice="' + theme + '"]').click();
+            document.dispatchEvent(new Event('viewer-theme'));
             window.addEventListener('wheel', event => {
                 const rect = event.target.getBoundingClientRect();
                 window.reviewWheel = {target: event.target.id, handled: event.defaultPrevented,
@@ -72,6 +71,10 @@ def assert_axis_wheel_zoom(browser):
         document.head.append(probe);
     """)
     browser.until("return !!window.reviewPlots?.primary && !!reviewPlots.overview", "scan plots did not draw")
+
+
+def assert_axis_wheel_zoom(browser):
+    observe_review_plots(browser)
 
     def ranges():
         return browser.js("""

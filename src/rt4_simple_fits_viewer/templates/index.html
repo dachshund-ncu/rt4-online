@@ -21,13 +21,6 @@
     </dialog>
     {% endif %}
     <section class="welcome" id="welcome" {% if dataset_url %}hidden{% endif %}>
-        <div class="welcome-intro flex items-center gap-3">
-            <img src="{{ url_for('static', filename=brand.icon) }}" alt="" width="46" height="46">
-            <div>
-                <h1>{{ brand.name }}</h1>
-                <p>{{ brand.description }}</p>
-            </div>
-        </div>
         <section class="welcome-panel">
             {% if dataset_url %}
             <button type="button" id="resume-workspace" class="control primary">Resume Current Dataset</button>
