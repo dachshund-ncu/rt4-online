@@ -68,3 +68,10 @@ and ZIP table layouts. Automated clients can persist them with a download.
 The migration requires the coordinated NCU-SALSA development source with
 `ncu_salsa_rt4.noise` on `PYTHONPATH` alongside this application's `src`.
 The historical lock is recorded pending approval of a new release pin.
+
+
+## addidtional: ssh tunnel (for researchers)
+type:
+```bash
+ssh -N -L 127.0.0.1:8090:127.0.0.1:8090 username@server
+```
