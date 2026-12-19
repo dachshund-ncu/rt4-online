@@ -42,7 +42,7 @@ def run_worker(directory, astronomy_dir, *, operation):
     return subprocess.run(command, cwd=directory, env=environment, timeout=REDUCTION_TIMEOUT).returncode
 
 
-def create_app(*, astronomy_dir=None, config=None):
+def create_app(*, astronomy_dir=None, config=None, viewer=None):
     app = Flask(__name__)
     cache_home = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
     state_home = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
@@ -96,5 +96,5 @@ def create_app(*, astronomy_dir=None, config=None):
     from .review_routes import register_review
 
     slots = tuple((Lock(), ViewWorker(REDUCTION_TIMEOUT)) for _ in range(workers))
-    register_review(app, root, astronomy_dir, tuple(defaults), slots)
+    register_review(app, root, astronomy_dir, tuple(defaults), slots, viewer=viewer)
     return app

@@ -1,5 +1,6 @@
 """Render the existing viewer and handle workspace mutations."""
 
+from contextlib import nullcontext
 from secrets import compare_digest, token_hex
 
 from flask import Blueprint, abort, current_app, jsonify, redirect, render_template, request, session, url_for
@@ -46,7 +47,7 @@ def replace_revision(expected, dataset, *, flags=None):
     )
 
 
-def admit(expected, sources, noise_estimator=POOLED_NOISE):
+def admit(expected, sources, noise_estimator=POOLED_NOISE, *, publish_guard=nullcontext):
     with current_app.extensions["resources"].begin("load") as reservation:
         names = None
         if isinstance(sources, ApprovedDataset):
@@ -59,10 +60,11 @@ def admit(expected, sources, noise_estimator=POOLED_NOISE):
             max_samples=current_app.config["FITS_MAX_SAMPLES"],
             reservation=reservation, noise_estimator=noise_estimator,
         )
-        if names is not None:
-            flags = ArchiveFlags.initial(dataset, names)
-            return replace_revision(expected, flags.active_dataset(), flags=flags)
-        return replace_revision(expected, dataset)
+        flags = ArchiveFlags.initial(dataset, names) if names is not None else None
+        if flags is not None:
+            dataset = flags.active_dataset()
+        with publish_guard():
+            return replace_revision(expected, dataset, flags=flags)
 
 
 def render_view(revision=None, message=None, status=200):

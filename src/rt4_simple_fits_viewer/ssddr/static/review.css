@@ -183,6 +183,7 @@ summary:hover { background: var(--hover); }
 .combined-group .legend { right: auto; left: 64px; top: 34px; }
 .export-panel { padding: 7px; margin-top: 8px; }
 .export-panel > div { display: flex; align-items: center; gap: 8px; }
+.export-panel > div:has(#open-viewer) { flex-wrap: wrap; }
 .export-panel input { flex: 1; min-width: 5rem; }
 .export-panel p { margin: 4px 0; }
 footer { min-height: 22px; margin-top: auto; padding: 3px 10px; border-top: 1px solid var(--line); background: var(--panel); }

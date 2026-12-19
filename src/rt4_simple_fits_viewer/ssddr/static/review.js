@@ -3,6 +3,8 @@ import {SpectrumPlot} from './review_plot.js';
 const $ = id => document.getElementById(id);
 const form = $('archive-form');
 const review = form.action;
+const openViewer = $('open-viewer');
+let product, expiryTimer;
 const headers = {'X-CSRF-Token': form.dataset.csrf};
 const stages = [...document.querySelectorAll('[data-stage]')];
 const tools = [...document.querySelectorAll('[data-tool]')];
@@ -66,6 +68,9 @@ function rememberOutline(next) {
 }
 
 function rememberState(next) {
+    if (product && (product.id !== next.id || product.revision !== next.revision || !next.completed)) {
+        setProduct(null);
+    }
     state = next;
     rememberOutline(next);
 }
@@ -88,6 +93,7 @@ function forgetEntry(id) {
     }
     if (selectedEntry === id) selectedEntry = entries.keys().next().value;
     if (state?.id === id) {
+        setProduct(null);
         ++requestNumber;
         state = undefined;
         workspaceVisible = true;
@@ -229,6 +235,7 @@ function paintControls() {
     $('menu-fit-settings').disabled = workspaceVisible || mode === 'combined';
     $('menu-members').disabled = busy || workspaceVisible || mode !== 'scan' || !row().bbc;
     $('bbc-lhc-controls').hidden = $('bbc-rhc-controls').hidden = workspaceVisible || mode !== 'scan';
+    if (openViewer) openViewer.disabled = busy;
     if (workspaceVisible) paintArchive();
     else $('observation-preparation').hidden = true;
     if (!state || workspaceVisible) return;
@@ -567,7 +574,10 @@ function preview() {
             if (inputs && state?.id === id && state.revision === revision) {
                 cacheScan(inputs, result.plots);
                 received = true;
-            } else if (valid()) showPlots(result.plots);
+            } else if (valid()) {
+                showPlots(result.plots);
+                if (data.view === 'combined') await prepareProduct(result, valid);
+            }
         } catch (error) {
             if (valid()) {
                 $('scan-plots').setAttribute('aria-busy', 'false');
@@ -1351,6 +1361,49 @@ for (const menu of document.querySelectorAll('.menubar details')) menu.addEventL
 document.addEventListener('click', event => {
     for (const menu of document.querySelectorAll('.menubar details[open]')) if (!menu.contains(event.target)) menu.open = false;
 });
+
+async function prepareProduct(result, valid) {
+    if (!openViewer || !window.frameElement?.viewerCredentials) return;
+    // Use the ordinary SSDDR export once. Visiting final spectra again must
+    // not silently renew an expired download reference.
+    if (result.state.completed && !result.state.export_current) {
+        result = await call('export', {}, valid);
+    }
+    if (!valid() || !result) return;
+    rememberState(result.state);
+    setProduct(result.product);
+    if (result.filename) $('exported-name').value = result.filename;
+}
+
+function setProduct(reference) {
+    if (!openViewer) return;
+    clearTimeout(expiryTimer);
+    product = null;
+    openViewer.hidden = true;
+    if (!reference?.remaining_ms || !state?.completed || !window.frameElement?.viewerCredentials) return;
+    product = {id: state.id, revision: state.revision, token: reference.token};
+    openViewer.hidden = false;
+    expiryTimer = setTimeout(() => setProduct(null), reference.remaining_ms);
+}
+
+openViewer?.addEventListener('click', async () => {
+    if (busy || !product) return;
+    busy = true;
+    paintControls();
+    message('Opening the finalized FITS in RT4SV++ Online…');
+    try {
+        const body = new URLSearchParams({...window.frameElement.viewerCredentials(),
+            product: product.token, reduction_revision: product.revision});
+        const result = await json(`${review}/${product.id}/viewer`, {method: 'POST', headers, body});
+        if (!result?.opened) throw new Error('The viewer could not open this FITS.');
+        message('');
+        window.frameElement.dispatchEvent(new Event('product-opened'));
+    } catch (error) {
+        if (['unavailable', 'stale'].includes(error.result?.kind)) setProduct(null);
+        message(error.message, 'error');
+    } finally { busy = false; paintControls(); }
+});
+
 function downloadFile(url, filename) {
     const anchor = document.createElement('a');
     anchor.href = url;
@@ -1371,6 +1424,7 @@ async function downloadFits() {
         entries.set(item.id, result.state);
         if (state?.id === item.id) {
             rememberState(result.state);
+            setProduct(result.product);
             $('exported-name').value = result.filename;
         }
         downloadFile(result.download, result.filename);

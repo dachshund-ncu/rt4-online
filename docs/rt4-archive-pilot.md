@@ -12,7 +12,7 @@ uv run --locked rt4fv --integrated \
   --archive-index build/live-archive/index.zip --archive-enable-all
 ```
 
-Open [the application root](http://127.0.0.1:5000/) for **Archive**. The same navigation bar offers **RT4SV++ Online** and **SSDDR Online**. Use the tabs to switch views in place. The first visit to each tool loads its existing page in a same-origin frame. Returning keeps the plots, viewer selection and any unfinished reduction mounted. Re-entering Archive refreshes catalogue metadata and retains the search and selection when available. Opening a dataset replaces only the viewer. SSDDR products still use the reducer's download controls.
+Open [the application root](http://127.0.0.1:5000/) for **Archive**. The same navigation bar offers **RT4SV++ Online** and **SSDDR Online**. Use the tabs to switch views in place. The first visit to each tool loads its existing page in a same-origin frame. Returning keeps the plots, viewer selection and any unfinished reduction mounted. Re-entering Archive refreshes catalogue metadata and retains the search and selection when available. Opening a dataset replaces only the viewer. On SSDDR's **Final spectra**, use **Obejrzyj w RT4SV++ Web** next to **Download FITS** to [open the current finalized product](ssddr-online.md#open-a-completed-reduction-in-the-viewer). The viewer receives the observation directly from private SSDDR storage. This action never adds an archive entry, modifies approvals, writes the archive root or refreshes the index. The admitted viewer revision survives expiry of the SSDDR link and product.
 
 `--integrated` also works with [explicit live IDs](#enable-specific-ids) or a [pinned manifest and approvals](#open-approved-snapshots-in-rt4sv-online). It requires an archive configuration. The equivalent factory setting is `INTEGRATED=True`. The prototype uses a single Waitress listener. Viewer actions return to `/viewer` and the existing [SSDDR application](ssddr-online.md) runs under `/ssddr/` with its own signed session, storage, upload limits and reduction queue. The factory forwards `SSDDR_*` settings and accepts `SSDDR_ASTRONOMY_DIR` for [local astronomy resources](ssddr-online.md#local-astronomy-resources). The reducer's idle expiry still applies. A full browser reload can reset local plot and scan controls.
 
@@ -126,6 +126,10 @@ uv run --locked python tests/browser_archive.py \
 ```
 
 All **185 application tests** and three Node suites passed. Both pip and uv wheel installations served the catalogue, viewer and mounted reducer. The full Firefox run also passed with the pip-installed launchers.
+
+### SSDDR handoff verification
+
+The Firefox command above now also completes a real reduction in integrated mode and repeats it in standalone SSDDR. The [handoff comparison](ssddr-online.md#integrated-fits-handoff) verified the stored FITS, native grid, UTC MJD and all four polarization arrays. A stale request and a separate session could not replace the viewer. The disposable catalogue IDs and index bytes stayed unchanged. All **193 application tests** and three Node suites passed. Both pip and uv wheel installations included the action and route.
 
 ### Live verification on 19 December 2026
 

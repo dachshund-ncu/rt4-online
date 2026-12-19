@@ -63,7 +63,7 @@ def request_data():
     return body
 
 
-def register_review(app, root, astronomy_dir, defaults, slots):
+def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
     reviews = Reviews(root, app.config["SSDDR_REVIEW_TTL"], max_entries=app.config["SSDDR_WORKSPACE_ENTRIES"],
                       workspace_bytes=app.config["SSDDR_WORKSPACE_BYTES"], global_bytes=app.config["SSDDR_GLOBAL_BYTES"])
     download_ttl = app.config["SSDDR_DOWNLOAD_TTL"]
@@ -83,12 +83,23 @@ def register_review(app, root, astronomy_dir, defaults, slots):
             return owner
         return None
 
+    if viewer is not None:
+        from ..handoff import open_product
+
+        @app.post("/review/<identifier>/viewer")
+        def review_viewer(identifier):
+            owner = authorized()
+            if owner is None:
+                return failure("Reload SSDDR Online before opening a result.", 403)
+            return open_product(viewer, reviews, owner, identifier, export_filename)
+
     @app.get("/")
     def index():
         if "owner" not in session:
             session["owner"] = token_hex(32)
         owner = session["owner"]
-        return render_template("review.html", csrf_token=owner, initial=reviews.outlines(owner))
+        return render_template("review.html", csrf_token=owner, initial=reviews.outlines(owner),
+                               integrated=viewer is not None)
 
     @app.post("/review/uploads")
     def review_upload_activity():
@@ -452,8 +463,7 @@ def register_review(app, root, astronomy_dir, defaults, slots):
                     if workspace.export_block:
                         raise ReviewError(workspace.export_block)
                     if entry.result.is_file():
-                        entry.download_token(download_ttl)
-                        return jsonify(state=entry.payload(workspace), download=download_url(entry), filename=export_filename(entry))
+                        return exported(entry, workspace)
                     view = "export"
                 elif operation == "scans":
                     workspace.pol(pol)
@@ -496,11 +506,24 @@ def register_review(app, root, astronomy_dir, defaults, slots):
                     if not result.is_file() or not 0 < result.stat().st_size <= MAX_FITS_BYTES:
                         return failure("Reduction failed to produce a downloadable FITS.", 500)
                     result.replace(entry.result)
-                    entry.download_token(download_ttl)
-                    return jsonify(state=entry.payload(), download=download_url(entry), filename=export_filename(entry))
+                    return exported(entry, workspace)
                 if parts is not None and operation == "preview":
                     return jsonify(revision=revision, plots=data)
+                if viewer is not None and view == "combined":
+                    return jsonify(state=entry.payload(), plots=data, product=product_reference(entry))
                 return jsonify(state=entry.payload(), plots=data)
+
+    def product_reference(entry):
+        if entry.metadata.get("completed") and entry.downloadable(entry.download):
+            remaining = min(entry.download_deadline, reviews.deadlines[entry.owner]) - monotonic()
+            return dict(token=entry.download, remaining_ms=max(0, int(remaining * 1000)))
+
+    def exported(entry, workspace):
+        entry.download_token(download_ttl)
+        response = dict(state=entry.payload(workspace), download=download_url(entry), filename=export_filename(entry))
+        if viewer is not None:
+            response["product"] = product_reference(entry)
+        return jsonify(response)
 
     def download_url(entry):
         return url_for("review_download", identifier=entry.identifier, token=entry.download)
@@ -589,7 +612,7 @@ def register_review(app, root, astronomy_dir, defaults, slots):
         owner = session.get("owner")
         with reviews.current(owner, identifier) as entry:
             payload = None
-            if entry and entry.download == token and entry.download_deadline > monotonic() and entry.result.is_file():
+            if entry and entry.downloadable(token):
                 filename = export_filename(entry)
                 payload = entry.result.open("rb")
         if payload is None:

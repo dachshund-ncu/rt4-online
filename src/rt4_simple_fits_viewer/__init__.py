@@ -67,6 +67,7 @@ def create_app(initial_fits=None, config=None) -> Flask:
             app.config["SESSION_COOKIE_NAME"] = "rt4_integrated_viewer"
         settings = {key: value for key, value in app.config.items() if key.startswith("SSDDR_")}
         reducer = create_reducer(
+            viewer=app,
             astronomy_dir=settings.pop("SSDDR_ASTRONOMY_DIR", None),
             config={**settings, "SESSION_COOKIE_NAME": "rt4_integrated_ssddr", "SESSION_COOKIE_PATH": "/ssddr"},
         )

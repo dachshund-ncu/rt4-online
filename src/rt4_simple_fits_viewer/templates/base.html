@@ -36,7 +36,7 @@
     <a href="#viewer">RT4SV++ Online</a>
     <a href="#ssddr">SSDDR Online</a>
 </nav>
-<iframe id="viewer-frame" title="RT4SV++ Online" data-url="{{ url_for('main.index') }}" inert></iframe>
+<iframe id="viewer-frame" title="RT4SV++ Online" data-csrf="{{ csrf }}" data-revision="{{ revision }}" data-url="{{ url_for('main.index') }}" inert></iframe>
 <iframe id="ssddr-frame" title="SSDDR Online" data-url="{{ request.script_root }}/ssddr/" inert></iframe>
 <script defer src="{{ url_for('static', filename='scripts/integrated.js') }}"></script>
 <div id="catalogue-view" data-url="{{ url_for('main.archive_catalogue') }}">

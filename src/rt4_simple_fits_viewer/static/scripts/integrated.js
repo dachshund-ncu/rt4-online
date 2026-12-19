@@ -51,12 +51,22 @@
         }
     }
 
-    document.addEventListener("archive-opened", event => {
-        // Only a successful replacement navigates the mounted viewer.
-        if (viewer.src) viewer.contentWindow.location.replace(event.detail);
-        else viewer.src = event.detail;
+    function showReplacement() {
+        if (viewer.src) viewer.contentWindow.location.replace(viewer.dataset.url);
+        else viewer.src = viewer.dataset.url;
         location.hash = "viewer";
-    });
+    }
+    document.addEventListener("archive-opened", showReplacement);
+    reducer.addEventListener("product-opened", showReplacement);
+    reducer.viewerCredentials = () => {
+        // Before the first viewer visit the landing page owns the expected revision.
+        if (!viewer.src) return {csrf: viewer.dataset.csrf, revision: viewer.dataset.revision};
+        const doc = viewer.contentDocument;
+        const csrf = doc.querySelector("[name=csrf]");
+        const revision = doc.querySelector("[name=revision]");
+        if (!csrf || !revision) throw new Error("Wait for the viewer to finish loading.");
+        return {csrf: csrf.value, revision: revision.value};
+    };
     nav.querySelector('[href="#archive"]').addEventListener("click", () => {
         if (!catalogue.inert) refresh();
     });

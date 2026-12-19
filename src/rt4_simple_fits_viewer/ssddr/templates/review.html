@@ -160,7 +160,12 @@
       </div>
       <section id="export-view" hidden>
         <div class="plot-group combined-group">{{ plot('combined-panel', 'combined-plot', 'Final I, V, LHC and RHC spectra') }}</div>
-        <div class="export-panel"><div><label for="exported-name">Exported FITS</label><input id="exported-name" readonly><button type="button" id="download" class="primary">{{ icon('flag-checkered-solid') }}Download FITS</button></div>
+        <div class="export-panel">
+          <div>
+            <label for="exported-name">Exported FITS</label><input id="exported-name" readonly>
+            <button type="button" id="download" class="primary">{{ icon('flag-checkered-solid') }}Download FITS</button>
+            {% if integrated %}<button type="button" id="open-viewer" lang="pl" hidden>Obejrzyj w RT4SV++ Web</button>{% endif %}
+          </div>
           <p id="export-block"></p><button id="allow-grid" type="button" hidden>Allow index-wise pairing</button><p id="export-calibration"></p></div>
       </section>
     </section>

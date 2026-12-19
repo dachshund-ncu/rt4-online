@@ -98,6 +98,9 @@ class Review:
                     export_current=self.download is not None, automatic_calibration=self.automatic_calibration,
                     job=self.start.payload() if self.start else None, **self.metadata)
 
+    def downloadable(self, token):
+        return bool(token and self.download == token and self.download_deadline > monotonic() and self.result.is_file())
+
     def download_token(self, ttl):
         if self.download is None or self.download_deadline <= monotonic():
             self.download = token_hex(24)

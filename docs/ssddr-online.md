@@ -7,9 +7,23 @@ uv sync --locked
 uv run --locked ssddr-online
 ```
 
-To use the reducer alongside Archive and RT4SV++ Online, follow the [integrated launch instructions](rt4-archive-pilot.md#integrated-rt4-prototype). Select **SSDDR Online** in the top navigation. Switching tabs keeps the current scan and reduction decisions in place under the usual workspace lifetime. Download finished products here. There is no automatic transfer to the viewer.
+To use the reducer alongside Archive and RT4SV++ Online, follow the [integrated launch instructions](rt4-archive-pilot.md#integrated-rt4-prototype). Select **SSDDR Online** in the top navigation. Switching tabs keeps the current scan and reduction decisions in place under the usual workspace lifetime. When the reduction is complete you can [open its FITS in the viewer](#open-a-completed-reduction-in-the-viewer) or download it.
 
 Use **Add observation archives…** or drop one or more complete RT4 RAW `.tar.bz2` archives onto **Observational Workspace**. The bar above the workspace list shows bytes transferred for the current archive, then **Validating archives…** at 100% while the server checks it. Valid archives appear as workspace rows with a status icon and label. Rejected files appear in the error list. Select an entry, choose its recorded observing mode, **Frequency-switch** or **On-off**, and click **Start reduction**. The RAW reader takes the mode from the caller. For instance-wide BBC defaults use `uv run --locked ssddr-online --bbcs 3 2` or `create_app(config={"SSDDR_BBC_DEFAULTS": (3, 2)})`. Slots are listed LHC first. The built-in defaults are 3 and 4. An unavailable or incompatible default requires an explicit selection. Use **Advanced → BBC for LHC/RHC** to override it for this observation.
+
+## Open a completed reduction in the viewer
+
+In integrated mode, confirm both polarization summaries and resolve any unit or grid requirements. On **Final spectra**, SSDDR prepares the FITS once using its ordinary export operation. When the file is ready, **Obejrzyj w RT4SV++ Web** appears next to **Download FITS**. Only the integrated page offers this action. Standalone SSDDR continues to prepare FITS on demand for downloads.
+
+Click **Obejrzyj w RT4SV++ Web** to replace your current viewer dataset with this single observation. The application switches to **RT4SV++ Online** only after successful admission. Select **SSDDR Online** to return to the same final spectra and decisions. **Download FITS** remains available. A failed open leaves the current viewer in place and shows the error in SSDDR.
+
+The [handoff](../src/rt4_simple_fits_viewer/handoff.py) uses one form POST to `/ssddr/review/<identifier>/viewer`. The two signed session cookies, both CSRF values, the reduction and viewer revisions and the current product token must agree. The server opens the owned product, passes its stream and download name to the viewer's standard FITS admission and rechecks the product before publishing the new revision. The browser sends no paths or FITS bytes. Opening runs no reduction, FITS writer, download, ZIP creation or archive operation. There is no separate transfer store.
+
+| Lifetime | What stays available |
+| --- | --- |
+| SSDDR product reference | The viewer action and download link use the same token, valid for 15 minutes by default (`SSDDR_DOWNLOAD_TTL`). The button disappears on expiry. **Download FITS** can issue a fresh reference while the stored product remains current. Opening in the viewer neither renews nor consumes the link. |
+| SSDDR observation | The stored FITS belongs to the reduction workspace. Changes to export inputs revoke it. Removal, idle expiry (60 minutes by default) or server shutdown release it. |
+| Admitted viewer revision | The viewer holds decoded spectra independently. Later SSDDR edits, removal and expiry leave this revision intact. It remains private to the signed viewer session until closed, replaced, expired under a configured `WORKSPACE_TTL` or lost on server shutdown. The default viewer has no idle timeout. |
 
 ## Manual workflow
 
@@ -78,6 +92,16 @@ When SALSA uses the nearest endpoint for a date outside the table range, the pol
 The capacity report records the original baseline, the 200-file workspace and 15-session disk-backed tests, and the opt-in worker comparison. [SSDDR Online capacity tests](ssddr-online-capacity.md)
 
 ## Verification
+
+### Integrated FITS handoff
+
+The [Firefox archive and reducer test](../tests/browser_archive.py) with [the RAW fixture option](rt4-archive-pilot.md#integrated-verification-on-19-december-2026) completed a genuine frequency-switch reduction of `g30p398_20160517.tar.bz2` with calibration off and pair 1 accepted for each polarization. A deliberately stale viewer revision left the previous dataset and zoom intact. The successful action sent one form POST, admitted one file, and switched tabs without a FITS download or upload. On returning to the final spectra, a separate **Download FITS** produced the same bytes as the stored file. The viewer matched the direct load for `g30p398` at UTC MJD **57525.98121527778**, including every native velocity and all **2,048 samples per polarization** for I, V, LHC and RHC.
+
+A separate Firefox run opened a reduction before the first viewer visit. With a three-second test link lifetime, the action disappeared on expiry, the existing viewer API still served the same revision and **Download FITS** remained enabled.
+
+Fresh signed sessions with their own valid CSRF credentials received HTTP 404 for both the original product and the viewer dataset. The disposable index bytes and catalogue IDs were unchanged. Standalone SSDDR downloaded a readable FITS and standalone viewer upload and glob passed. The [handoff tests](../tests/test_handoff.py) also cover resource limits, malformed FITS, expiry, token renewal, removal and changes during decoding. Run `uv run --locked python -m pytest -q tests/test_handoff.py` for these checks.
+
+### Standalone reducer verification
 
 The Firefox test checks that `rt4fv` still serves the spectral viewer. It opens the separate SSDDR Online launcher, rejects an invalid archive, checks the configured BBCs and an RHC override, zooms and pans, selects a continuum interval on the plot, edits a channel range, and exports FITS using only RAW and the manual workspace. It then changes LHC stack membership, verifies the recalculated stack with the active scan beside it, confirms and exports again. RHC samples remain exact, LHC changes, and the previous download yields HTTP 404. The test reopens the products and verifies the scan JSON and table calibration controls. SALSA assigns a new observation identifier on every preparation, so the comparator checks each pair's order, RAW member names and UTC timestamps across the two runs.
 

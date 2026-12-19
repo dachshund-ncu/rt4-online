@@ -22,10 +22,10 @@ from science_response import decode
 
 def compare_session(browser, url, rows, root):
     cookies = browser.command("WebDriver:GetCookies")
-    session = next(item["value"] for item in cookies if item["name"] == "session")
+    session = next(item for item in cookies if item["name"] in ("session", "rt4_integrated_viewer"))
 
     def get(path):
-        with urlopen(Request(url + path, headers={"Cookie": "session=" + session}), timeout=45) as response:
+        with urlopen(Request(url + path, headers={"Cookie": session["name"] + "=" + session["value"]}), timeout=45) as response:
             return Response(response.read(), status=response.status, headers=list(response.headers.items()))
 
     manifest = get(browser.js("return document.getElementById('viewer').dataset.datasetUrl")).json
@@ -39,7 +39,11 @@ def compare_session(browser, url, rows, root):
     assert [r["filename"] for r in observations] == [p.name for p in paths]
     assert [r["mjd"] for r in observations] == times == [r["mjd_utc"] for r in rows]
     assert [r["utc"] for r in observations] == [s.isotime for s in direct._spectra]
-    assert len(set(times)) == len(rows) - 1
+    if len(rows) > 1:
+        assert len(set(times)) == len(rows) - 1
+    else:
+        assert observations[0]["source"] == direct._spectra[0].sourcename
+        print(f"Matched {observations[0]['source']} at UTC MJD {times[0]}", flush=True)
     for pol, field in (("I", "i_tab"), ("V", "v_tab"), ("LHC", "lhc_tab"), ("RHC", "rhc_tab")):
         data = decode(get(manifest["dynamic_url"] + "?layout=native&pol=" + pol))["data"]
         assert data["observation_ids"] == ids
@@ -381,6 +385,131 @@ def reduce_pair(browser, raw):
                   "document.querySelector('#work-title').textContent === 'LHC · Pair 2'", "Pair did not advance")
 
 
+def finish_reduction(browser, raw):
+    reduce_pair(browser, raw)
+    for pol in ("LHC", "RHC"):
+        assert browser.js("return !document.querySelector('#open-viewer:not([hidden])')")
+        if pol == "RHC":
+            browser.until("return document.querySelector('#work-title').textContent === 'RHC · Pair 1' && " +
+                          "!document.querySelector('#accept').disabled", "Missing RHC scan")
+            browser.click("#accept")
+        browser.until("return !document.querySelector('#summary-tab').disabled", "No stack to summarize")
+        browser.click("#summary-tab")
+        browser.until(f"return document.querySelector('#work-title').textContent === '{pol} · Stack summary' && " +
+                      "!document.querySelector('#confirm').disabled", "Could not confirm stack")
+        browser.click("#confirm")
+    browser.until("return !document.querySelector('#export-view').hidden && !document.querySelector('#download').disabled",
+                  "Final spectra are unavailable")
+
+
+def download_result(browser, downloads):
+    browser.click("#download")
+    def downloaded():
+        files = list(downloads.glob("*.fits"))
+        if files and files[0].stat().st_size and not list(downloads.glob("*.part")):
+            return files[0]
+    return wait_for(downloaded, "Firefox did not download the FITS", timeout=35)
+
+
+def handoff(browser, url, raw, directory, index, downloads, log):
+    catalogue = "return [...document.querySelectorAll('#archive [data-id]')].map(e => e.dataset.id)"
+    before, ids = index.read_bytes(), browser.js(catalogue)
+    browser.click("#archive-form button")
+    browser.until("return location.hash === '#viewer'", "Archive open failed")
+    switch_frame(browser, "viewer")
+    browser.until(PLOTS_READY, "Initial viewer failed")
+    browser.click("#dynamic-spectrum-chart [data-plot-action=in]")
+    zoom = viewport(browser)
+    dataset = "return document.querySelector('#viewer').dataset.datasetUrl"
+    previous = browser.js(dataset)
+    browser.command("WebDriver:SwitchToParentFrame")
+    browser.click('[href="#ssddr"]')
+    switch_frame(browser, "ssddr")
+    finish_reduction(browser, raw)
+    browser.until("return !document.querySelector('#open-viewer').hidden", "No finalized FITS")
+    assert browser.js("return document.querySelector('#open-viewer').textContent") == "Obejrzyj w RT4SV++ Web"
+    stored, = (directory / "workspaces").glob("*/review-*/result.fits")
+    fingerprint = stored.stat(), stored.read_bytes()
+    marker = log.read_text()
+    browser.js("""
+        const send = window.fetch;
+        window.handoffs = [];
+        window.fetch = (url, options) => {
+            if (handoffs.length === 0) options.body.set('revision', 'stale');
+            handoffs.push([new URL(url).pathname, options.method, options.body instanceof URLSearchParams,
+                           Object.fromEntries(options.body)]);
+            if (handoffs.length === 2) window.fetch = send;
+            return send(url, options);
+        };
+        const upload = XMLHttpRequest.prototype.send;
+        XMLHttpRequest.prototype.send = function(body) { handoffs.push('xhr'); return upload.call(this, body); };
+    """)
+    browser.click("#open-viewer")
+    browser.until("return document.querySelector('#status').textContent.includes('workspace changed')",
+                  "Stale request did not report an error")
+    assert browser.js("return parent.location.hash") == "#ssddr" and log.read_text() == marker
+    browser.command("WebDriver:SwitchToParentFrame")
+    browser.click('[href="#viewer"]')
+    switch_frame(browser, "viewer")
+    assert browser.js(dataset) == previous and viewport(browser) == zoom
+    browser.command("WebDriver:SwitchToParentFrame")
+    browser.click('[href="#ssddr"]')
+    switch_frame(browser, "ssddr")
+    browser.click("#open-viewer")
+    browser.until("return parent.location.hash === '#viewer'", "Handoff failed")
+    failed, success = browser.js("return handoffs")
+    path, method, encoded, body = success
+    assert path == failed[0] and path.endswith("/viewer") and method == "POST" and encoded
+    assert sorted(body) == ["csrf", "product", "reduction_revision", "revision"]
+    assert body["revision"] == previous.split("/")[-1] and body["product"] == failed[3]["product"]
+    browser.command("WebDriver:SwitchToParentFrame")
+    switch_frame(browser, "viewer")
+    browser.until(PLOTS_READY, "Result did not render")
+    current = browser.js(dataset)
+    assert current != previous and not list(downloads.iterdir())
+    assert log.read_text()[len(marker):].splitlines().count("load_dataset") == 1
+    assert stored.stat().st_ino == fingerprint[0].st_ino and stored.stat().st_mtime_ns == fingerprint[0].st_mtime_ns
+    browser.command("WebDriver:SwitchToParentFrame")
+    browser.click('[href="#ssddr"]')
+    switch_frame(browser, "ssddr")
+    assert browser.js("return !document.querySelector('#export-view').hidden && !document.querySelector('#open-viewer').hidden")
+    product = download_result(browser, downloads)
+    assert product.read_bytes() == fingerprint[1]
+    browser.command("WebDriver:SwitchToParentFrame")
+    browser.click('[href="#viewer"]')
+    switch_frame(browser, "viewer")
+    mjd = load_dataset([product])._spectra[0].mjd
+    compare_session(browser, url, [dict(path=product.name, mjd_utc=mjd)], downloads)
+    product.rename(directory / "integrated.fits")
+    browser.command("WebDriver:SwitchToParentFrame")
+    browser.click('[href="#archive"]')
+    browser.until("return !document.querySelector('#catalogue-view').inert && !document.querySelector('#archive').inert",
+                  "Archive did not reload")
+    assert browser.js(catalogue) == ids and index.read_bytes() == before
+    # Fresh signed sessions, including valid CSRF credentials for the second browser identity.
+    # Delete from the reducer path so its path-scoped cookie is included.
+    browser.command("WebDriver:Navigate", url=url + "/ssddr/")
+    previous_owner = browser.js("return document.querySelector('#archive-form').dataset.csrf")
+    browser.command("WebDriver:DeleteAllCookies")
+    browser.command("WebDriver:Navigate", url=url)
+    browser.click('[href="#ssddr"]')
+    switch_frame(browser, "ssddr")
+    assert previous_owner != browser.js("return document.querySelector('#archive-form').dataset.csrf")
+    assert body["csrf"] != browser.js("return frameElement.viewerCredentials().csrf")
+    browser.js("""
+        const [path, body, current] = arguments;
+        const headers = {'X-CSRF-Token': document.querySelector('#archive-form').dataset.csrf};
+        Object.assign(body, frameElement.viewerCredentials());
+        Promise.all([fetch(path, {method: 'POST', headers, body: new URLSearchParams(body)}), fetch(current)])
+            .then(results => window.denied = results.map(r => r.status));
+    """, path, body, current)
+    browser.until("return !!window.denied", "Second session check did not finish")
+    denied = browser.js("return denied")
+    assert denied == [404, 404], denied
+    browser.command("WebDriver:SwitchToParentFrame")
+    print("SSDDR handoff, stale and independent sessions, stored bytes and unchanged archive passed.", flush=True)
+
+
 def all_live_datasets(browser, args, log):
     def search(term):
         browser.js("""
@@ -499,10 +628,16 @@ def main():
     browser_port = free_port()
     with TemporaryDirectory() as work:
         directory = Path(work)
+        downloads = directory / "downloads"
+        downloads.mkdir()
         profile = directory / "profile"
         profile.mkdir()
         (profile / "user.js").write_text(f"""
 user_pref("marionette.port", {browser_port});
+user_pref("browser.download.folderList", 2);
+user_pref("browser.download.dir", {json.dumps(str(downloads))});
+user_pref("browser.download.useDownloadDir", true);
+user_pref("browser.helperApps.neverAsk.saveToDisk", "application/fits");
 user_pref("network.proxy.type", 1);
 user_pref("network.proxy.http", "127.0.0.1");
 user_pref("network.proxy.http_port", 1);
@@ -551,6 +686,8 @@ user_pref("network.trr.mode", 5);
                                              args.live_index.absolute(), "--archive-enable-all", "--integrated"]))
                 if args.raw:
                     cases.insert(0, ("reducer", []))
+                    cases.insert(0, ("handoff", ["--integrated", "--archive-root", root, "--archive-index", index,
+                                                "--archive-enable-all"]))
                 for mode, flags in cases:
                     port = free_port()
                     url = f"http://127.0.0.1:{port}"
@@ -567,17 +704,22 @@ user_pref("network.trr.mode", 5);
                     log = directory / "events.log"
                     if mode == "reducer":
                         command = [str(args.launcher.absolute().with_name("ssddr-online")), "--port", str(port)]
-                    if mode in ("archive", "live", "all", "reducer"):
+                    if mode in ("archive", "live", "all", "reducer", "handoff"):
                         command = [str(args.launcher.absolute().with_name("python")), "-c", OBSERVE, str(log), *command]
                     with process(command, directory / "viewer.log", directory):
                         wait_for(ready, "rt4fv did not start")
                         browser.command("WebDriver:Navigate", url=url)
                         if mode == "all":
                             all_live_datasets(browser, args, log)
+                        elif mode == "handoff":
+                            handoff(browser, url, args.raw, directory, index, downloads, log)
                         elif mode == "reducer":
-                            assert browser.js("return !document.querySelector('#applications')")
-                            reduce_pair(browser, args.raw)
-                            print("Standalone SSDDR reduction passed.", flush=True)
+                            assert browser.js("return !document.querySelector('#applications, #open-viewer')")
+                            finish_reduction(browser, args.raw)
+                            target = directory / "standalone.fits"
+                            download_result(browser, downloads).rename(target)
+                            assert len(load_dataset([target])._spectra) == 1
+                            print("Standalone SSDDR reduction and download passed.", flush=True)
                         elif mode == "archive":
                             archive(browser, url, args, log)
                         elif mode == "live":
