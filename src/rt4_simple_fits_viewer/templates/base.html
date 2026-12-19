@@ -28,7 +28,20 @@
         <script defer src="{{ url_for('static', filename='scripts/loading.js') }}"></script>
     {% endif %}
 </head>
-<body>
+{% set shell = config.INTEGRATED and archive_page %}
+<body{% if shell %} class="integrated"{% endif %}>
+{% if shell %}
+<nav id="applications" aria-label="RT4 applications">
+    <a href="#archive" aria-current="page">Archive</a>
+    <a href="#viewer">RT4SV++ Online</a>
+    <a href="#ssddr">SSDDR Online</a>
+</nav>
+<iframe id="viewer-frame" title="RT4SV++ Online" data-url="{{ url_for('main.index') }}" inert></iframe>
+<iframe id="ssddr-frame" title="SSDDR Online" data-url="{{ request.script_root }}/ssddr/" inert></iframe>
+<script defer src="{{ url_for('static', filename='scripts/integrated.js') }}"></script>
+<div id="catalogue-view" data-url="{{ url_for('main.archive_catalogue') }}">
+<p id="catalogue-error" role="alert" hidden>Could not refresh Archive. Select Archive to retry.</p>
+{% endif %}
 {% from "_loader.html" import icon %}
 <header class="app-header flex flex-wrap items-center justify-between gap-2">
     <div class="flex min-w-0 flex-wrap items-center gap-2">
@@ -36,12 +49,12 @@
             <img src="{{ url_for('static', filename=brand.icon) }}" alt="" width="24" height="24">
             <strong>{{ brand.name }}</strong>
         </span>
-        {% if archive_enabled %}
+        {% if archive_enabled and not config.INTEGRATED %}
         <a class="control" id="return-viewer" href="{{ url_for('main.index') }}" {% if not archive_page %}hidden{% endif %}>Back to viewer</a>
         {% endif %}
         {% if not archive_page %}
         <div id="viewer-actions" class="flex flex-wrap items-center gap-2">
-            {% if archive_enabled %}
+            {% if archive_enabled and not config.INTEGRATED %}
             <a class="control" id="open-archive" href="{{ url_for('main.archive_catalogue') }}">Archive</a>
             {% endif %}
             {% if dataset_url %}
@@ -68,5 +81,6 @@
     </div>
 </header>
     {% block content %}{% endblock %}
+{% if shell %}</div>{% endif %}
 </body>
 </html>

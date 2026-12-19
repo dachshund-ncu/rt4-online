@@ -1,5 +1,6 @@
 import argparse
 import os
+import signal
 from math import ceil
 import webbrowser
 from threading import Timer
@@ -41,6 +42,8 @@ def main():
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=5000)
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--integrated", action="store_true",
+                        help="Start on Archive with the viewer and SSDDR Online on loopback")
     parser.add_argument("--archive-root", help="Read-only reduced FITS directory")
     parser.add_argument("--archive-manifest", help="Existing rt4-archive-pilot-v1 JSON manifest")
     parser.add_argument("--archive-approvals", help="Server-side rt4-archive-approvals-v1 JSON file")
@@ -53,6 +56,9 @@ def main():
 
     args = parser.parse_args()
 
+    if args.integrated and args.host not in ("127.0.0.1", "localhost", "::1"):
+        parser.error("--integrated requires a loopback host")
+
     fits_paths = resolve_fits_paths(args.fits_files) if args.fits_files else []
 
     if args.fits_files and not fits_paths:
@@ -64,7 +70,7 @@ def main():
     trusted_hosts = ["localhost", "127.0.0.1", "[::1]", browser_host]
     try:
         app = create_app(initial_fits=fits_paths, config={
-            "TRUSTED_HOSTS": trusted_hosts, "ARCHIVE_ROOT": args.archive_root,
+            "INTEGRATED": args.integrated, "TRUSTED_HOSTS": trusted_hosts, "ARCHIVE_ROOT": args.archive_root,
             "ARCHIVE_MANIFEST": args.archive_manifest, "ARCHIVE_APPROVALS": args.archive_approvals,
             "ARCHIVE_INDEX": args.archive_index, "ARCHIVE_ENABLED": args.archive_enable,
             "ARCHIVE_ENABLE_ALL": args.archive_enable_all,
@@ -87,7 +93,16 @@ def main():
         max_body_size = 2 ** 63
     cpus = app.extensions["resources"].measure().cpus
     threads = min(8, max(1, ceil(cpus))) if cpus is not None else 2
-    serve(app=app, host=args.host, port=args.port, max_request_body_size=max_body_size, threads=threads)
+    if args.integrated:
+        from .ssddr.cli import shutdown
+
+        previous_term = signal.signal(signal.SIGTERM, shutdown)
+    try:
+        serve(app=app, host=args.host, port=args.port, max_request_body_size=max_body_size, threads=threads)
+    finally:
+        if args.integrated:
+            signal.signal(signal.SIGTERM, previous_term)
+            app.extensions["ssddr"].extensions["ssddr_storage"].cleanup()
 
 
 if __name__ == "__main__":

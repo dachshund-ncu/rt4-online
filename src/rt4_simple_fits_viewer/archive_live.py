@@ -13,14 +13,13 @@ from threading import Lock
 from zipfile import BadZipFile, ZipFile, ZIP_DEFLATED
 from zlib import error as ZlibError
 
-from .archive import (ArchiveConfigError, FLAG_FILENAME, approved_dataset, has_text,
-                      validate_entry)
-from .archive_pilot import (BANDS, associate_flags, dataset_id, group_observations,
+from .archive import (ArchiveConfigError, BAND_NAMES, FLAG_FILENAME, SOURCE,
+                      approved_dataset, has_text, validate_entry)
+from .archive_pilot import (associate_flags, dataset_id, group_observations,
                             read_observation, read_sidecar, walk)
 
 
 SCHEMA = "rt4-live-index-v1"
-SOURCE = re.compile(r"[Gg]?[0-9]+(?:\.[0-9]+)?[+-][0-9]+(?:\.[0-9]+)?")
 DATASET_ID = re.compile(r"rt4-v1-[0-9a-f]{64}")
 
 
@@ -47,7 +46,7 @@ def layout(path):
     if len(path.parts) == 1:
         return SOURCE.fullmatch(path.name)
     if len(path.parts) == 2:
-        return path.name in BANDS or path.name == "k_band"
+        return path.name in BAND_NAMES
     return True
 
 

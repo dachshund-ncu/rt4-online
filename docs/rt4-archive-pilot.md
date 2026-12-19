@@ -2,6 +2,22 @@
 
 On 18 December 2026 the read-only inventory of `/home/michu/Data/metvar_archive/fits_sources` proposed **401 datasets with 56,622 file occurrences**. Another **2,714 FITS files** need review. All 59,336 FITS files decoded. A dataset here groups a literal observation label and a verified RT4 transition setting. Physical source identification remains open.
 
+## Integrated RT4 prototype
+
+After [initializing the live index](#initialize-and-start-live-mode), run this command from the repository. This example makes every eligible dataset available on loopback.
+
+```sh
+uv run --locked rt4fv --integrated \
+  --archive-root /home/michu/Data/metvar_archive/fits_sources \
+  --archive-index build/live-archive/index.zip --archive-enable-all
+```
+
+Open [the application root](http://127.0.0.1:5000/) for **Archive**. The same navigation bar offers **RT4SV++ Online** and **SSDDR Online**. Use the tabs to switch views in place. The first visit to each tool loads its existing page in a same-origin frame. Returning keeps the plots, viewer selection and any unfinished reduction mounted. Re-entering Archive refreshes catalogue metadata and retains the search and selection when available. Opening a dataset replaces only the viewer. SSDDR products still use the reducer's download controls.
+
+`--integrated` also works with [explicit live IDs](#enable-specific-ids) or a [pinned manifest and approvals](#open-approved-snapshots-in-rt4sv-online). It requires an archive configuration. The equivalent factory setting is `INTEGRATED=True`. The prototype uses a single Waitress listener. Viewer actions return to `/viewer` and the existing [SSDDR application](ssddr-online.md) runs under `/ssddr/` with its own signed session, storage, upload limits and reduction queue. The factory forwards `SSDDR_*` settings and accepts `SSDDR_ASTRONOMY_DIR` for [local astronomy resources](ssddr-online.md#local-astronomy-resources). The reducer's idle expiry still applies. A full browser reload can reset local plot and scan controls.
+
+Without `--integrated`, `rt4fv` starts in the viewer, including when given archive options. Running `uv run --locked ssddr-online` still starts just the reducer on port 5001.
+
 ## Live observational archive
 
 Use **live mode** for a changing collection of observations. Enabling a stable dataset ID allows future validated members of that same dataset to appear after an operator refresh. Use [pinned snapshots](#open-approved-snapshots-in-rt4sv-online) when a specific membership and flag record must be reproducible. Both modes use the existing Archive page and **Obejrzyj w RT4SV++ Web**. Omitting all archive options leaves the standalone viewer unchanged.
@@ -43,11 +59,11 @@ app = create_app(config={
 
 `ARCHIVE_ENABLE_ALL` defaults to `False` and requires a boolean. Both live selection modes require a root and a live index. Startup rejects combining enable-all with `--archive-enable` (`ARCHIVE_ENABLED`) or either pinned setting, `--archive-manifest` or `--archive-approvals`.
 
-The catalogue and open route use the same published dataset map. Enable-all sorts by literal OBJECT, transition and stable ID. It uses only accepted members. Review files, withheld datasets and skipped paths remain unavailable. After a successful refresh, newly eligible IDs appear automatically and removed or withheld IDs stop opening, even from a previously loaded page. Existing workspaces keep their revisions and session-only edits. Counts in Archive still precede archived flag filtering.
+The catalogue and open route use the same published dataset map. Within each source and band, enable-all sorts by literal OBJECT, transition and stable ID. It uses only accepted members. Review files, withheld datasets and skipped paths remain unavailable. After a successful refresh, newly eligible IDs appear automatically and removed or withheld IDs stop opening, even from a previously loaded page. Existing workspaces keep their revisions and session-only edits. Counts in Archive still precede archived flag filtering.
 
 ### Enable specific IDs
 
-For example, the following command enables the two M-band IDs used in the verification below. Replace them with your own selection. Each `--archive-enable` adds one ID in display order.
+For example, the following command enables the two M-band IDs used in the verification below. Replace them with your own selection. Each `--archive-enable` adds one ID. The order of these options determines the order within a band.
 
 ```sh
 uv run --locked rt4fv --archive-root "$root" --archive-index "$index" \
@@ -80,6 +96,36 @@ The scanner descends through a Galactic-coordinate directory (numeric longitude 
 The [pilot validation rules](#evidence-and-grouping-policy) apply to the original headers. Stable IDs use the same exact OBJECT and verified transition as the pinned inventory. Directory names cannot fill missing molecule, rest frequency or identity information. K-band files are discovered and inspected. No K-band transition is currently verified by the pilot, so these files go to review. A label spanning different source directories goes to review across the whole generation. Distinct labels in one band stay separate and are reported for alias review. Equal MJDs remain separate occurrences ordered by relative path.
 
 A live band-level `flagged_obs.dat` applies to the band's direct and nested members using the [existing exact basename rules](#desktop-220-and-online-matching). One key excludes every matching occurrence. A shared scope requires an exact match to attach its list to a candidate. Without a band list, a nested list can apply when all members share its directory. Competing lists, a local list spanning only part of a candidate, unsafe sidecars and malformed lists withhold affected datasets for review. Unmatched names are reported. Complete exclusion fails on open. The next refresh captures additions, changes or removal of a sidecar. Every open verifies the indexed bytes, admits even excluded FITS and initializes the normal **Flags** controls. A running workspace retains its original observations and session-only flag edits across refreshes. Reopening starts from the new generation's archived flags.
+
+### Integrated verification on 19 December 2026
+
+Firefox opened Archive at `/` and compared the full read-only live index with **401 datasets in 331 numerically ordered source rows**. Search and band switching produced zero FITS opens, sidecar opens, spectrum loads or revision changes. Searching `XCePa` selected X on the same row as M. Searching `S252` selected `188.946+0.886`, whose review-only X band was absent.
+
+Each open sent the selected ID in one form POST without uploading FITS. The test compared the opened filenames in order and the actual excluded occurrences with the selected entry and its own sidecar.
+
+| Directory | Band | OBJECT | Active | Archived exclusions |
+| --- | --- | --- | ---: | ---: |
+| 109.871+2.114 | X | xcepa | 24 | 7 |
+| 109.871+2.114 | M | cepa | 1,548 | 7 |
+| 27.365-0.166 | M | g27p365 | 50 | 0 |
+| 27.365-0.166 | M | g27p36 | 51 | 0 |
+| 107.29+5.64 | M | g107p29 | 3,338 | 1 |
+
+The test accepted LHC pair 1 of the genuine frequency-switch RAW fixture and left pair 2 in progress. Switching through all three tabs preserved that decision and scan, the viewer revision, selected observation and zoom. Opening another dataset left SSDDR intact. Standalone SSDDR also prepared the observation and accepted the first pair. Standalone viewer upload and glob, pinned snapshots, failed replacement and disposable live refresh passed.
+
+A separate Firefox check used two disposable pinned entries with unresolved directories. Both stayed visible, and mixed-case searches for an approved alias and catalogue identifier selected the intended entry without file reads. In a disposable live archive, adding a nested file and refreshing raised the displayed count from two to three. Returning to the viewer kept the two original observations and revision. Reopening loaded all three.
+
+Repeat the [Firefox check](../tests/browser_archive.py) with the local index and reviewed pinned pair. The test uses disposable reducer storage, disables background calibration downloads and needs the local astronomy cache.
+
+```sh
+uv run --locked python tests/browser_archive.py \
+  --root "$root" --live-index "$index" \
+  --manifest build/rt4-archive-flags/manifest.json \
+  --approvals build/operator-approvals.json \
+  --raw ../ncu-salsa-rt4/tests/data/archives/g30p398_20160517.tar.bz2
+```
+
+All **185 application tests** and three Node suites passed. Both pip and uv wheel installations served the catalogue, viewer and mounted reducer. The full Firefox run also passed with the pip-installed launchers.
 
 ### Live verification on 19 December 2026
 
@@ -127,14 +173,18 @@ The launcher defaults to `http://127.0.0.1:5000/`. Omit all three archive option
 
 ### Browse the Archive
 
-Open **Archive** from the welcome screen or viewer header, or visit `/archive` directly. The [Archive page](../src/rt4_simple_fits_viewer/templates/archive.html) lists approved snapshots in operator order on the left and shows the selected summary on the right. On narrow screens the scrollable list sits above the summary. Search matches display names, original labels, transitions, approved aliases and catalogue identifiers without regard to case. Tab to the radio group and use the arrow keys to change selection. Tab again to reach **Obejrzyj w RT4SV++ Web**.
+In integrated mode start at the application root. In viewer mode open **Archive** from the welcome screen or viewer header, or visit `/archive` directly. The [Archive page](../src/rt4_simple_fits_viewer/templates/archive.html) lists source directories on the left and shows the selected dataset on the right. On narrow screens the scrollable list sits above the summary.
 
-The [server](../src/rt4_simple_fits_viewer/archive.py) builds summaries at startup after verifying each approved entry digest. The [browser](../src/rt4_simple_fits_viewer/static/scripts/archive.js) filters and switches summaries locally. No FITS or flag file is read and no revision is created while browsing. A direct visit also defers any CLI seed until the viewer is visited. From an active viewer, **Back to viewer** or browser Back returns to the mounted plots with the current observation, zoom and revision intact. A full reload recreates the page from the session's current revision.
+* Each Galactic-coordinate directory gets one row, ordered by numeric longitude, signed latitude and finally the exact directory spelling. The directory is a navigation label only. The recorded file paths must agree on a directory. Unresolved or conflicting datasets keep individual rows marked **Source directory unavailable** at the end. No filesystem lookup is needed.
+* Select **M**, **X** or **K** to see a band's eligible datasets. Only bands represented in the enabled or approved selection appear. The pilot has no verified live K setting. A missing or conflicting band is marked **Band unavailable**. When several datasets share a band, use **Dataset** to select one. Pinned choices within a band retain approval order.
+* Search ignores case and matches directory labels, original OBJECT values, display names, transitions, approved aliases and catalogue identifiers. An exact label takes priority over a substring. For example, `xcepa` selects X at `109.871+2.114`, while `cepa` selects M. Other eligible bands in the same row remain accessible. Tab to the source list and use the arrow keys to select a row. In the band tabs use Left, Right, Home or End. Tab to the dataset selector when present and then **Obejrzyj w RT4SV++ Web**.
 
-* The display name defaults to the literal FITS OBJECT. Each approved ID retains its own row. Neither the title nor a coordinate or filename match establishes physical identity. In particular, `cepa` and `xcepa` remain independent.
+For pinned snapshots the [server](../src/rt4_simple_fits_viewer/archive.py) builds summaries at startup after verifying each approved entry digest. Live summaries come from the current cached index generation. The [browser](../src/rt4_simple_fits_viewer/static/scripts/archive.js) filters and switches summaries locally. No FITS or flag file is read and no revision is created while browsing. A direct visit also defers any CLI seed until the viewer is visited. In viewer mode, **Back to viewer** or browser Back returns to the mounted plots with the current observation, zoom and revision intact. A full reload recreates the page from the session's current revision.
+
+* The display name defaults to the literal FITS OBJECT. Each dataset ID retains its own summary, membership and flags. Neither the title nor a coordinate or filename match establishes physical identity. In particular, `cepa` and `xcepa` remain independent.
 * The page groups distinct recorded `SRC_RA` and `SRC_DEC` pairs with their declared frame and equinox, showing occurrence counts and warning when records differ. An observation with two different HDU declarations contributes once to each. Neither AZ nor Z supplies source coordinates. Equinox 2000.0 alone does not establish a frame.
 * The two documented CH3OH transition labels identify the molecule. The page preserves the full transition and individual rest settings in Hz. Telescope and instrument come from explicit snapshot fields or recorded TELESCOP and INSTRUME cards. Missing information is marked **Unavailable**. The two local entries lack frame, telescope, instrument, approved aliases and catalogue identifiers.
-* The count, inclusive UTC range and latest five observations are **manifest observations before flag filtering**. The page uses the validated observation order, newest first for the table, retaining equal epochs. It shows DATE-OBS or the recorded UTC MJD when the ISO card is absent. Only basenames reach the table.
+* The count, inclusive UTC range and latest five observations are **manifest** or **indexed observations before flag filtering**. The page uses the validated observation order, newest first for the table, retaining equal epochs. It shows DATE-OBS or the recorded UTC MJD when the ISO card is absent. Only basenames reach the table.
 
 Only **Obejrzyj w RT4SV++ Web** opens a snapshot. The browser sends the dataset ID, session CSRF token and expected revision in one form-encoded POST to `/archive/open`. The usual admission, integrity and flag checks run on the server. Success replaces the session workspace and opens the viewer. Failure leaves the selected summary and error on screen and the previous workspace available. There is no FITS upload.
 

@@ -9,7 +9,7 @@
         bindCatalogue(page);
         return;
     }
-    if (!viewer.dataset.datasetUrl) return;
+    if (!link || !viewer.dataset.datasetUrl) return;
 
     // Keep an active viewer mounted so returning also restores zoom and selection.
     const title = document.title;
@@ -72,56 +72,133 @@ function bindCatalogue(page) {
     const search = page.querySelector("#archive-search");
     const detail = page.querySelector(".archive-detail");
     const empty = page.querySelector("#archive-empty");
-    const radios = [...choices.querySelectorAll("input")];
+    const bands = page.querySelector("#archive-bands");
+    const selector = page.querySelector("#archive-dataset");
+    const panel = page.querySelector("#archive-panel");
+    const summaries = new Map([...panel.querySelectorAll("article")].map(node => [node.dataset.summary, node]));
+    const rows = [...choices.querySelectorAll("input")].map(radio => ({
+        radio,
+        directory: radio.dataset.directory,
+        entries: [...radio.parentNode.querySelectorAll("[data-id]")].map(node => {
+            const {id, band, terms} = node.dataset;
+            const names = JSON.parse(terms);
+            const [source, display, transition] = names;
+            const label = display && display !== source ? display + " · " + source : source;
+            return {id, band, title: display || source, option: label + " · " + transition,
+                    terms: names.map(term => term.toLowerCase())};
+        }),
+    }));
+    let active;
 
-    function select() {
-        const current = choices.querySelector(":checked");
-        detail.hidden = submit.disabled = !current;
-        empty.hidden = !!current;
+    function select(row, entry) {
         status.textContent = "";
-        if (!current) return;
-        detail.querySelector("h2").textContent = current.parentNode.querySelector("strong").textContent;
-        const id = current.getAttribute("aria-controls");
-        for (const article of detail.querySelectorAll("article")) article.hidden = article.id !== id;
+        detail.hidden = submit.disabled = !entry;
+        empty.hidden = !!entry;
+        if (active) active.hidden = true;
+        form.elements.dataset_id.value = entry?.id || "";
+        if (!entry) return;
+        row.radio.checked = true;
+        active = summaries.get(entry.id);
+        active.hidden = false;
+        detail.querySelector("h2").textContent = entry.title;
+        detail.querySelector("#archive-directory").textContent = row.directory || "Source directory unavailable";
+        for (const tab of bands.children) {
+            const selected = tab.dataset.band === entry.band;
+            tab.setAttribute("aria-selected", String(selected));
+            tab.tabIndex = selected ? 0 : -1;
+            if (selected) panel.setAttribute("aria-labelledby", tab.id);
+        }
+        const options = row.entries.filter(item => item.band === entry.band);
+        selector.parentNode.hidden = options.length === 1;
+        selector.replaceChildren(...options.map(item => new Option(item.option, item.id)));
+        selector.value = entry.id;
+        selector.onchange = () => select(row, options.find(item => item.id === selector.value));
     }
 
-    function filter() {
-        const query = search.value.trim().toLowerCase();
-        for (const radio of radios) {
-            const row = radio.parentNode;
-            const match = (row.textContent + " " + row.dataset.search).toLowerCase().includes(query);
-            row.hidden = radio.disabled = !match;
-            if (!match) radio.checked = false;
+    function show(row, entry) {
+        bands.replaceChildren();
+        if (row) {
+            for (const band of new Set(row.entries.map(item => item.band))) {
+                const tab = document.createElement("button");
+                tab.type = "button";
+                tab.dataset.band = band;
+                tab.id = "band-" + (band || "unknown");
+                tab.textContent = band || "Band unavailable";
+                tab.setAttribute("role", "tab");
+                tab.setAttribute("aria-controls", panel.id);
+                tab.onclick = () => {
+                    if (tab.getAttribute("aria-selected") !== "true") {
+                        select(row, row.entries.find(item => item.band === band));
+                    }
+                };
+                bands.append(tab);
+            }
         }
-        const first = radios.find(radio => !radio.disabled);
-        if (first && !choices.querySelector(":checked")) first.checked = true;
-        select();
+        select(row, entry);
     }
-    search.addEventListener("input", filter);
-    choices.addEventListener("change", select);
-    // Enter on a radio must not implicitly activate the form's submit button.
-    choices.addEventListener("keydown", event => {
-        if (event.key === "Enter") event.preventDefault();
+
+    bands.addEventListener("keydown", event => {
+        const tabs = [...bands.children];
+        const i = tabs.indexOf(event.target);
+        const next = {ArrowLeft: (i + tabs.length - 1) % tabs.length, ArrowRight: (i + 1) % tabs.length,
+                      Home: 0, End: tabs.length - 1}[event.key];
+        if (next === undefined) return;
+        event.preventDefault();
+        tabs[next].click();
+        tabs[next].focus();
     });
-    filter();
+
+    function filter(preferred) {
+        const query = search.value.trim().toLowerCase();
+        let best;
+        for (const row of rows) {
+            const directory = row.directory.toLowerCase();
+            const exact = query && row.entries.find(item => item.terms.includes(query));
+            const partial = row.entries.find(item => item.terms.some(term => term.includes(query)));
+            const match = exact || partial || (directory.includes(query) && row.entries[0]);
+            row.radio.parentNode.hidden = row.radio.disabled = !match;
+            if (!match) {
+                row.radio.checked = false;
+                continue;
+            }
+            const saved = row.entries.find(item => item.id === preferred);
+            row.match = saved || match;
+            // Exact names win over substrings, even in a currently selected row.
+            const exactMatch = exact || (query && directory === query);
+            const score = saved ? 3 : exactMatch ? 2 : 1;
+            if (!best || score > best.score || (score === best.score && row.radio.checked)) {
+                best = {row, score};
+            }
+        }
+        show(best?.row, best?.row.match);
+        best?.row.radio.scrollIntoView({block: "nearest"});
+    }
+    search.addEventListener("input", () => filter());
+    choices.addEventListener("change", event => {
+        const row = rows.find(item => item.radio === event.target);
+        show(row, row.match);
+    });
+    filter(form.elements.dataset_id.value);
     form.addEventListener("submit", async event => {
         event.preventDefault();
         if (submit.disabled) return;
         const body = new URLSearchParams(new FormData(form));
-        choices.disabled = search.disabled = submit.disabled = true;
+        bands.inert = selector.disabled = choices.disabled = search.disabled = submit.disabled = true;
         status.textContent = "Verifying and opening archive observations…";
         try {
             const response = await fetch(form.action, {method: "POST", body, headers: {Accept: "application/json"}});
             const data = await response.json();
             if (response.ok && data.location) {
-                location.assign(data.location);
+                if (document.getElementById("applications")) {
+                    document.dispatchEvent(new CustomEvent("archive-opened", {detail: data.location}));
+                } else location.assign(data.location);
                 return;
             }
             status.textContent = data.error?.message || "The archive dataset could not be opened.";
         } catch {
             status.textContent = "Could not confirm the archive load. Reload the page to check your workspace.";
         }
-        choices.disabled = search.disabled = submit.disabled = false;
+        bands.inert = selector.disabled = choices.disabled = search.disabled = submit.disabled = false;
     });
 }
 

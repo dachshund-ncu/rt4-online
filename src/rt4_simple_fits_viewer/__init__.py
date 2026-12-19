@@ -3,7 +3,7 @@ from secrets import token_hex
 
 from flask import Flask
 
-from .archive import configured_archive
+from .archive import ArchiveConfigError, configured_archive
 from .resources import Admission, MiB
 from .uploads import ViewerRequest
 from .workspaces import Workspaces
@@ -37,6 +37,7 @@ def create_app(initial_fits=None, config=None) -> Flask:
         WORKSPACE_TTL=None,
         WORKSPACE_CAPACITY=None,
         ARCHIVE_ENABLE_ALL=False,
+        INTEGRATED=False,
     )
     if config:
         app.config.update(config)
@@ -46,9 +47,30 @@ def create_app(initial_fits=None, config=None) -> Flask:
     app.extensions["workspaces"] = Workspaces()
     app.extensions["resources"] = Admission(app.config)
 
-    from .main.routes import bp as main_bp
+    from .main.routes import archive_catalogue, bp as main_bp, index
     from .api.routes import bp as api_bp
 
     app.register_blueprint(main_bp)
     app.register_blueprint(api_bp)
+    integrated = app.config["INTEGRATED"]
+    if not isinstance(integrated, bool):
+        raise ArchiveConfigError("INTEGRATED must be a boolean.")
+    app.add_url_rule("/viewer" if integrated else "/", "main.index", index)
+    if integrated:
+        if archive is None:
+            raise ArchiveConfigError("--integrated requires a live or pinned archive.")
+        from werkzeug.middleware.dispatcher import DispatcherMiddleware
+        from .ssddr import create_app as create_reducer
+
+        # Loopback cookies are shared across ports. Keep standalone sessions independent.
+        if not config or "SESSION_COOKIE_NAME" not in config:
+            app.config["SESSION_COOKIE_NAME"] = "rt4_integrated_viewer"
+        settings = {key: value for key, value in app.config.items() if key.startswith("SSDDR_")}
+        reducer = create_reducer(
+            astronomy_dir=settings.pop("SSDDR_ASTRONOMY_DIR", None),
+            config={**settings, "SESSION_COOKIE_NAME": "rt4_integrated_ssddr", "SESSION_COOKIE_PATH": "/ssddr"},
+        )
+        app.extensions["ssddr"] = reducer
+        app.add_url_rule("/", "main.archive_catalogue", archive_catalogue)
+        app.wsgi_app = DispatcherMiddleware(app.wsgi_app, {"/ssddr": reducer})
     return app

@@ -2,6 +2,7 @@ import {SpectrumPlot} from './review_plot.js';
 
 const $ = id => document.getElementById(id);
 const form = $('archive-form');
+const review = form.action;
 const headers = {'X-CSRF-Token': form.dataset.csrf};
 const stages = [...document.querySelectorAll('[data-stage]')];
 const tools = [...document.querySelectorAll('[data-tool]')];
@@ -110,7 +111,7 @@ async function json(url, options, valid = () => true, send = fetch) {
 }
 
 function callEntry(entry, operation, data = {}, valid, method = 'POST') {
-    return json(`/review/${entry.id}${operation ? '/' + operation : ''}`, {
+    return json(`${review}/${entry.id}${operation ? '/' + operation : ''}`, {
         method, headers: {...headers, 'Content-Type': 'application/json'},
         body: JSON.stringify({revision: entry.revision, ...data}),
     }, valid);
@@ -875,7 +876,7 @@ function watchStart(id) {
         while (isStarting(entries.get(id))) {
             await new Promise(resolve => setTimeout(resolve, 300));
             if (!entries.has(id)) return;
-            const result = await json(`/review/${id}/open`, {headers});
+            const result = await json(`${review}/${id}/open`, {headers});
             if (!entries.has(id)) return;
             if (result.state) {
                 if (openWhenReady === id && selectedEntry === id && workspaceVisible && !busy) {
@@ -983,7 +984,7 @@ async function addArchives(files) {
     errors.hidden = true;
     paintControls();
     let added = 0, heartbeat;
-    const renewActivity = () => json('/review/uploads', {method: 'POST', headers});
+    const renewActivity = () => json(`${review}/uploads`, {method: 'POST', headers});
     try {
         const {interval_ms: interval} = await renewActivity();
         heartbeat = setInterval(() => renewActivity().catch(() => {}), interval);
@@ -1260,7 +1261,7 @@ $('tables-form').addEventListener('submit', async event => {
     submit.disabled = true;
     let apply = false;
     try {
-        const reply = await json(`/review/${item.id}/calibration`, {method: 'POST', headers, body: data});
+        const reply = await json(`${review}/${item.id}/calibration`, {method: 'POST', headers, body: data});
         entries.set(item.id, reply.state);
         if (state?.id === item.id) rememberState(reply.state);
         $('tables-dialog').close();
@@ -1287,7 +1288,7 @@ $('menu-scans').addEventListener('click', async () => {
     message('Writing scan JSON…');
     let download;
     try {
-        const response = await fetch(`/review/${state.id}/scans`, {
+        const response = await fetch(`${review}/${state.id}/scans`, {
             method: 'POST', headers: {...headers, 'Content-Type': 'application/json'},
             body: JSON.stringify({revision: state.revision, pol}),
         });
@@ -1399,7 +1400,7 @@ $('download-all').addEventListener('click', async () => {
     paintControls();
     message('Checking which observations are ready…');
     try {
-        const collection = await json('/review/fits.zip', {headers});
+        const collection = await json(`${review}/fits.zip`, {headers});
         const count = collection.ready.length;
         if (!count) {
             message('No observations are ready to export.');
@@ -1410,7 +1411,7 @@ $('download-all').addEventListener('click', async () => {
             if (!await confirmPartialCollection(collection.total, count)) return;
         }
         message('Writing FITS collection…');
-        const response = await fetch('/review/fits.zip', {
+        const response = await fetch(`${review}/fits.zip`, {
             method: 'POST', headers: {...headers, 'Content-Type': 'application/json'}, body: JSON.stringify(collection),
         });
         if (!response.ok) throw new Error((await response.json()).error || 'Could not download FITS.');

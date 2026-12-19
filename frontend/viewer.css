@@ -287,6 +287,50 @@
   .trace-swatch { flex: none; width: 12px; height: 8px; border-radius: 3px; }
   #flag-dialog { width: min(460px, calc(100vw - 24px)); }
   #flag-dialog select { width: 100%; margin: 10px 0; }
+  .integrated {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    height: 100dvh;
+  }
+  #applications, #archive-bands {
+    display: flex;
+    background: var(--panel);
+    border-bottom: 1px solid var(--outline);
+  }
+  #applications a, #archive-bands button {
+    padding: 9px 16px;
+    font-weight: 600;
+    color: var(--muted);
+    border-bottom: 3px solid transparent;
+  }
+  #applications a:hover, #archive-bands button:hover { background: var(--pressed); }
+  #applications [aria-current], #archive-bands [aria-selected=true] {
+    color: var(--foreground);
+    background: var(--selected);
+    border-color: var(--focus);
+  }
+  .integrated > iframe, #catalogue-view {
+    grid-area: 2 / 1;
+    width: 100%;
+    height: 100%;
+    overflow: auto;
+  }
+  .integrated > [inert] { visibility: hidden; }
+  #catalogue-error { color: var(--warning); padding: 10px 24px; }
+  .archive-switches {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 14px;
+    font-size: 15px;
+  }
+  .archive-switches label, #archive-dataset { max-width: 100%; }
+  #archive-bands button { padding: 6px 16px; }
+  #archive-directory { font-variant-numeric: tabular-nums; }
+  @media (max-width: 480px) {
+    #applications a { padding-inline: 5px; font-size: 12px; text-align: center; flex: auto; }
+  }
   #archive {
     display: grid;
     grid-template-columns: minmax(255px, 28%) minmax(0, 1fr);
@@ -310,7 +354,7 @@
   .archive-list { align-self: start; position: sticky; top: 12px; }
   .archive-list > label { display: block; margin: 14px 0 5px; font-weight: 600; }
   #archive-search { width: 100%; min-height: 36px; border-radius: 7px; }
-  .archive-list fieldset { margin-top: 12px; overflow: auto; max-height: max(160px, 100dvh - 265px); }
+  .archive-list fieldset { margin-top: 12px; overflow: auto; max-height: max(160px, 100dvh - 300px); }
   .archive-list fieldset label {
     display: flex;
     gap: 10px;

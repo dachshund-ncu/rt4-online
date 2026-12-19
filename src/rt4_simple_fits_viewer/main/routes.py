@@ -6,7 +6,7 @@ from flask import Blueprint, abort, current_app, jsonify, redirect, render_templ
 from werkzeug.exceptions import RequestEntityTooLarge
 from ncu_salsa_rt4.noise import POOLED_NOISE
 
-from ..archive import ApprovedDataset, ArchiveConfigError, ArchiveMemberError
+from ..archive import ApprovedDataset, ArchiveConfigError, ArchiveMemberError, catalogue_sources
 from ..datasets import STORAGE_FULL, ViewerError, load_dataset
 from ..flags import ArchiveFlags, archive_exclusions, filter_uploads, FITS_NAME, MAX_FLAG_BYTES
 from ..uploads import READ_BLOCK, UploadSpool
@@ -96,7 +96,6 @@ def no_cache_view(response):
     return response
 
 
-@bp.get("/")
 def index():
     ensure_session()
     current = current_revision()
@@ -199,7 +198,8 @@ def archive_catalogue():
     current = current_revision()
     return render_template(
         "archive.html", brand=BRAND, archive_enabled=True, archive_page=True,
-        archive_choices=archive, generated=generated, csrf=session["csrf"],
+        archive_choices=archive, sources=catalogue_sources(archive),
+        generated=generated, csrf=session["csrf"],
         revision=current.revision if current else "",
     )
 

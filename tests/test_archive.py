@@ -358,3 +358,72 @@ def test_inspect_is_read_only(pilot, capsys):
     archive.inspect_main([*args, "--full"])
     assert json.loads(capsys.readouterr().out) == entry
     assert before == [(p.stat().st_mtime_ns, p.read_bytes()) for p in files]
+
+
+def test_integrated_pinned_uses_existing_sessions_and_viewer_routes(pilot, tmp_path):
+    with pytest.raises(archive.ArchiveConfigError, match="requires a live or pinned archive"):
+        create_app(config={"INTEGRATED": True})
+    with pytest.raises(archive.ArchiveConfigError, match="boolean"):
+        create_app(config={"INTEGRATED": "false"})
+    app = create_app(initial_fits=[SAMPLES[0]], config={
+        **pilot, "INTEGRATED": True, "SSDDR_CALIBRATION_REFRESH": False,
+        "SSDDR_WORKSPACE_DIR": tmp_path / "work", "SSDDR_CALIBRATION_CACHE_DIR": tmp_path / "cache",
+    })
+    client = app.test_client()
+    landing = client.get("/")
+    assert 'id="archive"' in landing.text and 'id="applications"' in landing.text
+    assert landing.text.count("Source directory unavailable") == 2
+    assert 'data-url="/viewer"' in landing.text and 'data-url="/ssddr/"' in landing.text
+    assert 'name="revision" value=""' in landing.text
+    with client.session_transaction() as session:
+        assert session["seed_pending"]
+        csrf = session["csrf"]
+    reducer = client.get("/ssddr/")
+    assert 'action="/ssddr/review"' in reducer.text and 'src="/ssddr/static/review.js"' in reducer.text
+    assert client.get("/ssddr/static/review.js").status_code == 200
+    assert client.post("/ssddr/review/uploads", headers={"X-CSRF-Token": csrf}).status_code == 403
+    assert client.get("/review").status_code == 404
+    first, _, hidden = entries(pilot)
+    assert open_request(client, hidden["dataset_id"]).status_code == 404
+    assert open_request(client, first["dataset_id"]).json == {"location": "/viewer"}
+    viewer = client.get("/viewer").text
+    url = viewer.split('data-dataset-url="')[1].split('"')[0]
+    assert [r["filename"] for r in client.get(url).json["observations"]] == ["a.fits", "b.fits"]
+    revision = url.rsplit("/", 1)[-1]
+    assert revision in client.get("/").text
+    assert client.post("/close_dataset", data={"revision": revision, "csrf": csrf}).location == "/viewer"
+    assert upload(client, SAMPLES[0], revision="").location == "/viewer"
+    assert 'data-dataset-url="/api/' in client.get("/viewer").text
+    assert client.get("/ssddr/").text == reducer.text
+
+
+def test_directory_grouping_is_numeric_and_keeps_unresolved_snapshots_separate(pilot):
+    from dataclasses import replace
+    from pathlib import Path
+
+    choice = next(iter(archive.configured_archive(pilot).values()))
+
+    def paths(*names):
+        return replace(choice, members=tuple(replace(choice.members[0], path=Path(name)) for name in names))
+
+    choices = {
+        "later": paths("10-0.1/m_band/a.fits"),
+        "mixed": paths("2-3/m_band/a.fits", "10-0.1/m_band/b.fits"),
+        "tie": paths("G2.0-3/x_band/a.fits"),
+        "north": paths("2+1/k_band/a.fits"),
+        "south": paths("2-12/m_band/a.fits"),
+        "unknown": paths("other/m_band/a.fits"),
+        "flat": paths("a.fits"),
+        "x": paths("2-3/x_band/a.fits"),
+        "m1": paths("2-3/m_band/a.fits", "2-3/m_band/nested/b.fits"),
+        "m2": paths("2-3/m_band/c.fits"),
+        "unclear": paths("2-3/m_band/a.fits", "2-3/x_band/b.fits"),
+    }
+    assert archive.catalogue_sources(choices) == [
+        ("2-12", [("M", "south")]),
+        ("2-3", [("M", "m1"), ("M", "m2"), ("X", "x"), (None, "unclear")]),
+        ("G2.0-3", [("X", "tie")]),
+        ("2+1", [("K", "north")]),
+        ("10-0.1", [("M", "later")]),
+        (None, [("M", "mixed")]), (None, [("M", "unknown")]), (None, [(None, "flat")]),
+    ]

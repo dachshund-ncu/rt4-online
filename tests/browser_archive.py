@@ -1,6 +1,7 @@
 """Exercise the approved catalogue in Firefox and compare G107 live RT4B data to disk."""
 
 import argparse
+import re
 import json
 from pathlib import Path
 from shutil import copyfile
@@ -61,8 +62,19 @@ def viewport(browser):
 OBSERVE = """
 import runpy
 import sys
+from rt4_simple_fits_viewer import ssddr
 from rt4_simple_fits_viewer.workspaces import Workspaces
 from rt4_simple_fits_viewer.main import routes
+
+# Exercise the real reducer offline, with its own disposable state.
+from pathlib import Path
+scratch = Path(sys.argv[1]).parent
+factory = ssddr.create_app
+def offline(*, config, **kwargs):
+    return factory(config={**config, "SSDDR_CALIBRATION_REFRESH": False,
+                           "SSDDR_CALIBRATION_CACHE_DIR": scratch / "tables",
+                           "SSDDR_WORKSPACE_DIR": scratch / "workspaces"}, **kwargs)
+ssddr.create_app = offline
 
 log = open(sys.argv[1], "w", buffering=1)
 del sys.argv[:2]
@@ -98,7 +110,7 @@ def choose_archive(browser):
 
 def check_summary(browser, entry):
     rows = entry["observations"]
-    assert browser.js("return document.querySelector('#archive :checked').value") == entry["dataset_id"]
+    assert browser.js("return document.querySelector('#archive-form').elements.dataset_id.value") == entry["dataset_id"]
     text = browser.js("return document.querySelector('.archive-detail').innerText")
     assert entry["object"] in text and entry["transition"] in text
     assert f'{len(rows):,} manifest observations' in text and "before flag filtering" in text
@@ -118,12 +130,12 @@ def browse(browser, entry, cep, log, screenshots=None):
     choose_archive(browser)
     assert browser.js("return document.querySelectorAll('#archive input[type=radio]').length") == (2 if cep else 1)
     assert "xcepa" not in browser.js("return document.querySelector('#archive').textContent")
-    browser.click(f'#archive input[value="{entry["dataset_id"]}"]')
+    browser.click(f'#archive label:has([data-id="{entry["dataset_id"]}"]) input')
     check_summary(browser, entry)
     if screenshots:
         browser.screenshot(screenshots / "archive-wide.png")
     if cep:
-        browser.click(f'#archive input[value="{cep["dataset_id"]}"]')
+        browser.click(f'#archive label:has([data-id="{cep["dataset_id"]}"]) input')
         check_summary(browser, cep)
         browser.key("\ue007")  # Enter on a radio must not open the snapshot.
         browser.key("Up")
@@ -139,7 +151,7 @@ def browse(browser, entry, cep, log, screenshots=None):
         browser.js("const q=document.querySelector('#archive-search'); q.value=''; q.dispatchEvent(new Event('input'))")
         browser.command("WebDriver:SetWindowRect", width=1440, height=920)
         if current:
-            browser.click(f'#archive input[value="{cep["dataset_id"]}"]')
+            browser.click(f'#archive label:has([data-id="{cep["dataset_id"]}"]) input')
             check_summary(browser, cep)
         else:
             check_summary(browser, entry)
@@ -148,11 +160,11 @@ def browse(browser, entry, cep, log, screenshots=None):
     print("Catalogue browsing: zero FITS opens, zero sidecar opens and zero revision changes.", flush=True)
 
 
-def open_selected(browser, entry, log):
+def open_selected(browser, entry, log, *, integrated=False):
     before = log.read_text()
     browser.js("""
         const posts = [];
-        const original = window.fetch;
+        const original = window.originalFetch ??= window.fetch;
         window.fetch = (url, options) => {
             if (options?.method === 'POST') {
                 posts.push([new URL(url).pathname, options.body instanceof URLSearchParams,
@@ -168,7 +180,10 @@ def open_selected(browser, entry, log):
         };
     """)
     browser.click("#archive-form button[type=submit]")
-    wait_for(lambda: browser.js("if (location.pathname !== '/') return false;" + PLOTS_READY),
+    if integrated:
+        browser.until("return location.hash === '#viewer'", "The viewer tab did not open")
+        switch_frame(browser, "viewer")
+    wait_for(lambda: browser.js("if (!['/', '/viewer'].includes(location.pathname)) return false;" + PLOTS_READY),
              "Archive dataset did not render", timeout=90)
     assert browser.js("return JSON.parse(sessionStorage.getItem('archive-posts'))") == [
         ["/archive/open", True, ["csrf", "dataset_id", "revision"], entry["dataset_id"]]]
@@ -277,7 +292,7 @@ def check_archived_flags(browser, entry, root):
     count = entry["observation_count"]
     browser.until(f"return document.querySelectorAll('#archive-flags label').length === {count}",
                   "Missing observation flags")
-    names = (root / entry["flag_file"]["path"]).read_text().splitlines()
+    names = (root / entry["flag_file"]["path"]).read_text().splitlines() if "flag_file" in entry else []
     expected = [Path(row["path"]).name for row in entry["observations"] if Path(row["path"]).name in names]
     assert browser.js("""
         return [...document.querySelectorAll('#archive-flags input:checked')]
@@ -343,29 +358,128 @@ def live_archive(browser, band, index, refresh_command, log):
     print("Live refresh, nested discovery, archived flags, failed refresh and failed open passed.", flush=True)
 
 
-def all_live_datasets(browser, index, root, log):
-    with ZipFile(index) as generation:
+def switch_frame(browser, name):
+    browser.until(f"""
+        const frame = document.querySelector('#{name}-frame');
+        return !frame.inert && frame.contentDocument?.readyState === 'complete' &&
+               frame.contentDocument.URL === frame.src;
+    """, f"{name} frame did not load")
+    browser.command("WebDriver:SwitchToFrame", element=browser.element(f"#{name}-frame"))
+
+
+def reduce_pair(browser, raw):
+    browser.command("WebDriver:ElementSendKeys", id=browser.element("#archive"), text=str(raw.absolute()))
+    browser.until("return !document.querySelector('#open-archive').disabled", "RAW archive did not stage")
+    browser.click("#disable-tables")
+    browser.click("#open-archive")
+    wait_for(lambda: browser.js("""
+        return document.querySelector('#work-title').textContent === 'LHC · Pair 1' &&
+            document.querySelector('#scan-plots').getAttribute('aria-busy') === 'false';
+    """), "First scan did not open", timeout=60)
+    browser.click("#accept")
+    browser.until("return document.querySelector('#stack-order').textContent === '1' && " +
+                  "document.querySelector('#work-title').textContent === 'LHC · Pair 2'", "Pair did not advance")
+
+
+def all_live_datasets(browser, args, log):
+    def search(term):
+        browser.js("""
+            const search = document.querySelector('#archive-search');
+            search.value = arguments[0];
+            search.dispatchEvent(new Event('input'));
+        """, term)
+
+    def summary():
+        return browser.js("""
+            const id = document.querySelector('#archive-form').elements.dataset_id.value;
+            const [article] = document.querySelectorAll('#archive article:not([hidden])');
+            if (article.dataset.summary !== id) throw new Error('Selection differs from summary');
+            return [document.querySelector('#archive-directory').textContent,
+                    [...document.querySelectorAll('#archive-bands button')].map(b => b.textContent).join(''),
+                    document.querySelector('#archive-bands [aria-selected=true]').textContent,
+                    document.querySelector('.archive-detail h2').textContent, id];
+        """)
+
+    assert browser.js("""
+        return location.pathname === '/' && !location.hash &&
+            document.querySelector('#applications [aria-current]').textContent === 'Archive' &&
+            [...document.querySelectorAll('#applications a')].map(a => a.textContent).join('|') ===
+                'Archive|RT4SV++ Online|SSDDR Online' &&
+            [...document.querySelectorAll('iframe')].every(frame => !frame.src);
+    """)
+    with ZipFile(args.live_index) as generation:
         listing = json.loads(generation.read("index.json"))["datasets"]
-        keys = sorted(listing, key=lambda k: (listing[k]["object"], listing[k]["transition"], k))
+        keys = {row["object"]: key for key, row in listing.items()}
+        assert sorted(browser.js("return [...document.querySelectorAll('[data-id]')].map(r=>r.dataset.id)")) == sorted(listing)
+        sources = browser.js("return [...document.querySelectorAll('[data-directory]')].map(r=>r.dataset.directory)")
+
+        def coordinates(directory):
+            longitude, latitude = re.fullmatch(r"[gG]?([0-9.]+)([+-][0-9.]+)", directory).groups()
+            return float(longitude), float(latitude), directory
+
+        assert sources == sorted(set(sources), key=coordinates)
+        print(f"{len(listing)} datasets, {len(sources)} numerically ordered source directories.", flush=True)
+        search("S252")
+        assert summary()[:4] == ["188.946+0.886", "M", "M", "s252"]
+        assert any(row["path"].startswith("188.946+0.886/x_band/")
+                   for row in json.loads(generation.read("review.json"))["files"])
+        search("27.365-0.166")
+        assert summary()[3:] == ["g27p36", keys["g27p36"]]
+        browser.click("#archive-dataset option:nth-child(2)")
+        assert summary()[3:] == ["g27p365", keys["g27p365"]]
+        search("g27p36")
+        assert summary()[3:] == ["g27p36", keys["g27p36"]]
+        search("XCePa")
+        assert summary() == ["109.871+2.114", "MX", "X", "xcepa", keys["xcepa"]]
+        browser.click("#band-M")
+        assert summary()[2:] == ["M", "cepa", keys["cepa"]]
+        browser.key("Right")
+        assert summary()[2] == "X"
+        if args.screenshots:
+            browser.screenshot(args.screenshots / "integrated.png")
         assert not log.read_text()
-        for label in ("g107p29", "cepa"):
-            key, = [k for k in keys if (listing[k]["object"], listing[k]["transition"]) == (label, "CH3OH 6668")]
-            entry = json.loads(generation.read(f"datasets/{key}.json"))
+        print("Multi-dataset selection, review-only X, name search and band keys passed without reads.", flush=True)
+        for label in ("xcepa", "cepa", "g27p365", "g27p36", "g107p29"):
             before = log.read_text()
-            choose_archive(browser)
-            assert browser.js("return [...document.querySelectorAll('#archive input[type=radio]')].map(r=>r.value)") == keys
-            browser.command("WebDriver:ElementSendKeys", id=browser.element("#archive-search"), text=label)
-            assert browser.js("""
-                return [...document.querySelectorAll('#archive fieldset label:not([hidden])')]
-                    .map(row => row.querySelector("input").value);
-            """) == [k for k in keys if label in listing[k]["object"].lower()]
-            browser.click(f'#archive input[value="{key}"]')
-            assert browser.js("return document.querySelector('.archive-detail h2').textContent") == label
+            if label == "cepa":
+                browser.click("#band-M")
+            elif label == "g27p365":
+                search("27.365-0.166")
+                browser.click("#archive-dataset option:nth-child(2)")
+            else:
+                search(label)
+            assert summary()[3:] == [label, keys[label]]
             assert log.read_text() == before
-            print(f"{len(keys)} live datasets listed. Search for {label} caused no FITS, sidecar or spectrum loads.",
-                  flush=True)
-            open_selected(browser, entry, log)
-            check_archived_flags(browser, entry, root)
+            entry = json.loads(generation.read(f"datasets/{keys[label]}.json"))
+            open_selected(browser, entry, log, integrated=True)
+            check_archived_flags(browser, entry, args.root)
+            browser.choose_observation(2)
+            browser.click("#dynamic-spectrum-chart [data-plot-action=in]")
+            zoomed = viewport(browser)
+            state = "return [document.querySelector('#viewer').dataset.datasetUrl, " + \
+                    "document.querySelector('#active-filename-badge').textContent]"
+            previous = browser.js(state)
+            browser.command("WebDriver:SwitchToParentFrame")
+            browser.click('[href="#ssddr"]')
+            switch_frame(browser, "ssddr")
+            assert browser.js("return !!document.querySelector('#archive-form [type=file]')")
+            if args.raw:
+                if label == "xcepa":
+                    reduce_pair(browser, args.raw)
+                assert browser.js("return document.querySelector('#stack-order').textContent === '1' && " +
+                                  "document.querySelector('#work-title').textContent === 'LHC · Pair 2'")
+            browser.command("WebDriver:SwitchToParentFrame")
+            browser.click('[href="#viewer"]')
+            switch_frame(browser, "viewer")
+            assert browser.js(state) == previous and viewport(browser) == zoomed
+            browser.command("WebDriver:SwitchToParentFrame")
+            browser.click('[href="#archive"]')
+            browser.until("return !document.querySelector('#catalogue-view').inert && " +
+                          "!document.querySelector('#archive').inert && !document.querySelector('#archive-form button').disabled",
+                          "Archive did not refresh")
+            assert summary()[4] == keys[label]
+            assert browser.js("return document.querySelector('#archive-form').elements.revision.value") == previous[0].split("/")[-1]
+        print("Integrated navigation retained the viewer selection, zoom, revision and reducer view.", flush=True)
 
 
 def main():
@@ -374,6 +488,7 @@ def main():
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--approvals", type=Path, required=True)
     parser.add_argument("--live-index", type=Path, help="Also test --archive-enable-all with the full local index")
+    parser.add_argument("--raw", type=Path, help="Frequency-switch RAW fixture for SSDDR navigation and standalone tests")
     parser.add_argument("--desktop-filenames", type=Path, help="Ordered Desktop survivors, one basename per line")
     parser.add_argument("--screenshots", type=Path)
     parser.add_argument("--firefox", default="firefox")
@@ -433,7 +548,9 @@ user_pref("network.trr.mode", 5);
                 ]
                 if args.live_index:
                     cases.insert(0, ("all", ["--archive-root", args.root.absolute(), "--archive-index",
-                                             args.live_index.absolute(), "--archive-enable-all"]))
+                                             args.live_index.absolute(), "--archive-enable-all", "--integrated"]))
+                if args.raw:
+                    cases.insert(0, ("reducer", []))
                 for mode, flags in cases:
                     port = free_port()
                     url = f"http://127.0.0.1:{port}"
@@ -448,13 +565,19 @@ user_pref("network.trr.mode", 5);
                     browser.command("WebDriver:DeleteAllCookies")
                     command = [str(args.launcher.absolute()), "--no-browser", "--port", str(port), *flags]
                     log = directory / "events.log"
-                    if mode in ("archive", "live", "all"):
+                    if mode == "reducer":
+                        command = [str(args.launcher.absolute().with_name("ssddr-online")), "--port", str(port)]
+                    if mode in ("archive", "live", "all", "reducer"):
                         command = [str(args.launcher.absolute().with_name("python")), "-c", OBSERVE, str(log), *command]
                     with process(command, directory / "viewer.log", directory):
                         wait_for(ready, "rt4fv did not start")
                         browser.command("WebDriver:Navigate", url=url)
                         if mode == "all":
-                            all_live_datasets(browser, args.live_index, args.root, log)
+                            all_live_datasets(browser, args, log)
+                        elif mode == "reducer":
+                            assert browser.js("return !document.querySelector('#applications')")
+                            reduce_pair(browser, args.raw)
+                            print("Standalone SSDDR reduction passed.", flush=True)
                         elif mode == "archive":
                             archive(browser, url, args, log)
                         elif mode == "live":

@@ -7,6 +7,8 @@ uv sync --locked
 uv run --locked ssddr-online
 ```
 
+To use the reducer alongside Archive and RT4SV++ Online, follow the [integrated launch instructions](rt4-archive-pilot.md#integrated-rt4-prototype). Select **SSDDR Online** in the top navigation. Switching tabs keeps the current scan and reduction decisions in place under the usual workspace lifetime. Download finished products here. There is no automatic transfer to the viewer.
+
 Use **Add observation archives…** or drop one or more complete RT4 RAW `.tar.bz2` archives onto **Observational Workspace**. The bar above the workspace list shows bytes transferred for the current archive, then **Validating archives…** at 100% while the server checks it. Valid archives appear as workspace rows with a status icon and label. Rejected files appear in the error list. Select an entry, choose its recorded observing mode, **Frequency-switch** or **On-off**, and click **Start reduction**. The RAW reader takes the mode from the caller. For instance-wide BBC defaults use `uv run --locked ssddr-online --bbcs 3 2` or `create_app(config={"SSDDR_BBC_DEFAULTS": (3, 2)})`. Slots are listed LHC first. The built-in defaults are 3 and 4. An unavailable or incompatible default requires an explicit selection. Use **Advanced → BBC for LHC/RHC** to override it for this observation.
 
 ## Manual workflow

@@ -36,6 +36,10 @@ Use **Replace Dataset** to load a different series. If any file fails validation
 
 See the [Phase 1A implementation record](docs/architecture_audit.md#phase-1a-implementation) for API routes, scientific policies, limits and verification.
 
+## Integrated RT4 prototype
+
+With a live index or approved snapshots configured, add `--integrated` to `rt4fv` to start on Archive and switch between RT4SV++ Online and SSDDR Online. See the [launch command and catalogue guide](docs/rt4-archive-pilot.md#integrated-rt4-prototype).
+
 ## SSDDR Online
 
 Run `uv run --locked ssddr-online` and open `http://127.0.0.1:5001/` for the standalone reducer. Add RAW archives, select an observation, and review and calibrate each polarization. Download its confirmed FITS directly or download all completed products as a ZIP. See the [Desktop 1.40 comparison and manual workflow](docs/ssddr-online.md).

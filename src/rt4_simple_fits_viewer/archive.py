@@ -3,6 +3,7 @@
 import argparse
 from collections import Counter
 from dataclasses import dataclass
+from decimal import Decimal
 from hashlib import sha256
 import json
 from math import isfinite
@@ -12,8 +13,37 @@ import re
 import stat
 
 
+SOURCE = re.compile(r"[Gg]?([0-9]+(?:\.[0-9]+)?)([+-][0-9]+(?:\.[0-9]+)?)")
+BAND_NAMES = {"m_band": "M", "x_band": "X", "k_band": "K"}
 SHA256 = re.compile(r"[0-9a-f]{64}")
 FLAG_FILENAME = "flagged_obs.dat"
+
+
+def catalogue_sources(archive):
+    """Group only the current authorized choices, using recorded paths as navigation hints."""
+    directories = {}
+    unresolved = []
+    for key, choice in archive.items():
+        folders, bands = set(), set()
+        for member in choice.members:
+            parts = member.path.parts
+            folders.add(parts[0] if len(parts) >= 2 else None)
+            bands.add(BAND_NAMES.get(parts[1]) if len(parts) >= 3 else None)
+        band = next(iter(bands)) if len(bands) == 1 else None
+        folder = next(iter(folders)) if len(folders) == 1 else None
+        match = folder and SOURCE.fullmatch(folder)
+        if not match:
+            unresolved.append((None, [(band, key)]))
+            continue
+        position = Decimal(match[1]), Decimal(match[2]), folder
+        directories.setdefault(position, []).append((band, key))
+
+    order = [*BAND_NAMES.values(), None]
+    rows = []
+    for (_, _, folder), items in sorted(directories.items()):
+        items.sort(key=lambda item: order.index(item[0]))
+        rows.append((folder, items))
+    return rows + unresolved
 
 
 class ArchiveConfigError(ValueError):
