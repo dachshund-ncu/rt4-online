@@ -1,0 +1,168 @@
+# Integrated RT4 archive pilot on Linux
+
+## Operator quick start for Dachstud
+
+Run these commands as the operator in the root of the deployed checkout. The default assumes the FITS root below is readable and there is no LAN override. For the first setup or a migration from Python 3.11 use the explicit interpreter selection.
+
+```sh
+uv python install 3.13
+uv sync --locked --python 3.13
+.venv/bin/python -I -c 'import sys, tarfile; print(sys.version); assert callable(tarfile.TarInfo.replace)'
+./start_archive.sh
+./start_archive.sh status
+```
+
+For a fresh checkout with uv and Python 3.13 available the ordinary workflow is enough.
+
+```sh
+uv sync --locked
+./start_archive.sh
+```
+
+Wait for **Archive ready**. Open <http://127.0.0.1:8090/> on the server. Archive is the landing page. RT4SV++ Online and SSDDR Online share that listener. A remote browser's loopback address belongs to the browser's own computer. See [trusted network access](#trusted-network-access) before enabling remote users.
+
+## Prerequisites and migration
+
+Use an unprivileged Linux account with Bash, a local filesystem supporting advisory locks, access to its own processes in `/proc`, and Linux process file descriptors (`pidfd_open`, normally Linux 5.3 or later). Use Git for revision reporting, uv for setup and GNU core utilities including `tail` for log following. The initial sync requires the locked Git dependencies and package artifacts or a populated uv cache. The operator needs free disk space for the index, temporary generation, workspaces, upload buffering and caches.
+
+The package allows Python 3.11 and newer. That range previously allowed uv to select an interpreter where SALSA's checked tar member lacked `TarInfo.replace`. RAW validation failed while canonicalizing a member name. The repository [Python pin](../.python-version) selects 3.13 for uv. The [launcher](../start_archive.sh) checks the repository environment, interpreter version, method and console scripts before indexing. The direct integrated CLI checks for the method. The package range, lockfile, standalone viewer support and SALSA revision `f4bac30279d120b29acb9d840cd32f215eccd5a5` are unchanged.
+
+Stop any existing service using its own launcher before replacing its environment. Deactivate other virtual environments and unset conflicting uv interpreter or project environment overrides. Run the first command block above. uv can recreate the repository's `.venv` without changing the system Python. The launcher always uses that checkout's `.venv`, regardless of the calling directory. It never syncs at startup.
+
+### SSDDR astronomy and calibration
+
+Use the serving account's Astropy cache. Before accepting RAW observations, follow [local astronomy resources](ssddr-online.md#local-astronomy-resources) to populate or verify IERS A and B, leap seconds and JPL DE430. An offline host needs these resources provisioned in advance. The managed launcher uses the default cache. An HTTP readiness check cannot establish astronomy readiness. Upload a known genuine archive, select its recording mode and BBCs, prepare it and confirm both polarizations.
+
+The [calibration cache](ssddr-online.md#shared-calibration-cache) remains under `$XDG_CACHE_HOME/ssddr-online/calibration` or `~/.cache/ssddr-online/calibration`. Valid pairs persist across restarts. The background refresh needs access to the configured table sources when pairs are missing or due. A failed transfer preserves an existing validated pair. Check cache permissions and availability before a calibrated run. The usual import, manual coefficient and uncalibrated choices remain available. No launcher option changes the scientific defaults.
+
+## Operator settings
+
+Environment variables override the optional private file, then the built-in defaults apply.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `RT4_ARCHIVE_ROOT` | `/home/mdurjasz/git/maser-archive-dashboard/metvar_archive/fits_sources` | Readable, searchable FITS tree |
+| `RT4_ARCHIVE_STATE` | `~/.local/state/rt4-pilot` | Dedicated operator-owned directory outside the tree |
+| `RT4_ARCHIVE_HOST` | `127.0.0.1` | Literal bind address or `localhost` |
+| `RT4_ARCHIVE_PORT` | `8090` | Decimal TCP port from 1 to 65535 |
+| `RT4_ARCHIVE_ALLOW_NETWORK` | `0` | Set to `1` to permit a non-loopback listener |
+| `RT4_ARCHIVE_ALLOWED_CIDRS` | unset | Optional comma-separated direct client networks. Requires network opt-in |
+
+Use absolute root and state directories without symlink components. A leading `~` expands to the home directory. Keep a separate state directory per root. The launcher sets umask 077 and creates missing state directories. Existing state must be private (0700), with owner-only regular files (0600). Keep the same state setting across commands.
+
+To install the [example configuration](../rt4-pilot.conf.example) once without overwriting an existing file, run the following in the checkout.
+
+```sh
+umask 077
+mkdir -p "$HOME/.config/rt4-pilot"
+config="$HOME/.config/rt4-pilot/archive.conf"
+if [ ! -e "$config" ] && [ ! -L "$config" ]; then
+    install -m 600 rt4-pilot.conf.example "$config"
+fi
+```
+
+Edit that file as its owner. Use one literal `KEY=value` per line and whole-line `#` comments. Replace existing assignments. Omit unused keys. The parser rejects empty settings and unknown file keys. It executes no shell code and does no shell quoting or variable substitution. Use `./start_archive.sh restart` after changing listener settings. To move state, stop the old instance **before** changing the state setting.
+
+## Trusted network access
+
+**There is no user authentication or transport encryption.** Anyone with access can browse eligible observations, create workspaces and submit data. A party able to observe or modify HTTP traffic could obtain cookies, uploads or results. Use only a trusted, isolated network. **Binding to 0.0.0.0 exposes every IPv4 interface, including any public interface.** It imposes no LAN boundary. Prefer a specific interface and the smallest suitable client networks. There is no proxy or TLS configuration here.
+
+The old operator script requested a wildcard while the integrated CLI required loopback. Now both the script and CLI default to loopback. Granting permission alone leaves the bind address unchanged. For a specific interface, replace both example addresses with the actual listener IP and trusted subnet. Use `start` instead of `restart` for a stopped instance if preferred.
+
+```sh
+RT4_ARCHIVE_ALLOW_NETWORK=1 \
+RT4_ARCHIVE_HOST=192.168.10.20 \
+RT4_ARCHIVE_ALLOWED_CIDRS=192.168.10.0/24 \
+./start_archive.sh restart
+```
+
+With those example settings clients would open `http://192.168.10.20:8090/`. Enter the URL directly or use a bookmark. For a deliberately chosen wildcard, the following example allows a loopback probe and one example subnet. Replace that subnet before use.
+
+```sh
+RT4_ARCHIVE_ALLOW_NETWORK=1 \
+RT4_ARCHIVE_HOST=0.0.0.0 \
+RT4_ARCHIVE_ALLOWED_CIDRS=127.0.0.1/32,192.168.10.0/24 \
+./start_archive.sh restart
+```
+
+The same assignments can go in the private file without backslashes. One-shot environment settings do not persist across later starts. With the allowlist omitted every reachable peer can use a network listener. Use canonical CIDR prefixes with network bits only, matching the listener's IP family. For a single client use `/32` or `/128`. Include the server's own bind address in the allowed networks for the local probe. A wildcard selects an allowed local IPv4 address, preferring 127.0.0.1. No peer gets an implicit allowlist exception.
+
+The underlying foreground interface is `rt4fv --integrated --allow-network --host ADDRESS --allowed-cidrs NETWORKS` plus the [usual archive arguments](rt4-archive-pilot.md#integrated-rt4-prototype). The managed launcher supplies `--no-browser`, `--archive-root`, `--archive-index` and `--archive-enable-all`. No second HTTP service, debug server, administrative URL or system service is installed.
+
+### Request boundary and remaining risks
+
+* One Waitress listener serves the integrated shell, viewer, reducer, downloads, handoffs and static assets. [The shared middleware](../src/rt4_simple_fits_viewer/network.py) checks the direct socket peer before dispatch to either Flask app. Forwarded addresses confer no permission. A disallowed peer gets HTTP 403.
+* Host must match the selected IP and port. Wildcard binds admit concrete local IPv4 addresses enumerated at startup. Remote peers cannot use loopback Host values. Use literal addresses in the browser. Alternate DNS names and arbitrary Host values fail with HTTP 400. Restart after interface changes. Cross-origin Origin, Referer or Fetch Metadata signals are rejected, framing is same-origin only and the application grants no CORS access. A link from another site may therefore fail.
+* Header checks supplement the existing CSRF checks. Separate signed, HttpOnly, SameSite Strict cookies scope viewer and reducer workspaces. FITS downloads require an owned, current reference. Single and bulk handoffs check both sessions, CSRF values, revisions and product currency before publishing. Cookies are shared across ports on the same host. Avoid unrelated, untrusted applications on that host.
+* Network launches reject positional FITS paths and globs. HTTP clients can upload contents or select an eligible dataset ID. They cannot choose filesystem paths, rebuild the index or change approvals. Opening uses existing integrity, resource and archived flag checks. Flag overrides are private to the viewer revision. The source FITS and sidecars remain read-only.
+* The existing viewer uses resource-aware memory, temporary disk and concurrency admission. It has no default fixed file, byte, sample or viewer idle limit. Integrated Waitress uses up to eight request threads and an effectively unbounded body ceiling by default. **Waitress can buffer requests before the WSGI network and application checks.** An allowlist cannot prevent connection or buffering exhaustion. Monitor disk and memory and restrict reachability to trusted users.
+* SSDDR still enforces a 16 MiB RAW limit plus 64 KiB multipart overhead, 64 MiB expanded limit, 12 GiB workspace and 64 GiB server budgets, 32 waiting starts and one default science slot. See [the full queue and disk policy](ssddr-online.md#workspace-storage-and-the-reduction-queue). The standalone reducer's Waitress limits apply to its own listener.
+
+## Lifecycle and refresh
+
+| Command | Effect |
+| --- | --- |
+| `./start_archive.sh` or `./start_archive.sh start` | Check settings, root, port and ownership, refresh, then start in the background |
+| `./start_archive.sh status` | Verify process identity, listener and integrated HTTP response |
+| `./start_archive.sh refresh` | Publish an updated live index without restarting |
+| `./start_archive.sh logs` | Follow both logs across rotations. Ctrl+C stops following |
+| `./start_archive.sh restart` | Stop a verified instance and start again. Active sessions are lost |
+| `./start_archive.sh stop` | Send SIGTERM to the verified process and wait up to 15 seconds |
+
+Wait for startup to finish before disconnecting. The controller creates a detached session with closed terminal input. Ordinary terminal disconnects leave the server running where account policy permits. Logout policies can still terminate processes. There is no boot startup or crash supervisor. A stopped process loses its viewer and reduction sessions. Download important products first. The managed reducer creates private run directories under `$RT4_ARCHIVE_STATE/ssddr-online/workspaces` and cleans them up on orderly shutdown.
+
+The launcher serializes lifecycle operations with `operation.lock`. The child retains `server.lock` for its lifetime. Its private `rt4fv.pid` record contains the PID, process creation time, launch arguments and lock descriptor. Control operations validate the UID, start time, arguments, state index and inherited lock. Stop pins the process with a pidfd and rechecks identity before signaling. A port number or a stale PID alone cannot authorize a signal.
+
+Startup tests a bind before scanning. After spawning, it retries for 60 seconds with individually bounded Python HTTP probes. Readiness requires HTTP 200, the active live Archive and both embedded modules, plus a listening socket on the requested address and port owned by the child. Failed readiness stops the new child. No curl, tmux or screen is required.
+
+Startup and refresh call the same [live index publisher](../src/rt4_simple_fits_viewer/archive_live.py) as `rt4-archive-refresh`. It reuses unchanged observations and atomically replaces `index.zip` only after a complete scan. A failed scan retains the last good generation and fails the command. Startup never falls back to serving an older generation. A running server continues serving its last good index after a failed refresh. No watcher runs.
+
+Return to Archive after a successful refresh. All eligible datasets in the current generation appear automatically. Review occurrences and withheld datasets remain excluded. An open viewer keeps its existing membership and flag overrides. Opening again uses the new generation. See [live index grouping and flags](rt4-archive-pilot.md#live-observational-archive).
+
+## Private logs
+
+The launcher reports the index and log paths. Under the state directory, each UTF-8 log rotates at 5 MiB and retains up to four previous files (`.1` through `.4`). Budget about 50 MiB total for both logs. Use the built-in rotation.
+
+* `refresh.log` records UTC start time, Git revision, interpreter, elapsed seconds, scan and reuse counts, eligible datasets, review, flag issues and withheld totals or failure diagnostics.
+* `rt4fv.log` records UTC startup, revision, Python, PID, mode, listener, Waitress thread count and orderly shutdown. It includes FITS load timings, archive-open, viewer upload, RAW validation and handoff outcomes, preparation times and Flask error responses including queue or resource rejections. For example, look for `main.open_archive`, `review_add`, `handoff_single`, `handoff_bulk` and status 429 or 507.
+* The application logs registered endpoint names and status codes. Unexpected exceptions retain the type and up to six file basenames, functions and line numbers. Raw exception text, URLs, request headers and bodies, credentials, cookies, product references, filenames and samples are excluded. Standard output and error from the running app and workers pass through a classifier for known diagnostics. Unknown free text is discarded. Very early import failures can precede logging. Keep the controller's terminal error when troubleshooting.
+* These are operational logs. They do not trace every reduction step, identify individual observers or constitute an access log. Requests rejected before Flask dispatch, including middleware denials, may have no entry. A sudden process death may lack a shutdown record.
+
+## Troubleshooting
+
+| Symptom | Check |
+| --- | --- |
+| Missing environment, wrong Python or missing `replace` | Run the explicit migration above. Verify the repository `.venv` and both `rt4fv` and `rt4-archive-refresh` scripts. |
+| Root or state rejected | Check the absolute paths, ownership, permissions and symlink components. Keep the root readable and state private and separate. Use a fresh state location for a different root. |
+| Port busy or bind failure | Inspect `ss -ltn 'sport = :8090'` and the selected local address. Leave unrelated listeners alone. |
+| Already running, busy or stale record | Check `status`, the configured state directory and any operation in progress. A stale record can be superseded on start when the server lock is free. Never delete a lock to bypass a live instance. |
+| Refresh failure | Check `refresh.log`, read permissions and free space. Correct the cause and retry `refresh` or `start`. |
+| Probe failure or 400/403 | Check the literal address, port, direct peer ranges, same-origin URL, access to the child in `/proc` and `rt4fv.log`. Include a permitted local probe address. |
+| RAW preparation fails | Check the interpreter, caches, IERS and DE430 under the serving account. Verify mode and BBCs for the observation. Calibration retrieval has separate cache and connectivity requirements. |
+| Session disappears after logout | Check host policy with the operator. There is no automatic login-session exemption. |
+
+## Local verification on 19 December 2026
+
+All measurements below came from the local Linux checkout based on `197531c7257e` with these changes. No remote deployment, real LAN listener, server login or live calibration download was tested. The local archive and sibling RAW fixtures were read-only inputs. Test environments, deployment copy, index, logs and workspaces used private disposable directories under the ignored `build/` tree. Existing operator state and the development virtual environment were left intact.
+
+* uv 0.13.10 installed a private Python 3.13.18. Fresh `uv sync --locked` selected 3.13.18. Separate Python 3.11.18 environments migrated with the explicit procedure and with ordinary locked sync. The launcher interpreter exposed `TarInfo.replace`. Python 3.14 was rejected by the managed launcher. Installed versions included SALSA 0.2.2, Flask 3.1.3, Waitress 3.0.2, fitsio 1.4.2 and psutil 7.2.2. The 0.2.0 wheel passed pip and uv dependency, import and route checks in separate 3.13 environments with locked dependencies.
+* With `RT4_ARCHIVE_ROOT=/home/michu/Data/metvar_archive/fits_sources` and a private `RT4_ARCHIVE_STATE`, the default command served a single `127.0.0.1:8090` socket. First startup took 117.80 s including 115.024 s for 59,336 scanned FITS, zero reused. The live refresh during viewing took 3.582 s, zero rescanned and 59,336 reused. The generation had 56,622 candidate occurrences, 401 eligible datasets in 331 source rows, 2,714 review files, 35 flag review items and zero withheld datasets. Separate fixture tests covered withheld entries.
+* Firefox 162.0 matched the landing page's full dataset ID set to the index. G107 M opened 3,338 active observations with one archived exclusion, Cep A M opened 1,548 with seven. Logged FITS loading times were 6.374 s and 3.031 s on the first run. The G107 revision and interactive selection survived refresh. The managed launch, archive opens and handoff passed again on a warm index.
+* A genuine `g30p398_20160517.tar.bz2` passed upload validation, uncalibrated reduction and single-result handoff. The first handoff took 0.014 s server-side. The Firefox regression compared UTC MJD, native velocities and 2,048 samples per polarization against a direct FITS load. Other checks covered pinned and live archive modes, session-only flags, separate browser sessions, private downloads, bulk transfer, stale products, standalone glob, uploads and reducer downloads. External calibration traffic was blocked for the managed run. Local astronomy data were available.
+* A disposable Linux network namespace created with `unshare --user --map-root-user --net` had only loopback and synthetic addresses 192.0.2.10 and 192.0.2.20. Both `--host 192.0.2.10` and `--host 0.0.0.0` with `--allow-network --allowed-cidrs 192.0.2.10/32` passed readiness, status, single-listener and stop checks. Direct HTTP probes across all three modules and static assets returned 200 from .10, 403 from .20 even with forged forwarding headers, 400 for a foreign Host and 403 for foreign origins. The regression suite also rejected malformed CIDRs and missing opt-in.
+* [Launcher tests](../tests/test_pilot.py) covered missing environment and root, occupied port before scanning, conflicting operations, stale PID, duplicate start, refresh, restart, stop, a wrong HTTP service, forced readiness timeout and failed scan. A restricted PATH contained no curl. Mode 0600 logs survived restart. Crossing 5 MiB with the server running produced a backup and further events in the new log. Synthetic cookie, authorization, CSRF, identifier, filename and exception payloads stayed out of the logs. All test listeners were stopped.
+
+The final Python run passed **237 tests in 26.53 s**. All three JavaScript tests passed under Node 22.23.4. The following are the regression invocations from the checkout, with the private 3.13 environment selected and the archive paths set as above. The archive test additionally requires the existing local pinned manifest and approvals. The Firefox tests use the sibling SALSA fixtures and local astronomy cache.
+
+```sh
+uv run --locked python -m pytest -q -p no:cacheprovider
+node --test tests/*.test.cjs
+uv run --locked python tests/browser_smoke.py
+uv run --locked python tests/browser_archive.py \
+  --root "$RT4_ARCHIVE_ROOT" --live-index "$RT4_ARCHIVE_STATE/index.zip" \
+  --manifest build/rt4-archive-flags/manifest.json --approvals build/operator-approvals.json \
+  --raw ../ncu-salsa-rt4/tests/data/archives/g30p398_20160517.tar.bz2
+uv run --locked python tests/browser_ssddr_bulk.py
+uv run --locked python tests/browser_ssddr_controls.py
+uv run --locked python tests/browser_ssddr_baseline.py
+```

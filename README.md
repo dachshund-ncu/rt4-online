@@ -4,6 +4,8 @@ A local browser viewer for reduced FITS observations from the Nicolaus Copernicu
 
 ## Install
 
+The repository pins Python 3.13 for uv and the managed integrated pilot. See the [Dachstud pilot guide](docs/dachstud-pilot.md) for private startup, explicit trusted LAN access and migration from a Python 3.11 environment.
+
 Use Python 3.11 or newer and Git. The scientific dependency and its astronomy dependency are pinned to specific Git revisions. The initial install needs access to those revisions and the Python package artifacts. Once installed, the viewer can load FITS files and display plots offline.
 
 With uv:

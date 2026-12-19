@@ -4,6 +4,8 @@ On 18 December 2026 the read-only inventory of `/home/michu/Data/metvar_archive/
 
 ## Integrated RT4 prototype
 
+For managed Linux startup use [the pilot launcher](dachstud-pilot.md). It refreshes the index, serves all eligible datasets on loopback by default and supports explicit trusted LAN access.
+
 After [initializing the live index](#initialize-and-start-live-mode), run this command from the repository. This example makes every eligible dataset available on loopback.
 
 ```sh

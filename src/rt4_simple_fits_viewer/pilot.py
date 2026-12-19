@@ -1,0 +1,285 @@
+"""Linux lifecycle for the repository-managed RT4 pilot."""
+
+import argparse
+from contextlib import contextmanager
+import fcntl
+from http.client import HTTPConnection, HTTPException
+import json
+import os
+from pathlib import Path
+import select
+import signal
+import socket
+import stat
+import subprocess
+import sys
+from tempfile import NamedTemporaryFile
+from time import monotonic, sleep
+
+import psutil
+
+from .archive_live import refresh
+from .network import Listener
+from .operations import configure_log, events
+
+
+DEFAULTS = {
+    "RT4_ARCHIVE_ROOT": "/home/mdurjasz/git/maser-archive-dashboard/metvar_archive/fits_sources",
+    "RT4_ARCHIVE_STATE": "~/.local/state/rt4-pilot",
+    "RT4_ARCHIVE_HOST": "127.0.0.1",
+    "RT4_ARCHIVE_PORT": "8090",
+    "RT4_ARCHIVE_ALLOW_NETWORK": "0",
+    "RT4_ARCHIVE_ALLOWED_CIDRS": None,
+}
+READY_TIMEOUT = 60
+
+
+def configuration():
+    values = DEFAULTS.copy()
+    path = Path.home() / ".config/rt4-pilot/archive.conf"
+    if path.exists() or path.is_symlink():
+        private_file(path)
+        for number, line in enumerate(path.read_text().splitlines(), 1):
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            key, sep, value = line.partition("=")
+            if not sep or key not in DEFAULTS or not value:
+                raise ValueError(f"Invalid RT4 setting on line {number} of {path}.")
+            values[key] = value
+    for key in values:
+        if key in os.environ:
+            if not os.environ[key]:
+                raise ValueError(f"Empty {key}. Unset it to use the default.")
+            values[key] = os.environ[key]
+    return values
+
+
+def private_file(path):
+    info = path.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1
+            or info.st_mode & 0o077):
+        raise ValueError(f"Expected a private, operator-owned regular file (0600): {path}")
+
+
+def state_directory(path, root):
+    if not path.is_absolute() or path.resolve() != path or path.is_relative_to(root.resolve()):
+        raise ValueError("Use an absolute, non-symlink state directory outside the archive.")
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = path.stat()
+    if info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise ValueError(f"Use an operator-owned state directory with mode 0700: {path}")
+    for child in path.iterdir():
+        if child.name in ("operation.lock", "server.lock", "rt4fv.pid", "index.zip") or child.name.startswith(
+                ("rt4fv.log", "refresh.log")):
+            private_file(child)
+    return path
+
+
+@contextmanager
+def lock(path):
+    with path.open("ab") as stream:
+        try:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError(f"Pilot busy ({path.name}). Check status before retrying.") from None
+        yield stream
+
+
+def revision():
+    try:
+        return subprocess.check_output(["git", "rev-parse", "--short=12", "HEAD"],
+                                       stderr=subprocess.DEVNULL, text=True).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+
+
+def update(root, state):
+    configure_log(state / "refresh.log")
+    start = monotonic()
+    events.info("Refresh started revision=%s python=%s", revision(), sys.version.split()[0])
+    print("Refreshing live index...", flush=True)
+    try:
+        stats = refresh(root, state / "index.zip")
+    except Exception as exc:
+        events.exception("Refresh failed elapsed=%.3fs", monotonic() - start)
+        raise ValueError(f"Index refresh failed: {exc}. See {state / 'refresh.log'}") from exc
+    summary = json.dumps(stats, sort_keys=True)
+    events.info("Refresh complete elapsed=%.3fs %s", monotonic() - start, summary)
+    print(summary)
+
+
+def listener_for(values):
+    flag = values["RT4_ARCHIVE_ALLOW_NETWORK"]
+    if flag not in ("0", "1"):
+        raise ValueError("RT4_ARCHIVE_ALLOW_NETWORK must be 0 or 1.")
+    if not values["RT4_ARCHIVE_PORT"].isdecimal():
+        raise ValueError("RT4_ARCHIVE_PORT must be a decimal port number.")
+    return Listener.configure(values["RT4_ARCHIVE_HOST"], int(values["RT4_ARCHIVE_PORT"]),
+                              flag == "1", values["RT4_ARCHIVE_ALLOWED_CIDRS"])
+
+
+def check_port(listener):
+    family = socket.AF_INET6 if ":" in listener.host else socket.AF_INET
+    with socket.socket(family) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.bind((listener.host, listener.port))
+        except OSError as exc:
+            raise ValueError(f"Cannot bind {listener.host}:{listener.port}: {exc.strerror}") from exc
+
+
+def running(state):
+    """Match the process, its start time, argv and inherited server lock, never a port owner."""
+    try:
+        record = json.loads((state / "rt4fv.pid").read_text())
+        pid = record["pid"]
+        process = psutil.Process(pid)
+        if (process.uids().effective == os.getuid() and process.create_time() == record["birth"]
+                and process.cmdline() == record["argv"]
+                and "--integrated" in record["argv"] and str(state / "index.zip") in record["argv"]
+                and (state / "server.lock").samefile(f"/proc/{pid}/fd/{int(record['lock_fd'])}")):
+            return record
+    except (OSError, OverflowError, ValueError, TypeError, KeyError, psutil.Error):
+        pass
+    return None
+
+
+def stop(state, record):
+    if record is None:
+        raise ValueError("No verified managed pilot. No signal sent.")
+    # Pin the kernel process before the final identity check to prevent PID reuse races.
+    fd = os.pidfd_open(record["pid"])
+    try:
+        if running(state) != record:
+            raise ValueError("Pilot identity changed. No signal sent.")
+        signal.pidfd_send_signal(fd, signal.SIGTERM)
+        poll = select.poll()
+        poll.register(fd, select.POLLIN)
+        if not poll.poll(15000):
+            raise ValueError("Pilot did not stop in 15 seconds. No forced kill.")
+    finally:
+        os.close(fd)
+    (state / "rt4fv.pid").unlink(missing_ok=True)
+    print("Pilot stopped.")
+
+
+def ready(record):
+    # A per-read socket timeout alone allows an indefinitely trickling response.
+    # The lifecycle controller is a single-threaded Linux CLI.
+    def expired(_signal, _frame):
+        raise TimeoutError
+
+    connection = HTTPConnection(record["probe"], record["port"], timeout=2)
+    previous = signal.signal(signal.SIGALRM, expired)
+    signal.alarm(3)
+    try:
+        connection.request("GET", "/")
+        response = connection.getresponse()
+        html = response.read(32768)
+        if response.status != 200 or not all(marker in html for marker in (
+                b'id="applications"', b'href="#archive" aria-current="page"', b'id="viewer-frame"',
+                b'id="ssddr-frame"', b'id="archive"', b'data-live')):
+            return False
+        return any(item.status == psutil.CONN_LISTEN and item.laddr.ip == record["host"]
+                   and item.laddr.port == record["port"]
+                   for item in psutil.Process(record["pid"]).net_connections(kind="tcp"))
+    except (OSError, HTTPException, psutil.Error):
+        return False
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+        connection.close()
+
+
+def report(record, state):
+    print(f"Archive ready on {record['host']} port {record['port']} (PID {record['pid']})")
+    print(f"Index: {state / 'index.zip'}\nLogs: {state / 'rt4fv.log'} and {state / 'refresh.log'}")
+
+
+def start(values, root, state):
+    if not hasattr(os, "pidfd_open") or not hasattr(signal, "pidfd_send_signal"):
+        raise ValueError("This launcher requires Linux process file descriptors (pidfd).")
+    os.close(os.pidfd_open(os.getpid()))
+    listener = listener_for(values)
+    probe = listener.probe_address()
+    check_port(listener)
+    args = [sys.executable, "-I", "-u", str(Path(sys.prefix) / "bin/rt4fv"), "--integrated", "--no-browser",
+            "--host", listener.host, "--port", str(listener.port), "--archive-root", str(root),
+            "--archive-index", str(state / "index.zip"), "--archive-enable-all"]
+    if values["RT4_ARCHIVE_ALLOW_NETWORK"] == "1":
+        print("Trusted network mode. No authentication or TLS. Wildcard binds all interfaces.")
+        args.append("--allow-network")
+    if listener.networks:
+        args.extend(["--allowed-cidrs", ",".join(map(str, listener.networks))])
+
+    with lock(state / "server.lock") as lease:
+        update(root, state)
+        environment = dict(os.environ, RT4_PILOT_LOG=str(state / "rt4fv.log"), RT4_PILOT_REVISION=revision(),
+                           XDG_STATE_HOME=str(state))
+        child = subprocess.Popen(args, start_new_session=True, pass_fds=(lease.fileno(),), env=environment,
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+        try:
+            record = dict(pid=child.pid, birth=psutil.Process(child.pid).create_time(), argv=args,
+                          lock_fd=lease.fileno(), probe=probe, host=listener.host, port=listener.port, root=str(root))
+            with NamedTemporaryFile(mode="w", dir=state, delete=False) as pending:
+                json.dump(record, pending)
+            os.replace(pending.name, state / "rt4fv.pid")
+            end = monotonic() + READY_TIMEOUT
+            while child.poll() is None and monotonic() < end:
+                if ready(record) and running(state) == record:
+                    report(record, state)
+                    return
+                sleep(0.25)
+            raise ValueError(f"Integrated server exited or failed readiness. See {state / 'rt4fv.log'}")
+        except BaseException:
+            if child.poll() is None:
+                child.terminate()
+                child.wait(timeout=15)
+            (state / "rt4fv.pid").unlink(missing_ok=True)
+            raise
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="./start_archive.sh")
+    parser.add_argument("action", nargs="?", default="start",
+                        choices=["start", "stop", "restart", "refresh", "status", "logs"])
+    action = parser.parse_args().action
+    os.umask(0o077)
+    values = configuration()
+    root = Path(values["RT4_ARCHIVE_ROOT"]).expanduser()
+    if action in ("start", "restart", "refresh"):
+        if (not root.is_absolute() or root.resolve() != root or not root.is_dir()
+                or not os.access(root, os.R_OK | os.X_OK)):
+            raise ValueError(f"Expected a readable, absolute FITS directory without symlinks: {root}")
+    state = state_directory(Path(values["RT4_ARCHIVE_STATE"]).expanduser(), root)
+    if action == "logs":
+        os.execlp("tail", "tail", "-n", "25", "-F", str(state / "rt4fv.log"), str(state / "refresh.log"))
+    with lock(state / "operation.lock"):
+        record = running(state)
+        if action == "status":
+            if not record:
+                raise ValueError("No managed pilot running (missing or stale PID).")
+            if not ready(record):
+                raise ValueError(f"PID {record['pid']} is running but Archive is not ready.")
+            report(record, state)
+        elif action == "stop":
+            stop(state, record)
+        elif action == "refresh":
+            if record and record["root"] != str(root):
+                raise ValueError("The running pilot uses another FITS root.")
+            update(root, state)
+        else:
+            if record:
+                if action == "start":
+                    raise ValueError(f"Pilot already running (PID {record['pid']}).")
+                listener_for(values).probe_address()
+                stop(state, record)
+            start(values, root, state)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, OSError, subprocess.SubprocessError, psutil.Error) as exc:
+        sys.exit(f"Pilot error: {exc}")

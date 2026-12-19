@@ -20,6 +20,7 @@ from flask import jsonify, render_template, request, send_file, session, url_for
 from ncu_salsa_rt4.calibration import InvalidCalibrationError
 from werkzeug.utils import secure_filename
 
+from ..operations import events
 from . import DOWNLOAD_NAME, run_worker, stage
 from .archive import MAX_ARCHIVE_BYTES, MAX_FITS_BYTES, MAX_REVIEW_BYTES, validate_archive
 from .calibration_tables import (CalibrationCache, CalibrationDownloadError, DESKTOP_BANDS, DESKTOP_SHARES,
@@ -254,6 +255,8 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
                     app.logger.exception("SSDDR Online could not prepare the observation")
                     error = ("Could not prepare the observation. Check the server log.", 500)
                 finally:
+                    events.info("SSDDR preparation status=%d elapsed=%.3fs",
+                                error[1] if error else 200, monotonic() - start.started_at)
                     with reviews.lock:
                         if error is not None:
                             start.error, start.status = error, "failed"

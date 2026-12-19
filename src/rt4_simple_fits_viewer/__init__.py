@@ -62,18 +62,26 @@ def create_app(initial_fits=None, config=None) -> Flask:
         if archive is None:
             raise ArchiveConfigError("--integrated requires a live or pinned archive.")
         from werkzeug.middleware.dispatcher import DispatcherMiddleware
+        from .network import Listener
+        from .operations import observe
         from .ssddr import create_app as create_reducer
 
-        # Loopback cookies are shared across ports. Keep standalone sessions independent.
+        listener = app.config.get("INTEGRATED_LISTENER") or Listener(
+            "127.0.0.1", None, ("localhost", "127.0.0.1", "::1"), ())
+        app.config["TRUSTED_HOSTS"] = [f"[{host}]" if ":" in host else host for host in listener.hosts]
+        # Cookies are shared across ports. Keep standalone sessions independent.
         if not config or "SESSION_COOKIE_NAME" not in config:
             app.config["SESSION_COOKIE_NAME"] = "rt4_integrated_viewer"
         settings = {key: value for key, value in app.config.items() if key.startswith("SSDDR_")}
         reducer = create_reducer(
             viewer=app,
             astronomy_dir=settings.pop("SSDDR_ASTRONOMY_DIR", None),
-            config={**settings, "SESSION_COOKIE_NAME": "rt4_integrated_ssddr", "SESSION_COOKIE_PATH": "/ssddr"},
+            config={**settings, "TRUSTED_HOSTS": app.config["TRUSTED_HOSTS"],
+                    "SESSION_COOKIE_NAME": "rt4_integrated_ssddr", "SESSION_COOKIE_PATH": "/ssddr"},
         )
         app.extensions["ssddr"] = reducer
         app.add_url_rule("/", "main.archive_catalogue", archive_catalogue)
-        app.wsgi_app = DispatcherMiddleware(app.wsgi_app, {"/ssddr": reducer})
+        observe(app)
+        observe(reducer)
+        app.wsgi_app = listener.protect(DispatcherMiddleware(app.wsgi_app, {"/ssddr": reducer}))
     return app

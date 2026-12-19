@@ -2,6 +2,7 @@
 
 from contextlib import nullcontext
 from secrets import compare_digest, token_hex
+from time import monotonic
 
 from flask import Blueprint, abort, current_app, jsonify, redirect, render_template, request, session, url_for
 from werkzeug.exceptions import RequestEntityTooLarge
@@ -10,6 +11,7 @@ from ncu_salsa_rt4.noise import POOLED_NOISE
 from ..archive import ApprovedDataset, ArchiveConfigError, ArchiveMemberError, catalogue_sources
 from ..datasets import STORAGE_FULL, ViewerError, load_dataset
 from ..flags import ArchiveFlags, archive_exclusions, filter_uploads, FITS_NAME, MAX_FLAG_BYTES
+from ..operations import events
 from ..uploads import READ_BLOCK, UploadSpool
 
 bp = Blueprint("main", __name__)
@@ -49,13 +51,17 @@ def admit(expected, sources, noise_estimator=POOLED_NOISE, *, publish_guard=null
         if isinstance(sources, ApprovedDataset):
             names = archive_exclusions(sources.flag_file, reservation)
             sources = sources.members
-        dataset = load_dataset(
-            sources,
-            max_files=current_app.config["FITS_MAX_FILES"],
-            max_bytes=current_app.config["FITS_MAX_BYTES"],
-            max_samples=current_app.config["FITS_MAX_SAMPLES"],
-            reservation=reservation, noise_estimator=noise_estimator,
-        )
+        started = monotonic()
+        try:
+            dataset = load_dataset(
+                sources,
+                max_files=current_app.config["FITS_MAX_FILES"],
+                max_bytes=current_app.config["FITS_MAX_BYTES"],
+                max_samples=current_app.config["FITS_MAX_SAMPLES"],
+                reservation=reservation, noise_estimator=noise_estimator,
+            )
+        finally:
+            events.info("FITS load elapsed=%.3fs", monotonic() - started)
         flags = ArchiveFlags.initial(dataset, names) if names is not None else None
         if flags is not None:
             dataset = flags.active_dataset()

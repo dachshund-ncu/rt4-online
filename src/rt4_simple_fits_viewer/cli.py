@@ -1,11 +1,15 @@
 import argparse
 import os
 import signal
+import sys
+import tarfile
 from math import ceil
 import webbrowser
 from threading import Timer
 from rt4_simple_fits_viewer import create_app
 from rt4_simple_fits_viewer.archive import ArchiveConfigError
+from rt4_simple_fits_viewer.network import Listener
+from rt4_simple_fits_viewer.operations import capture_diagnostics, configure_log, events
 from waitress import serve
 import glob
 
@@ -30,6 +34,27 @@ def resolve_fits_paths(patterns: list[str]) -> list[str]:
     return sorted(unique_files)
 
 def main():
+    log = os.environ.pop("RT4_PILOT_LOG", None)
+    if not log:
+        return launch()
+    configure_log(log)
+    capture_diagnostics()
+    events.info("Pilot startup revision=%s python=%s pid=%d",
+                os.environ.pop("RT4_PILOT_REVISION", "unknown"), sys.version.split()[0], os.getpid())
+    try:
+        return launch()
+    except SystemExit as exc:
+        if exc.code:
+            events.error("Pilot exited with a startup or configuration error")
+        raise
+    except Exception:
+        events.exception("Unexpected pilot failure")
+        raise
+    finally:
+        events.info("Pilot shutdown")
+
+
+def launch():
     parser = argparse.ArgumentParser(
         description="RT4 Simple FITS Viewer - NCU RT4 radio telescope spectra browser"
     )
@@ -43,7 +68,10 @@ def main():
     parser.add_argument("--port", type=int, default=5000)
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--integrated", action="store_true",
-                        help="Start on Archive with the viewer and SSDDR Online on loopback")
+                        help="Start on Archive with the viewer and SSDDR Online")
+    parser.add_argument("--allow-network", action="store_true",
+                        help="Allow a trusted network listener in integrated mode (no authentication or TLS)")
+    parser.add_argument("--allowed-cidrs", help="Comma-separated direct client networks for --allow-network")
     parser.add_argument("--archive-root", help="Read-only reduced FITS directory")
     parser.add_argument("--archive-manifest", help="Existing rt4-archive-pilot-v1 JSON manifest")
     parser.add_argument("--archive-approvals", help="Server-side rt4-archive-approvals-v1 JSON file")
@@ -56,8 +84,26 @@ def main():
 
     args = parser.parse_args()
 
-    if args.integrated and args.host not in ("127.0.0.1", "localhost", "::1"):
-        parser.error("--integrated requires a loopback host")
+    if args.allow_network and "--allow-network" not in sys.argv[1:]:
+        parser.error("Spell out --allow-network to opt into trusted network access.")
+    listener = None
+    if args.integrated:
+        if not callable(getattr(tarfile.TarInfo, "replace", None)):
+            parser.error("SSDDR needs tarfile.TarInfo.replace. Run uv sync --locked --python 3.13.")
+        if args.allow_network and args.fits_files:
+            parser.error("Network mode cannot seed local FITS paths. Use the archive or browser upload.")
+        try:
+            listener = Listener.configure(args.host, args.port, args.allow_network, args.allowed_cidrs)
+        except ValueError as exc:
+            parser.error(str(exc))
+        args.host = listener.host
+        events.info("Integrated mode network=%s cidr_count=%d enable_all=%s",
+                    args.allow_network, len(listener.networks), args.archive_enable_all)
+        if args.allow_network:
+            print("Trusted network mode: no authentication or encryption. A wildcard binds every interface.",
+                  file=sys.stderr)
+    elif args.allow_network or args.allowed_cidrs is not None:
+        parser.error("--allow-network and --allowed-cidrs require --integrated.")
 
     fits_paths = resolve_fits_paths(args.fits_files) if args.fits_files else []
 
@@ -70,7 +116,8 @@ def main():
     trusted_hosts = ["localhost", "127.0.0.1", "[::1]", browser_host]
     try:
         app = create_app(initial_fits=fits_paths, config={
-            "INTEGRATED": args.integrated, "TRUSTED_HOSTS": trusted_hosts, "ARCHIVE_ROOT": args.archive_root,
+            "INTEGRATED": args.integrated, "INTEGRATED_LISTENER": listener,
+            "TRUSTED_HOSTS": trusted_hosts, "ARCHIVE_ROOT": args.archive_root,
             "ARCHIVE_MANIFEST": args.archive_manifest, "ARCHIVE_APPROVALS": args.archive_approvals,
             "ARCHIVE_INDEX": args.archive_index, "ARCHIVE_ENABLED": args.archive_enable,
             "ARCHIVE_ENABLE_ALL": args.archive_enable_all,
@@ -98,8 +145,10 @@ def main():
 
         previous_term = signal.signal(signal.SIGTERM, shutdown)
     try:
+        events.info("Starting Waitress host=%s port=%d threads=%d", args.host, args.port, threads)
         serve(app=app, host=args.host, port=args.port, max_request_body_size=max_body_size, threads=threads)
     finally:
+        events.info("Stopping Waitress")
         if args.integrated:
             signal.signal(signal.SIGTERM, previous_term)
             app.extensions["ssddr"].extensions["ssddr_storage"].cleanup()
