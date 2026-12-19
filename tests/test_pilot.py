@@ -179,6 +179,10 @@ def test_managed_lifecycle(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "runtime"))
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    astro = tmp_path / "astronomy"
+    astro.mkdir()
+    monkeypatch.setenv("ASTROPY_CACHE_DIR", str(astro))
+    monkeypatch.setenv("ASTROPY_CONFIG_DIR", str(tmp_path))
     monkeypatch.setenv("https_proxy", "http://127.0.0.1:1")
     monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
     for key in manager.DEFAULTS:
@@ -191,6 +195,11 @@ def test_managed_lifecycle(tmp_path, monkeypatch):
         assert (result.returncode == 0) == ok, (result.stdout, result.stderr)
         return result.stdout + result.stderr
 
+    assert "IERS A missing" in run("check-astronomy", ok=False)
+    assert not state.exists() and not list(astro.iterdir())
+    assert "IERS A download failed" in run("setup-astronomy", ok=False)
+    assert "IERS A download failed" in (state / "refresh.log").read_text()
+    assert not (state / "rt4fv.pid").exists() and not (state / "index.zip").exists()
     assert "readable" in run(ok=False)
     band = root / "109.871+2.114/m_band"
     band.mkdir(parents=True)
@@ -209,8 +218,11 @@ def test_managed_lifecycle(tmp_path, monkeypatch):
     with manager.lock(state / "operation.lock"):
         assert "busy" in run("start", ok=False)
     try:
-        assert '"scanned": 1' in run()
-        assert "Archive ready" in run("status")
+        initial_start = run()
+        assert '"scanned": 1' in initial_start and "SSDDR astronomy unavailable" in initial_start
+        status = run("status")
+        assert "Archive ready" in status and "SSDDR scientific operations unavailable" in status
+        assert "[DOWNLOAD]" not in status
         initial = pidfile.read_bytes()
         assert "already running" in run("start", ok=False)
         assert '"reused": 1' in run("refresh")

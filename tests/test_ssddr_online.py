@@ -590,6 +590,8 @@ def test_disable_all_is_private_persistent_and_revokes_manual_overrides(online):
     assert call(client, headers, entries[1], "open").status_code == 202
     assert not wait_start(client, headers, entries[1]).json["state"]["automatic_calibration"]
     assert call(other, other_headers, foreign, "open").json["entry"]["automatic_calibration"]
+    # Finish the other session's queued preparation before tearing down its storage.
+    assert wait_start(other, other_headers, foreign).status_code == 200
 
 
 def test_reset_keeps_only_raw_and_preference(online):

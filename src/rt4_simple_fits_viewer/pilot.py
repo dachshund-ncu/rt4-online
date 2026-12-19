@@ -1,7 +1,7 @@
 """Linux lifecycle for the repository-managed RT4 pilot."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 import fcntl
 from http.client import HTTPConnection, HTTPException
 import json
@@ -13,7 +13,7 @@ import socket
 import stat
 import subprocess
 import sys
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from time import monotonic, sleep
 
 import psutil
@@ -32,6 +32,7 @@ DEFAULTS = {
     "RT4_ARCHIVE_ALLOWED_CIDRS": None,
 }
 READY_TIMEOUT = 60
+ASTROPY_ENV = ("HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "ASTROPY_CACHE_DIR", "ASTROPY_CONFIG_DIR")
 
 
 def configuration():
@@ -62,10 +63,11 @@ def private_file(path):
         raise ValueError(f"Expected a private, operator-owned regular file (0600): {path}")
 
 
-def state_directory(path, root):
+def state_directory(path, root, *, create=True):
     if not path.is_absolute() or path.resolve() != path or path.is_relative_to(root.resolve()):
         raise ValueError("Use an absolute, non-symlink state directory outside the archive.")
-    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if create:
+        path.mkdir(mode=0o700, parents=True, exist_ok=True)
     info = path.stat()
     if info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise ValueError(f"Use an operator-owned state directory with mode 0700: {path}")
@@ -194,7 +196,30 @@ def ready(record):
 
 def report(record, state):
     print(f"Archive ready on {record['host']} port {record['port']} (PID {record['pid']})")
-    print(f"Index: {state / 'index.zip'}\nLogs: {state / 'rt4fv.log'} and {state / 'refresh.log'}")
+    print(f"Index: {state / 'index.zip'}\nLogs: {state / 'rt4fv.log'} and {state / 'refresh.log'}", flush=True)
+
+
+def astronomy(record=None, *, repair_root=None, state=None):
+    command = [sys.executable, "-I", "-B", "-m", "rt4_simple_fits_viewer.astronomy"]
+    environment = os.environ.copy()
+    if record and "astronomy_env" in record:
+        for key in ASTROPY_ENV:
+            environment.pop(key, None)
+            if key in record["astronomy_env"]:
+                environment[key] = record["astronomy_env"][key]
+    try:
+        with ExitStack() as stack:
+            if repair_root is not None:
+                # The controller owns the scratch space even if the downloader exits abruptly.
+                environment["TMPDIR"] = stack.enter_context(TemporaryDirectory(dir=state))
+                command.extend(["--repair", str(repair_root), "--log", str(state / "refresh.log")])
+            if subprocess.run(command, env=environment).returncode == 0:
+                return True
+    except OSError as exc:
+        print(f"[ERROR] Cannot run astronomy check ({exc.strerror}).", flush=True)
+    print("[WARN] SSDDR scientific operations unavailable. Check the Python environment and run "
+          "./start_archive.sh setup-astronomy.", flush=True)
+    return False
 
 
 def start(values, root, state):
@@ -214,6 +239,8 @@ def start(values, root, state):
         args.extend(["--allowed-cidrs", ",".join(map(str, listener.networks))])
 
     with lock(state / "server.lock") as lease:
+        print(f"[OK] Python {sys.version.split()[0]} and archive root", flush=True)
+        scientific = astronomy(repair_root=root, state=state)
         update(root, state)
         environment = dict(os.environ, RT4_PILOT_LOG=str(state / "rt4fv.log"), RT4_PILOT_REVISION=revision(),
                            XDG_STATE_HOME=str(state))
@@ -221,7 +248,8 @@ def start(values, root, state):
                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
         try:
             record = dict(pid=child.pid, birth=psutil.Process(child.pid).create_time(), argv=args,
-                          lock_fd=lease.fileno(), probe=probe, host=listener.host, port=listener.port, root=str(root))
+                          lock_fd=lease.fileno(), probe=probe, host=listener.host, port=listener.port, root=str(root),
+                          astronomy_env={key: environment[key] for key in ASTROPY_ENV if key in environment})
             with NamedTemporaryFile(mode="w", dir=state, delete=False) as pending:
                 json.dump(record, pending)
             os.replace(pending.name, state / "rt4fv.pid")
@@ -229,6 +257,8 @@ def start(values, root, state):
             while child.poll() is None and monotonic() < end:
                 if ready(record) and running(state) == record:
                     report(record, state)
+                    if not scientific:
+                        print("[WARN] HTTP ready for Archive and RT4SV++ Online. SSDDR astronomy unavailable.")
                     return
                 sleep(0.25)
             raise ValueError(f"Integrated server exited or failed readiness. See {state / 'rt4fv.log'}")
@@ -243,26 +273,37 @@ def start(values, root, state):
 def main():
     parser = argparse.ArgumentParser(prog="./start_archive.sh")
     parser.add_argument("action", nargs="?", default="start",
-                        choices=["start", "stop", "restart", "refresh", "status", "logs"])
+                        choices=["start", "stop", "restart", "refresh", "status", "logs",
+                                 "setup-astronomy", "check-astronomy"])
     action = parser.parse_args().action
     os.umask(0o077)
     values = configuration()
     root = Path(values["RT4_ARCHIVE_ROOT"]).expanduser()
+    state_path = Path(values["RT4_ARCHIVE_STATE"]).expanduser()
+    if action == "check-astronomy":
+        record = running(state_directory(state_path, root, create=False)) if state_path.exists() else None
+        if not astronomy(record):
+            sys.exit(1)
+        return
     if action in ("start", "restart", "refresh"):
         if (not root.is_absolute() or root.resolve() != root or not root.is_dir()
                 or not os.access(root, os.R_OK | os.X_OK)):
             raise ValueError(f"Expected a readable, absolute FITS directory without symlinks: {root}")
-    state = state_directory(Path(values["RT4_ARCHIVE_STATE"]).expanduser(), root)
+    state = state_directory(state_path, root)
     if action == "logs":
         os.execlp("tail", "tail", "-n", "25", "-F", str(state / "rt4fv.log"), str(state / "refresh.log"))
     with lock(state / "operation.lock"):
         record = running(state)
-        if action == "status":
+        if action == "setup-astronomy":
+            if not astronomy(record, repair_root=Path(record["root"]) if record else root, state=state):
+                sys.exit(1)
+        elif action == "status":
             if not record:
                 raise ValueError("No managed pilot running (missing or stale PID).")
             if not ready(record):
                 raise ValueError(f"PID {record['pid']} is running but Archive is not ready.")
             report(record, state)
+            astronomy(record)
         elif action == "stop":
             stop(state, record)
         elif action == "refresh":

@@ -244,16 +244,15 @@ After the Desktop 1.41 interaction changes, 20 further Firefox repeats measured 
 
 ### Local astronomy resources
 
-SALSA offline initialization uses local IERS A, IERS B, leap seconds, and JPL DE430. Use `uv run --locked ssddr-online --astronomy-dir /path/to/astronomy` to point at `finals2000A.all`, `eopc04.1962-now`, `bundled-eopc04.1962-now` for the UT1 merge, `Leap_Second.dat` and `de430.bsp`. To populate an empty Astropy cache on an internet-connected instance, run the following under the account that will serve the reducer.
+For the [managed integrated pilot](dachstud-pilot.md#ssddr-astronomy-and-calibration), `./start_archive.sh` automatically prepares and verifies the serving account's Astropy cache before launching the HTTP application. Startup reports scientific readiness separately. On a working cache, astronomy initialization is entirely offline. Keep the cache across restarts. The operator can verify or repair it independently from the checkout.
 
 ```sh
-uv run --locked python - <<'PY'
-from astropy.coordinates import solar_system_ephemeris
-from astropy.utils import data, iers
-
-for url in (iers.conf.iers_auto_url, iers.IERS_B_URL, iers.conf.iers_leap_second_auto_url):
-    data.download_file(url, cache=True)
-with solar_system_ephemeris.set('de430'):
-    pass
-PY
+./start_archive.sh check-astronomy
+./start_archive.sh setup-astronomy
 ```
+
+The first command is read-only and returns nonzero if SALSA cannot initialize. The second downloads only missing or invalid inputs, validates them and verifies the published cache offline. Both use the managed Python 3.13 environment. Neither launches a server. After a successful repair, retry preparation of the affected observation. Scientific requests themselves never fetch astronomy resources. Calibration tables continue to follow their [separate cache policy](#shared-calibration-cache).
+
+SALSA uses the exact Astropy keys for IERS A (`iers.conf.iers_auto_url`), IERS B (`iers.IERS_B_URL`), leap seconds (`iers.conf.iers_leap_second_auto_url`) and the pinned official NAIF DE430 URL. With cached resources it uses the same B table for polar motion and UT1. Warnings about table coverage or age do not cause automatic replacement.
+
+Standalone `ssddr-online` and direct `rt4fv --integrated` continue to expect prepared local resources. An explicit `ssddr-online --astronomy-dir /path/to/astronomy` or factory setting `SSDDR_ASTRONOMY_DIR` selects an operator-managed snapshot. It contains `finals2000A.all`, `eopc04.1962-now`, `bundled-eopc04.1962-now` for the UT1 merge, `Leap_Second.dat` and `de430.bsp`. The cache commands never populate or modify that snapshot. See the [pilot verification results](dachstud-pilot.md#automatic-astronomy-verification).

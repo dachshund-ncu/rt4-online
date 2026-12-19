@@ -7,7 +7,6 @@ Run these commands as the operator in the root of the deployed checkout. The def
 ```sh
 uv python install 3.13
 uv sync --locked --python 3.13
-.venv/bin/python -I -c 'import sys, tarfile; print(sys.version); assert callable(tarfile.TarInfo.replace)'
 ./start_archive.sh
 ./start_archive.sh status
 ```
@@ -19,7 +18,22 @@ uv sync --locked
 ./start_archive.sh
 ```
 
-Wait for **Archive ready**. Open <http://127.0.0.1:8090/> on the server. Archive is the landing page. RT4SV++ Online and SSDDR Online share that listener. A remote browser's loopback address belongs to the browser's own computer. See [trusted network access](#trusted-network-access) before enabling remote users.
+Wait for **SSDDR offline astronomy initialization verified** and **Archive ready**. The first launch may take several minutes while it downloads the astronomy data and builds the archive index. Open <http://127.0.0.1:8090/> on the server. Archive is the landing page. RT4SV++ Online and SSDDR Online share that listener. A remote browser's loopback address belongs to the browser's own computer. See [trusted network access](#trusted-network-access) before enabling remote users.
+
+### Update an existing pilot
+
+After the maintainer has published the changes to the deployment branch, run the following from the existing checkout as the same operator. Check that the working tree is clean and save any active reductions first. Stopping loses active sessions. Retain the existing private configuration and any exported launch settings.
+
+```sh
+git status --short
+./start_archive.sh stop &&
+git pull --ff-only &&
+uv sync --locked --python 3.13 &&
+./start_archive.sh &&
+./start_archive.sh status
+```
+
+The normal start performs astronomy setup. To confirm the scientific result separately for monitoring, use `./start_archive.sh check-astronomy`.
 
 ## Prerequisites and migration
 
@@ -31,7 +45,25 @@ Stop any existing service using its own launcher before replacing its environmen
 
 ### SSDDR astronomy and calibration
 
-Use the serving account's Astropy cache. Before accepting RAW observations, follow [local astronomy resources](ssddr-online.md#local-astronomy-resources) to populate or verify IERS A and B, leap seconds and JPL DE430. An offline host needs these resources provisioned in advance. The managed launcher uses the default cache. An HTTP readiness check cannot establish astronomy readiness. Upload a known genuine archive, select its recording mode and BBCs, prepare it and confirm both polarizations.
+Every managed start and restart checks the port and ownership, then runs [astronomy setup](../src/rt4_simple_fits_viewer/astronomy.py) before publishing the archive index and starting Waitress. The launcher uses the serving account, the checkout's Python 3.13 environment and the same Astropy configuration as the SSDDR preparation worker. A separate process keeps the astronomy tables out of the web server and archive scanner.
+
+On a cold start, allow outbound HTTPS to the configured IERS sources (normally `datacenter.iers.org` and `hpiers.obspm.fr`) and `naif.jpl.nasa.gov`. The console names the resource, attempt and received byte count. Astropy uses a 20-second socket timeout and up to two attempts, with a one-second pause. Each attempt has a wall-clock deadline of 90 seconds for a table and 600 seconds for DE430. A setting that disables Astropy internet access remains in force. No curl or wget is needed.
+
+Setup asks the pinned SALSA initializer to identify any missing or invalid resource. It stages replacements in private temporary storage, verifies the combination offline with SALSA, imports validated files with Astropy's cache API, then rechecks the published cache in a clean Python process. SALSA verifies the official DE430 SHA-256 and kernel segments. It uses cached IERS B for both polar motion and the UT1 merge. The [explicit snapshot workflow](ssddr-online.md#local-astronomy-resources) retains its separate merge table.
+
+The launcher prints the Astropy cache path. With the locked Astropy 8 release the default is usually `~/.cache/astropy`, with support for an existing legacy `~/.astropy/cache`. Astropy honors `ASTROPY_CACHE_DIR` and `XDG_CACHE_HOME`. Use absolute directories outside the archive. Keep the cache persistent across restarts. Allow roughly 123 MiB for the four published resources plus temporary space for the staged downloads and cache import. The cache is separate from the archive index and temporary observation workspaces. While the pilot is running, the helper commands reuse its recorded cache and config environment.
+
+A warm launch verifies local resources offline. It has no scheduled astronomy refresh and never replaces an accepted file because of age. Watch the reported UT1 and polar motion coverage, leap-second expiry and warnings for expired or old predictions. Successful initialization does not guarantee coverage for every observation. Review stale inputs with the scientific maintainer. There is no substitute ephemeris or per-reduction astronomy download.
+
+**Recovery.** If setup fails, Archive and RT4SV++ Online can still start. The console reports SSDDR scientific operations as unavailable. The existing RAW worker rejects preparation if it cannot initialize its offline tables. Inspect `refresh.log` for the failed resource, check connectivity, TLS, the cache permissions and available space, then run the following under the serving account.
+
+```sh
+./start_archive.sh setup-astronomy
+./start_archive.sh check-astronomy
+./start_archive.sh status
+```
+
+The first two commands also work with the server stopped. Neither starts a listener or refreshes the archive. After a successful repair, retry **Start reduction** in SSDDR. Each preparation uses a fresh process, so a cache repair requires no HTTP restart. The operator lock serializes lifecycle changes, and a separate lock on the Astropy cache prevents competing pilot setups from different state directories. Retry a busy setup after the other operation finishes.
 
 The [calibration cache](ssddr-online.md#shared-calibration-cache) remains under `$XDG_CACHE_HOME/ssddr-online/calibration` or `~/.cache/ssddr-online/calibration`. Valid pairs persist across restarts. The background refresh needs access to the configured table sources when pairs are missing or due. A failed transfer preserves an existing validated pair. Check cache permissions and availability before a calibrated run. The usual import, manual coefficient and uncalibrated choices remain available. No launcher option changes the scientific defaults.
 
@@ -102,8 +134,10 @@ The underlying foreground interface is `rt4fv --integrated --allow-network --hos
 
 | Command | Effect |
 | --- | --- |
-| `./start_archive.sh` or `./start_archive.sh start` | Check settings, root, port and ownership, refresh, then start in the background |
-| `./start_archive.sh status` | Verify process identity, listener and integrated HTTP response |
+| `./start_archive.sh` or `./start_archive.sh start` | Check settings, root, port and ownership, prepare astronomy, refresh the index and start in the background |
+| `./start_archive.sh status` | Verify process identity, listener and integrated HTTP response and report offline astronomy separately. Exit status tracks HTTP readiness |
+| `./start_archive.sh setup-astronomy` | Repair missing or invalid cache inputs and verify offline. Exit nonzero on failure |
+| `./start_archive.sh check-astronomy` | Read-only offline SALSA check. Exit 0 on success, nonzero if unavailable |
 | `./start_archive.sh refresh` | Publish an updated live index without restarting |
 | `./start_archive.sh logs` | Follow both logs across rotations. Ctrl+C stops following |
 | `./start_archive.sh restart` | Stop a verified instance and start again. Active sessions are lost |
@@ -123,7 +157,7 @@ Return to Archive after a successful refresh. All eligible datasets in the curre
 
 The launcher reports the index and log paths. Under the state directory, each UTF-8 log rotates at 5 MiB and retains up to four previous files (`.1` through `.4`). Budget about 50 MiB total for both logs. Use the built-in rotation.
 
-* `refresh.log` records UTC start time, Git revision, interpreter, elapsed seconds, scan and reuse counts, eligible datasets, review, flag issues and withheld totals or failure diagnostics.
+* `refresh.log` records UTC start time, Git revision, interpreter, elapsed seconds, scan and reuse counts, eligible datasets, review, flag issues and withheld totals or failure diagnostics. It also records astronomy setup attempts, sizes, validation results and failures. Read-only astronomy checks write no logs.
 * `rt4fv.log` records UTC startup, revision, Python, PID, mode, listener, Waitress thread count and orderly shutdown. It includes FITS load timings, archive-open, viewer upload, RAW validation and handoff outcomes, preparation times and Flask error responses including queue or resource rejections. For example, look for `main.open_archive`, `review_add`, `handoff_single`, `handoff_bulk` and status 429 or 507.
 * The application logs registered endpoint names and status codes. Unexpected exceptions retain the type and up to six file basenames, functions and line numbers. Raw exception text, URLs, request headers and bodies, credentials, cookies, product references, filenames and samples are excluded. Standard output and error from the running app and workers pass through a classifier for known diagnostics. Unknown free text is discarded. Very early import failures can precede logging. Keep the controller's terminal error when troubleshooting.
 * These are operational logs. They do not trace every reduction step, identify individual observers or constitute an access log. Requests rejected before Flask dispatch, including middleware denials, may have no entry. A sudden process death may lack a shutdown record.
@@ -138,7 +172,7 @@ The launcher reports the index and log paths. Under the state directory, each UT
 | Already running, busy or stale record | Check `status`, the configured state directory and any operation in progress. A stale record can be superseded on start when the server lock is free. Never delete a lock to bypass a live instance. |
 | Refresh failure | Check `refresh.log`, read permissions and free space. Correct the cause and retry `refresh` or `start`. |
 | Probe failure or 400/403 | Check the literal address, port, direct peer ranges, same-origin URL, access to the child in `/proc` and `rt4fv.log`. Include a permitted local probe address. |
-| RAW preparation fails | Check the interpreter, caches, IERS and DE430 under the serving account. Verify mode and BBCs for the observation. Calibration retrieval has separate cache and connectivity requirements. |
+| RAW preparation fails | Run `check-astronomy` as the serving account. For missing or invalid inputs run `setup-astronomy`. For a cache metadata or permission error inspect the reported cache and its ownership before retrying. Verify mode and BBCs for the observation. Calibration retrieval has separate cache and connectivity requirements. |
 | Session disappears after logout | Check host policy with the operator. There is no automatic login-session exemption. |
 
 ## Local verification on 19 December 2026
@@ -166,3 +200,25 @@ uv run --locked python tests/browser_ssddr_bulk.py
 uv run --locked python tests/browser_ssddr_controls.py
 uv run --locked python tests/browser_ssddr_baseline.py
 ```
+
+## Automatic astronomy verification
+
+Local Linux tests on 19 December 2026 used Python 3.13.18, Astropy 8.0.1, astropy-iers-data 0.2026.7.27.0.56.29 and the locked SALSA 0.2.2 revision. The test checkout used private temporary state and cache directories. The operator's existing cache, FITS tree and any existing listener were left alone.
+
+A timed `./start_archive.sh setup-astronomy` against an empty cache took **149.51 seconds** including transfer, SALSA validation, Astropy cache import and offline verification in a fresh process. The official sources delivered the following sizes in that run.
+
+| Resource | Bytes |
+| --- | ---: |
+| IERS A | 3,784,440 |
+| IERS B | 5,190,810 |
+| Leap seconds | 1,352 |
+| JPL DE430 | 119,741,440 |
+
+The four objects plus Astropy URL metadata used 128,718,272 logical bytes and 128,741,376 allocated bytes on the test filesystem. DE430 was downloaded once. SALSA reported UT1 MJD 41684–61763, polar motion MJD 37665–61363 and leap-second expiry on 28 June 2027. These describe the tested cache only.
+
+* In a network namespace with only loopback, warm `setup-astronomy` took 1.958 s, `check-astronomy` took 1.782 s and a complete warm start with five small FITS took 2.563 s. Status, restart and stop passed on the isolated 127.0.0.1:8090. A separate Python audit hook counted **zero** URL requests, DNS lookups and socket connects during warm astronomy setup. The SALSA verification itself took 0.607 s in that run. Calibration traffic is independent.
+* [Cache tests](../tests/test_astronomy.py) covered missing, partial and corrupted data, repeated use, failed or interrupted transfers, validation before replacement, stale warnings, competing initialization and explicit snapshot selection. An additional real SALSA check repaired a damaged IERS A and missing kernel from local copies of the verified downloads. An explicit five-file snapshot also prepared a genuine RAW successfully. The [launcher tests](../tests/test_pilot.py) verified a failing read-only check on an empty cache, private setup diagnostics, continued HTTP service when offline with missing resources and separate readiness reports.
+* The host's port 8090 was occupied. A managed pilot on a free loopback port served Firefox 162.0 using the automatically populated cache. The genuine frequency-switch archive `g30p398_20160517.tar.bz2` completed uncalibrated reduction and handoff. The standalone and integrated Firefox control and baseline regressions passed. The integrated comparison with the direct FITS matched UTC MJD 57525.98121527778 and all 2,048 velocities and samples per polarization. The explicit snapshot test emitted numerical runtime warnings from the existing SALSA scan code and completed successfully.
+* `uv run --locked python -m pytest -q -p no:cacheprovider` passed **241 tests** after a test-only fix to await the second session's queued preparation before teardown. The Firefox commands were `uv run --locked python tests/browser_ssddr_controls.py` and `uv run --locked python tests/browser_ssddr_baseline.py`. Separate pip and uv wheel installations passed dependency and offline initialization checks.
+
+These checks cover the local environment. The serving account's network access, storage and actual resource coverage on Dachstud still need operator verification.
