@@ -46,11 +46,15 @@ PROVENANCE = {
 }
 
 
-def walk(directory, relative=Path()):
+def walk(directory, relative=Path(), *, descend=None, strict=False):
     """Open children relative to a pinned directory, never dereference a link."""
     try:
+        if strict:
+            started = os.fstat(directory).st_mtime_ns
         names = sorted(os.listdir(directory))
     except OSError as exc:
+        if strict:
+            raise
         yield relative, "error", exc.strerror
         return
     for name in names:
@@ -58,10 +62,13 @@ def walk(directory, relative=Path()):
         try:
             mode = os.stat(name, dir_fd=directory, follow_symlinks=False).st_mode
             if stat.S_ISDIR(mode):
+                if descend and not descend(path):
+                    yield path, "error", "Directory outside the archive layout"
+                    continue
                 child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
                 try:
                     yield path, "directory", None
-                    yield from walk(child, path)
+                    yield from walk(child, path, descend=descend, strict=strict)
                 finally:
                     os.close(child)
             elif stat.S_ISLNK(mode):
@@ -73,7 +80,11 @@ def walk(directory, relative=Path()):
             else:
                 yield path, "auxiliary", directory
         except OSError as exc:
+            if strict:
+                raise
             yield path, "error", exc.strerror
+    if strict and os.fstat(directory).st_mtime_ns != started:
+        raise OSError(f"Directory changed during refresh: {relative}")
 
 
 def stage_file(directory, name, stage, row):
@@ -157,7 +168,7 @@ def header_issues(cards, primary, metadata, band, prefix):
             yield f"HDU {hdu} MJD-OBS disagrees with DATE-OBS"
 
 
-def read_observation(directory, path, stage):
+def read_observation(directory, path, stage, *, band=None, strict=False):
     row = {"path": path.as_posix(), "reasons": []}
     match = NAME.fullmatch(path.name)
     prefix = match[1] if match else None
@@ -175,21 +186,30 @@ def read_observation(directory, path, stage):
         metadata = FitsSpectrum(str(staged)).to_record().metadata
         row["mjd_utc"] = float(metadata.mjd)
         row["reasons"].extend(header_issues(row["header"], row.get("primary", {}), metadata,
-                                            path.parent.name, prefix))
+                                            band or path.parent.name, prefix))
     except FitsLoadError as exc:
         # Keep the failing field and SALSA explanation without temporary paths.
         detail = str(exc).partition(", ")[2].splitlines()[0]
         row["reasons"].append(detail.replace(str(staged), path.name))
-    except (OSError, EOFError, ValueError, IndexError, TypeError, OverflowError, ZlibError) as exc:
+    except (OSError, EOFError, ValueError, IndexError, KeyError, TypeError, OverflowError, ZlibError) as exc:
+        # A failed staging write or exhausted process must not be published
+        # as a collection of invalid observations by a live refresh.
+        if strict and isinstance(exc, OSError) and exc.errno and not (
+                isinstance(exc, PermissionError) and exc.filename == path.name):
+            raise
         row["reasons"].append(f"Unreadable FITS ({type(exc).__name__})")
     return row
 
 
-def dataset(label, line, rows):
+def dataset_id(label, line):
     key = json.dumps([label, line], separators=(",", ":")).encode("ascii")
+    return "rt4-v1-" + sha256(key).hexdigest()
+
+
+def dataset(label, line, rows):
     rows.sort(key=lambda row: (row["mjd_utc"], row["path"]))
     return {
-        "dataset_id": "rt4-v1-" + sha256(key).hexdigest(),
+        "dataset_id": dataset_id(label, line),
         "object": label, "physical_source_id": None, "transition": line,
         "observation_count": len(rows),
         "rest_frequencies_hz": sorted({row["header"]["FREQ"] for row in rows}),
@@ -217,11 +237,14 @@ def read_sidecar(directory, path):
     return {"path": path.as_posix(), "size_bytes": size, "sha256": digest.hexdigest()}, raw
 
 
-def associate_flags(datasets, sidecars, labels, issues):
+def associate_flags(datasets, sidecars, labels, issues, *, scope=None):
     """Keep automatic association local to one directory and literal candidate."""
     by_folder = defaultdict(list)
+    invalid = set()
     for entry in datasets:
         folders = {Path(row["path"]).parent for row in entry["observations"]}
+        if scope:
+            folders = {scope(folder) for folder in folders}
         if len(folders) == 1:
             by_folder[next(iter(folders))].append(entry)
         elif folders.intersection(sidecars):
@@ -237,6 +260,7 @@ def associate_flags(datasets, sidecars, labels, issues):
             names = exclusions(BytesIO(raw))
         except ViewerError as exc:
             issues.append({**record, "reason": str(exc)})
+            invalid.update(entry["dataset_id"] for entry in candidates)
             names = set()
         shared = len(candidates) > 1 or len(labels[parent.as_posix()]) > 1
         for entry in candidates:
@@ -252,6 +276,26 @@ def associate_flags(datasets, sidecars, labels, issues):
                 issues.append({**record, "dataset_id": entry["dataset_id"], "unmatched": leftovers,
                                "reason": "All observations flagged" if len(matched) == len(basenames)
                                else "Unmatched flag names"})
+    return invalid
+
+
+def group_observations(observations, locations):
+    """Reconsider location conflicts across the entire current inventory."""
+    groups = defaultdict(list)
+    review = []
+    for row in observations:
+        header = row.get("header", {})
+        label = header.get("OBJECT")
+        reasons = row["reasons"].copy()
+        if len(locations.get(label, ())) > 1:
+            reasons.append("OBJECT appears in multiple source directories")
+        if reasons:
+            review.append({**row, "reasons": reasons})
+        else:
+            member = row.copy()
+            del member["reasons"]
+            groups[label, header["MOLECULE"]].append(member)
+    return [dataset(*key, groups[key]) for key in sorted(groups)], review
 
 
 def inventory(root, stage):
@@ -290,19 +334,7 @@ def inventory(root, stage):
     finally:
         os.close(descriptor)
 
-    groups = defaultdict(list)
-    review = []
-    for row in observations:
-        header = row.get("header", {})
-        label = header.get("OBJECT")
-        if len(locations.get(label, ())) > 1:
-            row["reasons"].append("OBJECT appears in multiple source directories")
-        if row["reasons"]:
-            review.append(row)
-        else:
-            del row["reasons"]
-            groups[label, header["MOLECULE"]].append(row)
-    datasets = [dataset(*key, groups[key]) for key in sorted(groups)]
+    datasets, review = group_observations(observations, locations)
     associate_flags(datasets, sidecars, labels, flag_issues)
     duplicates = [{"sha256": digest, "paths": sorted(paths)}
                   for digest, paths in sorted(copies.items()) if len(paths) > 1]

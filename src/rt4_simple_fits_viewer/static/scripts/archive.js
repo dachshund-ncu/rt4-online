@@ -19,7 +19,7 @@
             document.getElementById("open-help").hidden = browsing;
         page.hidden = back.hidden = !browsing;
         document.title = browsing ? `Archive · ${title}` : title;
-        (browsing ? page.querySelector("input[type=search]") : link).focus();
+        (browsing ? page.querySelector("input[type=search]") : link)?.focus();
     }
 
     let loading = false;
@@ -29,19 +29,24 @@
         if (loading) return;
         loading = true;
         try {
-            if (!page) {
+            if (!page || page.hasAttribute("data-live")) {
                 const response = await fetch(link.href);
                 const doc = new DOMParser().parseFromString(await response.text(), "text/html");
-                page = doc.getElementById("archive");
-                if (!response.ok || !page) {
+                const next = doc.getElementById("archive");
+                if (!response.ok || !next) {
                     location.assign(link.href);
                     return;
                 }
                 // A stale viewer must not silently acquire another tab's revision.
-                page.querySelector("[name=revision]").value = document.querySelector("#viewer-actions [name=revision]").value;
-                document.body.append(page);
+                const revision = next.querySelector("[name=revision]");
+                if (revision) revision.value = document.querySelector("#viewer-actions [name=revision]").value;
+                if (page) page.replaceWith(next);
+                else {
+                    document.body.append(next);
+                    window.addEventListener("popstate", navigate);
+                }
+                page = next;
                 bindCatalogue(page);
-                window.addEventListener("popstate", navigate);
             }
             history.pushState(null, "", link.href);
             navigate();
@@ -60,6 +65,7 @@
 
 function bindCatalogue(page) {
     const form = page.querySelector("#archive-form");
+    if (!form) return;
     const status = page.querySelector("#archive-status");
     const submit = form.querySelector("[type=submit]");
     const choices = page.querySelector("fieldset");

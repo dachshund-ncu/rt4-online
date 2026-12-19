@@ -3,10 +3,13 @@
 import argparse
 import json
 from pathlib import Path
+from shutil import copyfile
 import socket
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from urllib.request import Request, urlopen
+from zipfile import ZipFile
 
 import numpy as np
 from werkzeug.wrappers import Response
@@ -270,6 +273,60 @@ def archive(browser, url, args, log):
         print(f"Cep A opened with {len(expected)} pinned exclusions.", flush=True)
 
 
+def live_archive(browser, band, index, refresh_command, log):
+    def entry():
+        with ZipFile(index) as generation:
+            key, = json.loads(generation.read("index.json"))["datasets"]
+            return json.loads(generation.read(f"datasets/{key}.json"))
+
+    choose_archive(browser)
+    assert "3 indexed observations" in browser.js("return document.querySelector('#archive').innerText")
+    open_selected(browser, entry(), log)
+    assert browser.js("return document.querySelector('#observation-options').length") == 2
+    old = browser.js("return document.querySelector('#viewer').dataset.datasetUrl")
+    before = log.read_text()
+    choose_archive(browser)
+    browser.click("#return-viewer")
+    browser.until("return !document.querySelector('#viewer').hidden", "Viewer did not resume")
+
+    nested = band / "run" / "new"
+    nested.mkdir(parents=True)
+    copyfile(SAMPLES[-1], band / "direct.fits")
+    copyfile(SAMPLES[-1], nested / "nested.fits")
+    (nested / "broken.fits").write_bytes(b"malformed")
+    result = json.loads(subprocess.check_output(refresh_command))
+    assert (result["scanned"], result["reused"], result["review_files"]) == (3, 3, 1)
+    choose_archive(browser)
+    page = browser.js("return document.querySelector('#archive').innerText")
+    assert "5 indexed observations" in page and "broken.fits" not in page
+    assert browser.js("return [...document.querySelectorAll('#archive tbody td:last-child')].slice(0,2).map(c=>c.textContent)") == [
+        "nested.fits", "direct.fits"]
+    assert log.read_text() == before
+    assert browser.js("return document.querySelector('#viewer').dataset.datasetUrl") == old
+    assert browser.js("return document.querySelector('#observation-options').length") == 2
+    open_selected(browser, entry(), log)
+    assert browser.js("return document.querySelector('#observation-options').length") == 4
+    current = browser.js("return document.querySelector('#viewer').dataset.datasetUrl")
+    assert current != old
+    browser.click("#open-archive-flags")
+    browser.until("return document.querySelectorAll('#archive-flags label').length === 5", "Missing live flags")
+    assert "a.fits" in browser.js("return document.querySelector('#archive-flags input:checked').parentNode.textContent")
+    browser.click("#archive-flags button[type=button]")
+
+    good = index.read_bytes()
+    failed = subprocess.run([*refresh_command, "--root", str(band / "missing")], capture_output=True)
+    assert failed.returncode and index.read_bytes() == good
+    choose_archive(browser)
+    (nested / "nested.fits").write_bytes(b"changed")
+    browser.click("#archive-form button")
+    browser.until("return document.querySelector('#archive-status').textContent.includes('changed')", "No integrity error")
+    browser.click("#return-viewer")
+    browser.until("return !document.querySelector('#viewer').hidden", "Could not return from failed open")
+    assert browser.js("return document.querySelector('#viewer').dataset.datasetUrl") == current
+    assert browser.js("return document.querySelector('#observation-options').length") == 4
+    print("Live refresh, nested discovery, archived flags, failed refresh and failed open passed.", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
@@ -314,7 +371,20 @@ user_pref("network.trr.mode", 5);
                 pilot = ["--archive-manifest", str(args.manifest.absolute()),
                          "--archive-approvals", str(args.approvals.absolute())]
                 pattern = str(SAMPLES[0].parent / "*.fits")
+                root = directory / "live"
+                band = root / "109.871+2.114" / "m_band"
+                band.mkdir(parents=True)
+                for sample, name in zip(SAMPLES[:3], ("a.fits", "b.fits", "c.fits")):
+                    copyfile(sample, band / name)
+                (band / "flagged_obs.dat").write_text("a.fits")
+                index = directory / "index.zip"
+                refresh_command = [args.launcher.absolute().with_name("rt4-archive-refresh"),
+                                   "--root", root, "--index", index]
+                subprocess.check_output(refresh_command)
+                with ZipFile(index) as generation:
+                    key, = json.loads(generation.read("index.json"))["datasets"]
                 for mode, flags in (
+                    ("live", ["--archive-root", root, "--archive-index", index, "--archive-enable", key]),
                     ("archive", ["--archive-root", str(args.root.absolute()), *pilot]),
                     ("failure", ["--archive-root", str(missing), *pilot, pattern]),
                     ("upload", []), ("glob", [pattern]),
@@ -332,13 +402,15 @@ user_pref("network.trr.mode", 5);
                     browser.command("WebDriver:DeleteAllCookies")
                     command = [str(args.launcher.absolute()), "--no-browser", "--port", str(port), *flags]
                     log = directory / "events.log"
-                    if mode == "archive":
+                    if mode in ("archive", "live"):
                         command = [str(args.launcher.absolute().with_name("python")), "-c", OBSERVE, str(log), *command]
                     with process(command, directory / "viewer.log", directory):
                         wait_for(ready, "rt4fv did not start")
                         browser.command("WebDriver:Navigate", url=url)
                         if mode == "archive":
                             archive(browser, url, args, log)
+                        elif mode == "live":
+                            live_archive(browser, band, index, refresh_command, log)
                         elif mode == "failure":
                             failed_replacement(browser)
                         else:

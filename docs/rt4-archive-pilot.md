@@ -2,6 +2,67 @@
 
 On 18 December 2026 the read-only inventory of `/home/michu/Data/metvar_archive/fits_sources` proposed **401 datasets with 56,622 file occurrences**. Another **2,714 FITS files** need review. All 59,336 FITS files decoded. A dataset here groups a literal observation label and a verified RT4 transition setting. Physical source identification remains open.
 
+## Live observational archive
+
+Use **live mode** for a changing collection of observations. Enabling a stable dataset ID allows future validated members of that same dataset to appear after an operator refresh. Use [pinned snapshots](#open-approved-snapshots-in-rt4sv-online) when a specific membership and flag record must be reproducible. Both modes use the existing Archive page and **Obejrzyj w RT4SV++ Web**. Omitting all archive options leaves the standalone viewer unchanged.
+
+### Initialize and start live mode
+
+From the repository on Linux, choose a private, persistent state directory outside the data tree. The generated index has mode 0600. Run the viewer and the refresh command under the same account. The following commands build the first generation, list candidate IDs and print the review report. Run the scan with read-only access to the FITS root.
+
+```sh
+root=/home/michu/Data/metvar_archive/fits_sources
+mkdir -p -m 700 build/live-archive
+index="$PWD/build/live-archive/index.zip"
+uv run --locked rt4-archive-refresh --root "$root" --index "$index"
+unzip -p "$index" index.json | python3 -m json.tool
+unzip -p "$index" review.json | python3 -m json.tool
+```
+
+Choose the exact keys under `datasets` in `index.json`. Check their literal labels, transitions and counts. Use `unzip -p "$index" "datasets/$id.json" | python3 -m json.tool` to inspect one complete entry after setting `id`. Keep the ZIP private. It contains operator metadata, including paths and disabled candidates. The ZIP contains no FITS or sidecar payloads.
+
+For example, the following command enables the two M-band IDs used in the verification below. Replace them with your own selection. Each `--archive-enable` adds one ID in display order.
+
+```sh
+uv run --locked rt4fv --archive-root "$root" --archive-index "$index" \
+  --archive-enable rt4-v1-550983986534b33bcf46b1b5f9a492f2da890c89053f63f1334944aa365aed1e \
+  --archive-enable rt4-v1-4b4a467a7508866392ac4919025222a6d46d652d874e1acb9adee92e96344536
+```
+
+The equivalent factory configuration uses `create_app(config={"ARCHIVE_ROOT": root, "ARCHIVE_INDEX": index, "ARCHIVE_ENABLED": [id1, id2]})`. Live mode requires all three settings. It rejects mixed pinned and live options. Live titles use the literal OBJECT. The enabled list stays in server configuration. Changing that list requires restarting the viewer. Changing membership only requires a refresh. A missing or withheld ID stays unavailable until a generation contains it. Disabled IDs are absent from Archive and rejected on open.
+
+### Refresh index
+
+Run the same operator command from another terminal while the viewer runs. Use the same values for `root` and `index`.
+
+```sh
+uv run --locked rt4-archive-refresh --root "$root" --index "$index"
+```
+
+Re-enter **Archive** from the viewer or reload `/archive` to see the new UTC generation time, counts and recent observations. There is no watcher, browser scan action or browser control for server paths. A summary already on screen stays as rendered until revisited. Opening always uses the latest generation available when the server handles the request.
+
+The [refresh command](../src/rt4_simple_fits_viewer/archive_live.py) enumerates names and compares each root-relative path's device, inode, size, nanosecond modification time and nanosecond change time against `cache.json`. Unchanged hashed observations reuse their previous validation results and digests. Added or changed files are staged privately, hashed and decoded. Deleted paths drop out. Sidecars are reread, and all associations are reconsidered, including conflicts involving unchanged files. The printed `scanned` and `reused` counts refer to FITS. Use a fresh index path for a complete rescan, for example after changing validation policy.
+
+* A malformed spectrum or an individual FITS file with denied read access goes to `review.json` with its relative path and reason. A file without a digest is retried on the next scan. Skipped links and out-of-layout entries, multiple labels or source locations and flag issues have separate report fields.
+* A failed directory traversal, changed directory during enumeration, staging storage failure, wrong root or publication failure aborts the command. Refresh takes a nonblocking exclusive lock on the index directory. It writes and syncs a complete temporary ZIP on the same filesystem and atomically replaces the old index. The previous generation remains available if the scan or replacement fails. Do not edit the generated ZIP. The first generation must exist before startup.
+* Catalogue requests check the index file identity and read only enabled metadata when a generation changes. Every open takes one generation's ordered members and flag digest together. Publication during admission cannot splice generations. The existing session, CSRF, revision, resource, path and byte-integrity checks still apply. An edit on disk after indexing can fail an open. Refresh after completing writes and try again. A refresh is not a filesystem snapshot.
+
+### Discovery, grouping and flags
+
+The scanner descends through a Galactic-coordinate directory (numeric longitude and signed latitude, optional G prefix), then `m_band`, `x_band` or `k_band`, including nested directories. It uses directory descriptors and no-follow opens, leaves inputs in place and never traverses symlinks. The first two path components supply the source location and band hints even for deeply nested files.
+
+The [pilot validation rules](#evidence-and-grouping-policy) apply to the original headers. Stable IDs use the same exact OBJECT and verified transition as the pinned inventory. Directory names cannot fill missing molecule, rest frequency or identity information. K-band files are discovered and inspected. No K-band transition is currently verified by the pilot, so these files go to review. A label spanning different source directories goes to review across the whole generation. Distinct labels in one band stay separate and are reported for alias review. Equal MJDs remain separate occurrences ordered by relative path.
+
+A live band-level `flagged_obs.dat` applies to the band's direct and nested members using the [existing exact basename rules](#desktop-220-and-online-matching). One key excludes every matching occurrence. A shared scope requires an exact match to attach its list to a candidate. Without a band list, a nested list can apply when all members share its directory. Competing lists, a local list spanning only part of a candidate, unsafe sidecars and malformed lists withhold affected datasets for review. Unmatched names are reported. Complete exclusion fails on open. The next refresh captures additions, changes or removal of a sidecar. Every open verifies the indexed bytes, admits even excluded FITS and initializes the normal **Flags** controls. A running workspace retains its original observations and session-only flag edits across refreshes. Reopening starts from the new generation's archived flags.
+
+### Live verification on 19 December 2026
+
+The read-only smoke scan of the supplied root produced **401 datasets, 56,622 candidate observations, 2,714 review files and 35 flag review items**. All 401 dataset entries matched the existing flagged pilot manifest, including order, metadata, hashes and sidecar declarations. The first run took about 111 seconds. The next run reused **59,336 of 59,336 FITS** and took about 3.6 seconds on this machine. The live Flask client opened G107 with 3,338 active observations and one exclusion, then Cep A with 1,548 active observations and seven exclusions.
+
+The [Firefox test](../tests/browser_archive.py) uses a disposable tree and the actual refresh CLI while Waitress stays running. It opened three indexed observations with one archived exclusion. Adding direct and nested files with equal MJDs and one malformed file yielded five indexed observations and one review file. The recent list showed both new names. The original viewer kept two active observations and the same revision. Reopening produced four active observations with the archived exclusion restored. Each open sent one form-encoded request without an upload. A failed refresh retained the previous index bytes and a changed FITS failed opening without replacing the viewer.
+
+Repeat the [Archive screen verification commands](#archive-screen-verification) with the existing pinned pilot inputs. The browser script includes live, pinned, failed replacement, standalone upload and CLI glob checks. Run `uv run --locked python -m pytest -q tests/test_archive_live.py` for the [live regressions](../tests/test_archive_live.py), including publication during open, unreadable file retry, ambiguous lists, conflicts, restored mtimes and failed traversal or replacement. All **177 application tests** and **12 Node tests** passed. Pip with locked dependencies and an offline uv wheel installation passed dependency checks, refreshed the live index and served both catalogue modes. Firefox passed the live and flagged pinned workflows with the pip-installed launcher. The historical unflagged G107 regression and the full standalone browser smoke suite also passed.
+
 ## Open approved snapshots in RT4SV++ Online
 
 The candidate manifest describes what the dry run found. A separate operator-maintained JSON file grants access to specific snapshots. Only entries in that file appear in **Archive** or can be opened through the server.
@@ -10,13 +71,15 @@ The candidate manifest describes what the dry run found. A separate operator-mai
 
 Keep the existing `--archive-root` and `--archive-manifest` paths. Replace `--archive-dataset ID` with `--archive-approvals FILE`. For `create_app(config=...)`, keep `ARCHIVE_ROOT` and `ARCHIVE_MANIFEST` and replace `ARCHIVE_DATASETS` with `ARCHIVE_APPROVALS`, a path to the approvals file. The old ID-only configuration is rejected.
 
-From `/home/michu/git/rt4-simple-fits-viewer`, this command uses the [G107 example approvals file](rt4-archive-approvals.example.json) and the existing dry run. The example carries the original G107 ID and digest unchanged. This opens an **unflagged** snapshot. See [archived observation flags](#archived-observation-flags) for migration. It is only read when explicitly configured.
+The [checked-in example](rt4-archive-approvals.example.json) combines the original unflagged G107 pin and a flagged Cep A pin. It cannot be used directly with either complete local pilot manifest. The server rejects a mismatch even when another entry matches. Use the [reviewed flagged pair](#manifest-and-operator-migration) for both datasets. To reproduce the original **unflagged** G107 pilot from the repository, use the historical single-entry file shown under [Approvals file format](#approvals-file-format).
 
 ```sh
+original=$(mktemp)
+git show c2686e1:docs/rt4-archive-approvals.example.json > "$original"
 uv run --locked rt4fv \
   --archive-root /home/michu/Data/metvar_archive/fits_sources \
   --archive-manifest build/rt4-archive-pilot/manifest.json \
-  --archive-approvals docs/rt4-archive-approvals.example.json
+  --archive-approvals "$original"
 ```
 
 The launcher defaults to `http://127.0.0.1:5000/`. Omit all three archive options for standalone mode. Run `uv run --locked rt4fv` for the welcome screen and browser upload, or `uv run --locked rt4fv 'sample_data/*.fits'` for a launcher-expanded glob. Archive controls are absent and both `/archive` and `/archive/open` return 404 in standalone mode.
@@ -119,15 +182,17 @@ All **162 application tests** and three Node suites passed. The [Flask regressio
 ### Verification of the original unflagged pilot
 
 ```sh
+original=$(mktemp)
+git show c2686e1:docs/rt4-archive-approvals.example.json > "$original"
 uv run --locked python -m pytest -q
 uv run --locked python tests/browser_archive.py \
   --root /home/michu/Data/metvar_archive/fits_sources \
   --manifest build/rt4-archive-pilot/manifest.json \
-  --approvals docs/rt4-archive-approvals.example.json
+  --approvals "$original"
 uv run --locked python tests/browser_smoke.py
 ```
 
-All **140 application tests passed**, including [39 archive access checks](../tests/test_archive.py). The chooser listed two disposable datasets in approval order. Both opened, a third candidate remained hidden and unavailable, and the optional display title left the original FITS label intact. Changes to membership, metadata, ordering or a per-file hash failed with the old pin. Explicitly updating that pin allowed startup. A mismatched file hash still stopped the open. Changes to an unapproved entry left the approved selection available. A separate mixed check opened a temporary copy of G107 and a synthetic dataset in one session, then rejected a second synthetic candidate without changing the workspace. G107 remains the only real entry in the example.
+All **140 application tests passed**, including [39 archive access checks](../tests/test_archive.py). The chooser listed two disposable datasets in approval order. Both opened, a third candidate remained hidden and unavailable, and the optional display title left the original FITS label intact. Changes to membership, metadata, ordering or a per-file hash failed with the old pin. Explicitly updating that pin allowed startup. A mismatched file hash still stopped the open. Changes to an unapproved entry left the approved selection available. A separate mixed check opened a temporary copy of G107 and a synthetic dataset in one session, then rejected a second synthetic candidate without changing the workspace. G107 was the only real entry in the historical example.
 
 [Firefox 162.0 verification](../tests/browser_archive.py) used a disposable profile and the ordinary local launcher. The archive action issued one form-encoded POST with no FITS upload. G107 opened with 3,339 distinct observation IDs and 3,338 distinct UTC MJDs. The browser session's revision-scoped manifest and native RT4B responses matched a direct load of the same ordered paths. Filenames, ISO timestamps, MJDs, native velocity grids and **6,838,272 amplitude samples per polarization** agreed exactly for I, V, LHC and RHC.
 

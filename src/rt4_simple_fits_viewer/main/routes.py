@@ -6,7 +6,7 @@ from flask import Blueprint, abort, current_app, jsonify, redirect, render_templ
 from werkzeug.exceptions import RequestEntityTooLarge
 from ncu_salsa_rt4.noise import POOLED_NOISE
 
-from ..archive import ApprovedDataset, ArchiveMemberError
+from ..archive import ApprovedDataset, ArchiveConfigError, ArchiveMemberError
 from ..datasets import STORAGE_FULL, ViewerError, load_dataset
 from ..flags import ArchiveFlags, archive_exclusions, filter_uploads, FITS_NAME, MAX_FLAG_BYTES
 from ..uploads import READ_BLOCK, UploadSpool
@@ -176,29 +176,43 @@ def load_fits_file():
     return redirect(url_for("main.index"), code=303)
 
 
+def archive_snapshot():
+    archive = current_app.extensions.get("archive")
+    if archive is None:
+        abort(404)
+    if isinstance(archive, dict):
+        return archive, None
+    try:
+        return archive.snapshot()
+    except ArchiveConfigError as exc:
+        raise ViewerError("archive_index", "The live archive index is unavailable.", 503) from exc
+
+
 @bp.get("/archive")
 def archive_catalogue():
-    archive = current_app.extensions.get("archive")
-    if not archive:
-        abort(404)
+    try:
+        archive, generated = archive_snapshot()
+    except ViewerError as exc:
+        return str(exc), exc.status
     # A direct visit establishes ownership but leaves any CLI seed for the viewer.
     ensure_session()
     current = current_revision()
     return render_template(
         "archive.html", brand=BRAND, archive_enabled=True, archive_page=True,
-        archive_choices=archive, csrf=session["csrf"], revision=current.revision if current else "",
+        archive_choices=archive, generated=generated, csrf=session["csrf"],
+        revision=current.revision if current else "",
     )
 
 
 @bp.post("/archive/open")
 def open_archive():
-    archive = current_app.extensions.get("archive")
-    if not archive:
+    if "archive" not in current_app.extensions:
         abort(404)
     if request.mimetype != "application/x-www-form-urlencoded":
         abort(415)
     try:
         expected = check_mutation()
+        archive, _ = archive_snapshot()
         ids = request.form.getlist("dataset_id")
         if len(ids) != 1 or ids[0] not in archive:
             raise ViewerError("archive_unavailable", "This archive dataset is unavailable.", 404)

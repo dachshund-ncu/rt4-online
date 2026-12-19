@@ -44,6 +44,9 @@ def main():
     parser.add_argument("--archive-root", help="Read-only reduced FITS directory")
     parser.add_argument("--archive-manifest", help="Existing rt4-archive-pilot-v1 JSON manifest")
     parser.add_argument("--archive-approvals", help="Server-side rt4-archive-approvals-v1 JSON file")
+    parser.add_argument("--archive-index", help="Live index built by rt4-archive-refresh")
+    parser.add_argument("--archive-enable", action="append", metavar="ID",
+                        help="Enable this stable dataset ID in live mode (repeatable)")
 
     args = parser.parse_args()
 
@@ -60,6 +63,7 @@ def main():
         app = create_app(initial_fits=fits_paths, config={
             "TRUSTED_HOSTS": trusted_hosts, "ARCHIVE_ROOT": args.archive_root,
             "ARCHIVE_MANIFEST": args.archive_manifest, "ARCHIVE_APPROVALS": args.archive_approvals,
+            "ARCHIVE_INDEX": args.archive_index, "ARCHIVE_ENABLED": args.archive_enable,
         })
     except ArchiveConfigError as exc:
         parser.error(str(exc))

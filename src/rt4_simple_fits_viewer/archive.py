@@ -238,7 +238,7 @@ def manifest_entries(path, ids):
     return selected
 
 
-def validate_entry(entry):
+def validate_entry(entry, *, live=False):
     """Check fields the viewer consumes, without opening any FITS files."""
     key = entry["dataset_id"]
     rows = entry.get("observations")
@@ -263,10 +263,27 @@ def validate_entry(entry):
     if "flag_file" in entry:
         flag = entry["flag_file"]
         expected = Path(rows[0]["path"]).with_name(FLAG_FILENAME).as_posix()
-        if (not isinstance(flag, dict) or flag.get("path") != expected
+        allowed = {expected}
+        if live:
+            folders = {Path(row["path"]).parent for row in rows}
+            bands = {Path(*folder.parts[:2]) for folder in folders}
+            if len(folders) != 1:
+                allowed.clear()
+            if len(bands) == 1:
+                allowed.add((bands.pop() / FLAG_FILENAME).as_posix())
+        if (not isinstance(flag, dict) or not has_text(flag.get("path")) or flag["path"] not in allowed
                 or type(flag.get("size_bytes")) is not int or flag["size_bytes"] < 0
                 or not isinstance(flag.get("sha256"), str) or not SHA256.fullmatch(flag["sha256"])):
-            raise ArchiveConfigError(f"Dataset {key} requires a valid {FLAG_FILENAME} record beside the first member.")
+            raise ArchiveConfigError(f"Dataset {key} requires a valid local {FLAG_FILENAME} record.")
+
+
+def approved_dataset(root, entry, approval):
+    members = tuple(ArchiveMember(root, Path(row["path"]), row["size_bytes"], row["sha256"],
+                                  row["mjd_utc"]) for row in entry["observations"])
+    flag = entry.get("flag_file")
+    sidecar = ArchiveFile(root, Path(flag["path"]), flag["size_bytes"], flag["sha256"]) if flag else None
+    return ApprovedDataset(entry["object"], entry["transition"], approval.get("display_label"),
+                           members, sidecar, archive_summary(entry, approval))
 
 
 def configured_archive(config):
@@ -274,6 +291,13 @@ def configured_archive(config):
         raise ArchiveConfigError("Replace ARCHIVE_DATASETS with an ARCHIVE_APPROVALS file.")
     root, manifest, path = (config.get(key) for key in
                             ("ARCHIVE_ROOT", "ARCHIVE_MANIFEST", "ARCHIVE_APPROVALS"))
+    index, enabled = config.get("ARCHIVE_INDEX"), config.get("ARCHIVE_ENABLED")
+    if index is not None or enabled is not None:
+        if manifest is not None or path is not None or not root or not index or not enabled:
+            raise ArchiveConfigError("Live mode needs --archive-root, --archive-index and --archive-enable "
+                                     "together, without a manifest or approvals.")
+        from .archive_live import LiveArchive
+        return LiveArchive(root, index, enabled)
     if root is None and manifest is None and path is None:
         return None
     if not root or not manifest or not path:
@@ -296,12 +320,7 @@ def configured_archive(config):
         validate_entry(entry)
         if entry_sha256(entry) != approval["entry_sha256"]:
             raise ArchiveConfigError(f"Snapshot mismatch for {key}. Review the manifest entry and its approval.")
-        members = tuple(ArchiveMember(root, Path(row["path"]), row["size_bytes"], row["sha256"],
-                                      row["mjd_utc"]) for row in entry["observations"])
-        flag = entry.get("flag_file")
-        sidecar = ArchiveFile(root, Path(flag["path"]), flag["size_bytes"], flag["sha256"]) if flag else None
-        archive[key] = ApprovedDataset(entry["object"], entry["transition"], approval.get("display_label"),
-                                       members, sidecar, archive_summary(entry, approval))
+        archive[key] = approved_dataset(root, entry, approval)
     return archive
 
 

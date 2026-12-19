@@ -1,11 +1,14 @@
 {% extends "base.html" %}
 {% block content %}
-<main id="archive">
+{% set source = 'indexed' if generated else 'manifest' %}
+<main id="archive" {% if generated %}data-live{% endif %}>
     <section class="archive-list" aria-labelledby="archive-title">
         <h1 id="archive-title">Archive</h1>
-        <label for="archive-search">Search approved datasets</label>
+        {% if generated %}<p class="muted">Live index · {{ generated[:19] }} UTC</p>{% endif %}
+        {% if archive_choices %}
+        <label for="archive-search">Search {{ 'enabled' if generated else 'approved' }} datasets</label>
         <input id="archive-search" type="search" class="control" placeholder="Name, source or transition" autocomplete="off">
-        <fieldset aria-label="Approved datasets">
+        <fieldset aria-label="{{ 'Enabled' if generated else 'Approved' }} datasets">
             {% for id, choice in archive_choices.items() %}
             <label data-search="{{ (choice.summary.aliases + choice.summary.catalogue_ids)|join(' ') }}">
                 <input type="radio" name="dataset_id" value="{{ id }}" form="archive-form"
@@ -13,13 +16,17 @@
                 <span>
                     <strong>{{ choice.display_label or choice.source_label }}</strong>
                     <span class="muted">{% if choice.display_label %}{{ choice.source_label }} · {% endif %}{{ choice.transition_label }}</span>
-                    <span class="muted">{{ "{:,}".format(choice.members|length) }} manifest observation{{ 's' if choice.members|length != 1 }}</span>
+                    <span class="muted">{{ "{:,}".format(choice.members|length) }} {{ source }} observation{{ 's' if choice.members|length != 1 }}</span>
                 </span>
             </label>
             {% endfor %}
         </fieldset>
         <p role="status" id="archive-empty" hidden>No matching datasets.</p>
+        {% else %}
+        <p>No enabled datasets in this index.</p>
+        {% endif %}
     </section>
+    {% if archive_choices %}
     <section class="archive-detail" aria-label="Dataset summary">
         <div class="archive-heading">
             {% set first = archive_choices.values()|first %}
@@ -30,6 +37,7 @@
                 <button type="submit" class="control primary" lang="pl">Obejrzyj w RT4SV++ Web</button>
             </form>
         </div>
+        {% if generated %}<p class="muted">Opening uses the latest published index.</p>{% endif %}
         {% if revision %}<p class="muted">Opening this dataset will replace your current workspace.</p>{% endif %}
         <p id="archive-status" role="status"></p>
         {% for choice in archive_choices.values() %}
@@ -62,10 +70,10 @@
                 </div>
                 {% endfor %}
             </div>
-            <h3>{{ "{:,}".format(choice.members|length) }} manifest observation{{ 's' if choice.members|length != 1 }} <span class="muted">before flag filtering</span></h3>
+            <h3>{{ "{:,}".format(choice.members|length) }} {{ source }} observation{{ 's' if choice.members|length != 1 }} <span class="muted">before flag filtering</span></h3>
             <p>{{ summary.first_utc }} to {{ summary.recent[0][0] }} UTC</p>
             <table>
-                <caption>Most recent manifest observations before flag filtering</caption>
+                <caption>Most recent {{ source }} observations before flag filtering</caption>
                 <thead><tr><th scope="col">Timestamp (UTC)</th><th scope="col">Filename</th></tr></thead>
                 <tbody>
                     {% for utc, filename in summary.recent %}
@@ -76,5 +84,6 @@
         </article>
         {% endfor %}
     </section>
+    {% endif %}
 </main>
 {% endblock %}
