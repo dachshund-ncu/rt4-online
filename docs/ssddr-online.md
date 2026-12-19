@@ -42,6 +42,18 @@ Use the wheel to zoom, **Zoom** or a secondary-button drag to pan, and **Set def
 
 The Advanced BBC controls always list LHC before RHC. **Download all FITS** asks for confirmation when the workspace contains both ready and unfinished observations. The dialog gives the number of FITS files in the ZIP and the number of observations it will skip. An all-ready workspace downloads directly. An empty or all-unfinished workspace shows a readiness message.
 
+### Change calibration or restart an observation
+
+**Turn calibration off** applies to both polarizations of the selected observation. Use it in the workspace, during scan review, on a polarization summary or on **Final spectra**. SSDDR saves the preference with the observation. Clearing the checkbox enables the usual table lookup on the summary. If you explicitly apply a manual coefficient or table while automatic lookup is off, the workspace shows **Override**. Turning calibration off again clears that override.
+
+**Disable calibration for all observations** applies to every entry currently in your workspace, including queued, preparing and unstarted observations. The server selects the entries from your signed session. Reloading the page keeps the settings. New uploads still default to calibration on.
+
+Turning calibration off removes applied coefficients and coverage warnings. It keeps the BBC selections, accepted and rejected scans, stack order, fits and channel edits. SALSA computes the spectrum in K from the corrected, unscaled stack. A change to a confirmed spectrum requires confirmation again. A previously completed calibrated observation shows **Needs finalization**. Resume it and confirm the affected polarization summaries to produce a new FITS. Already uncalibrated completed products stay current.
+
+**Reset reduction…** opens a confirmation dialog for the selected observation. Cancel to continue working. Confirm to return that entry to **Not started**. This discards its preparation, scan decisions, edits, calibration coefficients, derived results and current FITS. The RAW, workspace row, observing mode and calibration preference remain. Choose **Start reduction** to prepare it again without uploading. Other observations keep their progress.
+
+Reset and changes to FITS inputs revoke the previous download and viewer reference. The observation drops out of **Download all FITS** until it is complete again. A product already opened in RT4SV++ keeps its [independent viewer lifetime](#open-a-completed-reduction-in-the-viewer). The server checks the observation revision before publishing scientific work. Reset also cancels a queued start and prevents a running preparation from publishing into a restarted observation. A preparation continuing through a calibration change takes the latest preference when it saves the initial scan.
+
 ### Workspace storage and the reduction queue
 
 A signed browser session owns one private workspace. The picker uploads and validates one archive at a time, showing transfer progress and separate validation for each file. It can add at least 200 entries in one selection. SALSA prepares paired samples only when **Start reduction** is selected. It retains responsibility for fitting, interpolation, frequency-switch folding, stacking, calibration and FITS writing.
@@ -92,6 +104,23 @@ When SALSA uses the nearest endpoint for a date outside the table range, the pol
 The capacity report records the original baseline, the 200-file workspace and 15-session disk-backed tests, and the opt-in worker comparison. [SSDDR Online capacity tests](ssddr-online-capacity.md)
 
 ## Verification
+
+### Calibration and reset controls
+
+Run the [Firefox workflow test](../tests/browser_ssddr_controls.py) from this repository with the [local astronomy resources](#local-astronomy-resources) and the sibling SALSA test archives available. It uses disposable workspaces and disables background table downloads.
+
+```sh
+uv run --locked python tests/browser_ssddr_controls.py
+uv run --locked python -m pytest -q
+```
+
+In standalone and integrated Firefox, the same workspace held a completed `g30p398` reduction, an unfinished `g12p89` and an unstarted `g23p207`. The workspace action persisted across reload. A mid-review change preserved an accepted pair with edited channels and a rejected pair. Cancel kept the reduction intact. Confirmed resets from scan review and Final spectra allowed restart with the original RAW.
+
+For `g30p398`, the test applied a manual 2 Jy/K coefficient to both polarizations. After disabling calibration and confirming again, the LHC and RHC plot samples and FITS columns agreed exactly with a fresh SALSA reduction started with calibration off. Both columns used K, all calibration cards agreed and `CALMETH1` and `CALMETH2` were `NONE`. Turning calibration off on an edited summary also preserved the edit and restored the K samples. Obsolete download URLs and integrated viewer requests returned HTTP 404.
+
+Firefox also opened the newly finalized K product through **Obejrzyj w RT4SV++ Web**. The viewer matched the downloaded FITS for UTC MJD 57525.98121527778, the native velocity grid and all 2,048 samples per polarization for I, V, LHC and RHC.
+
+All **200 application tests** passed, including [workspace tests](../tests/test_ssddr_online.py) for session isolation, table and manual coefficients, queued and running preparations, stale exports and ZIP eligibility. Both pip and uv wheel installations passed dependency and control checks.
 
 ### Integrated FITS handoff
 

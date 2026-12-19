@@ -169,7 +169,7 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
                 if len(reviews.pending) >= queue_capacity:
                     return failure("The reduction queue is full. Start this observation later.", 429)
                 previous = entry.start
-                entry.start = Start(mode, enabled)
+                entry.start = Start(mode)
                 reviews.pending[identifier] = entry
                 try:
                     launch_runner()
@@ -178,6 +178,8 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
                     entry.start = previous
                     app.logger.exception("SSDDR Online could not start a reduction worker")
                     return failure("Could not start a reduction worker. Try again later.", 503)
+                entry.observing_mode = mode
+                entry.automatic_calibration = enabled
                 return jsonify(entry=entry.outline()), 202
         except ReviewError as exc:
             return failure(str(exc), 422)
@@ -248,7 +250,7 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
         with TemporaryDirectory(dir=root, prefix="job-") as temporary:
             directory = Path(temporary)
             with reviews.current(original.owner, original.identifier) as entry:
-                if entry is not original:
+                if entry is not original or entry.start is not start:
                     return
                 clone_snapshot(entry.path, directory, ("observation.tar.bz2",))
             (directory / "mode.txt").write_text(start.mode, encoding="ascii")
@@ -261,11 +263,10 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
             metadata = json.loads((output / "metadata.json").read_bytes())
             metadata.update(filename=original.filename, observing_mode=start.mode)
             workspace = Workspace.create(metadata, defaults)
-            workspace.automatic_calibration = start.calibration
             first_view = directory / "view.json"
             if workspace.pol("LHC").bbc is not None:
                 with reviews.current(original.owner, original.identifier) as entry:
-                    if entry is not original:
+                    if entry is not original or entry.start is not start:
                         return
                 clone_snapshot(output, directory)
                 status = run_view(view_worker, directory, workspace, "scan", "LHC", 0, ["scan"])
@@ -274,7 +275,7 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
                 if first_view.stat().st_size > MAX_FIRST_VIEW_BYTES:
                     return "The initial spectrum exceeds the observation display limit.", 413
             with reviews.current(original.owner, original.identifier) as entry:
-                if entry is not original:
+                if entry is not original or entry.start is not start:
                     return
                 snapshot = entry.path / "data"
                 initial = entry.path / "first-view.json"
@@ -282,12 +283,14 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
                     output.replace(snapshot)
                     if first_view.is_file():
                         first_view.replace(initial)
+                    # Preparation and the first scan are always in native units.
+                    # Take the latest preference under the publication lock.
+                    workspace.automatic_calibration = entry.automatic_calibration
                     entry.update(workspace)
                 except Exception:
                     rmtree(snapshot, ignore_errors=True)
                     initial.unlink(missing_ok=True)
                     raise
-                entry.observing_mode = start.mode
                 start.status = "ready"
 
     def run_view(view_worker, directory, workspace, view, pol, index, parts):
@@ -310,12 +313,23 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
         except ReviewError as exc:
             return failure(str(exc), 422)
 
+    @app.post("/review/disable-calibration")
+    def disable_calibration():
+        owner = authorized()
+        if owner is None:
+            return failure("Reload SSDDR Online before changing calibration.", 403)
+        try:
+            return jsonify(entries=reviews.disable_calibration(owner))
+        except (OSError, ReviewError):
+            app.logger.exception("Could not disable calibration for the entire workspace")
+            return failure("Some calibration settings could not be saved. Reload the workspace and retry.", 500)
+
     @app.post("/review/<identifier>/<operation>")
     def review_request(identifier, operation):
         owner = authorized()
         if owner is None:
             return failure("Reload SSDDR Online before making changes.", 403)
-        if operation not in ("command", "preview", "export", "scans"):
+        if operation not in ("command", "preview", "export", "scans", "reset"):
             return failure("Unknown workspace operation.", 404)
         try:
             body = request_data()
@@ -323,10 +337,18 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
             light = operation == "command" and body.get("parts") is None and body.get("action") in (
                 "bbc", "reject", "index_pairing", "automatic_calibration",
             )
-            if light:
+            if light or operation == "reset":
                 with reviews.current(owner, identifier) as entry:
                     if entry is None or entry.revision != revision:
                         return stale(entry)
+                    if operation == "reset":
+                        reviews.reset(entry)
+                        return jsonify(entry=entry.outline())
+                    if body["action"] == "automatic_calibration":
+                        reviews.set_calibration(entry, body.get("enabled"))
+                        if not entry.metadata:
+                            return jsonify(entry=entry.outline())
+                        return jsonify(state=entry.payload())
                     if entry.workspace is None:
                         return failure("Open this observation before reviewing scans.", 409)
                     candidate = deepcopy(entry.workspace)

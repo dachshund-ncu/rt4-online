@@ -108,7 +108,7 @@ def instrument(browser):
         const script = document.createElement('script');
         script.type = 'module';
         script.textContent = `
-            import {SpectrumPlot} from '/static/review_plot.js';
+            import {SpectrumPlot} from './static/review_plot.js';
             const draw = SpectrumPlot.prototype.draw;
             window.rendered = {};
             SpectrumPlot.prototype.draw = function () {

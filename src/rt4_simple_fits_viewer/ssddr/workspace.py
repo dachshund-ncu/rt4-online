@@ -282,7 +282,8 @@ def transition(workspace, command):
         enabled = command.get("enabled")
         if type(enabled) is not bool:
             raise ReviewError("Choose whether the manual summary should apply the available tables.")
-        if workspace.automatic_calibration != enabled:
+        # A manual coefficient can be present even when automatic tables are off.
+        if not enabled or not workspace.automatic_calibration:
             workspace.automatic_calibration = enabled
             for row in workspace.polarizations.values():
                 if not enabled:

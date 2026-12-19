@@ -215,6 +215,14 @@ def test_local_calibration_tables_are_private_and_apply_to_the_selected_pol(onli
     state = action(client, headers, state, "LHC", "summary")
     assert (state["polarizations"]["LHC"]["factor"], state["polarizations"]["LHC"]["table"]) == (3, "CALTAB_M")
     assert state["polarizations"]["RHC"]["factor"] is None
+    state = action(client, headers, state, "LHC", "confirm")
+    state = action(client, headers, state, "RHC", "automatic_calibration", enabled=False)
+    left = state["polarizations"]["LHC"]
+    assert left["factor"] is None and left["table"] is None and not left["confirmed"]
+    assert left["order"] == ["prepared.0"] and state["stage"] == "RHC"
+    state = action(client, headers, state, "RHC", "automatic_calibration", enabled=True)
+    state = action(client, headers, state, "LHC", "summary")
+    assert state["polarizations"]["LHC"]["factor"] == 3
     state = action(client, headers, state, "LHC", "calibrate", factor=1.5)
     assert (state["polarizations"]["LHC"]["factor"], state["polarizations"]["LHC"]["table"]) == (1.5, None)
 
@@ -502,3 +510,133 @@ def test_parallel_starts_use_private_view_workers_and_leave_excess_queued(online
         assert result.status_code == 200
         assert result.json["plots"] == {"fixture": entry["filename"]}
         assert result.json["state"]["id"] == entry["id"]
+
+
+def calibrated_entry(client, headers, calibration=None):
+    state = prepare(client, headers, calibration).json["state"]
+    for pol, slot in (("LHC", 2), ("RHC", 3)):
+        state = action(client, headers, state, pol, "bbc", slot=slot)
+        state = action(client, headers, state, pol, "accept", pair="prepared.0")
+        state = action(client, headers, state, pol, "reject", pair="prepared.1")
+        state = action(client, headers, state, pol, "summary")
+        state = action(client, headers, state, pol, "edit_final", bounds=[[1, 2]])
+        state = action(client, headers, state, pol, "calibrate", factor=1.5)
+        state = action(client, headers, state, pol, "confirm")
+    return state
+
+
+def test_disable_all_is_private_persistent_and_revokes_manual_overrides(online):
+    app, _, _, _ = online
+    client, headers = open_online(app)
+    other, other_headers = open_online(app)
+    foreign = add(other, other_headers, None).json["entry"]
+    ready = calibrated_entry(client, headers, "off")
+    url = call(client, headers, ready, "export").json["download"]
+    pending = add(client, headers, None).json["entry"]
+    partial = prepare(client, headers, None).json["state"]
+    partial = action(client, headers, partial, "LHC", "accept", pair="prepared.0")
+    assert client.post("/review/disable-calibration").status_code == 403
+    assert other.post("/review/disable-calibration", headers=headers).status_code == 403
+    assert client.get(url).status_code == 200
+    entries = client.post("/review/disable-calibration", headers=headers).json["entries"]
+    assert {e["id"] for e in entries} == {ready["id"], pending["id"], partial["id"]}
+    assert all(not e["automatic_calibration"] and not e.get("completed") for e in entries)
+    assert entries[0]["needs_finalization"] and not entries[0]["export_current"]
+    assert client.get(url).status_code == 404
+    assert client.get("/review/fits.zip", headers=headers).json["ready"] == []
+    assert call(client, headers, ready, "export").status_code == 409
+    assert call(client, headers, entries[0], "export").status_code == 422
+    assert client.post("/review/disable-calibration", headers=headers).json["entries"] == entries
+    resumed = call(client, headers, ready, "open").json["state"]
+    for pol, before in ready["polarizations"].items():
+        after = resumed["polarizations"][pol]
+        for field in ("order", "decisions", "final", "summary"):
+            assert after[field] == before[field]
+        assert after["factor"] is None and after["table"] is None and not after["confirmed"]
+    assert call(client, headers, partial, "open").json["state"]["polarizations"] == partial["polarizations"]
+    assert call(client, headers, pending, "open", automatic_calibration=True).status_code == 409
+    assert call(client, headers, entries[1], "open").status_code == 202
+    assert not wait_start(client, headers, entries[1]).json["state"]["automatic_calibration"]
+    assert call(other, other_headers, foreign, "open").json["entry"]["automatic_calibration"]
+
+
+def test_reset_keeps_only_raw_and_preference(online):
+    app, root, _, _ = online
+    client, headers = open_online(app)
+    ready = calibrated_entry(client, headers)
+    neighbor = prepare(client, headers).json["state"]
+    url = call(client, headers, ready, "export").json["download"]
+    directory = root / ("review-" + ready["id"])
+    raw = directory / "observation.tar.bz2"
+    inode = raw.stat().st_ino
+    assert call(client, {}, ready, "reset").status_code == 403
+    assert call(client, headers, dict(ready, revision=0), "reset").status_code == 409
+    assert client.get(url).status_code == 200
+    reset = call(client, headers, ready, "reset").json["entry"]
+    assert reset["id"] == ready["id"] and reset["revision"] > ready["revision"]
+    assert reset["automatic_calibration"] and not reset["prepared"] and reset["job"] is None
+    assert list(directory.iterdir()) == [raw] and raw.stat().st_ino == inode
+    assert client.get(url).status_code == 404
+    assert call(client, headers, neighbor, "open").json["state"] == neighbor
+    assert call(client, headers, reset, "open").status_code == 202
+    fresh = wait_start(client, headers, reset).json["state"]
+    assert fresh["automatic_calibration"] and fresh["revision"] > reset["revision"]
+    assert all(not row["decisions"] and not row["final"] and row["factor"] is None
+               for row in fresh["polarizations"].values())
+
+
+@pytest.mark.parametrize("operation", ["reset", "single", "bulk"])
+def test_obsolete_export_cannot_publish_after_workflow_change(online, operation):
+    app, root, blocked, resume = online
+    client, headers = open_online(app)
+    ready = calibrated_entry(client, headers)
+    sender = app.test_client()
+    with sender.session_transaction() as session:
+        session["owner"] = headers["X-CSRF-Token"]
+    blocked.set()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(call, sender, headers, ready, "export")
+        try:
+            deadline = monotonic() + 4
+            while not list(root.glob("job-*/request.pickle")):
+                assert monotonic() < deadline
+                sleep(.01)
+            if operation == "bulk":
+                response = client.post("/review/disable-calibration", headers=headers)
+            elif operation == "single":
+                response = call(client, headers, ready, action="automatic_calibration", enabled=False)
+            else:
+                response = call(client, headers, ready, "reset")
+            assert response.status_code == 200
+        finally:
+            resume.set()
+        assert future.result(timeout=5).status_code == 409
+    assert not list(root.glob("review-*/result.fits"))
+
+
+@pytest.mark.parametrize("reset_running", [True, False])
+def test_pending_preparations_follow_bulk_and_reset(online, reset_running):
+    app, root, blocked, resume = online
+    client, headers = open_online(app)
+    blocked.set()
+    try:
+        for _ in range(3):
+            entry = add(client, headers, None).json["entry"]
+            assert call(client, headers, entry, "open").status_code == 202
+        deadline = monotonic() + 4
+        while not list(root.glob("job-*/request.pickle")):
+            assert monotonic() < deadline
+            sleep(.01)
+        running, queued, canceled = client.post("/review/disable-calibration", headers=headers).json["entries"]
+        assert running["job"]["status"] == "preparing" and queued["job"]["status"] == "queued"
+        reset = [running, canceled] if reset_running else [canceled]
+        for item in reset:
+            assert call(client, headers, item, "reset").status_code == 200
+    finally:
+        resume.set()
+    assert not wait_start(client, headers, queued).json["state"]["automatic_calibration"]
+    if not reset_running:
+        assert not wait_start(client, headers, running).json["state"]["automatic_calibration"]
+    for item in reset:
+        fresh = wait_start(client, headers, item).json["entry"]
+        assert fresh["job"] is None and not fresh["prepared"] and not fresh["automatic_calibration"]

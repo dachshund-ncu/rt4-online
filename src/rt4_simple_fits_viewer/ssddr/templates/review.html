@@ -36,7 +36,13 @@
       <form id="archive-form" action="{{ url_for('review_add') }}" method="post" enctype="multipart/form-data" data-csrf="{{ csrf_token }}">
         <input id="archive" name="archive" type="file" accept=".tar.bz2" multiple aria-label="RAW observation archives" hidden>
         <div class="workspace-panel">
-          <label id="table-preference"><input id="disable-tables" type="checkbox">Turn calibration off</label>
+          <div class="workspace-tools">
+            <div id="observation-tools">
+              <label id="table-preference"><input id="disable-tables" type="checkbox">Turn calibration off</label>
+              <button type="button" id="reset-reduction" class="danger">Reset reduction…</button>
+            </div>
+            <button type="button" id="disable-all" title="Calibrated observations will need to be finalized again">Disable calibration for all observations</button>
+          </div>
           <p id="workspace-counts"></p>
           <div id="archive-transfer" hidden>
             <div class="archive-transfer-heading"><span id="archive-transfer-stage" role="status"></span><span id="archive-transfer-percent" aria-hidden="true"></span></div>
@@ -62,6 +68,7 @@
       <header class="context-bar">
         <button id="back-workspace" type="button" class="primary">{{ icon('house-solid') }}Back to workspace</button>
         <span id="observation" class="context-text"></span>
+        <div id="active-tools"></div>
         <div id="view-tabs" class="context-actions" role="group" aria-label="Polarization view">
           <button type="button" id="pairs-tab">{{ icon('rotate-left-solid') }}Return to scan edit</button>
         </div>
@@ -171,6 +178,18 @@
     </section>
   </main>
   <footer id="status" role="status" aria-live="polite"></footer>
+  <dialog id="reset-dialog" aria-labelledby="reset-title">
+    <form method="dialog">
+      <h2 id="reset-title">Reset reduction?</h2>
+      <p id="reset-name"></p>
+      <p>This clears scan decisions, edits, calibration coefficients and the current FITS.
+        The uploaded RAW, observing mode and calibration preference will be kept.</p>
+      <div class="dialog-actions">
+        <button type="submit" value="cancel" autofocus>Cancel</button>
+        <button type="submit" value="reset" id="confirm-reset" class="danger">Reset reduction</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="fits-collection-dialog" aria-labelledby="fits-collection-title" aria-describedby="fits-collection-note">
     <form method="dialog">
       <h2 id="fits-collection-title">Download all FITS</h2>

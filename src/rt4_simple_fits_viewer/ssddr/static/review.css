@@ -124,7 +124,7 @@ summary:hover { background: var(--hover); }
 .workspace-bottom select { margin-left: 5px; min-width: 165px; }
 .workspace-actions { display: flex; justify-content: end; gap: 8px; margin-top: 7px; }
 .workspace-actions button:not(.primary), .dialog-actions button:not(.primary) { border-color: var(--outline); }
-.context-bar { display: flex; align-items: center; gap: 8px; min-height: 48px; margin: 12px 9px 8px; padding: 4px 8px; }
+.context-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 48px; margin: 12px 9px 8px; padding: 4px 8px; }
 .context-text { font-weight: 600; }
 .context-actions { margin-left: auto; display: flex; gap: 5px; }
 .context-actions + .context-actions { margin-left: 0; }
@@ -197,7 +197,11 @@ dialog dd { margin: 0; }
 #tables-error, #default-note, #calibration-download-note[data-kind="error"] { color: var(--danger); }
 #calibration-download-dialog { max-width: min(28rem, calc(100vw - 2rem)); }
 #fits-collection-dialog { max-width: min(28rem, calc(100vw - 2rem)); }
-#table-preference { align-self: start; display: flex; align-items: center; gap: 5px; }
+.workspace-tools, #observation-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+#disable-all { margin-left: auto; border-color: var(--outline); white-space: normal; }
+#reset-dialog { max-width: min(30rem, calc(100vw - 2rem)); overflow-wrap: anywhere; }
+#reset-name { font-weight: 600; }
+#table-preference { display: flex; align-items: center; gap: 5px; }
 #table-preference input { accent-color: var(--accent); }
 #download[aria-disabled="true"] { pointer-events: none; }
 #members-panel { width: min(72vw, 850px); height: min(45vh, 360px); }
@@ -206,7 +210,6 @@ dialog dd { margin: 0; }
     .reduction-grid { height: auto; }
     #scan-plots { grid-template-columns: minmax(0, 1fr); grid-template-rows: 29rem 23rem 14rem auto; }
     #summary-plots { grid-template-rows: 30rem 11rem; }
-    .context-bar { flex-wrap: wrap; }
 }
 @media (max-width: 590px) {
     .menu button, .menu label { white-space: normal; }

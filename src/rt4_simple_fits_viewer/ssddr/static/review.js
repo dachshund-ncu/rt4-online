@@ -86,13 +86,22 @@ function viewMemory() {
 
 function forgetEntry(id) {
     entries.delete(id);
+    if (selectedEntry === id) selectedEntry = entries.keys().next().value;
+    clearReduction(id);
+}
+
+function clearReduction(id) {
     if (openWhenReady === id) openWhenReady = undefined;
     views.delete(id);
     for (const cache of [scanCache, stackCache, ...plots.flatMap(plot => [plot.camera, plot.vertical, plot.hiddenSeries])]) {
         for (const key of cache.keys()) if (key.startsWith(id + '/')) cache.delete(key);
     }
-    if (selectedEntry === id) selectedEntry = entries.keys().next().value;
     if (state?.id === id) {
+        finalSelectionKey = firstBound = threshold = null;
+        pending = [];
+        finalFitPending = [];
+        renderedObservation = undefined;
+        scanFeedback();
         setProduct(null);
         ++requestNumber;
         state = undefined;
@@ -155,20 +164,25 @@ function paintArchiveSelection() {
         || (starting && openWhenReady === item.id);
     $('remove-archive').disabled = busy || !item || submittingStarts.has(item.id);
     $('archive').disabled = busy;
-    $('disable-tables').disabled = busy || starting;
+    $('disable-all').disabled = busy || !entries.size || submittingStarts.size > 0;
     $('observing-mode').disabled = busy || Boolean(item?.prepared) || starting;
     $('observing-mode').value = item?.observing_mode ?? defaultMode;
-    $('disable-tables').checked = !(item?.automatic_calibration ?? defaultCalibration);
     $('download-all').disabled = busy;
     paintEntryActions();
 }
 
 function paintEntryActions() {
     const item = activeEntry();
+    const tools = $('observation-tools');
+    const container = workspaceVisible ? document.querySelector('.workspace-tools') : $('active-tools');
+    if (tools.parentNode !== container) container.prepend(tools);
+    $('disable-tables').disabled = busy || isStarting(item);
+    $('disable-tables').checked = item ? !(item.automatic_calibration || item.calibrated) : !defaultCalibration;
+    $('reset-reduction').disabled = busy || !item || submittingStarts.has(item.id) || !(item.prepared || item.job);
     $('menu-properties').disabled = !item?.prepared;
     $('menu-tables').disabled = busy || !item?.prepared;
     $('menu-fetch-tables').disabled = busy || !item?.prepared;
-    $('menu-export').disabled = busy || !item?.completed;
+    $('download').disabled = $('menu-export').disabled = busy || !item?.completed;
 }
 
 function paintArchive() {
@@ -178,9 +192,9 @@ function paintArchive() {
         const jobLabel = {queued: 'Queued', preparing: 'Preparing observation…', failed: 'Preparation failed'}[item.job?.status];
         const cells = [item.filename, jobLabel || ['Not started', 'In progress', 'Completed'][statusIndex],
             observingLabel(item.observing_mode), item.source || '',
-            item.stage === 'Export' ? 'Final spectra' : item.stage ?
+            item.needs_finalization ? 'Needs finalization' : item.stage === 'Export' ? 'Final spectra' : item.stage ?
                 `${item.stage} · ${item.summary ? 'Final-spectrum editing' : 'Scan selection'}` : '',
-            item.automatic_calibration ? 'On' : 'Off'];
+            item.automatic_calibration ? 'On' : item.calibrated ? 'Override' : 'Off'];
         const line = document.createElement('tr');
         line.dataset.observation = item.id;
         line.tabIndex = 0;
@@ -261,7 +275,6 @@ function paintControls() {
     if (combined) {
         $('export-block').textContent = state.export_block || state.grid_warning || '';
         $('allow-grid').hidden = !state.grid_warning || state.index_pairing || !Object.values(state.polarizations).every(item => item.confirmed);
-        $('download').disabled = busy || Boolean(state.export_block);
         $('export-calibration').textContent = ['LHC', 'RHC'].map(name => {
             const current = state.polarizations[name];
             return current.confirmed ? `${name} · BBC ${current.bbc} · ${calibrationLabel(current)}` : '';
@@ -522,9 +535,18 @@ function failed(error, identifier = state?.id) {
     const replacement = error.result?.state || error.result?.entry;
     if (replacement && replacement.id === identifier) {
         entries.set(identifier, replacement);
-        if (state?.id === identifier && replacement.prepared) {
+        // A reset keeps the observation ID. A later preparation has new pair IDs.
+        if (!replacement.prepared || (state?.id === identifier && state.pairs[0].id !== replacement.pairs[0].id)) {
+            clearReduction(identifier);
+        } else if (state?.id === identifier) {
             rememberState(replacement);
             $('exported-name').value = '';
+            if (mode === 'combined' && state.stage !== 'Export') {
+                pol = state.stage;
+                pair = viewMemory().pairs[pol] || state.pairs[0].id;
+                mode = row().summary ? 'final' : 'scan';
+                changeTool('fit');
+            }
             if (mode === 'final' && !row().summary) mode = 'scan';
             clearPlots();
             if (!workspaceVisible) preview();
@@ -723,7 +745,8 @@ function resume() {
     if (state.stage === 'Export' && previousMode !== 'scan' && previousMode !== 'final') {
         navigate('Export');
     } else {
-        const name = previousPol && (previousPol === 'LHC' || state.rhc_unlocked) ? previousPol : state.stage;
+        const restorePol = previousMode !== 'combined' && previousPol && (previousPol === 'LHC' || state.rhc_unlocked);
+        const name = restorePol ? previousPol : state.stage;
         if (name === 'Export') navigate('Export');
         else navigate(name, state.polarizations[name].summary && previousMode !== 'scan' ? 'final' : 'scan');
     }
@@ -799,7 +822,10 @@ async function command(action, fields = {}, advance = false) {
         busy = false;
     }
     if (!result) { paintControls(); updateApply(); preview(); return; }
-    if (action === 'confirm') { navigate(state.stage, 'scan'); return; }
+    if (action === 'confirm') {
+        navigate(state.stage, state.needs_finalization && state.polarizations[state.stage]?.summary ? 'final' : 'scan');
+        return;
+    }
     if (action === 'bbc' && fields.pol === pol) {
         pair = viewMemory().pairs[pol] = state.pairs[0].id;
         threshold = null;
@@ -887,7 +913,9 @@ function watchStart(id) {
             await new Promise(resolve => setTimeout(resolve, 300));
             if (!entries.has(id)) return;
             const result = await json(`${review}/${id}/open`, {headers});
-            if (!entries.has(id)) return;
+            const current = entries.get(id);
+            if (!current) return;
+            if ((result.state || result.entry).revision < current.revision) continue;
             if (result.state) {
                 if (openWhenReady === id && selectedEntry === id && workspaceVisible && !busy) {
                     openWhenReady = undefined;
@@ -905,6 +933,7 @@ function watchStart(id) {
     })().catch(error => {
         const item = entries.get(id);
         if (!item) return;
+        if (error.result?.entry?.revision < item.revision) return;
         if (error.result?.entry) entries.set(id, error.result.entry);
         else if (error.result?.kind === 'gone') forgetEntry(id);
         if (openWhenReady === id) openWhenReady = undefined;
@@ -949,6 +978,7 @@ form.addEventListener('submit', async event => {
     } finally {
         submittingStarts.delete(item.id);
         if (workspaceVisible) paintArchive();
+        else paintEntryActions();
     }
 });
 
@@ -1226,27 +1256,103 @@ async function fetchCalibration() {
         }
     }
 }
-$('disable-tables').addEventListener('change', async event => {
-    const enabled = !event.target.checked;
-    const item = entries.get(selectedEntry);
-    if (!item) { defaultCalibration = enabled; return; }
-    if (!item.prepared) {
-        item.automatic_calibration = enabled;
-        paintArchive();
-        return;
-    }
+$('reset-reduction').addEventListener('click', async () => {
+    const item = activeEntry();
+    if (!item || busy) return;
+    const dialog = $('reset-dialog');
+    $('reset-name').textContent = item.filename;
+    dialog.returnValue = 'cancel';
+    dialog.showModal();
+    await new Promise(resolve => dialog.addEventListener('close', resolve, {once: true}));
+    if (dialog.returnValue !== 'reset') return;
     busy = true;
+    ++requestNumber;
     paintControls();
     try {
-        const reply = await callEntry(item, 'command', {action: 'automatic_calibration', enabled});
-        entries.set(item.id, reply.state);
-        if (state?.id === item.id) rememberState(reply.state);
-        message(enabled ? 'Calibration enabled.' : 'Calibration off. Review the affected summaries before downloading FITS.');
+        const {entry} = await callEntry(item, 'reset');
+        clearReduction(entry.id);
+        entries.set(entry.id, entry);
+        selectedEntry = entry.id;
+        message('Reduction reset. Start again with the uploaded RAW.');
     } catch (error) {
         failed(error, item.id);
     } finally {
         busy = false;
         paintControls();
+    }
+});
+
+function clearCalibrationView(id) {
+    for (const graph of [finalPlot, epochPlot, combinedPlot]) {
+        for (const key of graph.vertical.keys()) if (key.startsWith(id + '/')) graph.vertical.delete(key);
+    }
+    if (state?.id === id) {
+        setProduct(null);
+        $('exported-name').value = '';
+        clearPlots();
+    }
+}
+
+$('disable-all').addEventListener('click', async () => {
+    if (busy) return;
+    busy = true;
+    ++requestNumber;
+    paintControls();
+    try {
+        const result = await json(`${review}/disable-calibration`, {method: 'POST', headers});
+        const current = new Set(result.entries.map(item => item.id));
+        for (const id of entries.keys()) if (!current.has(id)) forgetEntry(id);
+        for (const item of result.entries) {
+            const old = entries.get(item.id);
+            if (old?.revision > item.revision) continue;
+            if (!item.prepared && !isStarting(item) && old) item.observing_mode = old.observing_mode;
+            if (item.revision !== old?.revision) {
+                clearCalibrationView(item.id);
+                if (state?.id === item.id) state = undefined;
+            }
+            entries.set(item.id, item);
+            if (isStarting(item)) watchStart(item.id);
+        }
+        selectedEntry ??= entries.keys().next().value;
+        message(result.entries.some(item => item.needs_finalization)
+            ? 'Calibration off for all observations. Finalize previously calibrated results again.'
+            : 'Calibration off for all observations.');
+    } catch (error) {
+        message(error.message, 'error');
+    } finally {
+        busy = false;
+        paintControls();
+    }
+});
+
+$('disable-tables').addEventListener('change', async event => {
+    const enabled = !event.target.checked;
+    const item = activeEntry();
+    if (!item) { defaultCalibration = enabled; return; }
+    busy = true;
+    ++requestNumber;
+    paintControls();
+    try {
+        const reply = await callEntry(item, 'command', {action: 'automatic_calibration', enabled});
+        if (reply.entry) {
+            entries.set(item.id, {...reply.entry, observing_mode: item.observing_mode});
+        } else {
+            clearCalibrationView(item.id);
+            if (state?.id === item.id) rememberState(reply.state);
+            else rememberOutline(reply.state);
+        }
+        message(enabled ? 'Calibration enabled.' : reply.state?.needs_finalization
+            ? 'Calibration off. Confirm the summaries again before downloading FITS.' : 'Calibration off.');
+    } catch (error) {
+        failed(error, item.id);
+    } finally {
+        busy = false;
+        paintControls();
+    }
+    if (!workspaceVisible && state?.id === item.id) {
+        if (mode === 'combined' && state.stage !== 'Export') navigate(state.stage, 'final');
+        else if (mode === 'final' && row().calibration_block) await command('summary');
+        else preview();
     }
 });
 $('menu-tables').addEventListener('click', () => {

@@ -12,7 +12,7 @@ from threading import RLock, Timer
 from time import monotonic
 
 from .archive import MAX_ARCHIVE_BYTES, MAX_FITS_BYTES, MAX_REVIEW_BYTES
-from .workspace import ReviewError, Workspace
+from .workspace import ReviewError, Workspace, transition
 
 
 MiB = 1024**2
@@ -28,7 +28,6 @@ WORKSPACE_TTL = 60 * 60
 @dataclass
 class Start:
     mode: str
-    calibration: bool
     queued_at: float = field(default_factory=monotonic)
     started_at: float | None = None
     status: str = "queued"
@@ -77,6 +76,8 @@ class Review:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
         meta = workspace.metadata
+        completed = workspace.export_block is None
+        previously_final = self.metadata.get("completed") or self.metadata.get("needs_finalization", False)
         self.metadata = dict(
             source=meta.get("source"), utc=meta.get("utc"), mjd=meta.get("mjd"),
             bbcs=meta.get("bbcs", []), pair_count=len(meta.get("pairs", ())),
@@ -84,7 +85,8 @@ class Review:
             calibration_warnings={name: row.calibration_warning for name, row in workspace.polarizations.items()
                                   if row.calibration_warning is not None},
             stage=workspace.stage, summary=workspace.stage != "Export" and workspace.pol(workspace.stage).summary,
-            completed=workspace.export_block is None,
+            completed=completed, needs_finalization=previously_final and not completed,
+            calibrated=any(row.factor is not None for row in workspace.polarizations.values()),
         )
         self.automatic_calibration = workspace.automatic_calibration
         self.revision += 1
@@ -97,6 +99,11 @@ class Review:
                     observing_mode=self.observing_mode, prepared=bool(self.metadata),
                     export_current=self.download is not None, automatic_calibration=self.automatic_calibration,
                     job=self.start.payload() if self.start else None, **self.metadata)
+
+    def revoke_product(self):
+        self.download = None
+        self.download_deadline = 0
+        self.result.unlink(missing_ok=True)
 
     def downloadable(self, token):
         return bool(token and self.download == token and self.download_deadline > monotonic() and self.result.is_file())
@@ -242,13 +249,48 @@ class Reviews:
             self.active.pop(owner)
         self._touch(owner)
 
+    def reset(self, entry):
+        # Called under the same lock as publication. A restarted observation
+        # keeps its identifier, so never reuse its earlier revision or Start.
+        self.pending.pop(entry.identifier, None)
+        entry.start = None
+        entry.revision += 1
+        entry.metadata.clear()
+        entry.revoke_product()
+        for name in ("first-view.json", "state.pickle"):
+            (entry.path / name).unlink(missing_ok=True)
+        snapshot = entry.path / "data"
+        if snapshot.exists():
+            rmtree(snapshot)
+
+    def set_calibration(self, entry, enabled):
+        if type(enabled) is not bool:
+            raise ReviewError("Choose whether to enable calibration.")
+        if not entry.metadata:
+            if entry.automatic_calibration != enabled:
+                entry.automatic_calibration = enabled
+                entry.revision += 1
+            return
+        candidate = entry.workspace
+        transition(candidate, {"action": "automatic_calibration", "enabled": enabled})
+        self.commit(entry, candidate)
+
+    def disable_calibration(self, owner):
+        with self.lock:
+            self._purge()
+            self._touch(owner)
+            entries = [item for item in self.entries.values() if item.owner == owner]
+            for item in entries:
+                if item.automatic_calibration or item.metadata.get("calibrated"):
+                    self.set_calibration(item, False)
+            return [item.outline() for item in entries]
+
     def commit(self, entry, workspace, previous=None):
         if previous is None:
             previous = entry.workspace
         if workspace != previous:
             changed = workspace.export_signature() != previous.export_signature()
+            if changed:
+                entry.revoke_product()
             entry.update(workspace)
             (entry.path / "first-view.json").unlink(missing_ok=True)
-            if changed:
-                entry.download = None
-                entry.result.unlink(missing_ok=True)
