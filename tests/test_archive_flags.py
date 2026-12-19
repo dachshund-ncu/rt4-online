@@ -204,6 +204,7 @@ def test_sidecar_is_read_once_on_open_and_matches_literal_posix_name(tmp_path, m
     monkeypatch.setattr(archive.ArchiveFile, "_open", track)
     client = create_app(config=config).test_client()
     client.get("/")
+    assert "3 manifest observations" in client.get("/archive").text
     assert not reads
     assert open_request(client, key).status_code == 200
     url = dataset_url(client)

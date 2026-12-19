@@ -65,20 +65,25 @@ def test_disabled_and_incomplete_archive():
     client = create_app().test_client()
     page = client.get("/").data
     assert b'open-archive' not in page and b'archive.js' not in page
+    assert client.get("/archive").status_code == 404
     assert open_request(client, "unknown").status_code == 404
     assert upload(client, SAMPLES[0]).status_code == 303
     with pytest.raises(archive.ArchiveConfigError, match="together"):
         create_app(config={"ARCHIVE_ROOT": SAMPLES[0].parent})
 
 
-def test_chooser_and_open_share_the_approvals(pilot):
+def test_catalogue_and_open_share_the_approvals(pilot):
     first, second, hidden = [d["dataset_id"] for d in entries(pilot)]
     app = create_app(config=pilot)
     client = app.test_client()
-    page = client.get("/").text
+    viewer = client.get("/").text
+    assert 'href="/archive"' in viewer and 'archive-dialog' not in viewer and first not in viewer
+    page = client.get("/archive").text
+    assert "Obejrzyj w RT4SV++ Web" in page and "upload-form" not in page
     assert page.index(second) < page.index(first)
-    assert "<strong>Beta</strong>" in page and "CH3OH 12178 · 1 observation" in page
-    assert "&lt;Demo&gt;" in page and "Alpha · CH3OH 6668 · 2 observations" in page
+    assert "<strong>Beta</strong>" in page and "CH3OH 12178" in page and "1 manifest observation" in page
+    assert "&lt;Demo&gt;" in page and "Alpha · CH3OH 6668" in page and "2 manifest observations" in page
+    assert "example/m_band" not in page and "another/x_band" not in page
     assert str(pilot["ARCHIVE_ROOT"]) not in page and hidden not in page and "Private" not in page
     assert open_request(client, hidden).status_code == 404
     assert open_request(client, [first, second]).status_code == 404
@@ -104,17 +109,63 @@ def test_chooser_and_open_share_the_approvals(pilot):
     assert (item["source"], item["filename"]) == ("Beta", "x.fits")
 
 
+def test_catalogue_uses_only_recorded_evidence(pilot):
+    manifest = pilot["ARCHIVE_MANIFEST"]
+    doc = json.loads(manifest.read_text())
+    entry, other, _ = doc["datasets"]
+    rows = entry["observations"]
+    for index, row in enumerate(rows):
+        row["header"].update(SRC_RA="01h", SRC_DEC=f"{index}d", RADESYS="FK5",
+                             EQUINOX=2000, AZ=98765, Z=12345, INSTRUME="<receiver>")
+        row["primary"] = {"TELESCOP": "Test dish"}
+    rows[0]["primary"].update(SRC_RA="02h", SRC_DEC="2d", RADECSYS="FK4", EQUINOX=1950)
+    entry["rest_frequencies_hz"] = [6668518000, 6668518070]
+    del other["observations"][0]["header"]
+    manifest.write_text(json.dumps(doc))
+    path = pilot["ARCHIVE_APPROVALS"]
+    pins = json.loads(path.read_text())
+    pins["approvals"][0].update(entry_sha256=digest(other))
+    pins["approvals"][1].update(entry_sha256=digest(entry), aliases=["<alias>"], catalogue_ids=["CAT 3"])
+    path.write_text(json.dumps(pins))
+    client = create_app(initial_fits=[SAMPLES[0]], config=pilot).test_client()
+    page = client.get("/archive").text
+    assert 'name="revision" value=""' in page
+    assert "&lt;alias&gt;" in page and "CAT 3" in page and "&lt;receiver&gt;" in page and "Test dish" in page
+    assert "Records differ" in page and "Frame FK5" in page and "Equinox 2000" in page
+    assert "Dec 0d" in page and "Dec 1d" in page and "Frame FK4" in page and "Equinox 1950" in page
+    summaries = page.split("<article", 1)[1]
+    assert "98765" not in summaries and "12345" not in summaries
+    assert "RA Unavailable" in page and "Dec Unavailable" in page
+    assert "6668518000 Hz" in page and "6668518070 Hz" in page
+    assert page.index("b.fits") < page.index("a.fits")
+    assert "MJD " + str(other["observations"][0]["mjd_utc"]) in page
+    assert open_request(client, entry["dataset_id"]).status_code == 200
+    current = dataset_url(client)
+    assert len(client.get(current).json["observations"]) == 2
+    assert current.rsplit("/", 1)[-1] in client.get("/archive").text
+    assert dataset_url(client) == current
+
+
+def test_direct_catalogue_visit_defers_cli_seed(pilot):
+    client = create_app(initial_fits=[SAMPLES[0]], config=pilot).test_client()
+    assert 'name="revision" value=""' in client.get("/archive").text
+    current = dataset_url(client)
+    assert client.get(current).json["observations"][0]["filename"] == SAMPLES[0].name
+    assert dataset_url(client) == current
+
+
 def test_manifest_and_approvals_are_cached_and_reads_deferred(pilot, monkeypatch):
     first = entries(pilot)[0]["dataset_id"]
     with monkeypatch.context() as patch:
         def unexpected_open(member):
             pytest.fail(f"Opened {member.filename} before selection")
 
-        patch.setattr(archive.ArchiveMember, "_open", unexpected_open)
+        patch.setattr(archive.ArchiveFile, "_open", unexpected_open)
         client = create_app(config=pilot).test_client()
         pilot["ARCHIVE_MANIFEST"].unlink()
         pilot["ARCHIVE_APPROVALS"].unlink()
         assert client.get("/").status_code == 200
+        assert "a.fits" in client.get("/archive").text
         assert open_request(client, "not-listed").status_code == 404
     assert open_request(client, first).status_code == 200
     assert client.get("/").status_code == 200
@@ -178,7 +229,7 @@ def test_invalid_config_and_documents_fail_at_startup(pilot):
 
 
 @pytest.mark.parametrize("issue", ["empty", "duplicate", "missing-id", "missing-digest", "label",
-                                   "short", "not-hex", "wrong-type", "extra-field"])
+                                   "short", "not-hex", "wrong-type", "extra-field", "aliases", "catalogue_ids"])
 def test_malformed_approvals(pilot, issue):
     path = pilot["ARCHIVE_APPROVALS"]
     doc = json.loads(path.read_text())
@@ -193,6 +244,10 @@ def test_malformed_approvals(pilot, issue):
         del approval["entry_sha256"]
     elif issue == "label":
         approval["display_label"] = " "
+    elif issue == "aliases":
+        approval["aliases"] = "Bad list"
+    elif issue == "catalogue_ids":
+        approval["catalogue_ids"] = [" "]
     elif issue == "extra-field":
         approval["object"] = "alias"
     else:
@@ -278,7 +333,7 @@ def test_unapproved_snapshot_does_not_affect_approval(pilot):
     hidden["object"] = "Alpha"
     manifest.write_text(json.dumps(doc))
     client = create_app(config=pilot).test_client()
-    assert hidden["dataset_id"] not in client.get("/").text
+    assert hidden["dataset_id"] not in client.get("/archive").text
     assert open_request(client, hidden["dataset_id"]).status_code == 404
     assert open_request(client, doc["datasets"][0]["dataset_id"]).status_code == 200
 

@@ -78,6 +78,7 @@ function registerViewerShortcuts({move, dynamicActive, blocked, cancelZoom}, sig
         `${shortcutLabel(item)} ${item.label.toLowerCase()}`).join(" · ");
 
     document.addEventListener("keydown", event => {
+        if (document.getElementById("viewer").hidden) return;
         if (event.defaultPrevented || event.isComposing || event.getModifierState("AltGraph") ||
             event.target.isContentEditable || event.target.closest?.("textarea, [role=textbox]")) return;
         const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;

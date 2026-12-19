@@ -1,27 +1,108 @@
 "use strict";
 
 (() => {
-    const dialog = document.getElementById("archive-dialog");
-    const form = document.getElementById("archive-form");
-    const status = document.getElementById("archive-status");
-    const submit = form.querySelector("[type=submit]");
-    const choices = form.querySelector("fieldset");
-    const cancel = document.getElementById("cancel-archive");
+    const viewer = document.getElementById("viewer");
+    const link = document.getElementById("open-archive");
+    const back = document.getElementById("return-viewer");
+    let page = document.getElementById("archive");
+    if (page) {
+        bindCatalogue(page);
+        return;
+    }
+    if (!viewer.dataset.datasetUrl) return;
 
-    document.getElementById("open-archive").addEventListener("click", () => {
+    // Keep an active viewer mounted so returning also restores zoom and selection.
+    const title = document.title;
+    function navigate() {
+        const browsing = location.pathname === link.pathname;
+        viewer.hidden = document.getElementById("viewer-actions").hidden =
+            document.getElementById("open-help").hidden = browsing;
+        page.hidden = back.hidden = !browsing;
+        document.title = browsing ? `Archive · ${title}` : title;
+        (browsing ? page.querySelector("input[type=search]") : link).focus();
+    }
+
+    let loading = false;
+    link.addEventListener("click", async event => {
+        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        if (loading) return;
+        loading = true;
+        try {
+            if (!page) {
+                const response = await fetch(link.href);
+                const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+                page = doc.getElementById("archive");
+                if (!response.ok || !page) {
+                    location.assign(link.href);
+                    return;
+                }
+                // A stale viewer must not silently acquire another tab's revision.
+                page.querySelector("[name=revision]").value = document.querySelector("#viewer-actions [name=revision]").value;
+                document.body.append(page);
+                bindCatalogue(page);
+                window.addEventListener("popstate", navigate);
+            }
+            history.pushState(null, "", link.href);
+            navigate();
+        } catch {
+            location.assign(link.href);
+        } finally {
+            loading = false;
+        }
+    });
+    back.addEventListener("click", event => {
+        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        history.back();
+    });
+})();
+
+function bindCatalogue(page) {
+    const form = page.querySelector("#archive-form");
+    const status = page.querySelector("#archive-status");
+    const submit = form.querySelector("[type=submit]");
+    const choices = page.querySelector("fieldset");
+    const search = page.querySelector("#archive-search");
+    const detail = page.querySelector(".archive-detail");
+    const empty = page.querySelector("#archive-empty");
+    const radios = [...choices.querySelectorAll("input")];
+
+    function select() {
+        const current = choices.querySelector(":checked");
+        detail.hidden = submit.disabled = !current;
+        empty.hidden = !!current;
         status.textContent = "";
-        dialog.showModal();
+        if (!current) return;
+        detail.querySelector("h2").textContent = current.parentNode.querySelector("strong").textContent;
+        const id = current.getAttribute("aria-controls");
+        for (const article of detail.querySelectorAll("article")) article.hidden = article.id !== id;
+    }
+
+    function filter() {
+        const query = search.value.trim().toLowerCase();
+        for (const radio of radios) {
+            const row = radio.parentNode;
+            const match = (row.textContent + " " + row.dataset.search).toLowerCase().includes(query);
+            row.hidden = radio.disabled = !match;
+            if (!match) radio.checked = false;
+        }
+        const first = radios.find(radio => !radio.disabled);
+        if (first && !choices.querySelector(":checked")) first.checked = true;
+        select();
+    }
+    search.addEventListener("input", filter);
+    choices.addEventListener("change", select);
+    // Enter on a radio must not implicitly activate the form's submit button.
+    choices.addEventListener("keydown", event => {
+        if (event.key === "Enter") event.preventDefault();
     });
-    cancel.addEventListener("click", () => dialog.close());
-    dialog.addEventListener("cancel", event => {
-        if (cancel.disabled) event.preventDefault();
-    });
-    form.addEventListener("change", () => { submit.disabled = !form.checkValidity(); });
+    filter();
     form.addEventListener("submit", async event => {
         event.preventDefault();
         if (submit.disabled) return;
         const body = new URLSearchParams(new FormData(form));
-        choices.disabled = submit.disabled = cancel.disabled = true;
+        choices.disabled = search.disabled = submit.disabled = true;
         status.textContent = "Verifying and opening archive observations…";
         try {
             const response = await fetch(form.action, {method: "POST", body, headers: {Accept: "application/json"}});
@@ -34,9 +115,9 @@
         } catch {
             status.textContent = "Could not confirm the archive load. Reload the page to check your workspace.";
         }
-        choices.disabled = submit.disabled = cancel.disabled = false;
+        choices.disabled = search.disabled = submit.disabled = false;
     });
-})();
+}
 
 (() => {
     const dialog = document.getElementById("archive-flags");

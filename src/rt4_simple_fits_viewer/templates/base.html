@@ -3,27 +3,70 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>{{ brand.name }}</title>
+    <title>{% if archive_page %}Archive · {% endif %}{{ brand.name }}</title>
     <script src="{{ url_for('static', filename='scripts/theme.js') }}"></script>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/viewer.css') }}">
     <link rel="icon" href="{{ url_for('static', filename=brand.icon) }}" type="image/svg+xml">
-    <script defer src="{{ url_for('static', filename='scripts/shortcuts.js') }}"></script>
-    {% if dataset_url %}
-        <script defer src="{{ url_for('static', filename='scripts/color_scale.js') }}"></script>
-        <script defer src="{{ url_for('static', filename='scripts/science_arrays.js') }}"></script>
-        <script defer src="{{ url_for('static', filename='scripts/plot_geometry.js') }}"></script>
-        <script defer src="{{ url_for('static', filename='scripts/plot_frame.js') }}"></script>
-        <script defer src="{{ url_for('static', filename='scripts/heatmap_gl.js') }}"></script>
-        <script defer src="{{ url_for('static', filename='scripts/dynamic_plot.js') }}"></script>
-        <script defer src="{{ url_for('static', filename='scripts/line_plot.js') }}"></script>
-        <script defer src="{{ url_for('static', filename='scripts/downloads.js') }}"></script>
-        <script defer src="{{ url_for('static', filename='scripts/periodicity_export.js') }}"></script>
-        <script defer src="{{ url_for('static', filename='scripts/periodicity.js') }}"></script>
-        <script defer src="{{ url_for('static', filename='scripts/viewer.js') }}"></script>
+    {% if archive_enabled %}
+    <script defer src="{{ url_for('static', filename='scripts/archive.js') }}"></script>
     {% endif %}
-    <script defer src="{{ url_for('static', filename='scripts/loading.js') }}"></script>
+    {% if not archive_page %}
+        <script defer src="{{ url_for('static', filename='scripts/shortcuts.js') }}"></script>
+        {% if dataset_url %}
+            <script defer src="{{ url_for('static', filename='scripts/color_scale.js') }}"></script>
+            <script defer src="{{ url_for('static', filename='scripts/science_arrays.js') }}"></script>
+            <script defer src="{{ url_for('static', filename='scripts/plot_geometry.js') }}"></script>
+            <script defer src="{{ url_for('static', filename='scripts/plot_frame.js') }}"></script>
+            <script defer src="{{ url_for('static', filename='scripts/heatmap_gl.js') }}"></script>
+            <script defer src="{{ url_for('static', filename='scripts/dynamic_plot.js') }}"></script>
+            <script defer src="{{ url_for('static', filename='scripts/line_plot.js') }}"></script>
+            <script defer src="{{ url_for('static', filename='scripts/downloads.js') }}"></script>
+            <script defer src="{{ url_for('static', filename='scripts/periodicity_export.js') }}"></script>
+            <script defer src="{{ url_for('static', filename='scripts/periodicity.js') }}"></script>
+            <script defer src="{{ url_for('static', filename='scripts/viewer.js') }}"></script>
+        {% endif %}
+        <script defer src="{{ url_for('static', filename='scripts/loading.js') }}"></script>
+    {% endif %}
 </head>
 <body>
+{% from "_loader.html" import icon %}
+<header class="app-header flex flex-wrap items-center justify-between gap-2">
+    <div class="flex min-w-0 flex-wrap items-center gap-2">
+        <span class="app-name flex items-center gap-2">
+            <img src="{{ url_for('static', filename=brand.icon) }}" alt="" width="24" height="24">
+            <strong>{{ brand.name }}</strong>
+        </span>
+        {% if archive_enabled %}
+        <a class="control" id="return-viewer" href="{{ url_for('main.index') }}" {% if not archive_page %}hidden{% endif %}>Back to viewer</a>
+        {% endif %}
+        {% if not archive_page %}
+        <div id="viewer-actions" class="flex flex-wrap items-center gap-2">
+            {% if archive_enabled %}
+            <a class="control" id="open-archive" href="{{ url_for('main.archive_catalogue') }}">Archive</a>
+            {% endif %}
+            {% if dataset_url %}
+            <button type="button" id="open-loader" class="control">{{ icon('folder-open') }} Open Dataset…</button>
+            <button type="button" id="back-to-welcome" class="control" data-shortcut="welcome">Back to Welcome</button>
+            <form action="{{ url_for('main.close_dataset') }}" method="post">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <input type="hidden" name="revision" value="{{ revision }}">
+                <button type="submit" class="control">{{ icon('log-out') }} Close Dataset</button>
+            </form>
+            {% endif %}
+        </div>
+        {% endif %}
+    </div>
+    <div class="flex items-center gap-3">
+        <span class="institution" title="{{ brand.university }}"><strong>{{ brand.institution }}</strong> <span aria-hidden="true">|</span> {{ brand.department }}</span>
+        <label class="flex items-center gap-1 text-xs">Theme
+            <select id="theme-select" class="control">
+                <option value="light">Light</option>
+                <option value="dark">Dark</option>
+            </select>
+        </label>
+        {% if not archive_page %}<button id="open-help" type="button" class="control">Help</button>{% endif %}
+    </div>
+</header>
     {% block content %}{% endblock %}
 </body>
 </html>

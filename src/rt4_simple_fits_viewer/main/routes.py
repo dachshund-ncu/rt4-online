@@ -22,6 +22,14 @@ BRAND = {
 }
 
 
+def ensure_session():
+    if "workspace" not in session:
+        session["workspace"] = token_hex(32)
+        session["csrf"] = token_hex(32)
+        if current_app.config["INITIAL_FITS"]:
+            session["seed_pending"] = True
+
+
 def current_revision():
     owner = session.get("workspace")
     if owner is None:
@@ -63,7 +71,7 @@ def render_view(revision=None, message=None, status=200):
         dataset_url = url_for("api.dataset", dataset_id=revision.dataset.id, revision=revision.revision)
     return render_template(
         "index.html", brand=BRAND, dataset_url=dataset_url,
-        archive_choices=current_app.extensions.get("archive"),
+        archive_enabled="archive" in current_app.extensions,
         flag_count=len(revision.flags.excluded) if revision and revision.flags else None,
         revision=revision.revision if revision else "",
         csrf=session.get("csrf", ""), message=message,
@@ -90,18 +98,16 @@ def no_cache_view(response):
 
 @bp.get("/")
 def index():
-    if "workspace" not in session:
-        session["workspace"] = token_hex(32)
-        session["csrf"] = token_hex(32)
-        initial = current_app.config["INITIAL_FITS"]
-        if initial:
-            try:
-                return render_view(admit("", initial))
-            except ViewerError as exc:
-                return render_view(message=str(exc), status=exc.status)
-            except MemoryError:
-                return render_view(message="The server ran out of memory while loading the dataset.", status=503)
-    return render_view(current_revision())
+    ensure_session()
+    current = current_revision()
+    if session.pop("seed_pending", False) and current is None:
+        try:
+            return render_view(admit("", current_app.config["INITIAL_FITS"]))
+        except ViewerError as exc:
+            return render_view(message=str(exc), status=exc.status)
+        except MemoryError:
+            return render_view(message="The server ran out of memory while loading the dataset.", status=503)
+    return render_view(current)
 
 
 def upload_error(message, status, code=None, details=None):
@@ -168,6 +174,20 @@ def load_fits_file():
     if request.accept_mimetypes.best_match(["text/html", "application/json"]) == "application/json":
         return jsonify(location=url_for("main.index"), **({"excluded": excluded, "remaining": len(uploads)} if flags else {}))
     return redirect(url_for("main.index"), code=303)
+
+
+@bp.get("/archive")
+def archive_catalogue():
+    archive = current_app.extensions.get("archive")
+    if not archive:
+        abort(404)
+    # A direct visit establishes ownership but leaves any CLI seed for the viewer.
+    ensure_session()
+    current = current_revision()
+    return render_template(
+        "archive.html", brand=BRAND, archive_enabled=True, archive_page=True,
+        archive_choices=archive, csrf=session["csrf"], revision=current.revision if current else "",
+    )
 
 
 @bp.post("/archive/open")

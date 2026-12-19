@@ -1,4 +1,4 @@
-"""Open the local G107 pilot in Firefox and compare its live RT4B data to disk."""
+"""Exercise the approved catalogue in Firefox and compare G107 live RT4B data to disk."""
 
 import argparse
 import json
@@ -54,45 +54,92 @@ def viewport(browser):
     return browser.js("return document.querySelector('#dynamic-spectrum-chart').scientificPlot.frame.range.x")
 
 
+# Run the real CLI with a test-only record of file opens and revision changes.
+OBSERVE = """
+import runpy
+import sys
+from rt4_simple_fits_viewer.workspaces import Workspaces
+
+log = open(sys.argv[1], "w", buffering=1)
+del sys.argv[:2]
+
+def observe(event, args):
+    if event == "open" and isinstance(args[0], str) and args[0].endswith((".fits", "flagged_obs.dat")):
+        print(args[0], file=log)
+
+sys.addaudithook(observe)
+replace = Workspaces.replace
+def track(*args, **kwargs):
+    revision = replace(*args, **kwargs)
+    print("revision", revision.revision if revision else "-", file=log)
+    return revision
+Workspaces.replace = track
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+
 def choose_archive(browser):
     browser.click("#open-archive")
-    assert browser.js("return document.querySelectorAll('#archive-dialog input[type=radio]').length") == 1
-    assert browser.js("return document.querySelector('#archive-dialog strong').textContent") == "G107 / 6.7 GHz"
-    assert "g107p29 · CH3OH 6668 · 3,339 observations" in browser.js(
-        "return document.querySelector('#archive-dialog .muted').textContent")
-    browser.click("#archive-dialog input[type=radio]")
-    browser.click("#archive-form button[type=submit]")
+    browser.until("return location.pathname === '/archive' && !!document.querySelector('#archive:not([hidden])')",
+                  "Archive page did not appear")
+    assert not browser.js("return !!document.querySelector('#archive-dialog')")
+    assert browser.js("return document.querySelector('#archive-form button').textContent") == "Obejrzyj w RT4SV++ Web"
 
 
-def failed_replacement(browser):
-    browser.until(PLOTS_READY, "Seed dataset did not render")
-    browser.choose_observation(2)
-    browser.until(f"return document.querySelector('#active-filename-badge').textContent === '{SAMPLES[1].name}'",
-                  "Selection did not change")
-    browser.click("#dynamic-spectrum-chart [data-plot-action=in]")
-    zoomed = viewport(browser)
-    current = browser.js("return document.querySelector('#viewer').dataset.datasetUrl")
-    choose_archive(browser)
-    browser.until("return document.querySelector('#archive-status').textContent.includes('missing')",
-                  "Missing archive member was not reported")
-    browser.click("#cancel-archive")
-    assert browser.js("return document.querySelector('#viewer').dataset.datasetUrl") == current
-    assert browser.js("return document.querySelector('#active-filename-badge').textContent") == SAMPLES[1].name
-    assert viewport(browser) == zoomed
-    print("A missing archive member left the zoom, selection and revision intact.", flush=True)
-
-
-def archive(browser, url, args):
-    entries = json.loads(args.manifest.read_text())["datasets"]
-    entry, = [d for d in entries if (d["object"], d["transition"]) == ("g107p29", "CH3OH 6668")]
+def check_summary(browser, entry):
     rows = entry["observations"]
-    assert len(rows) == 3339
-    if "flag_file" in entry:
-        assert entry["flag_file"]["path"] == "107.29+5.64/m_band/flagged_obs.dat"
-        rows = [r for r in rows if Path(r["path"]).name != "g107p29_59967885.fits"]
-        assert len(rows) == 3338
-    if args.desktop_filenames:
-        assert [Path(r["path"]).name for r in rows] == args.desktop_filenames.read_text().splitlines()
+    assert browser.js("return document.querySelector('#archive :checked').value") == entry["dataset_id"]
+    text = browser.js("return document.querySelector('.archive-detail').innerText")
+    assert entry["object"] in text and entry["transition"] in text
+    assert f'{len(rows):,} manifest observations' in text and "before flag filtering" in text
+    assert rows[0]["header"]["DATE-OBS"] in text and "Records differ" in text
+    assert "6668518000 Hz" in text and "6668518070 Hz" in text
+    assert browser.js("""
+        return [...document.querySelectorAll('#archive article:not([hidden]) tbody tr')]
+            .map(row => [...row.cells].map(cell => cell.textContent));
+    """) == [[r["header"]["DATE-OBS"], Path(r["path"]).name] for r in reversed(rows[-5:])]
+    assert all(r["header"][k] in text for r in rows for k in ("SRC_RA", "SRC_DEC"))
+    assert "m_band/" not in text
+
+
+def browse(browser, entry, cep, log, screenshots=None):
+    current = browser.js("return document.querySelector('#viewer').dataset.datasetUrl")
+    before = log.read_text()
+    choose_archive(browser)
+    assert browser.js("return document.querySelectorAll('#archive input[type=radio]').length") == (2 if cep else 1)
+    assert "xcepa" not in browser.js("return document.querySelector('#archive').textContent")
+    browser.click(f'#archive input[value="{entry["dataset_id"]}"]')
+    check_summary(browser, entry)
+    if screenshots:
+        browser.screenshot(screenshots / "archive-wide.png")
+    if cep:
+        browser.click(f'#archive input[value="{cep["dataset_id"]}"]')
+        check_summary(browser, cep)
+        browser.key("\ue007")  # Enter on a radio must not open the snapshot.
+        browser.key("Up")
+        check_summary(browser, entry)
+        browser.command("WebDriver:SetWindowRect", width=390, height=800)
+        browser.command("WebDriver:ElementSendKeys", id=browser.element("#archive-search"), text="cepa")
+        check_summary(browser, cep)
+        assert browser.js("return document.documentElement.scrollWidth <= innerWidth")
+        if screenshots:
+            browser.screenshot(screenshots / "archive-narrow.png")
+        browser.command("WebDriver:ElementSendKeys", id=browser.element("#archive-search"), text="xxx")
+        assert browser.js("return !document.querySelector('#archive-empty').hidden && document.querySelector('#archive-form button').disabled")
+        browser.js("const q=document.querySelector('#archive-search'); q.value=''; q.dispatchEvent(new Event('input'))")
+        browser.command("WebDriver:SetWindowRect", width=1440, height=920)
+        if current:
+            browser.click(f'#archive input[value="{cep["dataset_id"]}"]')
+            check_summary(browser, cep)
+        else:
+            check_summary(browser, entry)
+    assert browser.js("return document.querySelector('#archive-form [name=revision]').value") == current.rsplit("/", 1)[-1]
+    assert log.read_text() == before
+    print("Catalogue browsing: zero FITS opens, zero sidecar opens and zero revision changes.", flush=True)
+
+
+def open_selected(browser, entry, log):
+    before = log.read_text()
     browser.js("""
         const posts = [];
         const original = window.fetch;
@@ -110,13 +157,69 @@ def archive(browser, url, args):
             return send.call(this, body);
         };
     """)
-    choose_archive(browser)
-    wait_for(lambda: browser.js(PLOTS_READY), "G107 did not render", timeout=90)
+    browser.click("#archive-form button[type=submit]")
+    wait_for(lambda: browser.js("if (location.pathname !== '/') return false;" + PLOTS_READY),
+             "Archive dataset did not render", timeout=90)
     assert browser.js("return JSON.parse(sessionStorage.getItem('archive-posts'))") == [
         ["/archive/open", True, ["csrf", "dataset_id", "revision"], entry["dataset_id"]]]
     assert not browser.js("return sessionStorage.getItem('archive-xhr')")
+    events = log.read_text()[len(before):].splitlines()
+    assert events.count("flagged_obs.dat") == int("flag_file" in entry)
+    assert [e for e in events if "/" not in e and e.endswith(".fits")] == [
+        Path(r["path"]).name for r in entry["observations"]]
+    revision = browser.js("return document.querySelector('#viewer').dataset.datasetUrl.split('/').pop()")
+    assert [e for e in events if e.startswith("revision ")] == ["revision " + revision]
+    print(f'{entry["object"]} opened with one form-encoded POST and no FITS upload.', flush=True)
+
+
+def failed_replacement(browser):
+    browser.until(PLOTS_READY, "Seed dataset did not render")
+    browser.choose_observation(2)
+    browser.until(f"return document.querySelector('#active-filename-badge').textContent === '{SAMPLES[1].name}'",
+                  "Selection did not change")
+    browser.click("#dynamic-spectrum-chart [data-plot-action=in]")
+    zoomed = viewport(browser)
+    current = browser.js("return document.querySelector('#viewer').dataset.datasetUrl")
+    choose_archive(browser)
+    browser.click("#archive-form button[type=submit]")
+    browser.until("return document.querySelector('#archive-status').textContent.includes('missing')",
+                  "Missing archive member was not reported")
+    assert browser.js("return location.pathname === '/archive' && !document.querySelector('.archive-detail').hidden")
+    browser.click("#return-viewer")
+    browser.until("return location.pathname === '/' && !document.querySelector('#viewer').hidden", "Did not return")
+    assert browser.js("return document.querySelector('#viewer').dataset.datasetUrl") == current
+    assert browser.js("return document.querySelector('#active-filename-badge').textContent") == SAMPLES[1].name
+    assert viewport(browser) == zoomed
+    print("A missing archive member left the zoom, selection and revision intact.", flush=True)
+
+
+def archive(browser, url, args, log):
+    entries = json.loads(args.manifest.read_text())["datasets"]
+    entry, = [d for d in entries if (d["object"], d["transition"]) == ("g107p29", "CH3OH 6668")]
+    rows = entry["observations"]
+    assert len(rows) == 3339
+    if "flag_file" in entry:
+        assert entry["flag_file"]["path"] == "107.29+5.64/m_band/flagged_obs.dat"
+        rows = [r for r in rows if Path(r["path"]).name != "g107p29_59967885.fits"]
+        assert len(rows) == 3338
+    if args.desktop_filenames:
+        assert [Path(r["path"]).name for r in rows] == args.desktop_filenames.read_text().splitlines()
+    approved = {a["dataset_id"] for a in json.loads(args.approvals.read_text())["approvals"]}
+    cep = next((d for d in entries if d["object"] == "cepa" and d["dataset_id"] in approved), None)
+    browse(browser, entry, cep, log, args.screenshots)
+    unapproved = next(d["dataset_id"] for d in entries if d["object"] == "xcepa")
+    assert unapproved not in approved
+    before = log.read_text()
+    browser.js("""
+        const form = document.querySelector('#archive-form');
+        const body = new URLSearchParams(new FormData(form));
+        body.set('dataset_id', arguments[0]);
+        fetch(form.action, {method: "POST", body}).then(r => window.unapprovedStatus = r.status);
+    """, unapproved)
+    browser.until("return window.unapprovedStatus === 404", "Unapproved xcepa was not rejected")
+    assert log.read_text() == before
+    open_selected(browser, entry, log)
     assert browser.js("return document.querySelector('#observation-options').length") == len(rows)
-    print("G107 opened with a single form-encoded POST and no FITS upload.", flush=True)
 
     initial = viewport(browser)
     browser.click("#dynamic-spectrum-chart [data-plot-action=in]")
@@ -152,6 +255,20 @@ def archive(browser, url, args):
         compare_session(browser, url, entry["observations"][1:], args.root)
         print("Restoring the archived observation and excluding the first observation passed.", flush=True)
 
+    if cep:
+        browse(browser, entry, cep, log)
+        open_selected(browser, cep, log)
+        browser.click("#open-archive-flags")
+        browser.until("return document.querySelectorAll('#archive-flags label').length === 1555", "Missing Cep A flags")
+        names = (args.root / cep["flag_file"]["path"]).read_text().splitlines()
+        expected = [Path(row["path"]).name for row in cep["observations"] if Path(row["path"]).name in names]
+        assert browser.js("""
+            return [...document.querySelectorAll('#archive-flags input:checked')]
+                .map(item => item.parentNode.textContent.split(' · ')[1]);
+        """) == expected
+        assert browser.js("return document.querySelector('#observation-options').length") == 1555 - len(expected)
+        print(f"Cep A opened with {len(expected)} pinned exclusions.", flush=True)
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -159,9 +276,12 @@ def main():
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--approvals", type=Path, required=True)
     parser.add_argument("--desktop-filenames", type=Path, help="Ordered Desktop survivors, one basename per line")
+    parser.add_argument("--screenshots", type=Path)
     parser.add_argument("--firefox", default="firefox")
     parser.add_argument("--launcher", type=Path, default=Path(sys.executable).with_name("rt4fv"))
     args = parser.parse_args()
+    if args.screenshots:
+        args.screenshots.mkdir(parents=True, exist_ok=True)
     browser_port = free_port()
     with TemporaryDirectory() as work:
         directory = Path(work)
@@ -210,12 +330,15 @@ user_pref("network.trr.mode", 5);
                             return False
 
                     browser.command("WebDriver:DeleteAllCookies")
-                    with process([str(args.launcher.absolute()), "--no-browser", "--port", str(port), *flags],
-                                 directory / "viewer.log", directory):
+                    command = [str(args.launcher.absolute()), "--no-browser", "--port", str(port), *flags]
+                    log = directory / "events.log"
+                    if mode == "archive":
+                        command = [str(args.launcher.absolute().with_name("python")), "-c", OBSERVE, str(log), *command]
+                    with process(command, directory / "viewer.log", directory):
                         wait_for(ready, "rt4fv did not start")
                         browser.command("WebDriver:Navigate", url=url)
                         if mode == "archive":
-                            archive(browser, url, args)
+                            archive(browser, url, args, log)
                         elif mode == "failure":
                             failed_replacement(browser)
                         else:

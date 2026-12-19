@@ -287,6 +287,79 @@
   .trace-swatch { flex: none; width: 12px; height: 8px; border-radius: 3px; }
   #flag-dialog { width: min(460px, calc(100vw - 24px)); }
   #flag-dialog select { width: 100%; margin: 10px 0; }
+  #archive {
+    display: grid;
+    grid-template-columns: minmax(255px, 28%) minmax(0, 1fr);
+    gap: 20px;
+    max-width: 1220px;
+    margin: auto;
+    padding: 24px;
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+  }
+  #archive h1, #archive h2 { font-size: 22px; font-weight: 650; }
+  #archive h3 { font-size: 16px; font-weight: 650; margin-top: 20px; }
+  #archive h3 span { font-size: 13px; font-weight: 400; }
+  .archive-list, .archive-detail {
+    border: 1px solid var(--outline);
+    border-radius: 12px;
+    background: var(--surface);
+    padding: 18px;
+    min-width: 0;
+  }
+  .archive-list { align-self: start; position: sticky; top: 12px; }
+  .archive-list > label { display: block; margin: 14px 0 5px; font-weight: 600; }
+  #archive-search { width: 100%; min-height: 36px; border-radius: 7px; }
+  .archive-list fieldset { margin-top: 12px; overflow: auto; max-height: max(160px, 100dvh - 265px); }
+  .archive-list fieldset label {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    padding: 10px;
+    border-radius: 7px;
+    cursor: pointer;
+    accent-color: var(--accent);
+  }
+  .archive-list fieldset label:hover { background: var(--panel); }
+  .archive-list label:has(:checked) { background: var(--selected); }
+  .archive-list label:focus-within { outline: 2px solid var(--focus); outline-offset: -2px; }
+  .archive-list .muted { display: block; font-size: 13px; }
+  .archive-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+  #archive-form button { min-height: 36px; padding-inline: 16px; font-weight: 650; }
+  #archive-status:not(:empty), .archive-warning { color: var(--warning); margin-top: 5px; }
+  .archive-metadata {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    padding-block: 15px;
+    margin-top: 14px;
+    border-block: 1px solid var(--outline);
+  }
+  .archive-metadata dt { color: var(--muted); font-size: 13px; }
+  .archive-metadata dd { font-weight: 550; }
+  .archive-positions > div {
+    display: grid;
+    grid-template-columns: repeat(5, auto);
+    gap: 4px 10px;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--outline);
+  }
+  #archive table { margin-top: 14px; width: 100%; table-layout: fixed; }
+  #archive caption, #archive th { text-align: left; font-weight: 600; }
+  #archive caption { padding-bottom: 6px; }
+  #archive th { background: var(--panel); font-size: 13px; }
+  #archive td, #archive th { padding: 5px 8px; border-bottom: 1px solid var(--outline); }
+  @media (max-width: 1080px) {
+    .archive-positions > div { grid-template-columns: 1fr 1fr; }
+    .archive-positions .muted { grid-column: 1 / -1; }
+  }
+  @media (max-width: 850px) {
+    #archive { grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 12px; }
+    .archive-list, .archive-detail { padding: 12px; }
+    .archive-list { position: static; }
+    .archive-list fieldset { max-height: 25dvh; }
+    .archive-metadata { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
   #archive-flags fieldset { height: min(42dvh, 360px); overflow: auto; min-width: 0; }
   #archive-flags label { padding: 4px; overflow-wrap: anywhere; }
   #archive-flags label:has(:checked) { background: var(--surface); font-weight: 650; }

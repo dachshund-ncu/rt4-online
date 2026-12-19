@@ -19,9 +19,20 @@ uv run --locked rt4fv \
   --archive-approvals docs/rt4-archive-approvals.example.json
 ```
 
-Open **Archive** in the header, select **G107 / 6.7 GHz**, then click **Open in RT4SV++**. The browser sends the dataset ID, session CSRF token and expected workspace revision to `/archive/open` in one form-encoded POST. The server reads the selected FITS from disk. A successful open publishes a new session-owned workspace revision. On failure the dialog displays an error and the existing plots stay available.
+The launcher defaults to `http://127.0.0.1:5000/`. Omit all three archive options for standalone mode. Run `uv run --locked rt4fv` for the welcome screen and browser upload, or `uv run --locked rt4fv 'sample_data/*.fits'` for a launcher-expanded glob. Archive controls are absent and both `/archive` and `/archive/open` return 404 in standalone mode.
 
-The launcher defaults to `http://127.0.0.1:5000/`. Omit all three archive options for standalone mode. Run `uv run --locked rt4fv` for the welcome screen and browser upload, or `uv run --locked rt4fv 'sample_data/*.fits'` for a launcher-expanded glob. Archive controls are absent and archive POSTs return 404 in standalone mode.
+### Browse the Archive
+
+Open **Archive** from the welcome screen or viewer header, or visit `/archive` directly. The [Archive page](../src/rt4_simple_fits_viewer/templates/archive.html) lists approved snapshots in operator order on the left and shows the selected summary on the right. On narrow screens the scrollable list sits above the summary. Search matches display names, original labels, transitions, approved aliases and catalogue identifiers without regard to case. Tab to the radio group and use the arrow keys to change selection. Tab again to reach **Obejrzyj w RT4SV++ Web**.
+
+The [server](../src/rt4_simple_fits_viewer/archive.py) builds summaries at startup after verifying each approved entry digest. The [browser](../src/rt4_simple_fits_viewer/static/scripts/archive.js) filters and switches summaries locally. No FITS or flag file is read and no revision is created while browsing. A direct visit also defers any CLI seed until the viewer is visited. From an active viewer, **Back to viewer** or browser Back returns to the mounted plots with the current observation, zoom and revision intact. A full reload recreates the page from the session's current revision.
+
+* The display name defaults to the literal FITS OBJECT. Each approved ID retains its own row. Neither the title nor a coordinate or filename match establishes physical identity. In particular, `cepa` and `xcepa` remain independent.
+* The page groups distinct recorded `SRC_RA` and `SRC_DEC` pairs with their declared frame and equinox, showing occurrence counts and warning when records differ. An observation with two different HDU declarations contributes once to each. Neither AZ nor Z supplies source coordinates. Equinox 2000.0 alone does not establish a frame.
+* The two documented CH3OH transition labels identify the molecule. The page preserves the full transition and individual rest settings in Hz. Telescope and instrument come from explicit snapshot fields or recorded TELESCOP and INSTRUME cards. Missing information is marked **Unavailable**. The two local entries lack frame, telescope, instrument, approved aliases and catalogue identifiers.
+* The count, inclusive UTC range and latest five observations are **manifest observations before flag filtering**. The page uses the validated observation order, newest first for the table, retaining equal epochs. It shows DATE-OBS or the recorded UTC MJD when the ISO card is absent. Only basenames reach the table.
+
+Only **Obejrzyj w RT4SV++ Web** opens a snapshot. The browser sends the dataset ID, session CSRF token and expected revision in one form-encoded POST to `/archive/open`. The usual admission, integrity and flag checks run on the server. Success replaces the session workspace and opens the viewer. Failure leaves the selected summary and error on screen and the previous workspace available. There is no FITS upload.
 
 ### Approvals file format
 
@@ -38,13 +49,14 @@ The launcher defaults to `http://127.0.0.1:5000/`. Omit all three archive option
 }
 ```
 
-Use a UTF-8 JSON object with `schema` equal to `rt4-archive-approvals-v1` and a nonempty `approvals` array. Use one object per approved dataset, in the desired chooser order. Unknown fields and duplicate JSON keys are rejected.
+Use a UTF-8 JSON object with `schema` equal to `rt4-archive-approvals-v1` and a nonempty `approvals` array. Use one object per approved dataset, in the desired catalogue order. Unknown fields and duplicate JSON keys are rejected.
 
 | Field | Requirement | Meaning |
 | --- | --- | --- |
 | `dataset_id` | Required, unique, nonblank string | Exact candidate ID. It must match one and only one manifest entry. |
 | `entry_sha256` | Required, 64 lowercase hexadecimal digits | Expected SHA-256 of that complete candidate entry, including ordered membership, metadata, file sizes, file hashes and any declared flag file. |
-| `display_label` | Optional, nonblank string | Chooser title only. The literal source label, transition and observation count remain visible. It does not alter FITS metadata, source identity or the digest. |
+| `display_label` | Optional, nonblank string | Catalogue title only. The literal source label, transition and observation count remain visible. It does not alter FITS metadata, source identity or the digest. |
+| `aliases`, `catalogue_ids` | Optional arrays of nonblank strings | Operator-approved, searchable display metadata for this entry only. They do not change the pin, membership or original OBJECT. |
 
 The ID persists across membership changes. The digest selects one snapshot of that ID. The [server and inspection command](../src/rt4_simple_fits_viewer/archive.py) both hash the UTF-8 bytes of `json.dumps(entry, sort_keys=True, separators=(",", ":"), allow_nan=False)` with Python's default ASCII escaping. This preserves the original pilot serialization for valid JSON. Array order matters, including the order of equal-MJD observations. Object key order and JSON file formatting do not affect the result. The SHA-256 of the entire manifest recorded below identifies the inventory run and cannot be used as an entry pin.
 
@@ -77,7 +89,32 @@ uv run --locked rt4-archive-inspect --manifest "$manifest" --dataset-id "$id"
 
 The generated manifest lives in the ignored `build/rt4-archive-pilot/` directory on this machine. Neither configuration file is implicitly supplied by the wheel. The server retains only approved choices and their ordered member lists. It never runs the initializer, scans directories or hashes FITS on startup or page views.
 
-On open, the [workspace route](../src/rt4_simple_fits_viewer/main/routes.py) checks the selected ID against the same approved collection used by the chooser. The [admission path](../src/rt4_simple_fits_viewer/datasets.py) enforces load concurrency, memory, temporary space, file, byte and sample limits. This Linux pilot opens relative paths beneath the configured root without following links. It checks regular-file type, byte count and SHA-256, then stages those same bytes one file at a time for SALSA and verifies the decoded UTC MJD. Only after every member passes and the expected revision still matches does the server replace the workspace. Archive paths stay server-side. The viewer reads only the approved FITS and any explicitly pinned flag file. It never follows paths in flag records or consults nearby lists, aliases or review files.
+On open, the [workspace route](../src/rt4_simple_fits_viewer/main/routes.py) checks the selected ID against the same approved collection used by the catalogue. The [admission path](../src/rt4_simple_fits_viewer/datasets.py) enforces load concurrency, memory, temporary space, file, byte and sample limits. This Linux pilot opens relative paths beneath the configured root without following links. It checks regular-file type, byte count and SHA-256, then stages those same bytes one file at a time for SALSA and verifies the decoded UTC MJD. Only after every member passes and the expected revision still matches does the server replace the workspace. Archive paths stay server-side. The viewer reads only the approved FITS and any explicitly pinned flag file. It never follows paths in flag records or consults nearby lists, aliases or review files.
+
+### Archive screen verification
+
+On 19 December 2026 the existing operator file approved both M-band entries in the flagged manifest. The following [Firefox test](../tests/browser_archive.py) used that pair unchanged. The optional screenshots directory receives the wide and narrow views.
+
+```sh
+uv run --locked python -m pytest -q
+node --test tests/*.test.cjs
+uv run --locked python tests/browser_archive.py \
+  --root /home/michu/Data/metvar_archive/fits_sources \
+  --manifest build/rt4-archive-flags/manifest.json \
+  --approvals build/operator-approvals.json \
+  --screenshots /tmp/rt4-archive-screen
+```
+
+A test-only Python audit hook in the launcher recorded FITS and sidecar opens. The harness also recorded successful workspace replacements. In Firefox 162.0 the event log stayed unchanged during browsing from welcome and again from an active G107 revision. Both runs switched between summaries by mouse and keyboard, checked the five most recent timestamps and basenames, and exercised narrow-screen search and an empty result. **Zero FITS opens, zero sidecar opens and zero revision changes** occurred in either interval. The unapproved `xcepa` entry was absent and a direct POST with its candidate ID returned 404 without a file open or replacement.
+
+| Approved entry | Distinct source positions | Manifest observations | Pinned exclusions | Viewer observations |
+| --- | ---: | ---: | ---: | ---: |
+| G107 / 6.7 GHz (`g107p29`) | 3 | 3,339 | 1 | 3,338 |
+| Cep A / 6.7 GHz (`cepa`) | 2 | 1,555 | 7 | 1,548 |
+
+Each action sent one form-encoded POST with the selected ID and no upload. The audit recorded the pinned sidecar once, all manifest FITS in order and one new revision for each open. Firefox checked the archived exclusions and active counts. The G107 RT4B comparisons and temporary flag changes described below also passed. A missing member under a disposable empty root left the error on the summary and preserved the seeded viewer's revision, selection and zoom. Separate standalone launches opened all five sample files via upload and CLI glob with no Archive navigation.
+
+All **162 application tests** and three Node suites passed. The [Flask regressions](../tests/test_archive.py) also cover disabled routes, escaping, incomplete and conflicting metadata, direct navigation, stale revisions and unapproved IDs. Pip with locked dependencies and an offline uv wheel installation passed dependency checks and served the approved catalogue with the packaged assets. The Firefox archive run also passed against the pip-installed launcher. The full standalone Firefox smoke suite passed, including replacement failures, shortcuts and downloads.
 
 ### Verification of the original unflagged pilot
 
@@ -140,7 +177,7 @@ uv run --locked rt4fv \
 
 Opening verifies the declared sidecar through the same no-follow file access as FITS. The parser receives exactly the bytes checked against its size and SHA-256. A missing, changed, unreadable or malformed declared file fails the open. Startup reads only configuration and manifest data. Every FITS, including an excluded occurrence, still passes integrity checks, resource limits and admission so that it can be restored. Desktop skips decoding excluded observations. Online retains them in memory and publishes only the active ordered selection to the existing science services.
 
-The Archive chooser shows the original count. **Flags (N)…** shows the current number excluded. Open it to search filenames, check or clear individual occurrences, or choose **Restore archived flags**. **Apply flags** creates a fresh revision in the owning session and resets plots and analysis. The revision-scoped `archive-flags` API lists original observation IDs, archived and current states, and a count of distinct unmatched keys. Changes require the signed session, CSRF token and expected revision. The selected IDs drive the ordinary dataset used for observation selection, spectra, light curves, diagnostics, averages, integration and exports. A failed edit leaves the previous revision intact. Reopening Archive verifies the snapshot anew and resets overrides. The viewer writes no flags, FITS or configuration files.
+The Archive summary shows the original count. **Flags (N)…** shows the current number excluded. Open it to search filenames, check or clear individual occurrences, or choose **Restore archived flags**. **Apply flags** creates a fresh revision in the owning session and resets plots and analysis. The revision-scoped `archive-flags` API lists original observation IDs, archived and current states, and a count of distinct unmatched keys. Changes require the signed session, CSRF token and expected revision. The selected IDs drive the ordinary dataset used for observation selection, spectra, light curves, diagnostics, averages, integration and exports. A failed edit leaves the previous revision intact. Opening the snapshot again with **Obejrzyj w RT4SV++ Web** verifies it anew and resets overrides. The viewer writes no flags, FITS or configuration files.
 
 ### Flag verification on the supplied copy
 

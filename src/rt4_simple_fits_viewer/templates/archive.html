@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block content %}
+<main id="archive">
+    <section class="archive-list" aria-labelledby="archive-title">
+        <h1 id="archive-title">Archive</h1>
+        <label for="archive-search">Search approved datasets</label>
+        <input id="archive-search" type="search" class="control" placeholder="Name, source or transition" autocomplete="off">
+        <fieldset aria-label="Approved datasets">
+            {% for id, choice in archive_choices.items() %}
+            <label data-search="{{ (choice.summary.aliases + choice.summary.catalogue_ids)|join(' ') }}">
+                <input type="radio" name="dataset_id" value="{{ id }}" form="archive-form"
+                       aria-controls="summary-{{ loop.index }}" required {% if loop.first %}checked{% endif %}>
+                <span>
+                    <strong>{{ choice.display_label or choice.source_label }}</strong>
+                    <span class="muted">{% if choice.display_label %}{{ choice.source_label }} · {% endif %}{{ choice.transition_label }}</span>
+                    <span class="muted">{{ "{:,}".format(choice.members|length) }} manifest observation{{ 's' if choice.members|length != 1 }}</span>
+                </span>
+            </label>
+            {% endfor %}
+        </fieldset>
+        <p role="status" id="archive-empty" hidden>No matching datasets.</p>
+    </section>
+    <section class="archive-detail" aria-label="Dataset summary">
+        <div class="archive-heading">
+            {% set first = archive_choices.values()|first %}
+            <h2 aria-live="polite">{{ first.display_label or first.source_label }}</h2>
+            <form id="archive-form" method="post" action="{{ url_for('main.open_archive') }}">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <input type="hidden" name="revision" value="{{ revision }}">
+                <button type="submit" class="control primary" lang="pl">Obejrzyj w RT4SV++ Web</button>
+            </form>
+        </div>
+        {% if revision %}<p class="muted">Opening this dataset will replace your current workspace.</p>{% endif %}
+        <p id="archive-status" role="status"></p>
+        {% for choice in archive_choices.values() %}
+        {% set summary = choice.summary %}
+        <article id="summary-{{ loop.index }}" {% if not loop.first %}hidden{% endif %}>
+            <dl class="archive-metadata">
+                <div><dt>Original source label (OBJECT)</dt><dd>{{ choice.source_label }}</dd></div>
+                <div><dt>Aliases</dt><dd>{{ summary.aliases|join(', ') or 'Unavailable' }}</dd></div>
+                <div><dt>Catalogue identifiers</dt><dd>{{ summary.catalogue_ids|join(', ') or 'Unavailable' }}</dd></div>
+                <div><dt>Molecule</dt><dd>{{ summary.molecule or 'Unavailable' }}</dd></div>
+                <div><dt>Transition</dt><dd>{{ choice.transition_label }}</dd></div>
+                <div><dt>Rest frequencies</dt><dd>
+                    {% for hz in summary.frequencies_hz %}<div>{{ hz|int if hz == hz|int else hz }} Hz</div>{% else %}Unavailable{% endfor %}
+                </dd></div>
+                <div><dt>Telescope</dt><dd>{{ summary.telescopes|join(', ') or 'Unavailable' }}</dd></div>
+                <div><dt>Instrument</dt><dd>{{ summary.instruments|join(', ') or 'Unavailable' }}</dd></div>
+            </dl>
+            <h3>Recorded source coordinates</h3>
+            {% if summary.coordinates|length > 1 %}
+            <p class="archive-warning">Records differ. All recorded combinations are shown.</p>
+            {% endif %}
+            <div class="archive-positions">
+                {% for position, count in summary.coordinates %}
+                <div>
+                    <span>RA {{ position.ra or 'Unavailable' }}</span>
+                    <span>Dec {{ position.dec or 'Unavailable' }}</span>
+                    <span>Frame {{ position.frame or 'Unavailable' }}</span>
+                    <span>Equinox {{ position.equinox or 'Unavailable' }}</span>
+                    <span class="muted">{{ "{:,}".format(count) }} observation{{ 's' if count != 1 }}</span>
+                </div>
+                {% endfor %}
+            </div>
+            <h3>{{ "{:,}".format(choice.members|length) }} manifest observation{{ 's' if choice.members|length != 1 }} <span class="muted">before flag filtering</span></h3>
+            <p>{{ summary.first_utc }} to {{ summary.recent[0][0] }} UTC</p>
+            <table>
+                <caption>Most recent manifest observations before flag filtering</caption>
+                <thead><tr><th scope="col">Timestamp (UTC)</th><th scope="col">Filename</th></tr></thead>
+                <tbody>
+                    {% for utc, filename in summary.recent %}
+                    <tr><td>{{ utc }}</td><td>{{ filename }}</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </article>
+        {% endfor %}
+    </section>
+</main>
+{% endblock %}

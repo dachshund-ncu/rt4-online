@@ -1,6 +1,7 @@
 """Validate server-approved snapshots from an RT4 dry-run manifest."""
 
 import argparse
+from collections import Counter
 from dataclasses import dataclass
 from hashlib import sha256
 import json
@@ -73,12 +74,34 @@ class ArchiveMember(ArchiveFile):
 
 
 @dataclass(frozen=True)
+class SourcePosition:
+    ra: str | None
+    dec: str | None
+    frame: str | None
+    equinox: str | None
+
+
+@dataclass(frozen=True)
+class ArchiveSummary:
+    aliases: tuple[str, ...]
+    catalogue_ids: tuple[str, ...]
+    coordinates: tuple[tuple[SourcePosition, int], ...]
+    molecule: str | None
+    frequencies_hz: tuple[int | float, ...]
+    telescopes: tuple[str, ...]
+    instruments: tuple[str, ...]
+    first_utc: str
+    recent: tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True)
 class ApprovedDataset:
     source_label: str
     transition_label: str
     display_label: str | None
     members: tuple[ArchiveMember, ...]
     flag_file: ArchiveFile | None
+    summary: ArchiveSummary
 
 
 def entry_sha256(entry):
@@ -110,6 +133,63 @@ def has_text(value):
     return isinstance(value, str) and bool(value.strip())
 
 
+def archive_summary(entry, approval):
+    """Reduce only the pinned evidence, keeping source positions paired."""
+    rows = entry["observations"]
+
+    def cards(row, field="header"):
+        value = row.get(field)
+        return value if isinstance(value, dict) else {}
+
+    def scalar(value):
+        if has_text(value) or type(value) in (float, int):
+            return str(value)
+        return None
+
+    def timestamp(row):
+        iso = cards(row).get("DATE-OBS")
+        return iso if has_text(iso) else f'MJD {row["mjd_utc"]}'
+
+    def position(header):
+        return SourcePosition(
+            scalar(header.get("SRC_RA")), scalar(header.get("SRC_DEC")),
+            scalar(header.get("RADESYS")) or scalar(header.get("RADECSYS")),
+            scalar(header.get("EQUINOX")),
+        )
+
+    def equipment(field, card):
+        values = [entry.get(field)]
+        values.extend(cards(row, hdu).get(card) for row in rows for hdu in ("header", "primary"))
+        return tuple(dict.fromkeys(value for value in values if has_text(value)))
+
+    positions = Counter()
+    frequencies = entry.get("rest_frequencies_hz")
+    settings = list(frequencies) if isinstance(frequencies, list) else []
+    for row in rows:
+        header = cards(row)
+        # Count each distinct declaration once per observation. Never pair
+        # coordinates from separate HDUs or substitute AZ and Z.
+        recorded = [position(hdu) for hdu in (header, cards(row, "primary"))
+                    if "SRC_RA" in hdu or "SRC_DEC" in hdu]
+        positions.update(dict.fromkeys(recorded or [position(header)], 1))
+        settings.append(header.get("FREQ"))
+    molecule = entry.get("molecule")
+    if not has_text(molecule):
+        # These are the pilot's two documented MOLECULE labels.
+        molecule = "CH3OH" if entry["transition"] in ("CH3OH 6668", "CH3OH 12178") else None
+    return ArchiveSummary(
+        aliases=tuple(approval.get("aliases", ())),
+        catalogue_ids=tuple(approval.get("catalogue_ids", ())),
+        coordinates=tuple(positions.items()),
+        molecule=molecule,
+        frequencies_hz=tuple(sorted({hz for hz in settings if type(hz) in (int, float) and hz > 0})),
+        telescopes=equipment("telescope", "TELESCOP"),
+        instruments=equipment("instrument", "INSTRUME"),
+        first_utc=timestamp(rows[0]),
+        recent=tuple((timestamp(row), Path(row["path"]).name) for row in reversed(rows[-5:])),
+    )
+
+
 def read_approvals(path):
     document = read_document(path, "approvals")
     if (not isinstance(document, dict) or document.get("schema") != "rt4-archive-approvals-v1"
@@ -123,13 +203,17 @@ def read_approvals(path):
         key = item["dataset_id"]
         if key in approvals:
             raise ArchiveConfigError(f"Duplicate archive approval for {key}.")
-        if item.keys() - {"dataset_id", "entry_sha256", "display_label"}:
+        if item.keys() - {"dataset_id", "entry_sha256", "display_label", "aliases", "catalogue_ids"}:
             raise ArchiveConfigError(f"Unexpected approval fields for {key}.")
         digest = item.get("entry_sha256")
         if not isinstance(digest, str) or not SHA256.fullmatch(digest):
             raise ArchiveConfigError(f"Approval for {key} requires entry_sha256 as 64 lowercase hex digits.")
         if "display_label" in item and not has_text(item["display_label"]):
             raise ArchiveConfigError(f"Approval for {key} requires a nonblank display_label when supplied.")
+        for field in ("aliases", "catalogue_ids"):
+            values = item.get(field, [])
+            if not isinstance(values, list) or not all(map(has_text, values)):
+                raise ArchiveConfigError(f"Approval for {key} requires {field} to be a list of nonblank strings.")
         approvals[key] = item
     return approvals
 
@@ -217,7 +301,7 @@ def configured_archive(config):
         flag = entry.get("flag_file")
         sidecar = ArchiveFile(root, Path(flag["path"]), flag["size_bytes"], flag["sha256"]) if flag else None
         archive[key] = ApprovedDataset(entry["object"], entry["transition"], approval.get("display_label"),
-                                       members, sidecar)
+                                       members, sidecar, archive_summary(entry, approval))
     return archive
 
 
