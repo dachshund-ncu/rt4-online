@@ -1,6 +1,6 @@
 """Review reduced observations against one immutable live generation."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -12,6 +12,7 @@ from zipfile import ZipFile
 from .archive import BAND_NAMES, FLAG_FILENAME, has_text
 from .archive_live import band_folder, fingerprint, metadata
 from .archive_pilot import BANDS, dataset_id
+from .archive_sources import BAND, History, alias, new_groups
 from .archive_write import directory, read_current
 from .datasets import ViewerError
 from .flags import exclusions
@@ -41,6 +42,8 @@ def available(archive, choices):
         return False
     if not archive.root.stat().st_mode & 0o222 or not os.access(archive.root, os.W_OK):
         return False
+    if not choices and archive.enabled is None:
+        return True
     for source in choices.values():
         folder = destination(source)
         if folder:
@@ -77,13 +80,20 @@ class Inventory:
         info = metadata(zipped, archive.root)
         self.flags = info.get("auxiliary", {}).get("flags", {})
         enabled_pairs = {(s.source_label, s.transition_label) for s in choices.values()}
-        locations = {}
+        self.creation = archive.enabled is None
+        self.history = History(archive.index, choices) if self.creation else None
+        self.locations = {}
+        self.aliases = {alias(value) for source in choices.values()
+                        for value in (*source.summary.aliases, *source.summary.catalogue_ids, source.display_label)
+                        if has_text(value)}
+        self.enabled_labels = {source.source_label for source in choices.values()}
         for name, item in json.loads(zipped.read("cache.json")).items():
             row = item["row"]
             label = row.get("header", {}).get("OBJECT")
             if has_text(label):
                 location = name.partition("/")[0]
-                if locations.setdefault(label, location) != location:
+                self.aliases.add(alias(label))
+                if self.locations.setdefault(label, location) != location:
                     self.ambiguous.add(label)
             key = identity(row)
             enabled = key and key[:2] in enabled_pairs
@@ -126,8 +136,12 @@ class Inventory:
             row["reasons"].append("OBJECT appears in multiple source directories.")
             return "Ambiguous"
         if key not in self.folders:
-            row["reasons"].append("No eligible live dataset for this exact OBJECT and transition.")
-            return "Requires review" if (label, line) in self.withheld else "Unassigned"
+            if (not self.creation or (label, line) in self.withheld or line not in BAND
+                    or label in self.locations and label not in self.enabled_labels):
+                row["reasons"].append("No eligible live dataset for this exact OBJECT and transition.")
+                return "Requires review"
+            row["dataset"] = key
+            return "New source"
         folder = self.folders[key]
         if not folder:
             row["reasons"].append("No unique verified band directory.")
@@ -154,7 +168,8 @@ class Inventory:
             return "Requires review"
         return "Ready"
 
-    def classify(self, entries):
+    def classify(self, entries, names):
+        candidates = defaultdict(list)
         counts, scopes = Counter(), {}
         requested = {row["path"] for row in entries.values()}
         rows = []
@@ -162,7 +177,25 @@ class Inventory:
             row = dict(original, id=identifier, reasons=original["reasons"].copy())
             row["status"] = self.propose(row, scopes, requested)
             rows.append(row)
+            if row["status"] == "New source" and ("file", row["sha256"]) not in self.matches:
+                candidates[row["dataset"]].append(row)
+
+        groups = new_groups(self, candidates, names)
+        for key, members in candidates.items():
+            group = groups[key]
+            for row in members:
+                row["group"] = key
+                row["band"] = BAND_NAMES[group["band"]]
+                if group["name"]:
+                    row["destination"] = str(Path(group["name"]) / group["band"] / row["path"])
+                if group["blocked"]:
+                    row["reasons"].append(group["blocked"])
+                elif group["existing"]:
+                    row["status"] = "New band"
+        by_time = defaultdict(list)
+        for row in rows:
             counts.update((kind, value) for kind, value in evidence(row) if value is not None)
+            by_time[identity(row)].append(row)
 
         def match(key):
             if key in self.matches:
@@ -179,7 +212,14 @@ class Inventory:
                 if collision:
                     row["status"] = "Filename conflict"
                     row["reasons"].append("Destination name conflicts with " + collision + ".")
-                if same_time:
+                if (same_time and row.get("group") and ("time", identity(row)) not in self.matches
+                        and row.get("destination") and not collision
+                        and all((item.get("dataset"), item.get("destination"), item.get("sha256"))
+                                in self.history.ties for item in by_time[identity(row)])):
+                    # Only a trusted previous generation can prove both exact occurrences coexisted.
+                    row["reasons"].append("Shared UTC MJD. Exact originals coexisted in the historical index.")
+                    groups[row["group"]]["restored"].append(row["path"])
+                elif same_time:
                     if row["status"] != "Filename conflict":
                         row["status"] = "Possible re-reduction"
                     row["reasons"].append("Same OBJECT, transition and UTC MJD as " + same_time + ".")
@@ -190,7 +230,9 @@ class Inventory:
                     row["reasons"].append("Some older index records lack spectral comparisons.")
             if row["status"] == "Ready":
                 row["reasons"].append("Exact OBJECT and transition match an eligible live dataset.")
-        return rows
+            if row["status"] in ("New source", "New band"):
+                groups[row["group"]]["count"] += 1
+        return rows, {k: group for k, group in groups.items() if group["count"]}
 
 
 class Catalogue:
@@ -213,6 +255,6 @@ class Catalogue:
                         self.current = Inventory(self.archive, choices, version, zipped)
             return self.current
 
-    def review(self, entries):
+    def review(self, entries, names):
         inventory = self.inventory()
-        return inventory, inventory.classify(entries)
+        return inventory, *inventory.classify(entries, names)

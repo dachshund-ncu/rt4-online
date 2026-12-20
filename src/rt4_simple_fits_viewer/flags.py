@@ -17,6 +17,11 @@ def basename(name):
 
 
 def exclusions(stream):
+    return set(flag_records(stream))
+
+
+def flag_records(stream):
+    """Yield every nonempty Desktop record, including repeated basenames."""
     raw = stream.read(MAX_FLAG_BYTES + 1)
     if len(raw) > MAX_FLAG_BYTES:
         raise ViewerError("flag_too_large", "Flag lists must be at most 1 MiB.", 413)
@@ -24,14 +29,12 @@ def exclusions(stream):
         lines = raw.decode("utf-8").split("\n")
     except UnicodeDecodeError:
         raise ViewerError("invalid_flags", "Flag list must contain UTF-8 text.") from None
-    names = set()
     for line in lines:
         line = line.removesuffix("\r")
         if any(ord(char) < 32 and char != "\t" for char in line):
             raise ViewerError("invalid_flags", "Flag list contains invalid control characters.")
         if line:
-            names.add(line.rsplit("/", 1)[-1])
-    return names
+            yield line.rsplit("/", 1)[-1]
 
 
 def unflagged(items, excluded, key):

@@ -7,7 +7,7 @@
         <div class="drop-zone" id="import-drop">
             <label for="import-picker" class="control picker">{{ icon('files') }} Choose files…</label>
             <input id="import-picker" class="sr-only" type="file" multiple>
-            <span>Drop reduced RT4 FITS files here. Up to {{ config.ARCHIVE_MAX_UPLOAD_FILES }} files, 4 MiB each and 256 MiB in total.</span>
+            <span>Drop up to {{ config.ARCHIVE_MAX_UPLOAD_FILES }} reduced FITS files (4 MiB each) and optional flagged_obs.dat lists (1 MiB each). 256 MiB total.</span>
         </div>
         <div class="import-tools">
             <progress id="import-progress" aria-label="Files checked" max="1" value="0"></progress>
@@ -16,6 +16,14 @@
             <button class="control" id="import-refresh">Refresh review</button>
         </div>
         <p id="import-transfer" class="muted"></p>
+        <section id="import-sources" hidden aria-label="New source and band review">
+            <div id="import-groups"></div>
+            <div class="import-tools">
+                <button class="control" id="import-check">Check directory names</button>
+                <span>Include the original flagged_obs.dat to preserve historical exclusions.</span>
+            </div>
+        </section>
+        <section id="import-flags" hidden aria-label="Flag list assignments"></section>
         <div id="import-list" tabindex="0">
             <table aria-label="Review observations">
                 <thead><tr><th>Include</th><th>Filename</th><th>Source</th><th>Observed (UTC)</th>
@@ -51,6 +59,7 @@
 <dialog id="import-confirm" aria-labelledby="confirm-title">
     <h2 id="confirm-title">Import observations permanently?</h2>
     <p></p><ul></ul>
+    <div id="import-flag-summary"></div>
     <p class="muted">This adds original files to the live archive. Unselected files will be discarded from staging.
         Open datasets will stay unchanged.</p>
     <div class="import-tools">

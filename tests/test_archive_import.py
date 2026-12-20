@@ -1,6 +1,7 @@
 """All filesystem effects are confined to pytest's private disposable archives."""
 
 from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
 from io import BytesIO
 import logging
 from shutil import copyfile
@@ -83,7 +84,7 @@ def test_import_mixed_batch_and_unchanged_viewer(tree, app, tmp_path, caplog):
     user.add(text)
     rows = {r["id"]: r for r in user.review()}
     assert [r["status"] for r in rows.values()] == [
-        "Ready", "Duplicate", "Filename conflict", "Unassigned", "Possible re-reduction", "Invalid",
+        "Ready", "Duplicate", "Filename conflict", "New source", "Possible re-reduction", "Invalid",
         "Requires review", "Invalid"]
     assert rows[one]["channels"] == 2048 and rows[one]["products"] == ["Pol 1", "Pol 2"]
     assert "a.fits" in str(rows[flagged]["reasons"])
@@ -481,7 +482,7 @@ def test_large_confirmation_is_bounded_and_checks_review_ids(app):
     user.review()
     # Full-sized selections still reach ownership and review validation.
     assert user.confirm(*(f"{i:032x}" for i in range(3000))).status_code == 422
-    assert user.confirm("x" * 122000).status_code == 413
+    assert user.confirm("x" * 437000).status_code == 413
 
 
 def test_duplicate_preview_and_private_metadata(app):
@@ -502,3 +503,399 @@ def test_duplicate_preview_and_private_metadata(app):
         assert user.client.get(path).status_code == 403
     assert user.remove("/files/" + key).status_code == 204
     assert user.client.get(detail, headers=user.headers).status_code == 404
+
+
+def groups(user, names=None):
+    if names is None:
+        result = user.client.get(user.url, headers=user.headers)
+    else:
+        result = user.client.post(user.url + "/names", headers=user.headers, json=names)
+    assert result.status_code == 200, result.text
+    user.revision = result.json["revision"]
+    return result.json["rows"], result.json["groups"]
+
+
+def test_new_source_group_edit_confirm_refresh_and_duplicates(tree, app, tmp_path):
+    root, index, band = tree
+    user = Client(app)
+    cards = dict(OBJECT="new", SRC_RA="22h21m22s", SRC_DEC="63d51m13s", RADESYS="FK5")
+    files = [amended(tmp_path, f"obs{i}.fits", **cards, **{"DATE-OBS": t, "TIME": t})
+             for i, t in enumerate(("2020-05-01T10:00:00", "2020-05-02T10:00:00"))]
+    ids = [user.add(p) for p in files]
+    rows, proposals = groups(user)
+    key, = proposals
+    assert {r["status"] for r in rows} == {"New source"}
+    assert proposals[key]["count"] == 2 and proposals[key]["name"] == "107.287+5.639"
+    assert "109.871+2.114" in str(proposals[key]["warnings"])
+    old = user.revision
+    names = {key: "107.29+5.64"}
+    assert user.confirm(*ids, sources=names).status_code == 422
+    rows, proposals = groups(user, names)
+    assert user.confirm(*ids, sources=names, revision=old).status_code == 409
+    assert user.confirm(*ids).status_code == 422
+    target = root / names[key] / "m_band"
+    assert not target.parent.exists()
+    assert user.confirm(*ids, sources=names).status_code == 200
+    assert all((target / p.name).read_bytes() == p.read_bytes() for p in files)
+    assert document(index)["stats"]["scanned"] == 2
+    assert not refresh(root, index)["published"]
+    assert open_request(user.client, key).status_code == 200
+    other = Client(app)
+    for p in files:
+        other.add(p)
+    rows, proposals = groups(other)
+    assert not proposals and [r["status"] for r in rows] == ["Duplicate", "Duplicate"]
+
+
+def test_missing_frame_names_aliases_and_collisions(tree, app, tmp_path):
+    root, index, band = tree
+    user = Client(app)
+    first = user.add(amended(tmp_path, OBJECT="other"))
+    rows, proposals = groups(user)
+    key, = proposals
+    assert not proposals[key]["name"] and proposals[key]["blocked"]
+    for name in ("", "1", "..", "/absolute", "107.29+5.64/m_band", "107.29+5.64\n", "360.00+1.00",
+                 "107.00-90.10", None, 12):
+        response = user.client.post(user.url + "/names", headers=user.headers, json={key: name})
+        assert response.status_code == 422
+    for name in (band.parent.name, "109.871+2.114"):
+        assert groups(user, {key: name})[1][key]["blocked"]
+        assert user.confirm(first, sources={key: name}).status_code == 422
+    second = user.add(amended(tmp_path, "same.fits", OBJECT="distinct"))
+    _, proposals = groups(user)
+    assert len(proposals) == 2
+    names = {k: "107.29+5.64" for k in proposals}
+    assert all(g["blocked"] for g in groups(user, names)[1].values())
+    assert user.confirm(first, second, sources=names).status_code == 422
+    assert user.remove().status_code == 204
+    user = Client(app)
+    user.add(amended(tmp_path, "case.fits", OBJECT="CEPA"))
+    _, proposals = groups(user)
+    key, = proposals
+    assert "alias" in groups(user, {key: "107.29+5.64"})[1][key]["blocked"]
+    assert not (root / "107.29+5.64").exists()
+
+
+def test_create_missing_verified_band_only(tree, app, tmp_path):
+    root, index, band = tree
+    user = Client(app)
+    path = amended(tmp_path, "x.fits", MOLECULE="CH3OH 12178", FREQ=12178595000., RESTFRQ=12178595000.)
+    item = user.add(path)
+    rows, proposals = groups(user)
+    key, = proposals
+    group = proposals[key]
+    assert group["existing"] and group["name"] == band.parent.name and group["band"] == "x_band"
+    assert rows[0]["status"] == "New band"
+    assert user.confirm(item).status_code == 422
+    assert user.confirm(item, sources={key: band.parent.name}).status_code == 200
+    assert (band.parent / "x_band/x.fits").read_bytes() == path.read_bytes()
+    assert not refresh(root, index)["published"]
+    assert {KEY, key} == document(index)["datasets"].keys()
+
+
+def test_creation_race_symlink_and_failure_cleanup(tree, app, tmp_path, monkeypatch):
+    root, index, band = tree
+    user = Client(app)
+    item = user.add(amended(tmp_path, OBJECT="new"))
+    _, proposals = groups(user)
+    key, = proposals
+    names = {key: "107.29+5.64"}
+    groups(user, names)
+    target = root / names[key]
+    target.symlink_to(tmp_path)
+    assert user.confirm(item, sources=names).status_code == 409
+    assert target.is_symlink() and not (tmp_path / "m_band").exists()
+    target.unlink()
+    groups(user, names)
+
+    def fail(*args):
+        raise OSError("No space")
+
+    monkeypatch.setattr(archive_import, "prepare", fail)
+    assert user.confirm(item, sources=names).status_code == 503
+    assert not target.exists()
+    assert not refresh(root, index)["published"]
+    assert not archive_import.pending_path(index).exists()
+
+
+def test_new_source_equal_time_still_requires_review(app, tmp_path):
+    user = Client(app)
+    user.add(amended(tmp_path, "one.fits", OBJECT="other"))
+    user.add(amended(tmp_path, "two.fits", OBJECT="other", CALIB=44))
+    assert [r["status"] for r in user.review()] == ["Possible re-reduction"] * 2
+
+
+def test_new_source_positions_and_frame_conflicts(app, tmp_path):
+    user = Client(app)
+    user.add(amended(tmp_path, "bad.fits", OBJECT="bad", RADESYS="ICRS", RADECSYS="FK5"))
+    user.add(amended(tmp_path, "near.fits", OBJECT="other", RADESYS="ICRS"))
+    user.add(amended(tmp_path, "far.fits", OBJECT="other", RADESYS="ICRS", SRC_RA="12h01m01s",
+                     **{"DATE-OBS": "2021-01-01", "TIME": "2021-01-01"}))
+    rows, proposals = groups(user)
+    assert rows[0]["status"] == "Invalid"
+    group, = proposals.values()
+    assert not group["name"] and "Different Galactic" in str(group["warnings"])
+
+
+def test_historical_pair_needs_both_original_paths_and_digests(app, tree, tmp_path):
+    root, index, band = tree
+    other = root / "107.29+5.64" / "m_band"
+    other.mkdir(parents=True)
+    paths = [amended(tmp_path, f"obs{i}.fits", OBJECT="other", CALIB=i) for i in range(2)]
+    for p in paths:
+        copyfile(p, other / p.name)
+    (other / "flagged_obs.dat").write_text(paths[1].name + "\n")
+    refresh(root, index)
+    copyfile(index, index.with_name(index.name + ".history"))
+    other.parent.rename(tmp_path / "holdout")
+    refresh(root, index)
+    user = Client(app)
+    a = user.add(paths[0])
+    different = user.add(amended(tmp_path, "changed.fits", OBJECT="other", CALIB=45), paths[1].name)
+    conflict = user.review()
+    assert [r["status"] for r in conflict] == ["Possible re-reduction"] * 2
+    assert "Prior SHA-256" in str(conflict[1]["reasons"])
+    user.remove("/files/" + different)
+    b = user.add(paths[1])
+    rows, proposals = groups(user)
+    key, = proposals
+    assert proposals[key]["restored"] == [p.name for p in paths]
+    assert "Historical flags" in str(proposals[key]["warnings"])
+    assert user.confirm(a, b).status_code == 422
+    assert user.confirm(a, b, sources={key: "107.29+5.64"}).status_code == 200
+    assert not (other / "flagged_obs.dat").exists()
+    assert all((other / p.name).read_bytes() == p.read_bytes() for p in paths)
+
+
+def test_partial_new_source_recovery(app, tree, tmp_path, monkeypatch):
+    root, index, band = tree
+    user = Client(app)
+    files = [amended(tmp_path, f"obs{i}.fits", OBJECT="other", **{"DATE-OBS": t, "TIME": t})
+             for i, t in enumerate(("2020-05-01T10:00:00", "2020-05-02T10:00:00"))]
+    ids = [user.add(p) for p in files]
+    _, proposals = groups(user)
+    key, = proposals
+    names = {key: "107.29+5.64"}
+    groups(user, names)
+    original = archive_import.link
+
+    def interrupt(*args):
+        original(*args)
+        raise SystemExit
+
+    monkeypatch.setattr(archive_import, "link", interrupt)
+    with pytest.raises(SystemExit):
+        user.confirm(*ids, sources=names)
+    assert archive_import.pending_path(index).exists()
+    refresh(root, index)
+    assert not archive_import.pending_path(index).exists()
+    assert document(index)["datasets"][key]["observation_count"] == 1
+    target = root / names[key] / "m_band"
+    assert (target / files[0].name).read_bytes() == files[0].read_bytes()
+    assert not (target / files[1].name).exists()
+
+
+def test_explicit_dataset_allowlist_cannot_create_new_source(tree, tmp_path):
+    app = pilot_app(tree, ARCHIVE_ENABLE_ALL=False, ARCHIVE_ENABLED=[KEY], ARCHIVE_ALLOW_UPLOADS=True)
+    try:
+        user = Client(app)
+        item = user.add(amended(tmp_path, OBJECT="other", RADESYS="ICRS"))
+        assert user.review()[0]["status"] == "Requires review"
+        assert user.confirm(item).status_code == 422
+    finally:
+        app.extensions["imports"].close()
+
+
+def stage_band(user, tmp_path, raw=b"x.fits\n"):
+    fits = amended(tmp_path, "x.fits", MOLECULE="CH3OH 12178", FREQ=12178595000., RESTFRQ=12178595000.)
+    item = user.add(fits)
+    path = tmp_path / "flagged_obs.dat"
+    path.write_bytes(raw)
+    flag = user.add(path)
+    _, proposals = groups(user)
+    key, = proposals
+    return item, flag, key, dict(sources={key: proposals[key]["name"]}, flags={flag: key})
+
+
+def flag_review(user):
+    result = user.client.get(user.url, headers=user.headers)
+    assert result.status_code == 200, result.text
+    user.revision = result.json["revision"]
+    return result.json["flags"]
+
+
+def test_import_original_flags_and_restore(app, tree, tmp_path):
+    root, index, band = tree
+    app.extensions["imports"].max_files = 2
+    user = Client(app)
+    raw = b"old/x.fits\r\nx.fits\n\nX.fits\r\nhistorical.fits"
+    item, flag, key, request = stage_band(user, tmp_path, raw)
+    time = "2020-05-01T10:00:00"
+    second = user.add(amended(tmp_path, "y.fits", MOLECULE="CH3OH 12178", FREQ=12178595000.,
+                              RESTFRQ=12178595000., **{"DATE-OBS": time, "TIME": time}))
+    assert user.send(SAMPLES[2]).status_code == 413
+    summary, = flag_review(user)
+    assert summary["id"] == flag and summary["proposed"] == key
+    assert summary["records"] == 4 and summary["matches"] == {item: 2}
+    assert summary["sha256"] == sha256(raw).hexdigest()
+    result = user.confirm(item, second, **request)
+    assert result.status_code == 200 and result.json["flag_lists"] == 1
+    assert result.json["committed"] == [item, second]
+    target = band.parent / "x_band"
+    assert (target / "flagged_obs.dat").read_bytes() == raw
+    assert (target / "x.fits").read_bytes() == (tmp_path / "x.fits").read_bytes()
+    assert document(index, "datasets/" + key)["flag_file"]["sha256"] == summary["sha256"]
+    assert not refresh(root, index)["published"]
+    session = Session(app, key)
+    assert session.flags()["unmatched"] == 2
+    assert [o["filename"] for o in session.flags()["observations"] if o["archived"]] == ["x.fits"]
+    assert len(session.dataset.observation_ids) == 1
+    session.edit()
+    assert len(session.client.get(session.url).json["observations"]) == 2
+    assert len(Session(app, key).dataset.observation_ids) == 1
+    assert (target / "flagged_obs.dat").read_bytes() == raw
+
+
+def test_import_all_excluded_still_archived(app, tree, tmp_path):
+    root, index, band = tree
+    user = Client(app)
+    item, flag, key, request = stage_band(user, tmp_path)
+    assert user.confirm(item, **request).status_code == 200
+    assert (band.parent / "x_band/x.fits").exists()
+    assert document(index)["datasets"][key]["observation_count"] == 1
+    result = open_request(user.client, key)
+    assert result.status_code == 422 and "No FITS observations remain" in result.text
+
+
+@pytest.mark.parametrize("raw", [b"\xff", b"one\x00two"])
+def test_malformed_list_cannot_be_ignored(app, tree, tmp_path, raw):
+    user = Client(app)
+    item, flag, key, request = stage_band(user, tmp_path, raw)
+    summary, = flag_review(user)
+    assert summary["reasons"] and summary["proposed"] is None
+    assert user.confirm(item, **request).status_code == 422
+    assert user.remove("/files/" + flag).status_code == 204
+    assert user.confirm(item, sources=request["sources"]).status_code == 409
+    assert not flag_review(user)
+    assert user.confirm(item, sources=request["sources"]).status_code == 200
+    assert not (tree[2].parent / "x_band/flagged_obs.dat").exists()
+
+
+def test_explicit_flag_assignment_for_multiple_sources_and_lists(app, tree, tmp_path):
+    user = Client(app)
+    item, flag, key, request = stage_band(user, tmp_path)
+    other = user.add(amended(tmp_path, "other.fits", OBJECT="new", SRC_RA="22h21m22s",
+                             SRC_DEC="63d51m13s", RADESYS="FK5"))
+    summary, = flag_review(user)
+    assert summary["proposed"] is None
+    path = tmp_path / "flagged_obs.dat"
+    path.write_bytes(b"future.fits\n")
+    second = user.add(path)
+    _, proposals = groups(user)
+    new, = proposals.keys() - {key}
+    sources = {k: v["name"] for k, v in proposals.items()}
+    assert all(f["proposed"] is None for f in flag_review(user))
+    for assignments in ({}, {flag: key}, {flag: key, second: key}, {flag: KEY, second: new},
+                        {"unknown": key, second: new}, [key, new]):
+        assert user.confirm(item, other, sources=sources, flags=assignments).status_code == 422
+    assert user.confirm(item, other, sources=sources, flags={flag: key, second: new}).status_code == 200
+    assert (tree[0] / sources[new] / "m_band/flagged_obs.dat").read_bytes() == path.read_bytes()
+    assert (tree[2].parent / "x_band/flagged_obs.dat").read_bytes() == b"x.fits\n"
+    assert Session(app, new).flags()["unmatched"] == 1
+
+
+def test_existing_list_conflict_and_limits(app, tree, tmp_path, monkeypatch):
+    user = Client(app)
+    item = user.add(SAMPLES[2])
+    path = tmp_path / "flagged_obs.dat"
+    path.write_bytes(b"x" * (1024 * 1024 + 1))
+    assert user.send(path).status_code == 413
+    path.write_bytes(b"b.fits\n")
+    monkeypatch.setattr(archive_staging, "MAX_LISTS", 1)
+    flag = user.add(path)
+    assert user.send(path).status_code == 413
+    summary, = flag_review(user)
+    assert "conflict" in str(summary["reasons"])
+    assert user.confirm(item, flags={flag: KEY}).status_code == 422
+    assert user.confirm(item).status_code == 422
+    other = Client(app)
+    assert other.client.delete(user.url + "/files/" + flag, headers=other.headers).status_code == 404
+    assert user.remove("/files/" + flag).status_code == 204
+    user.review()
+    assert user.confirm(item).status_code == 200
+    assert (tree[2] / "flagged_obs.dat").read_bytes() == b"a.fits\n"
+
+
+@pytest.mark.parametrize("after_fits", [False, True])
+def test_flag_recovery_with_and_without_observations(tree, app, tmp_path, monkeypatch, after_fits):
+    root, index, band = tree
+    user = Client(app)
+    item, flag, key, request = stage_band(user, tmp_path, b"x.fits\nhistorical.fits\n")
+    original = archive_import.link
+
+    def interrupt(root, fd, record, committed):
+        original(root, fd, record, committed)
+        if record["id"] == (item if after_fits else flag):
+            raise SystemExit
+
+    monkeypatch.setattr(archive_import, "link", interrupt)
+    with pytest.raises(SystemExit):
+        user.confirm(item, **request)
+    target = band.parent / "x_band"
+    assert (target / "flagged_obs.dat").exists() and archive_import.pending_path(index).exists()
+    refresh(root, index)
+    assert not archive_import.pending_path(index).exists()
+    assert target.exists() == after_fits
+    if after_fits:
+        assert (target / "flagged_obs.dat").read_bytes() == b"x.fits\nhistorical.fits\n"
+        assert document(index, "datasets/" + key)["flag_file"]["path"].endswith("x_band/flagged_obs.dat")
+        assert open_request(user.client, key).status_code == 422
+
+
+def test_late_list_conflict_never_overwrites_or_unlinks_external_file(tree, app, tmp_path, monkeypatch):
+    root, index, band = tree
+    user = Client(app)
+    item, flag, key, request = stage_band(user, tmp_path)
+    original = archive_import.link
+    target = band.parent / "x_band/flagged_obs.dat"
+
+    def collide(*args):
+        target.write_bytes(b"external\n")
+        original(*args)
+
+    monkeypatch.setattr(archive_import, "link", collide)
+    result = user.confirm(item, **request)
+    assert result.status_code == 503 and "Flag list conflict" in result.json["error"]
+    refresh(root, index)
+    assert target.read_bytes() == b"external\n"
+    assert not (target.parent / "x.fits").exists()
+
+
+def test_changed_staged_list_rejected_before_creation(app, tree, tmp_path):
+    user = Client(app)
+    item, flag, key, request = stage_band(user, tmp_path)
+    batch = next(iter(app.extensions["imports"].batches.values()))
+    (batch.path / flag / "flagged_obs.dat").write_bytes(b"y.fits\n")
+    assert user.confirm(item, **request).status_code == 409
+    assert user.client.get(user.url, headers=user.headers).status_code == 409
+    assert not (tree[2].parent / "x_band").exists()
+
+
+def test_empty_list_with_declared_length_is_preserved(tree, tmp_path):
+    app = pilot_app(tree, ARCHIVE_ALLOW_UPLOADS=True, ARCHIVE_MAX_UPLOAD_FILES=1)
+    try:
+        user = Client(app)
+        item = user.add(amended(tmp_path, "x.fits", MOLECULE="CH3OH 12178",
+                                FREQ=12178595000., RESTFRQ=12178595000.))
+        response = user.client.post(user.url + "/files", headers={**user.headers, "X-FITS-Name": "flagged_obs.dat"},
+                                    content_type="application/octet-stream", environ_overrides={"CONTENT_LENGTH": "0"})
+        assert response.status_code == 200 and response.json["valid"]
+        summary, = flag_review(user)
+        assert not summary["records"] and not summary["matches"]
+        key = summary["proposed"]
+        result = user.confirm(item, sources={key: tree[2].parent.name}, flags={summary["id"]: key})
+        assert result.status_code == 200
+        assert (tree[2].parent / "x_band/flagged_obs.dat").read_bytes() == b""
+        assert not Session(app, key).flags()["observations"][0]["archived"]
+    finally:
+        app.extensions["imports"].close()

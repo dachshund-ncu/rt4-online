@@ -4,6 +4,8 @@ from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 import fcntl
+from hashlib import sha256
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -15,12 +17,13 @@ from threading import BoundedSemaphore, Lock, Timer
 from time import monotonic
 from uuid import uuid4
 
-from .archive import ArchiveConfigError, DEFAULT_UPLOAD_FILES, upload_file_limit
-from .archive_import import publish
+from .archive import ArchiveConfigError, DEFAULT_UPLOAD_FILES, FLAG_FILENAME, upload_file_limit
+from .archive_import import publish, verify_staged
 from .archive_matching import Catalogue, available, stale
 from .archive_pilot import read_observation
+from .archive_sources import source_coordinates
 from .datasets import ViewerError
-from .flags import FITS_NAME
+from .flags import FITS_NAME, MAX_FLAG_BYTES, flag_records
 from .operations import events
 from .resources import MiB
 
@@ -29,11 +32,27 @@ FILE_BYTES = 4 * MiB
 BATCH_BYTES = 256 * MiB
 GLOBAL_BYTES = 1024 * MiB
 MAX_BATCHES = 32
+MAX_LISTS = 32
 RETENTION = 1800
 
 
 def validate(folder, name, stream, length):
     """Only expose the server's private scratch filename to CFITSIO."""
+    if name == FLAG_FILENAME:
+        folder.mkdir(mode=0o700)
+        raw = stream.read(length + 1)
+        if len(raw) != length:
+            raise ViewerError("import_length", "Incomplete flag list. Choose the file again.", 400)
+        started = monotonic()
+        row = dict(path=name, size_bytes=length, sha256=sha256(raw).hexdigest(), reasons=[])
+        try:
+            records = Counter(flag_records(BytesIO(raw)))
+        except ViewerError as exc:
+            row["reasons"].append(str(exc))
+        else:
+            row.update(records=records.total(), sample=[s[:100] for s in list(records)[:3]])
+            (folder / name).write_bytes(raw)
+        return row, monotonic() - started
     if (not name.isprintable() or name.startswith(".") or name != name.strip()
             or any(c in name for c in "/\\:") or len(name.encode()) > 255 or not FITS_NAME.search(name)):
         raise ViewerError("filename", "Choose a FITS file with a plain, visible basename and no path components.")
@@ -57,6 +76,8 @@ def validate(folder, name, stream, length):
     if len(json.dumps(row)) > 24000:
         row = dict(path=name, size_bytes=length, sha256=row["sha256"],
                    reasons=["Excessive FITS metadata. Check the header."])
+    if not row["reasons"]:
+        row["galactic"] = source_coordinates(row, row["reasons"])
     if row["reasons"]:
         path.unlink()
     # Persist the full cards for Inspect. Keep only matching and table fields in memory.
@@ -72,6 +93,8 @@ class Batch:
     path: Path
     touched: float = field(default_factory=monotonic)
     entries: dict = field(default_factory=dict)
+    flags: dict = field(default_factory=dict)
+    flag_slots: int = 0
     sizes: dict = field(default_factory=dict)
     reserved: int = 0
     transfers: int = 0
@@ -80,6 +103,8 @@ class Batch:
     revision: str | None = None
     version: list | None = None
     datasets: dict = field(default_factory=dict)
+    groups: dict = field(default_factory=dict)
+    names: dict = field(default_factory=dict)
 
     def idle(self, now):
         return not self.transfers and not self.operation and now - self.touched >= RETENTION
@@ -185,47 +210,63 @@ class Imports:
             batch = self._get(owner, identifier, cancel=key is None)
             if key is None:
                 self._discard(owner)
-            elif key in batch.entries:
+            elif key in batch.entries or key in batch.flags:
                 rmtree(batch.path / key)
                 batch.reserved -= batch.sizes.pop(key)
-                del batch.entries[key]
+                if key in batch.flags:
+                    del batch.flags[key]
+                    batch.flag_slots -= 1
+                else:
+                    del batch.entries[key]
                 batch.revision = None
             else:
                 raise ViewerError("import_missing", "File unavailable. Refresh review.", 404)
 
     def upload(self, owner, identifier, name, stream, length):
-        if length is None or not 0 < length <= FILE_BYTES:
+        flag = name == FLAG_FILENAME
+        if flag:
+            if length is None or not 0 <= length <= MAX_FLAG_BYTES:
+                raise ViewerError("flag_too_large", "Flag lists must be at most 1 MiB.", 413)
+        elif length is None or not 0 < length <= FILE_BYTES:
             raise ViewerError("import_size", "Send one nonempty FITS file of at most 4 MiB.", 413)
         key = uuid4().hex
         with self.lock:
             batch = self._get(owner, identifier, transfer=True)
-            if len(batch.sizes) >= self.max_files or batch.reserved + length > BATCH_BYTES:
-                raise ViewerError("import_limit", f"Keep at most {self.max_files} files and 256 MiB. "
+            if flag and batch.flag_slots >= MAX_LISTS:
+                raise ViewerError("import_limit", f"Keep at most {MAX_LISTS} flag lists.", 413)
+            if ((not flag and len(batch.sizes) - batch.flag_slots >= self.max_files)
+                    or batch.reserved + length > BATCH_BYTES):
+                raise ViewerError("import_limit", f"Keep at most {self.max_files} FITS files and 256 MiB. "
                                   "Remove files before adding more.", 413)
             if (sum(b.reserved for b in self.batches.values()) + length > GLOBAL_BYTES
                     or disk_usage(self.root).free < length + 8 * FILE_BYTES + self.resources.temp_reserve):
                 raise ViewerError("import_disk", "Staging storage is full. Free space or try again later.", 503)
             if not self.slots.acquire(blocking=False):
                 raise ViewerError("import_busy", "All validation workers are busy. Try again shortly.", 503)
+            collection = batch.flags if flag else batch.entries
+            if flag:
+                batch.flag_slots += 1
             batch.transfers += 1
             batch.sizes[key] = length
             batch.reserved += length
             batch.revision = None
         folder = batch.path / key
         try:
-            with self.resources.begin("upload", memory=32 * MiB, temp=length + 2 * FILE_BYTES):
+            with self.resources.begin("upload", memory=(80 if flag else 32) * MiB, temp=length + 2 * FILE_BYTES):
                 row, duration = validate(folder, name, stream, length)
             with self.lock:
                 if batch.cancelled:
                     raise ViewerError("cancelled", "Import cancelled.", 409)
-                batch.entries[key] = row
+                collection[key] = row
             return dict(id=key, validation_seconds=duration, valid=not row["reasons"])
         finally:
             self.slots.release()
             with self.lock:
                 batch.transfers -= 1
                 batch.touched = monotonic()
-                if key not in batch.entries:
+                if key not in collection:
+                    if flag:
+                        batch.flag_slots -= 1
                     batch.reserved -= batch.sizes.pop(key)
                     if folder.exists():
                         rmtree(folder)
@@ -262,21 +303,53 @@ class Imports:
             duplicates = sum(n for digest, n in counts.items() if n > 1 or ("file", digest) in inventory.matches)
             return dict(duplicates=duplicates, lookup_seconds=monotonic() - started)
 
-    def review(self, owner, identifier, peer):
+    def flag_review(self, batch, rows, groups):
+        if not batch.flags:
+            return []
+        destinations = {row["dataset"] for row in rows if "dataset" in row}
+        possible = len(batch.flags) == len(groups) == len(destinations) == 1
+        flags = []
+        # Limit the response to matching staged IDs. Never send the full original list.
+        for key, item in batch.flags.items():
+            entry = dict(item, id=key, matches={}, proposed=None)
+            if not item["reasons"]:
+                with self.resources.begin("load", memory=80 * MiB):
+                    with BytesIO() as stream:
+                        verify_staged(batch.path / key / FLAG_FILENAME, item, stream)
+                        stream.seek(0)
+                        counts = Counter(flag_records(stream))
+                    entry["matches"] = {r["id"]: counts[r["path"]] for r in rows
+                                        if r["status"] in ("New source", "New band") and r["path"] in counts}
+                    del counts
+                if possible:
+                    entry["proposed"] = next(iter(groups))
+                elif not groups and rows:
+                    entry["reasons"] = ["Flag list conflict. Only a new source or new band can receive "
+                                        "a list. Existing flag files are preserved."]
+            flags.append(entry)
+        return flags
+
+    def review(self, owner, identifier, peer, names=None):
         with self.exclusive(owner, identifier, "review") as batch:
             if not batch.entries:
-                return dict(rows=[], revision=None, lookup_seconds=0)
+                return dict(rows=[], flags=self.flag_review(batch, [], {}), revision=None, lookup_seconds=0)
             started = monotonic()
-            inventory, rows = self.catalogue.review(batch.entries)
+            names = {} if names is None else names
+            inventory, rows, groups = self.catalogue.review(batch.entries, names)
+            batch.groups = groups
+            batch.names = names
             batch.revision = uuid4().hex
             batch.version = inventory.version
-            batch.datasets = {row["id"]: row["dataset"] for row in rows if row["status"] == "Ready"}
+            batch.datasets = {row["id"]: row["dataset"] for row in rows if row["status"] == "Ready"
+                              or row["status"] in ("New source", "New band") and not groups[row["group"]]["blocked"]}
             duration = monotonic() - started
             events.info("Import review transaction=%s peer=%s received=%d counts=%s lookup=%.3fs",
                         batch.revision, peer, len(rows), json.dumps(Counter(r["status"] for r in rows)), duration)
-            return dict(rows=rows, revision=batch.revision, lookup_seconds=duration)
+            public = {key: {k: v for k, v in group.items() if k != "parent"} for key, group in groups.items()}
+            return dict(rows=rows, groups=public, flags=self.flag_review(batch, rows, groups),
+                        revision=batch.revision, lookup_seconds=duration)
 
-    def confirm(self, owner, identifier, peer, revision, selected):
+    def confirm(self, owner, identifier, peer, revision, selected, sources=None, flags=None):
         with self.exclusive(owner, identifier, "publish") as batch:
             if not batch.revision or revision != batch.revision:
                 stale()
@@ -288,11 +361,27 @@ class Imports:
                     or not available(self.archive, self.archive.snapshot()[0])):
                 stale()
             keys = {batch.datasets[key] for key in selected}
+            approved = {key: batch.groups[key] for key in keys if key in batch.groups}
+            if ({} if sources is None else sources) != {key: group["name"] for key, group in approved.items()}:
+                raise ViewerError("source_confirmation", "Confirm each new source or band from this review.")
+            flags = {} if flags is None else flags
+            if (not isinstance(flags, dict) or flags.keys() != batch.flags.keys()
+                    or not all(isinstance(group, str) and group in approved for group in flags.values())
+                    or len(set(flags.values())) != len(flags) or any(row["reasons"] for row in batch.flags.values())):
+                raise ViewerError("flag_assignment", "Assign each valid list to a distinct confirmed new source "
+                                  "or band. Remove invalid or conflicting lists before importing.")
+            sidecars = {}
+            for key, group in flags.items():
+                target = approved[group]
+                sidecars[key] = dict(batch.flags[key], id=key, dataset=group,
+                                     destination=str(Path(target["name"]) / target["band"] / FLAG_FILENAME))
             events.info("Import requested transaction=%s peer=%s selected=%d datasets=%s sources=%s",
                         revision, peer, len(selected), sorted(keys),
-                        sorted({inventory.folders[key].parts[0] for key in keys}))
+                        sorted({approved[key]["name"] if key in approved else inventory.folders[key].parts[0]
+                                for key in keys}))
             with self.resources.begin("load", memory=512 * MiB):
-                result = publish(self.archive, inventory, batch.entries, selected, batch.path, revision, peer)
+                result = publish(self.archive, inventory, batch.entries, selected, batch.path, revision, peer,
+                                 batch.names, approved, sidecars)
             events.info("Import transaction=%s peer=%s received=%d imported=%d elapsed=%.3fs",
                         revision, peer, len(batch.entries), len(result["committed"]), result["seconds"])
             batch.cancelled = True

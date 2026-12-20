@@ -180,7 +180,7 @@ Run `./start_archive.sh restart` after changing the list. Invalid names are reje
 
 ## Optional observation imports
 
-**Setting `RT4_ARCHIVE_ALLOW_UPLOADS=1` grants permanent FITS import capability to every client admitted to the pilot.** There is no separate upload allowlist. The flag-write switch and its optional CIDRs have no effect on imports. Leave uploads disabled on a read-only installation.
+**Setting `RT4_ARCHIVE_ALLOW_UPLOADS=1` grants permanent FITS import capability to every client admitted to the pilot.** There is no separate upload allowlist. Uploads include the initial `flagged_obs.dat` for newly created bands. The flag-write switch and its optional CIDRs govern later flag edits. Leave uploads disabled on a read-only installation.
 
 For an existing writable live pilot, add the upload switch to `archive.conf` or the launch environment. A minimal loopback configuration is
 
@@ -190,9 +190,9 @@ RT4_ARCHIVE_ALLOW_UPLOADS=1
 RT4_ARCHIVE_MAX_UPLOAD_FILES=3000
 ```
 
-The file count is optional. Its default allows one selection of 3,000 normal RT4 observations. The importer queues the work automatically and presents a single review. Each original and expanded FITS must fit within 4 MiB. The whole selection must fit within 256 MiB of submitted data. These settings apply only to archive FITS imports.
+The file count is optional. Its default allows one selection of 3,000 normal RT4 observations. The importer queues the work automatically and presents a single review. Each original and expanded FITS must fit within 4 MiB. Up to 32 optional Desktop lists of at most 1 MiB each count towards the 256 MiB aggregate budget and have their own slots. These settings apply only to archive FITS imports.
 
-Substitute the real absolute root. Use `./start_archive.sh restart` for a running pilot or `./start_archive.sh` if stopped. Review [filesystem requirements, limits and recovery](archive-ingestion.md) first. **Archive → Add observations…** stages reduced observations privately. Only a confirmed Ready selection can append files to an existing eligible dataset. An import immediately updates the catalogue. Explicitly reopen to replace an active dataset.
+Substitute the real absolute root. Use `./start_archive.sh restart` for a running pilot or `./start_archive.sh` if stopped. Review [filesystem requirements, limits and recovery](archive-ingestion.md) first. **Archive → Add observations…** stages reduced observations privately. Existing unambiguous datasets still use Ready. A new source or missing verified band requires one additional confirmation per OBJECT and transition. Check directory names and [assign each original flag list](archive-ingestion.md#importing-flagged_obsdat) before publishing. Existing lists cannot be replaced by import. See [source review and optional historical evidence](archive-ingestion.md#new-sources-and-missing-bands). An import immediately updates the catalogue. Explicitly reopen to replace an active dataset.
 
 ## Optional operator flag writes
 

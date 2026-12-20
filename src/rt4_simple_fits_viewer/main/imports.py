@@ -6,6 +6,7 @@ from zipfile import BadZipFile
 
 from flask import Blueprint, current_app, request, session
 
+from ..archive_staging import MAX_LISTS
 from ..datasets import ViewerError
 from ..operations import events
 
@@ -19,7 +20,10 @@ def authorize():
             or not compare_digest(session.get("csrf", ""), token)):
         raise ViewerError("invalid_session", "Reload Archive to renew your session.", 403)
     # Each selected ID is 32 ASCII characters plus quotes, separator and whitespace.
-    limit = 1024 + 40 * imports().max_files if request.endpoint == "imports.confirm" else 16384
+    limit = 16384
+    if request.endpoint in ("imports.confirm", "imports.check_names"):
+        # A selection can additionally carry one dataset ID and Galactic name per group.
+        limit = 1024 + 144 * imports().max_files + 112 * min(imports().max_files, MAX_LISTS)
     if request.endpoint != "imports.upload" and (request.content_length or 0) > limit:
         raise ViewerError("import_length", "Import request too large.", 413)
 
@@ -55,7 +59,7 @@ def start():
 @bp.post("/<batch>/files")
 def upload(batch):
     if request.mimetype != "application/octet-stream" or request.content_encoding:
-        raise ViewerError("import_type", "Send one original FITS file.", 415)
+        raise ViewerError("import_type", "Send one original FITS file or flagged_obs.dat.", 415)
     try:
         name = unquote(request.headers.get("X-FITS-Name", ""), errors="strict")
     except UnicodeError:
@@ -85,10 +89,20 @@ def review(batch):
     return imports().review(session["workspace"], batch, request.remote_addr)
 
 
+@bp.post("/<batch>/names")
+def check_names(batch):
+    names = request.get_json(silent=True) if request.content_length else None
+    if not isinstance(names, dict):
+        raise ViewerError("source_name", "Provide the proposed names by group.", 400)
+    return imports().review(session["workspace"], batch, request.remote_addr, names)
+
+
 @bp.post("/<batch>/confirm")
 def confirm(batch):
     data = request.get_json(silent=True) if request.content_length else None
-    if not isinstance(data, dict) or set(data) != {"revision", "selected", "confirm"} or data["confirm"] != "import":
+    if (not isinstance(data, dict) or set(data) - {"sources", "flags"} != {"revision", "selected", "confirm"}
+            or data["confirm"] != "import"):
         raise ViewerError("confirmation", "Confirm the reviewed selection before importing.", 400)
-    result = imports().confirm(session["workspace"], batch, request.remote_addr, data["revision"], data["selected"])
+    result = imports().confirm(session["workspace"], batch, request.remote_addr, data["revision"], data["selected"],
+                               data.get("sources"), data.get("flags"))
     return result, 503 if "error" in result else 200

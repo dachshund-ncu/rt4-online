@@ -440,6 +440,16 @@
 @layer components {
   #archive-import { width: min(1200px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); }
   .import-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  #import-flags, #import-flag-summary { max-height: 24dvh; overflow: auto; overflow-wrap: anywhere; }
+  #import-flags section { margin-block: 8px; padding: 8px; background: var(--surface); }
+  #import-flags select { max-width: 100%; }
+  #import-flags p, #import-flag-summary p { margin-top: 6px; font-size: 13px; }
+  #import-flags [role=alert] { color: var(--warning); }
+  #import-groups { max-height: 28dvh; overflow: auto; }
+  #import-groups section { padding: 10px; background: var(--surface); overflow-wrap: anywhere; }
+  #import-groups p { margin-top: 6px; font-size: 13px; }
+  #import-groups p:last-child { color: var(--warning); }
+  #import-groups input[data-group] { width: 15ch; }
   #import-progress { width: 110px; accent-color: var(--accent); }
   #import-count, #import-selected, #import-error { flex: 1 1 auto; }
   #import-error, #import-list [data-status] { color: var(--warning); }

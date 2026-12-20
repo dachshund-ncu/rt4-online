@@ -122,7 +122,48 @@ def exercise(browser, url, root, state):
     switch_frame(browser, "viewer")
     changed(browser, size + 2)
     assert "imported=2" in (state / "rt4fv.log").read_text()
-    print("Firefox passed picker, drop, review, cancellation, confirmation, catalogue and both active sessions")
+    browser.command("WebDriver:SwitchToParentFrame")
+    browser.click('[href="#archive"]')
+    browser.until("return !document.querySelector('#archive').inert", "Archive not ready")
+    browser.click("#add-observations")
+    wait(0)
+    files = sorted((Path(__file__).resolve().parents[1] / "sample_data").glob("*.fits"))
+    flags = root.parent / "flagged_obs.dat"
+    flags.write_bytes(b"bad\x00record")
+    choose(flags)
+    browser.until("""return !document.querySelector('#import-picker').disabled &&
+        document.querySelector('#import-flags').textContent.includes('control characters')""",
+        "Invalid list was not identified")
+    browser.click("#import-flags button")
+    browser.until("return document.querySelector('#import-flags').hidden", "List was not removed")
+    wait(0)
+    flags.write_bytes(f"old/{files[0].name}\r\nmissing.fits\r\n".encode())
+    choose(*files, flags)
+    wait(len(files))
+    assert browser.js("return document.querySelector('#import-groups [data-group]').value") == ""
+    check = "#import-groups [type=checkbox]"
+    assert browser.js("return document.querySelector(arguments[0]).disabled", check)
+    for name in (Path(BAND).parts[0], "109.871+2.114"):
+        browser.js("""
+            const input = document.querySelector('#import-groups [data-group]');
+            input.value = arguments[0];
+            input.dispatchEvent(new Event('input'));
+        """, name)
+        browser.click("#import-check")
+        wait(len(files))
+        assert browser.js("return document.querySelector(arguments[0]).disabled", check) == (name == Path(BAND).parts[0])
+    browser.click(check)
+    expected = "109.871+2.114/m_band · Records 2 · Matched observations 1 · Unmatched records 1 · Active observations 4"
+    assert expected in browser.js("return document.querySelector('#import-flags').textContent")
+    browser.click("#import-chosen")
+    assert expected in browser.js("return document.querySelector('#import-flag-summary').textContent")
+    browser.click("#import-commit")
+    browser.until("return document.querySelector('#import-message').textContent.includes('Imported 5')",
+                  "New source could not be published")
+    assert all((root / "109.871+2.114/m_band" / file.name).read_bytes() == file.read_bytes() for file in files)
+    assert (root / "109.871+2.114/m_band/flagged_obs.dat").read_bytes() == flags.read_bytes()
+    print("Firefox passed flag review, picker, drop, review, cancellation, confirmation, catalogue, both active sessions "
+          "and new source naming")
 
 
 if __name__ == "__main__":

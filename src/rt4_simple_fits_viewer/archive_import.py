@@ -9,9 +9,11 @@ import stat
 from time import monotonic
 from zipfile import BadZipFile, ZipFile
 
+from .archive import BAND_NAMES, FLAG_FILENAME, SOURCE
 from .archive_live import fingerprint, paths, publication_lock, refresh_lock, refresh_locked
 from .archive_matching import stale, writable
-from .archive_write import atomic_bytes, directory
+from .archive_sources import BAND, directories, position, valid_name
+from .archive_write import atomic_bytes, directory, read_current
 from .datasets import ViewerError
 from .operations import events
 
@@ -26,6 +28,60 @@ def pending_path(index):
 def inode(fd):
     info = os.fstat(fd)
     return [info.st_dev, info.st_ino]
+
+
+DIRECTORY = os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW
+
+
+def create_folders(root, groups, created):
+    """Make only reviewed, previously absent components relative to pinned parents."""
+    occupied = set(directories(root).values())
+    base = os.open(root, DIRECTORY)
+    try:
+        for group in groups.values():
+            name, band = group["name"], group["band"]
+            if not valid_name(name) or BAND.get(group["line"]) != band:
+                stale()
+            if not group["existing"] and name not in created:
+                if position(name) in occupied:
+                    stale()
+                os.mkdir(name, mode=0o700, dir_fd=base)
+                info = os.stat(name, dir_fd=base, follow_symlinks=False)
+                created[name] = [info.st_dev, info.st_ino]
+                os.fsync(base)
+            source = os.open(name, DIRECTORY, dir_fd=base)
+            try:
+                if inode(source) != (group["parent"] if group["existing"] else created[name]) or not writable(source):
+                    stale()
+                os.mkdir(band, mode=0o700, dir_fd=source)
+                info = os.stat(band, dir_fd=source, follow_symlinks=False)
+                created[str(Path(name) / band)] = [info.st_dev, info.st_ino]
+                os.fsync(source)
+            finally:
+                os.close(source)
+    finally:
+        os.close(base)
+
+
+def cleanup_empty(root, created):
+    """Only remove our own still-empty directories. Never remove a file."""
+    for name, expected in reversed(created.items()):
+        path = Path(name)
+        if (len(path.parts) not in (1, 2) or not SOURCE.fullmatch(path.parts[0])
+                or len(path.parts) == 2 and path.name not in BAND_NAMES):
+            raise ValueError("Invalid directory in import journal")
+        try:
+            fd = os.open(root / path.parent, DIRECTORY)
+            try:
+                info = os.stat(path.name, dir_fd=fd, follow_symlinks=False)
+                if [info.st_dev, info.st_ino] == expected:
+                    os.rmdir(path.name, dir_fd=fd)
+                    os.fsync(fd)
+            finally:
+                os.close(fd)
+        except OSError:
+            # Surviving links and external additions always win.
+            continue
 
 
 def verify_staged(source, row, target=None):
@@ -46,7 +102,7 @@ def prepare(stack, root, source, row):
     """Anonymous local copies disappear automatically on failure, even after SIGKILL."""
     dest = Path(row["destination"])
     with directory(root, dest.parent) as folder:
-        if not writable(folder):
+        if not writable(folder) or ("created_folder" in row and inode(folder) != row["created_folder"]):
             stale()
         target = os.open(".", os.O_TMPFILE | os.O_WRONLY, 0o600, dir_fd=folder)
         stream = stack.enter_context(os.fdopen(target, "wb"))
@@ -68,8 +124,42 @@ def link(root, fd, record, committed):
         os.fsync(folder)
 
 
-def finish(root, index, parent, transaction, committed):
+def reconcile_lists(root, flags, committed):
+    """Keep the original list for every surviving dataset, including partial imports."""
+    datasets = {record["dataset"] for record in committed}
+    expected = {}
+    for record in flags:
+        dest = Path(record["destination"])
+        if dest.name != FLAG_FILENAME:
+            raise ValueError("Invalid flag destination in import journal")
+        with directory(root, dest.parent) as folder:
+            if inode(folder) != record["folder"]:
+                raise ValueError("Flag destination changed during import")
+            try:
+                info = os.stat(FLAG_FILENAME, dir_fd=folder, follow_symlinks=False)
+                ours = [info.st_dev, info.st_ino] == record["file"]
+            except FileNotFoundError:
+                ours = False
+            if not ours:
+                if record["dataset"] in datasets:
+                    raise ValueError("Imported flag list missing or replaced")
+                continue
+            raw, _ = read_current(folder)
+            if raw is None or sha256(raw).hexdigest() != record["sha256"]:
+                raise ValueError("Imported flags changed during publication")
+            if record["dataset"] in datasets:
+                expected[record["dataset"]] = record
+            else:
+                # The transaction created this directory and list. No FITS survived here.
+                # Never remove a pre-existing, replaced, or externally edited list.
+                os.unlink(FLAG_FILENAME, dir_fd=folder)
+            os.fsync(folder)
+    return expected
+
+
+def finish(root, index, parent, transaction, committed, flags):
     """Make every surviving link visible in one incrementally built generation."""
+    lists = reconcile_lists(root, flags, committed)
     stats = refresh_locked(root, index, parent_fd=parent)
     with ZipFile(index) as zipped:
         expected = {}
@@ -77,14 +167,19 @@ def finish(root, index, parent, transaction, committed):
             expected.setdefault(record["dataset"], {})[record["destination"]] = record["sha256"]
         for key, files in expected.items():
             entry = json.loads(zipped.read(f"datasets/{key}.json"))
+            if key in lists:
+                sidecar = entry.get("flag_file", {})
+                if (sidecar.get("path") != lists[key]["destination"]
+                        or sidecar.get("sha256") != lists[key]["sha256"]):
+                    raise ValueError("Imported flag list missing from the live index")
             actual = {row["path"]: row["sha256"] for row in entry["observations"]}
             if not files.items() <= actual.items():
                 raise ValueError("Imported observation missing from the eligible live dataset")
     os.fsync(parent)
     pending_path(index).unlink()
     os.fsync(parent)
-    events.info("Import indexed transaction=%s committed=%d scanned=%d reused=%d",
-                transaction, len(committed), stats["scanned"], stats["reused"])
+    events.info("Import indexed transaction=%s committed=%d scanned=%d reused=%d flag_lists=%d",
+                transaction, len(committed), stats["scanned"], stats["reused"], len(lists))
 
 
 def recover_import(root, index, parent):
@@ -114,7 +209,8 @@ def recover_import(root, index, parent):
             if [info.st_dev, info.st_ino] == record["file"]:
                 committed.append(record)
                 os.fsync(folder)
-    finish(root, index, parent, transaction, committed)
+    finish(root, index, parent, transaction, committed, pending.get("flags", []))
+    cleanup_empty(root, pending.get("created", {}))
     linked = {record["id"] for record in committed}
     unlinked = [record["id"] for record in pending["entries"] if record["id"] not in linked]
     unlinked.extend(pending.get("remaining", []))
@@ -122,28 +218,68 @@ def recover_import(root, index, parent):
                    transaction, len(linked), len(unlinked), sorted(linked), unlinked)
 
 
-def publish(archive, inventory, entries, selected, staging, transaction, peer):
+def publish(archive, inventory, entries, selected, staging, transaction, peer, names, approved, sidecars):
     """Require the reviewed generation and the same complete batch at commit."""
     root, index = paths(archive.root, archive.index)
     started = monotonic()
     committed = []
     result = dict(transaction=transaction, committed=committed, failed=[], pending=[])
     journaled = False
+    created = {}
     try:
         with refresh_lock(index), publication_lock(root, index, wait=True) as parent:
             if fingerprint(index.stat(follow_symlinks=False)) != inventory.version:
                 stale()
-            rows = {r["id"]: r for r in inventory.classify(entries)}
+            reviewed, groups = inventory.classify(entries, names)
+            rows = {r["id"]: r for r in reviewed}
+            if any(groups.get(key) != group for key, group in approved.items()):
+                stale()
             for key in selected:
-                if rows[key]["status"] != "Ready":
+                row = rows[key]
+                if row["status"] != "Ready" and not (
+                        row["status"] in ("New source", "New band") and row["group"] in approved
+                        and not approved[row["group"]]["blocked"]):
                     stale()
-                if len(selected) > LINK_GROUP:
+                if approved or len(selected) > LINK_GROUP:
                     # Check even the last group before making the first link permanent.
                     verify_staged(staging / key / rows[key]["path"], rows[key])
+
+            for key, row in sidecars.items():
+                verify_staged(staging / key / FLAG_FILENAME, row)
 
             # One preflight for the complete selection, followed by one index update.
             if refresh_locked(root, index, parent_fd=parent)["published"]:
                 stale()
+            if approved:
+                create_folders(root, approved, created)
+                # A crash during preparation can leave empty directories but no links.
+                checkpoint = dict(root=str(root), transaction=transaction, entries=[], remaining=selected,
+                                  created=created)
+                atomic_bytes(parent, pending_path(index).name, json.dumps(checkpoint).encode())
+                for key in selected:
+                    row = rows[key]
+                    if "group" in row:
+                        row["created_folder"] = created[str(Path(row["destination"]).parent)]
+                events.info("Import directories transaction=%s created=%s", transaction, sorted(created))
+            # Publish lists first. The journal pins their inodes before any link,
+            # so recovery never exposes a partially imported dataset without its exclusions.
+            flags = []
+            if sidecars:
+                with ExitStack() as stack:
+                    prepared = []
+                    for key, row in sidecars.items():
+                        row["created_folder"] = created[str(Path(row["destination"]).parent)]
+                        prepared.append(prepare(stack, root, staging / key / FLAG_FILENAME, row))
+                    flags = [record for _, record in prepared]
+                    checkpoint["flags"] = flags
+                    atomic_bytes(parent, pending_path(index).name, json.dumps(checkpoint).encode())
+                    journaled = True
+                    for fd, record in prepared:
+                        try:
+                            link(root, fd, record, [])
+                        except FileExistsError:
+                            result["error"] = "Flag list conflict. The existing flagged_obs.dat was preserved. "
+                            raise
             records = []
             for start in range(0, len(selected), LINK_GROUP):
                 end = start + LINK_GROUP
@@ -155,7 +291,8 @@ def publish(archive, inventory, entries, selected, staging, transaction, peer):
                     result["failed"] = []
                     records.extend(record for _, record in prepared)
                     # Replace the durable checkpoint before linking any inode in this group.
-                    journal = dict(root=str(root), transaction=transaction, entries=records, remaining=selected[end:])
+                    journal = dict(root=str(root), transaction=transaction, entries=records,
+                                   remaining=selected[end:], created=created, flags=flags)
                     atomic_bytes(parent, pending_path(index).name, json.dumps(journal).encode())
                     journaled = True
                     for fd, record in prepared:
@@ -163,8 +300,9 @@ def publish(archive, inventory, entries, selected, staging, transaction, peer):
                         link(root, fd, record, committed)
                     result["failed"] = []
             update = monotonic()
-            finish(root, index, parent, transaction, records)
+            finish(root, index, parent, transaction, records, flags)
             result["index_seconds"] = monotonic() - update
+            result["flag_lists"] = len(flags)
     except Exception as exc:
         if result["failed"] and result["failed"][0] in committed:
             result["failed"] = []
@@ -181,7 +319,10 @@ def publish(archive, inventory, entries, selected, staging, transaction, peer):
                 raise
             raise ViewerError("import_failed", "No files linked. Check free space, permissions and filesystem "
                               "support with the operator, then refresh review.", 503) from None
-        result.update(error="Import incomplete. Linked files are permanent. Reopen Archive for index recovery "
-                            "and review the remaining files before retrying.")
+        result["error"] = (result.get("error", "") + "Import incomplete. Linked observations are permanent. "
+                           "Reopen Archive for index recovery and check flag lists and remaining files before retrying.")
+    finally:
+        if created and not journaled:
+            cleanup_empty(root, created)
     result["seconds"] = monotonic() - started
     return result

@@ -1185,6 +1185,7 @@ name = "rt4-simple-fits-viewer"
 version = "0.2.0"
 source = { editable = "." }
 dependencies = [
+    { name = "astropy" },
     { name = "fitsio" },
     { name = "flask" },
     { name = "ncu-salsa-rt4" },
@@ -1203,6 +1204,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "astropy", specifier = ">=6" },
     { name = "fitsio", specifier = ">=1.3" },
     { name = "flask", specifier = ">=3.1" },
     { name = "ncu-salsa-rt4", git = "https://github.com/dachshund-ncu/ncu-salsa-rt4.git?lfs=true&rev=f4bac30279d120b29acb9d840cd32f215eccd5a5" },

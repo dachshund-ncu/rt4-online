@@ -17,13 +17,170 @@
     const bytes = size => size.toLocaleString("en-US") + " B";
     let batch, revision, rows, selected, busy, transfers, pending, page;
 
+    const flagName = "flagged_obs.dat";
+    let groups, approved, pendingSources, flags, pendingFlags;
+
+    function flagSummary(flag, members) {
+        const group = groups[flag.group];
+        const matched = members.filter(row => flag.matches[row.id]);
+        const unmatched = flag.records - matched.reduce((count, row) => count + flag.matches[row.id], 0);
+        const active = members.length - matched.length;
+        return flag.path + " · " + group.label + " · " + group.name + "/" + group.band +
+            " · Records " + flag.records + " · Matched observations " + matched.length +
+            " · Unmatched records " + unmatched + " · Active observations " + active +
+            (members.length && !active ? ". All excluded. This dataset cannot open until exclusions change." : "");
+    }
+
+    function flagReview() {
+        const container = get("flags");
+        container.hidden = !flags.length;
+        container.replaceChildren();
+        for (const [index, flag] of flags.entries()) {
+            flag.group = flag.proposed || "";
+            const section = document.createElement("section");
+            const title = document.createElement("strong");
+            title.textContent = flag.path + " · List " + (index + 1) +
+                (flag.sha256 ? " · SHA-256 " + flag.sha256.slice(0, 12) + "…" : "");
+            const tools = document.createElement("div");
+            tools.className = "import-tools";
+            const select = document.createElement("select");
+            select.className = "control";
+            select.setAttribute("aria-label", "Destination for list " + (index + 1));
+            select.add(new Option("Assign source and band…", ""));
+            const hits = new Map();
+            for (const row of rows) {
+                if (flag.matches?.[row.id]) hits.set(row.group, (hits.get(row.group) || 0) + 1);
+            }
+            for (const group of Object.values(groups)) {
+                if (group.blocked) continue;
+                select.add(new Option(group.label + " · " + group.name + "/" + group.band +
+                    " · " + (hits.get(group.id) || 0) + " matches", group.id));
+            }
+            select.value = flag.group;
+            select.disabled = !!flag.reasons.length || select.length === 1;
+            select.onchange = () => { flag.group = select.value; controls(); };
+            tools.append(select, button("Remove list", () => remove(flag)));
+            const sample = document.createElement("p");
+            sample.textContent = flag.sample?.join(" · ") || "";
+            flag.summary = document.createElement("p");
+            section.append(title, tools, sample, flag.summary);
+            container.append(section);
+        }
+    }
+
+    function flagControls() {
+        const assigned = new Set();
+        let all = true, chosen = true;
+        for (const flag of flags) {
+            if (!flag.summary) {
+                all = chosen = false;
+                continue;
+            }
+            const group = groups[flag.group];
+            let issue = flag.reasons.join(" ");
+            if (!issue && !revision) issue = "Check the destinations before assigning this list.";
+            if (!issue && (!group || group.blocked)) issue = "Assign this list to a new source or band, or remove it.";
+            if (!issue && assigned.has(flag.group)) issue = "Choose a different destination for each list.";
+            assigned.add(flag.group);
+            if (issue) {
+                flag.summary.setAttribute("role", "alert");
+                flag.summary.textContent = issue;
+                all = chosen = false;
+                continue;
+            }
+            flag.summary.removeAttribute("role");
+            const members = rows.filter(row => row.group === flag.group &&
+                ["New source", "New band"].includes(row.status));
+            const included = members.filter(row => selected.has(row.id));
+            flag.summary.textContent = (included.length ? "Selected · " : "Proposed · ") +
+                flagSummary(flag, included.length ? included : members);
+            if (!approved.has(flag.group)) all = false;
+            if (!included.length) chosen = false;
+        }
+        return {all, chosen};
+    }
+
+    function selectable(row) {
+        return row.status === "Ready" ||
+            (["New source", "New band"].includes(row.status) && approved.has(row.group));
+    }
+
+    function sourceReview() {
+        const container = get("groups");
+        container.replaceChildren();
+        get("sources").hidden = !Object.keys(groups).length;
+        for (const group of Object.values(groups)) {
+            const section = document.createElement("section");
+            const heading = document.createElement("strong");
+            heading.textContent = (group.existing ? "New band" : "New source") + " · " +
+                group.label + " · " + group.line + " · " + group.count + " observations";
+            const line = document.createElement("div");
+            line.className = "import-tools";
+            const input = document.createElement("input");
+            input.value = group.name;
+            input.dataset.group = group.id;
+            input.placeholder = "107.29+5.64";
+            input.readOnly = group.existing;
+            input.setAttribute("aria-label", "Source directory for " + group.label);
+            const label = document.createElement("label");
+            const check = document.createElement("input");
+            check.type = "checkbox";
+            check.disabled = !!group.blocked;
+            check.onchange = () => {
+                if (check.checked) approved.add(group.id);
+                else approved.delete(group.id);
+                for (const row of rows) {
+                    if (row.group !== group.id) continue;
+                    if (selectable(row)) selected.add(row.id);
+                    else selected.delete(row.id);
+                }
+                draw();
+            };
+            input.oninput = () => {
+                revision = null;
+                approved.clear();
+                for (const item of container.querySelectorAll('[type=checkbox]')) {
+                    item.checked = false;
+                    item.disabled = true;
+                }
+                for (const row of rows) if (row.group) selected.delete(row.id);
+                message.textContent = "Check directory names again before confirming.";
+                draw();
+            };
+            label.append(check, group.existing ? " Confirm new band and select group" :
+                " Confirm new source and select group");
+            line.append(input, "/" + group.band + "/", label);
+            const warnings = document.createElement("p");
+            warnings.textContent = group.warnings.join(" ");
+            if (group.restored.length) {
+                warnings.textContent += " Confirming includes these previously archived equal-time records: " +
+                    group.restored.join(", ");
+            }
+            const blocked = document.createElement("p");
+            blocked.textContent = group.blocked;
+            section.append(heading, line, warnings, blocked);
+            container.append(section);
+        }
+    }
+
+    get("check").onclick = () => {
+        const names = {};
+        for (const input of get("groups").querySelectorAll("[data-group]")) {
+            if (input.value && !input.readOnly) names[input.dataset.group] = input.value;
+        }
+        error.textContent = "";
+        review(names);
+    };
+
     function summary() {
-        const ready = rows.filter(r => r.status === "Ready").length;
+        const ready = rows.filter(selectable).length;
         const duplicates = rows.filter(r => r.status === "Duplicate").length;
         get("count").textContent = rows.length + " files · " + ready + " ready · " +
             duplicates + " duplicates · " + (rows.length - ready - duplicates) + " other";
-        get("transfer").textContent = rows.length ? bytes(rows.reduce((n, r) => n + (r.size_bytes || 0), 0)) +
-            " transferred · " + rows.filter(r => r.id).length + " validated" : "";
+        if (flags.length) get("count").textContent += " · Flag lists " + flags.length;
+        const files = [...rows, ...flags];
+        get("transfer").textContent = files.length ? bytes(files.reduce((n, r) => n + (r.size_bytes || 0), 0)) +
+            " transferred · " + files.filter(r => r.id).length + " validated" : "";
     }
 
     async function request(path, method = "GET", data) {
@@ -37,14 +194,18 @@
     }
 
     function controls() {
-        const ready = rows.filter(r => r.status === "Ready").length;
+        const ready = rows.filter(selectable).length;
         get("selected").textContent = selected.size + " selected";
 
         get("all").disabled = get("select").disabled = busy || !revision || !ready;
         get("chosen").disabled = get("clear").disabled = busy || !revision || !selected.size;
+        const permitted = flagControls();
+        if (!permitted.all) get("all").disabled = true;
+        if (!permitted.chosen) get("chosen").disabled = true;
+        get("flags").inert = busy;
         get("refresh").disabled = busy || !batch;
         picker.disabled = busy || !batch;
-        body.inert = get("pages").inert = busy;
+        body.inert = get("pages").inert = get("sources").inert = busy;
     }
 
     function button(text, action) {
@@ -92,7 +253,7 @@
             const check = document.createElement("input");
             check.type = "checkbox";
             check.setAttribute("aria-label", "Include " + row.path);
-            check.disabled = row.status !== "Ready";
+            check.disabled = !selectable(row);
             check.checked = selected.has(row.id);
             check.onchange = () => {
                 if (check.checked) selected.add(row.id);
@@ -117,20 +278,25 @@
         controls();
     }
 
-    async function review() {
+    async function review(names) {
         const current = batch;
         busy = true;
         revision = null;
         controls();
         message.textContent = "Checking destinations, duplicate observations and flags…";
         try {
-            const result = await request(current);
+            const result = names ? await request(current + "/names", "POST", names) : await request(current);
             if (current !== batch) return;
             rows = [...result.rows, ...rows.filter(r => !r.id)];
-            if (rows.some(row => !row.id)) {
+            if (rows.some(row => !row.id) || flags.some(flag => !flag.id)) {
                 error.textContent = "Some uploads failed. Inspect those rows, remove them and add the files again.";
             }
             revision = result.revision;
+            groups = result.groups || {};
+            flags = [...(result.flags || []), ...flags.filter(f => !f.id)];
+            flagReview();
+            approved.clear();
+            sourceReview();
             selected = new Set(rows.filter(r => r.status === "Ready" && selected.has(r.id)).map(r => r.id));
             message.textContent = rows.length ? "Inspect a file for metadata and matching evidence." : "";
         } catch (e) {
@@ -153,6 +319,7 @@
             if (row.id) await request(batch + "/files/" + row.id, "DELETE");
             if (batch) {
                 rows = rows.filter(r => r !== row);
+                flags = flags.filter(f => f !== row);
                 await review();
             }
         } catch (e) {
@@ -193,8 +360,10 @@
                     cell.textContent = result.valid ? "Validated" : "Check required";
                 } else if (xhr.status || batch) {
                     cell.textContent = "Upload failed";
-                    rows.push({path: file.name, status: "Upload failed", size_bytes: sent,
-                        reasons: [result?.error || "Transfer interrupted. Check the connection and add this file again."]});
+                    const failure = {path: file.name, status: "Upload failed", size_bytes: sent,
+                        reasons: [result?.error || "Transfer interrupted. Check the connection and add this file again."]};
+                    if (file.name === flagName) flags.push(failure);
+                    else rows.push(failure);
                 }
                 resolve();
             };
@@ -208,12 +377,15 @@
             error.textContent = "Wait for the current operation to finish, then add these files again.";
             return;
         }
-        const existing = rows.reduce((n, r) => n + (r.size_bytes || 0), 0);
+        const staged = [...rows, ...flags];
+        const listCount = flags.length + files.filter(file => file.name === flagName).length;
+        const existing = staged.reduce((n, r) => n + (r.size_bytes || 0), 0);
         const totalBytes = existing + files.reduce((n, file) => n + file.size, 0);
-        const total = files.length + rows.length;
-        if (total > limit || totalBytes > 256 * 1048576 || files.some(file => !file.size || file.size > 4194304)) {
+        const total = files.length + staged.length;
+        if (total - listCount > limit || listCount > 32 || totalBytes > 256 * 1048576 ||
+                files.some(file => file.name === flagName ? file.size > 1048576 : !file.size || file.size > 4194304)) {
             error.textContent = "Choose up to " + limit +
-                " nonempty files, at most 4 MiB each and 256 MiB in total. No files were added.";
+                " nonempty FITS files (4 MiB each) and 32 flag lists (1 MiB each), 256 MiB total. No files were added.";
             return;
         }
         error.textContent = "";
@@ -225,8 +397,8 @@
         get("progress").max = total;
         const current = batch;
         const progress = {
-            done: rows.length, sent: existing, transferred: rows.filter(r => r.id).length,
-            validated: rows.filter(r => r.id).length, duplicates: rows.filter(r => r.status === "Duplicate").length,
+            done: staged.length, sent: existing, transferred: staged.filter(r => r.id).length,
+            validated: staged.filter(r => r.id).length, duplicates: rows.filter(r => r.status === "Duplicate").length,
             draw() {
                 if (this.frame) return;
                 this.frame = requestAnimationFrame(() => this.render());
@@ -288,7 +460,11 @@
 
     function confirm(rowsToAdd) {
         pending = rowsToAdd.map(r => r.id);
-        const sources = [...new Set(rowsToAdd.map(r => r.header.OBJECT + " · " + r.destination.split("/")[0]))];
+        pendingSources = {};
+        for (const row of rowsToAdd) {
+            if (row.group) pendingSources[row.group] = groups[row.group].name;
+        }
+        const sources = [...new Set(rowsToAdd.map(r => r.header.OBJECT + " · " + r.destination.split("/").slice(0, 2).join("/")))];
         confirmation.querySelector("p").textContent = "Observations to import: " + pending.length +
             " · Affected sources: " + sources.length;
         confirmation.querySelector("ul").replaceChildren(...sources.map(source => {
@@ -296,6 +472,22 @@
             li.textContent = source;
             return li;
         }));
+        pendingFlags = {};
+        const summaries = get("flag-summary");
+        summaries.replaceChildren();
+        for (const flag of flags) {
+            pendingFlags[flag.id] = flag.group;
+            const paragraph = document.createElement("p");
+            paragraph.textContent = flagSummary(flag, rowsToAdd.filter(row => row.group === flag.group));
+            summaries.append(paragraph);
+        }
+        for (const key of Object.keys(pendingSources)) {
+            if (flags.some(flag => flag.group === key)) continue;
+            const paragraph = document.createElement("p");
+            paragraph.textContent = groups[key].name + "/" + groups[key].band +
+                " · No flag list supplied. All imported observations will be active.";
+            summaries.append(paragraph);
+        }
         confirmation.showModal();
     }
 
@@ -307,7 +499,7 @@
         error.textContent = "";
         message.textContent = "Verifying the archive and publishing observations…";
         try {
-            const result = await request(batch + "/confirm", "POST", {revision, selected: pending, confirm: "import"});
+            const result = await request(batch + "/confirm", "POST", {revision, selected: pending, sources: pendingSources, flags: pendingFlags, confirm: "import"});
             batch = null;
             get("work").hidden = true;
             get("cancel").textContent = "Close";
@@ -320,6 +512,7 @@
             } else {
                 const count = result.committed.length;
                 message.textContent = "Imported " + count + (count === 1 ? " observation. " : " observations. ") +
+                    (result.flag_lists ? "Flag lists imported " + result.flag_lists + ". " : "") +
                     "Reopen the dataset to use the updated archive.";
             }
             document.dispatchEvent(new Event("archive-imported"));
@@ -358,6 +551,11 @@
         batch = revision = null;
         transfers = new Set();
         rows = [];
+        groups = {};
+        flags = [];
+        flagReview();
+        approved = new Set();
+        sourceReview();
         page = 0;
         filter.disabled = false;
         selected = new Set();
@@ -391,10 +589,10 @@
     filter.onchange = () => showPage(0);
     get("prev").onclick = () => showPage(page - 1);
     get("next").onclick = () => showPage(page + 1);
-    get("select").onclick = () => { selected = new Set(rows.filter(r => r.status === "Ready").map(r => r.id)); draw(); };
+    get("select").onclick = () => { selected = new Set(rows.filter(selectable).map(r => r.id)); draw(); };
     get("clear").onclick = () => { selected.clear(); draw(); };
     get("chosen").onclick = () => confirm(rows.filter(r => selected.has(r.id)));
-    get("all").onclick = () => confirm(rows.filter(r => r.status === "Ready"));
+    get("all").onclick = () => confirm(rows.filter(selectable));
     get("back").onclick = () => confirmation.close();
     detail.querySelector("button").onclick = () => detail.close();
     get("refresh").onclick = () => { error.textContent = ""; review(); };
