@@ -1,5 +1,5 @@
 [project]
-name = "rt4-simple-fits-viewer"
+name = "rt4-online"
 version = "0.4.1"
 description = "Simple FITS spectrum viewer for NCU RT4 radio telescope observations"
 readme = "README.md"
