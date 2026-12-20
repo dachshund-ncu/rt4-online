@@ -126,6 +126,8 @@ The two files are never merged. Even an empty local file suppresses the legacy f
 | `RT4_ARCHIVE_ALLOW_NETWORK` | `0` | Set to `1` to permit a non-loopback listener |
 | `RT4_ARCHIVE_ALLOWED_HOSTS` | unset | Optional comma-separated exact DNS names accepted in the HTTP Host header |
 | `RT4_ARCHIVE_ALLOWED_CIDRS` | unset | Optional comma-separated direct client networks. Requires network opt-in |
+| `RT4_ARCHIVE_MAX_UPLOAD_FILES` | `3000` | Maximum files per archive import, an integer from 1 through 10000. The byte limits still apply. |
+| `RT4_ARCHIVE_ALLOW_UPLOADS` | `0` | Set to `1` for [confirmed FITS imports](#optional-observation-imports) by every admitted client |
 | `RT4_ARCHIVE_ALLOW_FLAG_WRITES` | `0` | Set to `1` for confirmed flag publication on the integrated live archive |
 | `RT4_ARCHIVE_FLAG_WRITE_CIDRS` | unset | Optional additional restriction on writes by direct client IP. Omit to include every admitted client |
 
@@ -172,9 +174,25 @@ Run `./start_archive.sh restart` after changing the list. Invalid names are reje
 * One Waitress listener serves the integrated shell, viewer, reducer, downloads, handoffs and static assets. [The shared middleware](../src/rt4_simple_fits_viewer/network.py) checks the direct socket peer before dispatch to either Flask app. Forwarded addresses confer no permission. A disallowed peer gets HTTP 403.
 * Host must match an accepted IP or explicit name and the listening port. Wildcard binds admit concrete local IPv4 addresses enumerated at startup. Remote peers cannot use loopback Host values. Restart after interface changes. Forwarded Host headers are ignored. Origin and Referer must agree with the actual request authority when present. Cross-origin Fetch Metadata signals are rejected, framing is same-origin only and the application grants no CORS access. A link from another site may therefore fail.
 * Header checks supplement the existing CSRF checks. Separate signed, HttpOnly, SameSite Strict cookies scope viewer and reducer workspaces. FITS downloads require an owned, current reference. Single and bulk handoffs check both sessions, CSRF values, revisions and product currency before publishing. Cookies are shared across ports on the same host. Avoid unrelated, untrusted applications on that host.
-* Network launches reject positional FITS paths and globs. HTTP clients can upload contents or select an eligible dataset ID. They cannot choose filesystem paths, rebuild the index or change approvals. Opening uses existing integrity, resource and archived flag checks. Session exclusions are private. FITS remain read-only. Permanent flag changes require separate opt-in below.
+* Network launches reject positional FITS paths and globs. HTTP clients can upload contents or select an eligible dataset ID. The server controls destinations, index publication and approvals. Opening uses existing integrity, resource and archived flag checks. Session exclusions are private. Existing FITS bytes remain immutable. Appending observations and publishing flag changes have separate opt-ins below.
 * The existing viewer uses resource-aware memory, temporary disk and concurrency admission. It has no default fixed file, byte, sample or viewer idle limit. Integrated Waitress uses up to eight request threads and an effectively unbounded body ceiling by default. **Waitress can buffer requests before the WSGI network and application checks.** An allowlist cannot prevent connection or buffering exhaustion. Monitor disk and memory and restrict reachability to trusted users.
 * SSDDR still enforces a 16 MiB RAW limit plus 64 KiB multipart overhead, 64 MiB expanded limit, 12 GiB workspace and 64 GiB server budgets, 32 waiting starts and one default science slot. See [the full queue and disk policy](ssddr-online.md#workspace-storage-and-the-reduction-queue). The standalone reducer's Waitress limits apply to its own listener.
+
+## Optional observation imports
+
+**Setting `RT4_ARCHIVE_ALLOW_UPLOADS=1` grants permanent FITS import capability to every client admitted to the pilot.** There is no separate upload allowlist. The flag-write switch and its optional CIDRs have no effect on imports. Leave uploads disabled on a read-only installation.
+
+For an existing writable live pilot, add the upload switch to `archive.conf` or the launch environment. A minimal loopback configuration is
+
+```ini
+RT4_ARCHIVE_ROOT=/srv/rt4/fits_sources
+RT4_ARCHIVE_ALLOW_UPLOADS=1
+RT4_ARCHIVE_MAX_UPLOAD_FILES=3000
+```
+
+The file count is optional. Its default allows one selection of 3,000 normal RT4 observations. The importer queues the work automatically and presents a single review. Each original and expanded FITS must fit within 4 MiB. The whole selection must fit within 256 MiB of submitted data. These settings apply only to archive FITS imports.
+
+Substitute the real absolute root. Use `./start_archive.sh restart` for a running pilot or `./start_archive.sh` if stopped. Review [filesystem requirements, limits and recovery](archive-ingestion.md) first. **Archive → Add observations…** stages reduced observations privately. Only a confirmed Ready selection can append files to an existing eligible dataset. An import immediately updates the catalogue. Explicitly reopen to replace an active dataset.
 
 ## Optional operator flag writes
 
@@ -251,7 +269,8 @@ The launcher reports the index and log paths. Under the state directory, each UT
 
 * `refresh.log` records UTC start time, trigger (`startup`, `manual` or `automatic`), Git revision, interpreter, process ID and elapsed seconds. Completed scans include process CPU seconds and peak RSS in KiB, discovered, scanned and reused FITS counts, additions, modifications, removals, flag changes, eligible datasets, review and withheld counts, publication result and ZIP publication time. A failed attempt reports the reason. Counts are unavailable when discovery cannot finish. It also records astronomy setup attempts, sizes, validation results and failures. Read-only astronomy checks write no logs.
 * `rt4fv.log` records UTC startup, revision, Python, PID, mode, listener, Waitress thread count and orderly shutdown. It includes FITS load timings, archive-open, viewer upload, RAW validation and handoff outcomes, preparation times and Flask error responses including queue or resource rejections. For example, look for `main.open_archive`, `review_add`, `handoff_single`, `handoff_bulk` and status 429 or 507.
-* Each successful publication adds an `archive_flags_published` entry to `rt4fv.log` with the UTC timestamp, direct client IP, stable archive dataset ID, observing band, added exclusions, restored observations and resulting exclusion count. Direct CLI launches without a managed log write these events to standard error.
+* Import review, request, completion, rejection and recovery events carry transaction identifiers and counts. Check both logs for recovery after interruption. See [the import guide](archive-ingestion.md#publication-and-recovery).
+* Each successful flag publication adds an `archive_flags_published` entry to `rt4fv.log` with the UTC timestamp, direct client IP, stable archive dataset ID, observing band, added exclusions, restored observations and resulting exclusion count. Direct CLI launches without a managed log write these events to standard error.
 * The application logs registered endpoint names and status codes. Unexpected exceptions retain the type and up to six file basenames, functions and line numbers. Raw exception text, URLs, request headers and bodies, credentials, cookies, product references, filenames and samples are excluded. Standard output and error from the running app and workers pass through a classifier for known diagnostics. Unknown free text is discarded. Very early import failures can precede logging. Keep the controller's terminal error when troubleshooting.
 * These are operational logs. They do not trace every reduction step, identify individual observers or constitute an access log. Requests rejected before Flask dispatch, including middleware denials, may have no entry. A sudden process death may lack a shutdown record.
 

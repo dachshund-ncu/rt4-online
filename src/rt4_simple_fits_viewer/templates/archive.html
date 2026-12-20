@@ -3,7 +3,13 @@
 {% set source = 'indexed' if generated else 'manifest' %}
 <main id="archive" {% if generated %}data-live{% endif %}>
     <section class="archive-list" aria-labelledby="archive-title">
-        <h1 id="archive-title">Archive</h1>
+        <div class="archive-heading">
+            <h1 id="archive-title">Archive</h1>
+            {% if uploads %}
+            {% from "_loader.html" import icon %}
+            <button type="button" class="control" id="add-observations">{{ icon('files') }} Add observations…</button>
+            {% endif %}
+        </div>
         {% if generated %}<p class="muted">Live index · {{ generated[:19] }} UTC</p>{% endif %}
         {% if archive_choices %}
         <label for="archive-search">Search sources</label>
@@ -101,4 +107,8 @@
     </section>
     {% endif %}
 </main>
+{% if uploads %}
+{% include "_archive_import.html" %}
+<script defer src="{{ url_for('static', filename='scripts/archive_import.js') }}"></script>
+{% endif %}
 {% endblock %}

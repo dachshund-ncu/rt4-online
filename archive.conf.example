@@ -26,3 +26,9 @@ RT4_ARCHIVE_ALLOW_FLAG_WRITES=0
 # Optional additional restriction by direct client IP. Omit for all admitted
 # clients. An empty value is invalid. This example restricts writes to loopback.
 # RT4_ARCHIVE_FLAG_WRITE_CIDRS=127.0.0.1/32
+
+# Set to 1 to let every client already admitted to the pilot confirm
+# permanent imports into existing writable live datasets. Independent of flags.
+RT4_ARCHIVE_ALLOW_UPLOADS=0
+# Maximum reduced FITS observations per archive import (1 to 10000).
+RT4_ARCHIVE_MAX_UPLOAD_FILES=3000

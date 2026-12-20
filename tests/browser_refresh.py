@@ -1,6 +1,7 @@
 """Loopback managed-pilot acceptance on a disposable copy of the full RT4 tree."""
 
 import argparse
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -207,16 +208,9 @@ def exercise(browser, url, root, state):
     assert not errors
 
 
-def run(tmp, root, state):
-    port, fx = free_port(), free_port()
-    script = shutil.copy(REPO / "start_archive.sh", tmp)
-    (tmp / ".venv").symlink_to(sys.prefix)
-    (tmp / "archive.conf").write_text(f"RT4_ARCHIVE_ROOT={root}\nRT4_ARCHIVE_STATE={state}\n"
-                                      f"RT4_ARCHIVE_PORT={port}\nRT4_ARCHIVE_REFRESH_INTERVAL={INTERVAL}\n"
-                                      "RT4_ARCHIVE_ALLOW_FLAG_WRITES=1\n")
-    env = {k: v for k, v in os.environ.items() if not k.startswith("RT4_ARCHIVE_")}
-    env.update(http_proxy="http://127.0.0.1:1", https_proxy="http://127.0.0.1:1", no_proxy="127.0.0.1,localhost",
-               XDG_CACHE_HOME=str(tmp / "cache"))
+@contextmanager
+def browser_session(tmp):
+    fx = free_port()
     profile = tmp / "profile"
     profile.mkdir()
     (profile / "user.js").write_text(f"""
@@ -237,15 +231,29 @@ user_pref("network.trr.mode", 5);
         except OSError:
             return None
 
+    with process(firefox, tmp / "firefox.log", tmp):
+        with wait_for(connect, "No Firefox", timeout=30) as channel:
+            channel.settimeout(120)
+            browser = Browser(channel)
+            browser.command("WebDriver:SetWindowRect", width=1440, height=920)
+            yield browser
+            browser.command("WebDriver:DeleteSession")
+
+
+def run(tmp, root, state, *, check=exercise, interval=INTERVAL, settings=""):
+    port = free_port()
+    script = shutil.copy(REPO / "start_archive.sh", tmp)
+    (tmp / ".venv").symlink_to(sys.prefix)
+    (tmp / "archive.conf").write_text(f"RT4_ARCHIVE_ROOT={root}\nRT4_ARCHIVE_STATE={state}\n"
+                                      f"RT4_ARCHIVE_PORT={port}\nRT4_ARCHIVE_REFRESH_INTERVAL={interval}\n"
+                                      "RT4_ARCHIVE_ALLOW_FLAG_WRITES=1\n" + settings)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("RT4_ARCHIVE_")}
+    env.update(http_proxy="http://127.0.0.1:1", https_proxy="http://127.0.0.1:1", no_proxy="127.0.0.1,localhost",
+               XDG_CACHE_HOME=str(tmp / "cache"))
     subprocess.run([script], check=True, env=env)
     try:
-        with process(firefox, tmp / "firefox.log", tmp):
-            with wait_for(connect, "No Firefox", timeout=30) as channel:
-                channel.settimeout(120)
-                browser = Browser(channel)
-                browser.command("WebDriver:SetWindowRect", width=1440, height=920)
-                exercise(browser, f"http://127.0.0.1:{port}/", root, state)
-                browser.command("WebDriver:DeleteSession")
+        with browser_session(tmp) as browser:
+            check(browser, f"http://127.0.0.1:{port}/", root, state)
     finally:
         subprocess.run([script, "stop"], check=True, env=env)
 

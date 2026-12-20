@@ -56,6 +56,7 @@
         else viewer.src = viewer.dataset.url;
         location.hash = "viewer";
     }
+    document.addEventListener("archive-imported", refresh);
     document.addEventListener("archive-opened", showReplacement);
     reducer.addEventListener("product-opened", showReplacement);
     reducer.viewerCredentials = () => {

@@ -20,7 +20,7 @@ from time import monotonic, sleep
 import psutil
 
 from . import pilot_refresh
-from .archive import ArchiveConfigError
+from .archive import ArchiveConfigError, DEFAULT_UPLOAD_FILES, upload_file_limit
 from .archive_live import refresh_lock, refresh_locked
 from .network import Listener, flag_networks
 from .operations import configure_log, events
@@ -34,6 +34,8 @@ DEFAULTS = {
     "RT4_ARCHIVE_REFRESH_INTERVAL": "3600",
     "RT4_ARCHIVE_ALLOW_NETWORK": "0",
     "RT4_ARCHIVE_ALLOWED_CIDRS": None,
+    "RT4_ARCHIVE_ALLOW_UPLOADS": "0",
+    "RT4_ARCHIVE_MAX_UPLOAD_FILES": str(DEFAULT_UPLOAD_FILES),
     "RT4_ARCHIVE_ALLOW_FLAG_WRITES": "0",
     "RT4_ARCHIVE_FLAG_WRITE_CIDRS": None,
     "RT4_ARCHIVE_ALLOWED_HOSTS": None,
@@ -80,6 +82,7 @@ def configuration():
         if not os.environ[key]:
             raise ValueError(f"Empty {key}. Set a value or unset it.")
         values[key] = os.environ[key]
+    upload_file_limit(values["RT4_ARCHIVE_MAX_UPLOAD_FILES"])
     interval = values["RT4_ARCHIVE_REFRESH_INTERVAL"]
     if not interval.isascii() or not interval.isdecimal():
         raise ValueError("RT4_ARCHIVE_REFRESH_INTERVAL must be a nonnegative integer in seconds.")
@@ -119,7 +122,7 @@ def state_directory(path, root, *, create=True):
         raise ValueError(f"Use an operator-owned state directory with mode 0700: {path}")
     for child in path.iterdir():
         if child.name in ("operation.lock", "server.lock", "rt4fv.pid", "index.zip", "index.zip.flags-pending",
-                          "index.zip.refresh.lock", "refresh.json") or child.name.startswith(
+                          "index.zip.refresh.lock", "index.zip.import-pending", "refresh.json") or child.name.startswith(
                 ("rt4fv.log", "refresh.log")):
             private_file(child)
     return path
@@ -201,6 +204,8 @@ def update(root, state, trigger="manual", *, interval=None):
 
 
 def listener_for(values):
+    if values["RT4_ARCHIVE_ALLOW_UPLOADS"] not in ("0", "1"):
+        raise ValueError("RT4_ARCHIVE_ALLOW_UPLOADS must be 0 or 1.")
     writes = values["RT4_ARCHIVE_ALLOW_FLAG_WRITES"]
     if writes not in ("0", "1"):
         raise ValueError("RT4_ARCHIVE_ALLOW_FLAG_WRITES must be 0 or 1.")
@@ -348,6 +353,8 @@ def start(values, root, state, *, previous=None):
     if values["RT4_ARCHIVE_ALLOW_NETWORK"] == "1":
         print("Trusted network mode. No authentication or TLS. Wildcard binds all interfaces.")
         args.append("--allow-network")
+    if values["RT4_ARCHIVE_ALLOW_UPLOADS"] == "1":
+        args.extend(["--allow-uploads", "--archive-max-upload-files", values["RT4_ARCHIVE_MAX_UPLOAD_FILES"]])
     if values["RT4_ARCHIVE_ALLOW_FLAG_WRITES"] == "1":
         args.append("--allow-flag-writes")
         if values["RT4_ARCHIVE_FLAG_WRITE_CIDRS"] is not None:

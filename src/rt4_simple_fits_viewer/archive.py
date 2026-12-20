@@ -17,6 +17,15 @@ SOURCE = re.compile(r"[Gg]?([0-9]+(?:\.[0-9]+)?)([+-][0-9]+(?:\.[0-9]+)?)")
 BAND_NAMES = {"m_band": "M", "x_band": "X", "k_band": "K"}
 SHA256 = re.compile(r"[0-9a-f]{64}")
 FLAG_FILENAME = "flagged_obs.dat"
+DEFAULT_UPLOAD_FILES = 3000
+
+
+def upload_file_limit(value):
+    if isinstance(value, str) and value.isascii() and value.isdecimal() and len(value) <= 5:
+        value = int(value)
+    if type(value) is not int or not 1 <= value <= 10000:
+        raise ArchiveConfigError("RT4_ARCHIVE_MAX_UPLOAD_FILES must be an integer from 1 through 10000.")
+    return value
 
 
 def catalogue_sources(archive):

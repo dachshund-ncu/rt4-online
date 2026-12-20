@@ -1,0 +1,218 @@
+"""Review reduced observations against one immutable live generation."""
+
+from collections import Counter
+from hashlib import sha256
+from io import BytesIO
+import json
+import os
+from pathlib import Path
+from threading import Lock
+from zipfile import ZipFile
+
+from .archive import BAND_NAMES, FLAG_FILENAME, has_text
+from .archive_live import band_folder, fingerprint, metadata
+from .archive_pilot import BANDS, dataset_id
+from .archive_write import directory, read_current
+from .datasets import ViewerError
+from .flags import exclusions
+
+
+def identity(row):
+    header = row.get("header", {})
+    source, line = header.get("OBJECT"), header.get("MOLECULE")
+    if has_text(source) and has_text(line) and "mjd_utc" in row:
+        return source, line, row["mjd_utc"]
+
+
+def destination(source):
+    folders = {member.path.parent for member in source.members}
+    bands = {band_folder(folder) for folder in folders}
+    if len(bands) != 1 or BANDS.get(next(iter(bands)).name) != source.transition_label:
+        return None
+    return next(iter(folders)) if len(folders) == 1 else next(iter(bands))
+
+
+def writable(fd):
+    return bool(os.fstat(fd).st_mode & 0o222 and os.access(".", os.W_OK | os.X_OK, dir_fd=fd))
+
+
+def available(archive, choices):
+    if not hasattr(os, "O_TMPFILE") or not Path("/proc/self/fd").is_dir():
+        return False
+    if not archive.root.stat().st_mode & 0o222 or not os.access(archive.root, os.W_OK):
+        return False
+    for source in choices.values():
+        folder = destination(source)
+        if folder:
+            try:
+                with directory(archive.root, folder) as fd:
+                    if writable(fd):
+                        return True
+            except (OSError, ValueError):
+                continue
+    return False
+
+
+def stale():
+    raise ViewerError("import_stale", "The live archive changed. Refresh the review before confirming again.", 409)
+
+
+def evidence(row):
+    """The namespaces keep file and spectral digests independent."""
+    return (("file", row.get("sha256")), ("destination", row.get("destination")),
+            ("time", identity(row)), ("spectrum", row.get("spectral_sha256")))
+
+
+class Inventory:
+    """One representative per key, including flagged members and rejected rows."""
+
+    def __init__(self, archive, choices, version, zipped):
+        self.version = version
+        self.folders = {key: destination(source) for key, source in choices.items()}
+        self.ambiguous = set()
+        self.withheld = set()
+        self.root = archive.root
+        self.matches = {}
+        self.legacy = False
+        info = metadata(zipped, archive.root)
+        self.flags = info.get("auxiliary", {}).get("flags", {})
+        enabled_pairs = {(s.source_label, s.transition_label) for s in choices.values()}
+        locations = {}
+        for name, item in json.loads(zipped.read("cache.json")).items():
+            row = item["row"]
+            label = row.get("header", {}).get("OBJECT")
+            if has_text(label):
+                location = name.partition("/")[0]
+                if locations.setdefault(label, location) != location:
+                    self.ambiguous.add(label)
+            key = identity(row)
+            enabled = key and key[:2] in enabled_pairs
+            if key and not enabled:
+                self.withheld.add(key[:2])
+            if key and "spectral_sha256" not in row:
+                self.legacy = True
+            reference = name if enabled else "another indexed file"
+            self.matches["destination", name] = reference
+            for kind, value in evidence(row):
+                if value is not None:
+                    self.matches.setdefault((kind, value), reference)
+
+    def inspect_folder(self, folder, requested):
+        names = set()
+        for scope in {folder, band_folder(folder)}:
+            with directory(self.root, scope) as fd:
+                if scope == folder and not writable(fd):
+                    raise ValueError("Read-only destination")
+                raw, _ = read_current(fd)
+                digest = None if raw is None else sha256(raw).hexdigest()
+                if digest != self.flags.get(str(scope / FLAG_FILENAME)):
+                    raise ValueError("Flag list changed")
+                if raw:
+                    names.update(requested.intersection(exclusions(BytesIO(raw))))
+        return names
+
+    def propose(self, row, scopes, requested):
+        if row["reasons"]:
+            if all(reason in ("Unrecognized MOLECULE transition", "Filename label disagrees with OBJECT",
+                              "Unresolved OBJECT") for reason in row["reasons"]):
+                return "Requires review"
+            return "Invalid"
+        if not identity(row):
+            row["reasons"].append("Missing validated source, transition or UTC MJD.")
+            return "Invalid"
+        label, line, _ = identity(row)
+        key = dataset_id(label, line)
+        if label in self.ambiguous:
+            row["reasons"].append("OBJECT appears in multiple source directories.")
+            return "Ambiguous"
+        if key not in self.folders:
+            row["reasons"].append("No eligible live dataset for this exact OBJECT and transition.")
+            return "Requires review" if (label, line) in self.withheld else "Unassigned"
+        folder = self.folders[key]
+        if not folder:
+            row["reasons"].append("No unique verified band directory.")
+            return "Ambiguous"
+        row.update(dataset=key, band=BAND_NAMES[folder.parts[1]], destination=str(folder / row["path"]))
+        try:
+            if folder not in scopes:
+                scopes[folder] = self.inspect_folder(folder, requested)
+            flagged = row["path"] in scopes[folder]
+            if flagged:
+                row["reasons"].append("This basename is already excluded by flagged_obs.dat.")
+            with directory(self.root, folder) as fd:
+                try:
+                    os.stat(row["path"], dir_fd=fd, follow_symlinks=False)
+                except FileNotFoundError:
+                    pass
+                else:
+                    row["reasons"].append("The destination name is already in use.")
+                    return "Filename conflict"
+            if flagged:
+                return "Requires review"
+        except (OSError, ValueError):
+            row["reasons"].append("Check folder permissions, flag lists and the current index with the operator.")
+            return "Requires review"
+        return "Ready"
+
+    def classify(self, entries):
+        counts, scopes = Counter(), {}
+        requested = {row["path"] for row in entries.values()}
+        rows = []
+        for identifier, original in entries.items():
+            row = dict(original, id=identifier, reasons=original["reasons"].copy())
+            row["status"] = self.propose(row, scopes, requested)
+            rows.append(row)
+            counts.update((kind, value) for kind, value in evidence(row) if value is not None)
+
+        def match(key):
+            if key in self.matches:
+                return self.matches[key]
+            if counts[key] > 1:
+                return "another file in this batch"
+
+        for row in rows:
+            duplicate, collision, same_time, samples = map(match, evidence(row))
+            if duplicate:
+                row["status"] = "Duplicate"
+                row["reasons"].append("Identical original SHA-256 matches " + duplicate + ".")
+            elif row["status"] != "Invalid":
+                if collision:
+                    row["status"] = "Filename conflict"
+                    row["reasons"].append("Destination name conflicts with " + collision + ".")
+                if same_time:
+                    if row["status"] != "Filename conflict":
+                        row["status"] = "Possible re-reduction"
+                    row["reasons"].append("Same OBJECT, transition and UTC MJD as " + same_time + ".")
+                if samples:
+                    row["reasons"].append("Both native polarization arrays, grid and units match " + samples +
+                                          ". This alone does not identify an observation.")
+                elif self.legacy:
+                    row["reasons"].append("Some older index records lack spectral comparisons.")
+            if row["status"] == "Ready":
+                row["reasons"].append("Exact OBJECT and transition match an eligible live dataset.")
+        return rows
+
+
+class Catalogue:
+    def __init__(self, archive, resources):
+        self.archive = archive
+        self.resources = resources
+        self.lock = Lock()
+        self.current = None
+
+    def inventory(self):
+        with self.lock:
+            (choices, _), version = self.archive.snapshot(versioned=True)
+            if self.current is None or self.current.version != version:
+                fd = os.open(self.archive.index, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                with os.fdopen(fd, "rb") as stream, ZipFile(stream) as zipped:
+                    if fingerprint(os.fstat(fd)) != version:
+                        stale()
+                    estimate = zipped.getinfo("cache.json").file_size * 8
+                    with self.resources.begin("load", memory=estimate):
+                        self.current = Inventory(self.archive, choices, version, zipped)
+            return self.current
+
+    def review(self, entries):
+        inventory = self.inventory()
+        return inventory, inventory.classify(entries)

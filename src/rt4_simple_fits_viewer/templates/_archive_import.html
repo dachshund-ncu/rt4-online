@@ -1,0 +1,60 @@
+<dialog id="archive-import" aria-labelledby="import-title" data-limit="{{ config.ARCHIVE_MAX_UPLOAD_FILES }}" data-url="{{ url_for('imports.start') }}" data-csrf="{{ csrf }}">
+    <div class="archive-heading">
+        <h2 id="import-title">Add observations</h2>
+        <span class="muted">Private staging · Expires after 30 minutes of inactivity</span>
+    </div>
+    <div id="import-work">
+        <div class="drop-zone" id="import-drop">
+            <label for="import-picker" class="control picker">{{ icon('files') }} Choose files…</label>
+            <input id="import-picker" class="sr-only" type="file" multiple>
+            <span>Drop reduced RT4 FITS files here. Up to {{ config.ARCHIVE_MAX_UPLOAD_FILES }} files, 4 MiB each and 256 MiB in total.</span>
+        </div>
+        <div class="import-tools">
+            <progress id="import-progress" aria-label="Files checked" max="1" value="0"></progress>
+            <span id="import-count" role="status"></span>
+            <label>Status <select class="control" id="import-filter"></select></label>
+            <button class="control" id="import-refresh">Refresh review</button>
+        </div>
+        <p id="import-transfer" class="muted"></p>
+        <div id="import-list" tabindex="0">
+            <table aria-label="Review observations">
+                <thead><tr><th>Include</th><th>Filename</th><th>Source</th><th>Observed (UTC)</th>
+                    <th>Transition</th><th>Destination</th><th>Status</th><th>Actions</th></tr></thead>
+                <tbody></tbody>
+            </table>
+            <p class="muted" id="import-empty">Choose observations to see their proposed destinations.</p>
+        </div>
+        <div class="import-tools">
+            <div id="import-pages" hidden>
+                <button class="control" id="import-prev">Previous</button>
+                <span id="import-page"></span>
+                <button class="control" id="import-next">Next</button>
+            </div>
+            <button class="control" id="import-select">Select all ready</button>
+            <button class="control" id="import-clear">Deselect all</button>
+            <span id="import-selected"></span>
+            <button class="control" id="import-all">Import all ready</button>
+            <button class="control primary" id="import-chosen">Import selected</button>
+        </div>
+    </div>
+    <p id="import-message" role="status"></p>
+    <div class="import-tools">
+        <span id="import-error" role="alert"></span>
+        <button class="control" id="import-cancel">Cancel</button>
+    </div>
+</dialog>
+<dialog id="import-detail" aria-labelledby="detail-title">
+    <h2 id="detail-title"></h2>
+    <p></p><pre></pre>
+    <button class="control">Back to review</button>
+</dialog>
+<dialog id="import-confirm" aria-labelledby="confirm-title">
+    <h2 id="confirm-title">Import observations permanently?</h2>
+    <p></p><ul></ul>
+    <p class="muted">This adds original files to the live archive. Unselected files will be discarded from staging.
+        Open datasets will stay unchanged.</p>
+    <div class="import-tools">
+        <button class="control" id="import-back" autofocus>Back to review</button>
+        <button class="control primary" id="import-commit">Confirm import</button>
+    </div>
+</dialog>

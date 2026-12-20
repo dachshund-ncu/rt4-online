@@ -17,6 +17,7 @@ import stat
 from tempfile import TemporaryDirectory
 from zlib import error as ZlibError
 
+import numpy as np
 from fitsio import FITS
 from ncu_salsa_rt4 import FitsLoadError, FitsSpectrum
 from ncu_salsa_rt4.fits_spectrum import REST_TOLERANCE_HZ
@@ -87,7 +88,11 @@ def walk(directory, relative=Path(), *, descend=None, strict=False):
         raise OSError(f"Directory changed during refresh: {relative}")
 
 
-def stage_file(directory, name, stage, row):
+class UploadFormatError(ValueError):
+    """A safe, actionable explanation for the review table."""
+
+
+def stage_file(directory, name, stage, row, limit=None):
     """Hash original bytes and give CFITSIO only a private, literal path."""
     fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
     with os.fdopen(fd, "rb") as source:
@@ -109,7 +114,13 @@ def stage_file(directory, name, stage, row):
         return stage
     expanded = stage.with_name("expanded.fits")
     with opener(stage, "rb") as source, expanded.open("wb") as target:
-        copyfileobj(source, target)
+        if limit is None:
+            copyfileobj(source, target)
+        else:
+            while block := source.read(256 * 1024):
+                if target.tell() + len(block) > limit:
+                    raise UploadFormatError("Expanded FITS exceeds 4 MiB. Choose a smaller observation.")
+                target.write(block)
     return expanded
 
 
@@ -168,15 +179,72 @@ def header_issues(cards, primary, metadata, band, prefix):
             yield f"HDU {hdu} MJD-OBS disagrees with DATE-OBS"
 
 
-def read_observation(directory, path, stage, *, band=None, strict=False):
+def spectral_digest(hdu, record):
+    """Compare stored hands including the edges SALSA zeros for analysis."""
+    units = [(u.column_present, u.column_value, u.bunit_present, u.bunit_value)
+             for u in (record.metadata.lhc_unit, record.metadata.rhc_unit)]
+    digest = sha256(json.dumps([record.channel_count, units], default=str).encode())
+    digest.update(np.asarray(record.velocity, dtype="<f8").tobytes())
+    table = hdu.read(columns=["Pol 1", "Pol 2"])
+    for column in ("Pol 1", "Pol 2"):
+        samples = table[column][::-1]  # align FITS rows with SALSA velocity order
+        mask = ~np.isfinite(samples)
+        digest.update(mask.tobytes())
+        digest.update(samples.dtype.str.encode())
+        digest.update(samples[~mask].tobytes())
+    return digest.hexdigest()
+
+
+def inspect_upload(hdus, row):
+    """Bound the table before SALSA materializes it. Retain review cards only in staging."""
+    info = hdus[1].get_info()
+    # CFITSIO TFLOAT and TDOUBLE. Variable-length columns have negative type codes.
+    if (not 0 < info["nrows"] <= 65536 or info["ncols"] != 2
+            or any(c["repeat"] != 1 or c["type"] not in (42, 82) for c in info["colinfo"])):
+        raise UploadFormatError("Use a reduced binary table with two scalar floating-point polarization columns "
+                                "and up to 65,536 channels.")
+    row["channels"] = info["nrows"]
+    row["products"] = info["colnames"]
+    for i, field in enumerate(("primary", "header")):
+        cards = row.setdefault(field, {})
+        for card in hdus[i].read_header_list():
+            key = card["name"]
+            if key == "HISTORY":
+                cards.setdefault("HISTORY", []).append(str(card["value"]))
+                continue
+            if key in CARDS or key in ("COMMENT", "", None):
+                continue
+            if key in cards:
+                row["reasons"].append(f"Repeated HDU {i} {key} card")
+            value = card["value"]
+            cards[key] = value if isinstance(value, (str, bool)) or numeric(value) else repr(value)
+        if len(json.dumps(cards)) > 8192:
+            raise UploadFormatError("FITS metadata exceeds the import limit.")
+        for key in ("FRQ_BEG", "FRQ_MID", "FRQ_END", "FRQ_RANG"):
+            if key in cards and not numeric(cards[key]):
+                row["reasons"].append(f"Invalid HDU {i} {key} value")
+    for key in ("SRC_RA", "SRC_DEC", "EQUINOX", "RADESYS", "RADECSYS", "FRQ_RANG",
+                "FRQ_BEG", "FRQ_MID", "FRQ_END", "VSYS", "DOPP_VTO"):
+        if key in row["primary"] and key in row["header"] and row["primary"][key] != row["header"][key]:
+            row["reasons"].append(f"HDU 0 {key} disagrees with HDU 1")
+
+
+def read_observation(directory, path, stage, *, band=None, strict=False, upload_limit=None):
     row = {"path": path.as_posix(), "reasons": []}
     match = NAME.fullmatch(path.name)
     prefix = match[1] if match else None
     if prefix:
         row["filename_label"] = prefix
     try:
-        staged = stage_file(directory, path.name, stage, row)
+        options = {"limit": upload_limit} if upload_limit else {}
+        staged = stage_file(directory, path.name, stage, row, **options)
+        if upload_limit:
+            with staged.open("rb") as stream:
+                if stream.read(9) != b"SIMPLE  =" or staged.stat().st_size > upload_limit:
+                    raise UploadFormatError("Invalid primary header or expanded size. Choose a complete reduced FITS file.")
         with FITS(str(staged)) as fits:
+            if upload_limit and (len(fits) != 2 or fits[1].get_info()["data_start"] > 65536):
+                raise UploadFormatError("Expected two HDUs and at most 64 KiB before the spectrum data.")
             if len(fits) != 2:
                 row["reasons"].append("Expected a primary HDU and one RT4 spectrum extension")
             if strict and fits[1].get_info()["data_end"] > staged.stat().st_size:
@@ -185,10 +253,23 @@ def read_observation(directory, path, stage, *, band=None, strict=False):
                 values = read_cards(fits[hdu], hdu, row["reasons"])
                 if values:
                     row[field] = values
-        metadata = FitsSpectrum(str(staged)).to_record().metadata
+            if upload_limit:
+                if fits[1].get_info()["data_end"] != staged.stat().st_size:
+                    raise UploadFormatError("Unexpected trailing FITS data. Check the original file.")
+                inspect_upload(fits, row)
+            record = FitsSpectrum(str(staged)).to_record()
+            if strict:
+                row["spectral_sha256"] = spectral_digest(fits[1], record)
+        if upload_limit:
+            units = record.unit_diagnostics
+            if units.malformed_count or units.conflicting_fallback_count or len(units.declared) > 1:
+                row["reasons"].append("Malformed or conflicting amplitude units")
+        metadata = record.metadata
         row["mjd_utc"] = float(metadata.mjd)
         row["reasons"].extend(header_issues(row["header"], row.get("primary", {}), metadata,
                                             band or path.parent.name, prefix))
+    except UploadFormatError as exc:
+        row["reasons"].append(str(exc))
     except FitsLoadError as exc:
         # Keep the failing field and SALSA explanation without temporary paths.
         detail = str(exc).partition(", ")[2].splitlines()[0]
@@ -199,7 +280,8 @@ def read_observation(directory, path, stage, *, band=None, strict=False):
         if strict and isinstance(exc, OSError) and exc.errno and not (
                 isinstance(exc, PermissionError) and exc.filename == path.name):
             raise
-        row["reasons"].append(f"Unreadable FITS ({type(exc).__name__})")
+        hint = ". Check FITS structure, columns and complete block padding." if upload_limit else ""
+        row["reasons"].append(f"Unreadable FITS ({type(exc).__name__})" + hint)
     return row
 
 

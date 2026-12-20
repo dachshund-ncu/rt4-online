@@ -2,7 +2,7 @@
 
 import argparse
 from collections import Counter, defaultdict
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from hashlib import sha256
 from datetime import datetime, timezone
 import json
@@ -197,11 +197,13 @@ def publish(target, root, cache, entries, review, stats, auxiliary):
 def publication_lock(root, index, *, wait=False):
     import fcntl
     from .archive_write import recover
+    from .archive_import import recover_import
 
     parent = os.open(index.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         fcntl.flock(parent, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
         recover(root, index, parent)
+        recover_import(root, index, parent)
         yield parent
     finally:
         os.close(parent)
@@ -251,11 +253,14 @@ def verify_inputs(directory, cache, flag_stats):
         raise ArchiveConfigError("Archive membership changed during refresh.")
 
 
-def refresh_locked(root, index):
-    """Caller owns refresh_lock. Pin the old generation, then compare again at commit."""
+def refresh_locked(root, index, *, parent_fd=None):
+    """Run under the scan lease or an exclusive import publication/recovery lock."""
+    def guard():
+        return publication_lock(root, index) if parent_fd is None else nullcontext(parent_fd)
+
     root, index = paths(root, index)
     previous, info, version = {}, {}, None
-    with publication_lock(root, index):
+    with guard():
         stream = index.open("rb") if index.exists() else None
     if stream:
         with stream, ZipFile(stream) as zipped:
@@ -282,7 +287,7 @@ def refresh_locked(root, index):
                 staged = monotonic() - started
                 verify_inputs(directory, cache, flag_stats)
 
-            with publication_lock(root, index) as parent:
+            with guard() as parent:
                 if not os.path.samestat(os.fstat(directory), root.stat(follow_symlinks=False)):
                     raise ArchiveConfigError("Archive root changed during refresh.")
                 current = fingerprint(index.stat(follow_symlinks=False)) if index.exists() else None
@@ -323,11 +328,12 @@ class LiveArchive:
         except (OSError, TypeError, ValueError) as exc:
             raise ArchiveConfigError(f"Cannot load live archive index: {exc}") from exc
 
-    def snapshot(self):
+    def snapshot(self, *, versioned=False):
         with self.lock:
             try:
                 from .archive_write import journal_path
-                if journal_path(self.index).exists():
+                from .archive_import import pending_path
+                if journal_path(self.index).exists() or pending_path(self.index).exists():
                     with publication_lock(self.root, self.index, wait=True):
                         pass
                 info = self.index.stat(follow_symlinks=False)
@@ -335,7 +341,7 @@ class LiveArchive:
                     raise ArchiveConfigError("Expected a regular index file.")
                 if fingerprint(info) != self.version:
                     self.current, self.version = self._read_generation()
-                return self.current
+                return (self.current, self.version) if versioned else self.current
             except (BadZipFile, ZlibError, KeyError, TypeError, OSError, ValueError) as exc:
                 raise ArchiveConfigError("Cannot read live index.") from exc
 

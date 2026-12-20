@@ -436,3 +436,29 @@
     .scientific-plot:has(.plot-axes) { touch-action: pan-y pinch-zoom; }
   }
 }
+
+@layer components {
+  #archive-import { width: min(1200px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); }
+  .import-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  #import-progress { width: 110px; accent-color: var(--accent); }
+  #import-count, #import-selected, #import-error { flex: 1 1 auto; }
+  #import-error, #import-list [data-status] { color: var(--warning); }
+  #import-list { max-height: 48dvh; min-height: 120px; overflow: auto; margin: 12px 0; border-radius: 8px; background: var(--surface); }
+  #import-list table { width: 100%; text-align: left; font-size: 13px; }
+  #import-list th { position: sticky; top: 0; background: var(--raised); z-index: 1; }
+  #import-list td, #import-list th { padding: 7px; border-bottom: 1px solid var(--outline); }
+  #import-list tr:has(:checked) { background: var(--selected); }
+  #import-list td:first-child { text-align: center; accent-color: var(--accent); }
+  #import-list td:last-child { white-space: nowrap; }
+  #import-list td:nth-child(2), #import-list td:nth-child(6) { min-width: 120px; overflow-wrap: anywhere; }
+  #import-list [data-status] { font-weight: 600; }
+  #import-list [data-status="Ready"] { color: #86dbc1; }
+  :root[data-theme="light"] #import-list [data-status="Ready"] { color: #146049; }
+  #import-list [data-status="Duplicate"] { color: var(--muted); }
+  #import-list [data-status="Invalid"], #import-list [data-status="Filename conflict"] { color: var(--focus); }
+  #import-list .control { padding-inline: 8px; margin: 2px; }
+  #import-empty, #import-confirm ul { padding: 12px; }
+  #import-detail pre, #import-confirm ul, #import-message { white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; max-height: 45dvh; margin-block: 10px; }
+  #import-detail h2, #import-list td, #import-error { overflow-wrap: anywhere; }
+  #import-detail pre { font-size: 13px; background: var(--surface); padding: 10px; border-radius: 8px; }
+}

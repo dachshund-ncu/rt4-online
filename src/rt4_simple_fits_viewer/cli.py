@@ -10,6 +10,7 @@ from pathlib import Path
 import webbrowser
 from threading import Timer
 from rt4_simple_fits_viewer import create_app
+from rt4_simple_fits_viewer.archive import DEFAULT_UPLOAD_FILES
 from rt4_simple_fits_viewer.network import Listener
 from rt4_simple_fits_viewer.operations import PilotFormatter, capture_diagnostics, configure_log, events
 from waitress import serve
@@ -75,9 +76,13 @@ def launch(*, interval=0):
                         help="Allow a trusted network listener in integrated mode (no authentication or TLS)")
     parser.add_argument("--allowed-cidrs", help="Comma-separated direct client networks for --allow-network")
     parser.add_argument("--allowed-hosts", help="Comma-separated exact DNS names accepted by the integrated listener")
-    parser.add_argument("--archive-root", help="Read-only reduced FITS directory")
+    parser.add_argument("--archive-root", help="Reduced FITS directory")
     parser.add_argument("--archive-manifest", help="Existing rt4-archive-pilot-v1 JSON manifest")
     parser.add_argument("--archive-approvals", help="Server-side rt4-archive-approvals-v1 JSON file")
+    parser.add_argument("--allow-uploads", action="store_true",
+                        help="Allow all admitted clients to import observations into writable live datasets")
+    parser.add_argument("--archive-max-upload-files", default=DEFAULT_UPLOAD_FILES,
+                        help="Maximum FITS files in one archive import (default %(default)s)")
     parser.add_argument("--allow-flag-writes", action="store_true",
                         help="Allow all admitted clients to publish live flags unless --flag-write-cidrs restricts them")
     parser.add_argument("--flag-write-cidrs", help="Optional additional network restriction for flag writes")
@@ -92,6 +97,8 @@ def launch(*, interval=0):
 
     if args.allow_network and "--allow-network" not in sys.argv[1:]:
         parser.error("Spell out --allow-network to opt into trusted network access.")
+    if args.allow_uploads and "--allow-uploads" not in sys.argv[1:]:
+        parser.error("Spell out --allow-uploads to opt into persistent changes.")
     if args.allow_flag_writes and "--allow-flag-writes" not in sys.argv[1:]:
         parser.error("Spell out --allow-flag-writes to opt into persistent changes.")
     listener = None
@@ -127,6 +134,8 @@ def launch(*, interval=0):
         app = create_app(initial_fits=fits_paths, config={
             "INTEGRATED": args.integrated, "INTEGRATED_LISTENER": listener,
             "TRUSTED_HOSTS": trusted_hosts, "ARCHIVE_ROOT": args.archive_root,
+            "ARCHIVE_ALLOW_UPLOADS": args.allow_uploads,
+            "ARCHIVE_MAX_UPLOAD_FILES": args.archive_max_upload_files,
             "ARCHIVE_ALLOW_FLAG_WRITES": args.allow_flag_writes, "ARCHIVE_FLAG_WRITE_CIDRS": args.flag_write_cidrs,
             "ARCHIVE_MANIFEST": args.archive_manifest, "ARCHIVE_APPROVALS": args.archive_approvals,
             "ARCHIVE_INDEX": args.archive_index, "ARCHIVE_ENABLED": args.archive_enable,
@@ -134,7 +143,7 @@ def launch(*, interval=0):
         })
     except ValueError as exc:
         parser.error(str(exc))
-    if args.allow_flag_writes and not events.hasHandlers():
+    if (args.allow_flag_writes or args.allow_uploads) and not events.hasHandlers():
         # Direct launches outside the managed pilot have no rotating log.
         handler = logging.StreamHandler()
         handler.setFormatter(PilotFormatter())
@@ -174,6 +183,8 @@ def launch(*, interval=0):
         events.info("Stopping Waitress")
         if args.integrated:
             signal.signal(signal.SIGTERM, previous_term)
+            if "imports" in app.extensions:
+                app.extensions["imports"].close()
             app.extensions["ssddr"].extensions["ssddr_storage"].cleanup()
 
 

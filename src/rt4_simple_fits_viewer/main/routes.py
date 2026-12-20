@@ -203,8 +203,11 @@ def archive_catalogue():
     # A direct visit establishes ownership but leaves any CLI seed for the viewer.
     ensure_session()
     current = current_revision()
+    imports = current_app.extensions.get("imports")
+    if imports:
+        from ..archive_matching import available
     return render_template(
-        "archive.html", brand=BRAND, archive_enabled=True, archive_page=True,
+        "archive.html", uploads=imports and available(imports.archive, archive), brand=BRAND, archive_enabled=True, archive_page=True,
         archive_choices=archive, sources=catalogue_sources(archive),
         generated=generated, csrf=session["csrf"],
         revision=current.revision if current else "",

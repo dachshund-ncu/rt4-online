@@ -24,7 +24,9 @@ Without `--integrated`, `rt4fv` starts in the viewer, including when given archi
 
 ## Live observational archive
 
-Use **live mode** for a changing collection of observations. Enabling a stable dataset ID allows future validated members of that same dataset to appear after an operator refresh. Use [pinned snapshots](#open-approved-snapshots-in-rt4sv-online) when a specific membership and flag record must be reproducible. Both modes use the existing Archive page and **Open in RT4SV++ Online**. Omitting all archive options leaves the standalone viewer unchanged.
+The integrated pilot can optionally [import reduced observations](archive-ingestion.md) into existing writable datasets. The default is disabled. Imports share the live refresh and flag publication locks. They never alter existing FITS bytes or pinned snapshots. See [Firefox acceptance and full-inventory measurements](archive-ingestion-verification.md).
+
+Use **live mode** for a changing collection of observations. Enabling a stable dataset ID allows future validated members of that same dataset to appear after refresh or a confirmed import. Use [pinned snapshots](#open-approved-snapshots-in-rt4sv-online) when a specific membership and flag record must be reproducible. Both modes use the existing Archive page and **Open in RT4SV++ Online**. Omitting all archive options leaves the standalone viewer unchanged.
 
 ### Initialize and start live mode
 

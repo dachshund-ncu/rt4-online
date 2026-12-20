@@ -3,7 +3,7 @@ from secrets import token_hex
 
 from flask import Flask
 
-from .archive import ArchiveConfigError, configured_archive
+from .archive import ArchiveConfigError, DEFAULT_UPLOAD_FILES, configured_archive, upload_file_limit
 from .resources import Admission, MiB
 from .topbar import bp as topbar_bp
 from .uploads import ViewerRequest
@@ -38,6 +38,8 @@ def create_app(initial_fits=None, config=None) -> Flask:
         WORKSPACE_TTL=None,
         WORKSPACE_CAPACITY=None,
         ARCHIVE_ENABLE_ALL=False,
+        ARCHIVE_ALLOW_UPLOADS=False,
+        ARCHIVE_MAX_UPLOAD_FILES=DEFAULT_UPLOAD_FILES,
         ARCHIVE_ALLOW_FLAG_WRITES=False,
         ARCHIVE_FLAG_WRITE_CIDRS=None,
         INTEGRATED=False,
@@ -47,6 +49,12 @@ def create_app(initial_fits=None, config=None) -> Flask:
     archive = configured_archive(app.config)
     from .network import flag_networks
     from .archive_live import LiveArchive
+    app.config["ARCHIVE_MAX_UPLOAD_FILES"] = upload_file_limit(app.config["ARCHIVE_MAX_UPLOAD_FILES"])
+    uploads = app.config["ARCHIVE_ALLOW_UPLOADS"]
+    if not isinstance(uploads, bool):
+        raise ArchiveConfigError("ARCHIVE_ALLOW_UPLOADS must be a boolean.")
+    if uploads and (not app.config["INTEGRATED"] or not isinstance(archive, LiveArchive)):
+        raise ArchiveConfigError("Archive uploads require an integrated live archive.")
     writes = app.config["ARCHIVE_ALLOW_FLAG_WRITES"]
     if not isinstance(writes, bool):
         raise ArchiveConfigError("ARCHIVE_ALLOW_FLAG_WRITES must be a boolean.")
@@ -90,6 +98,11 @@ def create_app(initial_fits=None, config=None) -> Flask:
                     "SESSION_COOKIE_NAME": "rt4_integrated_ssddr", "SESSION_COOKIE_PATH": "/ssddr"},
         )
         app.extensions["ssddr"] = reducer
+        if uploads:
+            from .archive_staging import Imports
+            from .main.imports import bp as imports_bp
+            app.extensions["imports"] = Imports(archive, app.extensions["resources"], app.config["ARCHIVE_MAX_UPLOAD_FILES"])
+            app.register_blueprint(imports_bp)
         app.add_url_rule("/", "main.archive_catalogue", archive_catalogue)
         observe(app)
         observe(reducer)

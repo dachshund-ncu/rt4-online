@@ -437,3 +437,11 @@ preview use SALSA FITS windows. Color, range diagnostics, AOT and integrated
 uncertainty use Desktop windows at native width. Individual and single-channel
 exports use the common width. The dataset owns the scalar cache and estimator.
 See [API provenance and development dependency](README.md#noise-estimator).
+
+## Archive Phase A.1 — reduced observation imports
+
+The integrated live pilot accepts persistent additions only with `RT4_ARCHIVE_ALLOW_UPLOADS=1` and explicit review confirmation. Every admitted client can use the enabled workflow. Keep viewer uploads, pinned archives and SSDDR handoffs separate. Keep incoming files in private state outside discovery. Resolve only existing enabled datasets from exact OBJECT and verified transition. Use SALSA and the shared archive reader. Compare original digests against the entire live cache, including flagged members and review entries. UTC MJD alone and equal spectral samples never establish identity.
+
+The filesystem remains authoritative. Never replace or delete an archived FITS observation. Coordinate publication and recovery with the existing refresh and flag locks. Preserve original bytes, session ownership and active revisions. Use disposable archive copies for every write, failure and browser test. See [policy, limits and recovery](docs/archive-ingestion.md) and [full-inventory measurements and test commands](docs/archive-ingestion-verification.md). Local verification passed 367 Python tests, 17 Node tests, managed and standalone Firefox regressions and offline pip and uv wheel checks.
+
+`RT4_ARCHIVE_MAX_UPLOAD_FILES` defaults to 3000 for archive FITS only. Keep transfers bounded, original bytes and full headers on disk, active validations protected from idle expiry and review pages small. Confirmation spans the full selection across pages. Checkpoint groups of at most 64 anonymous files under one publication lock and publish a single index generation for the confirmed batch. Run `tests/benchmark_import_capacity.py` against a read-only source tree with enough private scratch space for a full copy.
