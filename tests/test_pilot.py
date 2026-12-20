@@ -9,6 +9,7 @@ import shutil
 import socket
 import subprocess
 import sys
+from time import monotonic, sleep
 from types import SimpleNamespace
 from urllib.error import HTTPError
 from urllib.request import build_opener, ProxyHandler, Request
@@ -18,7 +19,7 @@ import pytest
 from rt4_simple_fits_viewer import cli, create_app, operations, pilot as manager
 from rt4_simple_fits_viewer.network import Listener
 from test_archive import entries, pilot as pilot
-from test_viewer import SAMPLES
+from test_viewer import SAMPLES, amended
 
 
 @pytest.mark.parametrize("host,allow,cidrs", [
@@ -297,7 +298,7 @@ def test_configuration_precedence_and_state(settings_files, tmp_path, monkeypatc
         manager.state_directory(state, root)
 
 
-@pytest.mark.parametrize("name", ["rt4fv.pid", "server.lock", "operation.lock", "index.zip", "index.zip.flags-pending", "rt4fv.log", "refresh.log"])
+@pytest.mark.parametrize("name", ["rt4fv.pid", "server.lock", "operation.lock", "index.zip", "index.zip.flags-pending", "refresh.json", "index.zip.refresh.lock", "rt4fv.log", "refresh.log"])
 def test_runtime_files_still_private(tmp_path, name, monkeypatch):
     root = tmp_path / "archive"
     state = manager.state_directory(tmp_path / "state", root)
@@ -558,7 +559,7 @@ def test_managed_lifecycle(tmp_path, monkeypatch, launcher, settings_files):
     def failed_scan(*args):
         raise OSError("scan failed")
 
-    monkeypatch.setattr(manager, "refresh", failed_scan)
+    monkeypatch.setattr(manager, "refresh_locked", failed_scan)
     with pytest.raises(ValueError, match="refresh failed"):
         manager.start(manager.configuration(), root, state)
     assert not pidfile.exists() and (state / "index.zip").read_bytes() == before
@@ -600,3 +601,135 @@ def test_flag_write_settings(settings_files, monkeypatch):
 def test_pinned_flag_writes_rejected(pilot):
     with pytest.raises(ValueError, match="integrated live"):
         create_app(config={**pilot, "INTEGRATED": True, "ARCHIVE_ALLOW_FLAG_WRITES": True})
+
+
+def test_refresh_interval(settings_files, monkeypatch):
+    local, _ = settings_files
+    key = "RT4_ARCHIVE_REFRESH_INTERVAL"
+    assert manager.configuration()[key] == "3600"
+    local.write_text(f"{key}=15\n")
+    assert manager.configuration()[key] == "15"
+    monkeypatch.setenv(key, "0")
+    assert manager.configuration()[key] == "0"
+    for value in ("", "-1", "3.5", "1h", "+2", "abc", " 3"):
+        monkeypatch.setenv(key, value)
+        with pytest.raises(ValueError, match=key):
+            manager.configuration()
+
+
+def test_refresh_schedule(monkeypatch, tmp_path):
+    timer = manager.pilot_refresh
+    clock = [100.0]
+    calls = []
+    data = {"anchor": 100.0, "pid": os.getpid()}
+    monkeypatch.setattr(timer, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(timer, "read_status", lambda state: data)
+
+    class Stop:
+        def is_set(self):
+            return len(calls) == 2
+
+        def wait(self, seconds):
+            if clock[0] == 100:
+                data["anchor"] = 200.0  # manual success during the first sleep
+            clock[0] += seconds
+
+    def worker(*args):
+        calls.append(clock[0])
+        clock[0] += 8000  # skip missed intervals
+        data["anchor"] = clock[0]
+
+    monkeypatch.setattr(timer, "run_worker", worker)
+    timer.schedule(Stop(), tmp_path, tmp_path, 3600)
+    assert calls == [3800, 15400]
+    monkeypatch.setattr(timer, "Thread", lambda **kw: pytest.fail("disabled scheduler"))
+    with timer.scheduler(tmp_path, tmp_path, 0):
+        pass
+
+
+def test_managed_automatic_refresh(launcher, settings_files, tmp_path):
+    local, _ = settings_files
+    root, state = tmp_path / "fits", tmp_path / "state"
+    band = root / "109.871+2.114/m_band"
+    band.mkdir(parents=True)
+    shutil.copyfile(SAMPLES[0], band / "a.fits")
+    log = state / "refresh.log"
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    config = f"RT4_ARCHIVE_ROOT={root}\nRT4_ARCHIVE_STATE={state}\nRT4_ARCHIVE_PORT={port}\n"
+    local.write_text(config + "RT4_ARCHIVE_REFRESH_INTERVAL=2\n")
+
+    def wait_for(message):
+        end = monotonic() + 15
+        while monotonic() < end:
+            if message in log.read_text():
+                return
+            sleep(0.05)
+        pytest.fail(log.read_text()[-2000:])
+
+    try:
+        launcher()
+        running = manager.running(state)
+        assert running["interval"] == 2 and "trigger=automatic" not in log.read_text()
+        assert '"published": false' in launcher("refresh")
+        assert manager.pilot_refresh.read_status(state)["trigger"] == "manual"
+        before = (state / "index.zip").read_bytes()
+        offline = root.rename(tmp_path / "offline")
+        wait_for("Refresh failed trigger=automatic")
+        assert (state / "index.zip").read_bytes() == before
+        offline.rename(root)
+        new = root / "25.1+3.4/m_band/night"
+        new.mkdir(parents=True)
+        amended(new, name="new.fits", OBJECT="New")
+        wait_for("Refresh complete trigger=automatic")
+        assert '"datasets": 2' in log.read_text() and manager.running(state) == running
+        status = launcher("status")
+        assert "enabled (2s)" in status and "Last refresh failure" in status
+        assert "Last successful refresh: 20" in status and "Next:" in status
+        assert "Archive ready" in launcher("restart")
+        restarted = manager.running(state)
+        assert restarted["pid"] != running["pid"]
+        assert not manager.psutil.pid_exists(running["pid"])
+        assert manager.pilot_refresh.read_status(state)["pid"] == restarted["pid"]
+        assert "trigger=automatic" not in log.read_text().rsplit("Refresh complete trigger=startup", 1)[1]
+
+        # Stop in a real scan that could otherwise outlive the serving process.
+        for i in range(1500):
+            (band / f"copy-{i}.fits").hardlink_to(band / "a.fits")
+        end = monotonic() + 12
+        while monotonic() < end:
+            if list(state.glob(".refresh-*/observation.fits")):
+                break
+            sleep(0.02)
+        else:
+            pytest.fail("No in-flight refresh")
+        worker = int(log.read_text().split("Refresh started trigger=automatic")[-1].split("pid=")[1].split()[0])
+        assert "Pilot stopped" in launcher("stop")
+        assert not manager.psutil.pid_exists(worker)
+        assert not list(state.glob(".refresh-*"))
+        with manager.refresh_lock(state / "index.zip"):
+            pass
+        for path in band.glob("copy-*"):
+            path.unlink()
+        local.write_text(config + "RT4_ARCHIVE_REFRESH_INTERVAL=0\n")
+        launcher()
+        count = log.read_text().count("Refresh started trigger=automatic")
+        assert "disabled (0s)" in launcher("status")
+        assert manager.running(state)["pid"] != running["pid"]
+        assert log.read_text().count("Refresh started trigger=automatic") == count
+    finally:
+        if record := manager.running(state):
+            manager.stop(state, record)
+
+
+def test_worker_failure_records_retry(tmp_path):
+    timer = manager.pilot_refresh
+    timer.write_status(tmp_path, {"anchor": 1, "success": "earlier"})
+    timer.worker_failure(tmp_path, 1, 0.125)
+    status = timer.read_status(tmp_path)
+    assert status["success"] == "earlier" and status["duration"] == 0.125
+    assert "worker failed" in status["failure"] and status["anchor"] > 1
+    assert "Refresh failed trigger=automatic" in (tmp_path / "refresh.log").read_text()
+    timer.worker_failure(tmp_path, 1, 2)
+    assert timer.read_status(tmp_path) == status

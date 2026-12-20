@@ -1,10 +1,12 @@
 import argparse
+from contextlib import nullcontext
 import logging
 import os
 import signal
 import sys
 import tarfile
 from math import ceil
+from pathlib import Path
 import webbrowser
 from threading import Timer
 from rt4_simple_fits_viewer import create_app
@@ -42,7 +44,7 @@ def main():
     events.info("Pilot startup revision=%s python=%s pid=%d",
                 os.environ.pop("RT4_PILOT_REVISION", "unknown"), sys.version.split()[0], os.getpid())
     try:
-        return launch()
+        return launch(interval=int(os.environ.pop("RT4_PILOT_INTERVAL", "0")))
     except SystemExit as exc:
         if exc.code:
             events.error("Pilot exited with a startup or configuration error")
@@ -54,7 +56,7 @@ def main():
         events.info("Pilot shutdown")
 
 
-def launch():
+def launch(*, interval=0):
     parser = argparse.ArgumentParser(
         description="RT4 Simple FITS Viewer - NCU RT4 radio telescope spectra browser"
     )
@@ -155,13 +157,19 @@ def launch():
         max_body_size = 2 ** 63
     cpus = app.extensions["resources"].measure().cpus
     threads = min(8, max(1, ceil(cpus))) if cpus is not None else 2
+    timer = nullcontext()
     if args.integrated:
         from .ssddr.cli import shutdown
+
+        if interval and args.archive_index:
+            from .pilot_refresh import scheduler
+            timer = scheduler(Path(args.archive_root), Path(args.archive_index).parent, interval)
 
         previous_term = signal.signal(signal.SIGTERM, shutdown)
     try:
         events.info("Starting Waitress host=%s port=%d threads=%d", args.host, args.port, threads)
-        serve(app=app, host=args.host, port=args.port, max_request_body_size=max_body_size, threads=threads)
+        with timer:
+            serve(app=app, host=args.host, port=args.port, max_request_body_size=max_body_size, threads=threads)
     finally:
         events.info("Stopping Waitress")
         if args.integrated:

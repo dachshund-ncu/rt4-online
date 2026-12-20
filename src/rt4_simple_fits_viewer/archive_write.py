@@ -193,6 +193,8 @@ def stage_index(old, target, info, folder, band, record, parsed, transaction):
     info["stats"]["flag_review_items"] = len(issues)
     info["generated_utc"] = datetime.now(timezone.utc).isoformat()
     info["flag_transaction"] = transaction
+    if "auxiliary" in info:
+        info["auxiliary"]["flags"][record["path"]] = record["sha256"]
     changes.update({"index.json": info, "review.json": review})
     with target.open("xb") as stream:
         os.fchmod(stream.fileno(), 0o600)

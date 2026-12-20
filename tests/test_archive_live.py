@@ -364,3 +364,94 @@ def test_enable_all_cli_and_explicit_order(tree, monkeypatch, capsys):
             cli.main()
         assert exc.value.code == 2 and message in capsys.readouterr().err.split("error:")[-1]
     assert not apps
+
+
+def test_no_change_delta_and_external_flags(tree):
+    root, index, band = tree
+    app = create_app(config=config(root, index))
+    live = app.extensions["archive"]
+    before = live.snapshot()
+    original = index.stat()
+    stats = refresh(root, index)
+    assert not stats["published"] and stats["publication_seconds"] == 0 and stats["reused"] == 2
+    assert live.snapshot() is before and os.path.samestat(index.stat(), original)
+    flags = band / "flagged_obs.dat"
+    flags.unlink()
+    assert refresh(root, index)["flag_changes"]["removed"] == 1
+    assert live.snapshot()[0][KEY].flag_file is None
+    for name, kind in [("a.fits", "added"), ("b.fits", "modified")]:
+        flags.write_text(name)
+        stats = refresh(root, index)
+        assert stats["flag_changes"][kind] == 1 and stats["published"] and stats["scanned"] == 0
+    (band / "b.fits").rename(band / "moved.fits")
+    copyfile(SAMPLES[2], band / "a.fits")
+    stats = refresh(root, index)
+    assert stats["added"] == stats["removed"] == stats["modified"] == 1
+    assert stats["scanned"] == 2
+
+
+def test_incomplete_and_changing_inputs(tree, monkeypatch):
+    root, index, band = tree
+    path = band / "incoming.fits"
+    payload = SAMPLES[2].read_bytes()
+    path.write_bytes(payload[:-1])  # Missing FITS padding alone can escape a data-only read.
+    assert refresh(root, index)["candidate_files"] == 2
+    stats = refresh(root, index)
+    assert stats["scanned"] == 1 and not stats["published"]
+    path.write_bytes(payload)
+    previous = index.read_bytes()
+    original = archive_live.read_observation
+
+    def writing(*args, **kwargs):
+        row = original(*args, **kwargs)
+        path.write_bytes(payload)
+        return row
+
+    with monkeypatch.context() as patch:
+        patch.setattr(archive_live, "read_observation", writing)
+        with pytest.raises(ValueError, match="changed"):
+            refresh(root, index)
+    assert index.read_bytes() == previous
+    assert refresh(root, index)["candidate_files"] == 3
+
+
+def test_unavailable_and_empty_root(tree):
+    root, index, band = tree
+    previous = index.read_bytes()
+    offline = root.rename(root.with_name("offline"))
+    with pytest.raises(FileNotFoundError):
+        refresh(root, index)
+    root.mkdir()
+    with pytest.raises(ValueError, match="empty"):
+        refresh(root, index)
+    assert index.read_bytes() == previous
+    offline.rename(root)
+    assert not refresh(root, index)["published"]
+
+
+def test_unreadable_tree_cannot_displace_good_catalogue(tree):
+    root, index, band = tree
+    before = index.read_bytes()
+    for path in band.glob("*.fits"):
+        path.write_bytes(b"partial")
+    with pytest.raises(ValueError, match="No readable FITS"):
+        refresh(root, index)
+    assert index.read_bytes() == before
+
+
+def test_transfer_during_staging_is_deferred(tree, monkeypatch):
+    root, index, band = tree
+    before = index.read_bytes()
+    copyfile(SAMPLES[2], band / "new.fits")
+    publish = archive_live.publish
+
+    def change(*args):
+        publish(*args)
+        (band / "flagged_obs.dat").write_text("b.fits")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(archive_live, "publish", change)
+        with pytest.raises(ValueError, match="changed"):
+            refresh(root, index)
+    assert index.read_bytes() == before
+    assert refresh(root, index)["published"]

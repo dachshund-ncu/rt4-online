@@ -12,6 +12,7 @@ import re
 import stat
 from tempfile import TemporaryDirectory
 from threading import Lock
+from time import monotonic
 from zipfile import BadZipFile, ZipFile, ZIP_DEFLATED
 from zlib import error as ZlibError
 
@@ -83,12 +84,17 @@ def live_flags(entries, sidecars, labels, unsafe, issues):
     return [entry for entry in candidates if entry["dataset_id"] not in invalid]
 
 
+def supported_path(path, name):
+    return len(path.parts) >= 3 and "\\" not in name and os.fsencode(name).decode(errors="replace") == name
+
+
 def scan(directory, stage, previous):
     cache = {}
     locations = defaultdict(set)
     labels = defaultdict(Counter)
     skipped, issues = [], []
     sidecars, unsafe = {}, set()
+    flag_stats = {}
     reused = 0
 
     for path, kind, value in walk(directory, descend=layout, strict=True):
@@ -100,10 +106,11 @@ def scan(directory, stage, previous):
             continue
         if kind == "directory" or (kind == "auxiliary" and path.name != FLAG_FILENAME):
             continue
-        if len(path.parts) < 3 or "\\" in name or os.fsencode(name).decode(errors="replace") != name:
+        if not supported_path(path, name):
             skipped.append({"path": name, "reason": "Unsupported path or outside a source band"})
             continue
         if kind == "auxiliary":
+            flag_stats[name] = fingerprint(os.stat(path.name, dir_fd=value, follow_symlinks=False))
             try:
                 sidecars[path.parent] = read_sidecar(value, path)
             except (PermissionError, ValueError) as exc:
@@ -113,7 +120,7 @@ def scan(directory, stage, previous):
 
         before = fingerprint(os.stat(path.name, dir_fd=value, follow_symlinks=False))
         old = previous.get(name)
-        if old and old["stat"] == before and "sha256" in old["row"]:
+        if old and old["stat"] == before and "mjd_utc" in old["row"] and "sha256" in old["row"]:
             row = old["row"]
             reused += 1
         else:
@@ -131,6 +138,9 @@ def scan(directory, stage, previous):
                 labels[band_folder(path).as_posix()][label] += 1
 
     entries, rejected = group_observations((item["row"] for item in cache.values()), locations)
+    # Capture discovery inputs before association adds derived review issues.
+    auxiliary = {"flags": {record["path"]: record["sha256"] for record, _ in sidecars.values()},
+                 "issues": sha256(json.dumps([skipped, issues], sort_keys=True).encode()).hexdigest()}
     candidates = live_flags(entries, sidecars, labels, unsafe, issues)
     review = {
         "files": rejected, "skipped": skipped, "flag_files": issues,
@@ -143,7 +153,7 @@ def scan(directory, stage, previous):
         "withheld_datasets": len(entries) - len(candidates),
         "review_files": len(rejected), "skipped_entries": len(skipped), "flag_review_items": len(issues),
     }
-    return cache, candidates, review, stats
+    return cache, candidates, review, stats, auxiliary, flag_stats
 
 
 def metadata(zipped, root):
@@ -157,7 +167,7 @@ def inventory_digest(items):
     return sha256(json.dumps(sorted(items), separators=(",", ":")).encode()).hexdigest()
 
 
-def publish(target, root, cache, entries, review, stats):
+def publish(target, root, cache, entries, review, stats, auxiliary):
     def write(name, data):
         zipped.writestr(name, json.dumps(data, allow_nan=False, separators=(",", ":")))
 
@@ -176,7 +186,7 @@ def publish(target, root, cache, entries, review, stats):
                 write(f"datasets/{key}.json", entry)
             write("cache.json", cache)
             write("review.json", review)
-            write("index.json", {"schema": SCHEMA, "root": str(root), "stats": stats,
+            write("index.json", {"schema": SCHEMA, "root": str(root), "stats": stats, "auxiliary": auxiliary,
                                  "inventory": {k: inventory_digest(v) for k, v in by_band.items()},
                                  "generated_utc": datetime.now(timezone.utc).isoformat(), "datasets": listing})
         stream.flush()
@@ -197,29 +207,98 @@ def publication_lock(root, index, *, wait=False):
         os.close(parent)
 
 
+@contextmanager
+def refresh_lock(index):
+    """Serialize scans separately from the short publication critical section."""
+    import fcntl
+
+    path = index.with_name(index.name + ".refresh.lock")
+    fd = os.open(path, os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ArchiveConfigError("Invalid refresh lock.")
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+    finally:
+        os.close(fd)
+
+
 def refresh(root, index):
-    """Serialize publishers, then atomically replace a complete generation."""
     root, index = paths(root, index)
-    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-    with publication_lock(root, index) as parent:
-        previous = {}
-        if index.exists():
-            with ZipFile(index) as zipped:
-                metadata(zipped, root)
-                previous = json.loads(zipped.read("cache.json"))
-        with TemporaryDirectory(dir=index.parent) as scratch:
-            directory = os.open(root, flags)
-            try:
-                cache, entries, review, stats = scan(directory, Path(scratch) / "observation.fits", previous)
+    with refresh_lock(index):
+        return refresh_locked(root, index)
+
+
+def changes(current, previous):
+    return {"added": len(current.keys() - previous.keys()), "removed": len(previous.keys() - current.keys()),
+            "modified": sum(current[k] != previous[k] for k in current.keys() & previous.keys())}
+
+
+def verify_inputs(directory, cache, flag_stats):
+    """Catch removals, transfers and late additions while staging a changed ZIP."""
+    seen = 0
+    for path, kind, fd in walk(directory, descend=layout, strict=True):
+        if kind != "fits" and not (kind == "auxiliary" and path.name == FLAG_FILENAME):
+            continue
+        name = path.as_posix()
+        if not supported_path(path, name):
+            continue
+        expected = flag_stats.get(name) if kind == "auxiliary" else cache.get(name, {}).get("stat")
+        if expected != fingerprint(os.stat(path.name, dir_fd=fd, follow_symlinks=False)):
+            raise ArchiveConfigError(f"File changed during refresh: {name}")
+        seen += 1
+    if seen != len(cache) + len(flag_stats):
+        raise ArchiveConfigError("Archive membership changed during refresh.")
+
+
+def refresh_locked(root, index):
+    """Caller owns refresh_lock. Pin the old generation, then compare again at commit."""
+    root, index = paths(root, index)
+    previous, info, version = {}, {}, None
+    with publication_lock(root, index):
+        stream = index.open("rb") if index.exists() else None
+    if stream:
+        with stream, ZipFile(stream) as zipped:
+            version = fingerprint(os.fstat(stream.fileno()))
+            info = metadata(zipped, root)
+            previous = json.loads(zipped.read("cache.json"))
+
+    with TemporaryDirectory(dir=index.parent, prefix=".refresh-") as scratch:
+        directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            cache, entries, review, stats, auxiliary, flag_stats = scan(
+                directory, Path(scratch) / "observation.fits", previous)
+            if previous and not cache:
+                raise ArchiveConfigError("Previously populated archive is empty. Check the mount and archive root.")
+            if info.get("datasets") and not entries and not any("mjd_utc" in item["row"] for item in cache.values()):
+                raise ArchiveConfigError("No readable FITS remain. Check permissions, transfers and the mount.")
+            stats.update(changes(cache, previous))
+            stats["flag_changes"] = changes(auxiliary["flags"], info.get("auxiliary", {}).get("flags", {}))
+            changed = cache != previous or auxiliary != info.get("auxiliary")
+            target = Path(scratch) / "generation.zip"
+            if changed:
+                started = monotonic()
+                publish(target, root, cache, entries, review, stats, auxiliary)
+                staged = monotonic() - started
+                verify_inputs(directory, cache, flag_stats)
+
+            with publication_lock(root, index) as parent:
                 if not os.path.samestat(os.fstat(directory), root.stat(follow_symlinks=False)):
                     raise ArchiveConfigError("Archive root changed during refresh.")
-            finally:
-                os.close(directory)
-            target = Path(scratch) / "generation.zip"
-            publish(target, root, cache, entries, review, stats)
-            os.replace(target, index)
-            os.fsync(parent)
-            return stats
+                current = fingerprint(index.stat(follow_symlinks=False)) if index.exists() else None
+                if current != version:
+                    raise ArchiveConfigError("Index changed during refresh. Retry against the newer generation.")
+                if changed:
+                    started = monotonic()
+                    os.replace(target, index)
+                    os.fsync(parent)
+                    stats["publication_seconds"] = staged + monotonic() - started
+                else:
+                    stats["publication_seconds"] = 0
+                stats["published"] = changed
+                return stats
+        finally:
+            os.close(directory)
 
 
 class LiveArchive:

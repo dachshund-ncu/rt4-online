@@ -2,6 +2,10 @@
 # Required for startup and refresh. Set the absolute path to your existing FITS archive.
 RT4_ARCHIVE_ROOT=/path/to/fits_sources
 
+# The managed pilot refreshes one hour after readiness and after each refresh.
+# Set a positive number of seconds, or 0 for startup and manual refresh only.
+RT4_ARCHIVE_REFRESH_INTERVAL=3600
+
 # Optional. By default only this computer can connect.
 RT4_ARCHIVE_HOST=127.0.0.1
 RT4_ARCHIVE_PORT=8090

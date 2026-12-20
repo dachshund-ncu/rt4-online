@@ -271,16 +271,30 @@ def test_refresh_lock(tree, monkeypatch):
         return scan(*args)
 
     monkeypatch.setattr(archive_live, "scan", paused)
-    worker = Thread(target=refresh, args=(root, index))
+    errors = []
+
+    def competing_scan():
+        try:
+            refresh(root, index)
+        except ValueError as exc:
+            errors.append(str(exc))
+
+    worker = Thread(target=competing_scan)
     worker.start()
     try:
         assert started.wait(10)
-        assert user.apply().json["error"]["code"] == "archive_busy"
+        with pytest.raises(BlockingIOError):
+            refresh(root, index)
+        assert user.apply().status_code == 200
+        committed = index.read_bytes()
     finally:
         release.set()
         worker.join()
-    assert user.apply().status_code == 200
+    assert len(errors) == 1 and "Index changed" in errors[0]
+    assert index.read_bytes() == committed
     assert Session(operator(tree)).flags()["count"] == 0
+    assert not refresh(root, index)["published"]
+
 
 def test_read_only_file(tree):
     root, index, band = tree

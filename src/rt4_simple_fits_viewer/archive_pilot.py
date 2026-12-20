@@ -179,6 +179,8 @@ def read_observation(directory, path, stage, *, band=None, strict=False):
         with FITS(str(staged)) as fits:
             if len(fits) != 2:
                 row["reasons"].append("Expected a primary HDU and one RT4 spectrum extension")
+            if strict and fits[1].get_info()["data_end"] > staged.stat().st_size:
+                raise ValueError("Incomplete FITS data or padding")
             for hdu, field in enumerate(("primary", "header")):
                 values = read_cards(fits[hdu], hdu, row["reasons"])
                 if values:

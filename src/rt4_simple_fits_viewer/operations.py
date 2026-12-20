@@ -38,10 +38,14 @@ class PilotFormatter(logging.Formatter):
         return f"{timestamp} {record.levelname} {message}"
 
 
-def configure_log(path):
+def log_handler(path):
     handler = RotatingFileHandler(path, maxBytes=MAX_LOG_BYTES, backupCount=4, encoding="utf-8")
     handler.setFormatter(PilotFormatter())
-    logging.basicConfig(handlers=[handler], level=logging.WARNING, force=True)
+    return handler
+
+
+def configure_log(path):
+    logging.basicConfig(handlers=[log_handler(path)], level=logging.WARNING, force=True)
     events.setLevel(logging.INFO)
 
 

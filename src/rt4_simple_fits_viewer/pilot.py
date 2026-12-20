@@ -7,6 +7,7 @@ from http.client import HTTPConnection, HTTPException
 import json
 import os
 from pathlib import Path
+import resource
 import select
 import signal
 import socket
@@ -18,7 +19,9 @@ from time import monotonic, sleep
 
 import psutil
 
-from .archive_live import refresh
+from . import pilot_refresh
+from .archive import ArchiveConfigError
+from .archive_live import refresh_lock, refresh_locked
 from .network import Listener, flag_networks
 from .operations import configure_log, events
 
@@ -28,6 +31,7 @@ DEFAULTS = {
     "RT4_ARCHIVE_STATE": "~/.local/state/rt4-pilot",
     "RT4_ARCHIVE_HOST": "127.0.0.1",
     "RT4_ARCHIVE_PORT": "8090",
+    "RT4_ARCHIVE_REFRESH_INTERVAL": "3600",
     "RT4_ARCHIVE_ALLOW_NETWORK": "0",
     "RT4_ARCHIVE_ALLOWED_CIDRS": None,
     "RT4_ARCHIVE_ALLOW_FLAG_WRITES": "0",
@@ -76,6 +80,9 @@ def configuration():
         if not os.environ[key]:
             raise ValueError(f"Empty {key}. Set a value or unset it.")
         values[key] = os.environ[key]
+    interval = values["RT4_ARCHIVE_REFRESH_INTERVAL"]
+    if not interval.isascii() or not interval.isdecimal():
+        raise ValueError("RT4_ARCHIVE_REFRESH_INTERVAL must be a nonnegative integer in seconds.")
     print(f"Pilot configuration: {path or 'built-in defaults (no configuration file)'}", flush=True)
     if overrides:
         print(f"Environment overrides: {', '.join(overrides)}", flush=True)
@@ -111,7 +118,8 @@ def state_directory(path, root, *, create=True):
     if info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise ValueError(f"Use an operator-owned state directory with mode 0700: {path}")
     for child in path.iterdir():
-        if child.name in ("operation.lock", "server.lock", "rt4fv.pid", "index.zip", "index.zip.flags-pending") or child.name.startswith(
+        if child.name in ("operation.lock", "server.lock", "rt4fv.pid", "index.zip", "index.zip.flags-pending",
+                          "index.zip.refresh.lock", "refresh.json") or child.name.startswith(
                 ("rt4fv.log", "refresh.log")):
             private_file(child)
     return path
@@ -135,19 +143,61 @@ def revision():
         return "unknown"
 
 
-def update(root, state):
-    configure_log(state / "refresh.log")
-    start = monotonic()
-    events.info("Refresh started revision=%s python=%s", revision(), sys.version.split()[0])
-    print("Refreshing live index...", flush=True)
-    try:
-        stats = refresh(root, state / "index.zip")
-    except Exception as exc:
-        events.exception("Refresh failed elapsed=%.3fs", monotonic() - start)
-        raise ValueError(f"Index refresh failed: {exc}. See {state / 'refresh.log'}") from exc
-    summary = json.dumps(stats, sort_keys=True)
-    events.info("Refresh complete elapsed=%.3fs %s", monotonic() - start, summary)
-    print(summary)
+class RefreshError(ValueError):
+    """The failed attempt was logged and the next retry was scheduled."""
+
+
+def failure_reason(exc):
+    if isinstance(exc, BlockingIOError):
+        return "Archive publication busy. Retry after the current transaction."
+    if isinstance(exc, OSError):
+        return f"{exc.strerror or type(exc).__name__}. Check mount, permissions and free space."
+    if isinstance(exc, ArchiveConfigError):
+        # Do not log filenames or arbitrary input in an operator diagnostic.
+        if str(exc).startswith("File changed during refresh:"):
+            return "Input changed during validation. Wait for transfers to finish."
+        return str(exc).partition("\n")[0][:240]
+    return f"{type(exc).__name__}. Check archive and index integrity."
+
+
+def update(root, state, trigger="manual", *, interval=None):
+    index = state / "index.zip"
+    with refresh_lock(index):
+        status = pilot_refresh.read_status(state)
+        # Recheck after acquiring the lease. A manual completion may have moved the deadline.
+        if interval and pilot_refresh.remaining(status, interval, monotonic()) > 0:
+            return
+        if trigger == "startup":
+            status.pop("pid", None)
+        configure_log(state / "refresh.log")
+        start = monotonic()
+        events.info("Refresh started trigger=%s revision=%s python=%s pid=%d",
+                    trigger, revision(), sys.version.split()[0], os.getpid())
+        print("Refreshing live index...", flush=True)
+        stats = None
+        try:
+            stats = refresh_locked(root, index)
+        except Exception as exc:
+            reason = failure_reason(exc)
+            status["failure"] = f"{pilot_refresh.utc()} {trigger} {reason}"
+            events.exception("Refresh failed trigger=%s elapsed=%.3fs reason=%s", trigger, monotonic() - start, reason)
+            raise RefreshError(f"Index refresh failed: {exc}. See {state / 'refresh.log'}") from exc
+        except SystemExit:
+            events.info("Refresh cancelled trigger=%s elapsed=%.3fs", trigger, monotonic() - start)
+            raise
+        else:
+            status["success"] = pilot_refresh.utc()
+            usage = resource.getrusage(resource.RUSAGE_SELF)
+            summary = json.dumps(stats, sort_keys=True)
+            events.info("Refresh complete trigger=%s elapsed=%.3fs cpu=%.3fs peak_kib=%d %s",
+                        trigger, monotonic() - start, usage.ru_utime + usage.ru_stime, usage.ru_maxrss, summary)
+            print(summary)
+        finally:
+            finished = monotonic()
+            if trigger != "manual" or stats is not None:
+                status["anchor"] = finished
+            status.update(duration=round(finished - start, 3), trigger=trigger)
+            pilot_refresh.write_status(state, status)
 
 
 def listener_for(values):
@@ -283,6 +333,7 @@ def start(values, root, state, *, previous=None):
     if not hasattr(os, "pidfd_open") or not hasattr(signal, "pidfd_send_signal"):
         raise ValueError("This launcher requires Linux process file descriptors (pidfd).")
     os.close(os.pidfd_open(os.getpid()))
+    interval = int(values["RT4_ARCHIVE_REFRESH_INTERVAL"])
     listener = listener_for(values)
     probe = listener.probe_address()
     if previous:
@@ -309,13 +360,13 @@ def start(values, root, state, *, previous=None):
     with lock(state / "server.lock") as lease:
         print(f"[OK] Python {sys.version.split()[0]} and archive root", flush=True)
         scientific = astronomy(repair_root=root, state=state)
-        update(root, state)
+        update(root, state, "startup")
         environment = dict(os.environ, RT4_PILOT_LOG=str(state / "rt4fv.log"), RT4_PILOT_REVISION=revision(),
-                           XDG_STATE_HOME=str(state))
+                           RT4_PILOT_INTERVAL=str(interval), XDG_STATE_HOME=str(state))
         child = subprocess.Popen(args, start_new_session=True, pass_fds=(lease.fileno(),), env=environment,
                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
         try:
-            record = dict(pid=child.pid, birth=psutil.Process(child.pid).create_time(), argv=args,
+            record = dict(pid=child.pid, interval=interval, birth=psutil.Process(child.pid).create_time(), argv=args,
                           lock_fd=lease.fileno(), probe=probe, host=listener.host, port=listener.port, root=str(root),
                           astronomy_env={key: environment[key] for key in ASTROPY_ENV if key in environment})
             with NamedTemporaryFile(mode="w", dir=state, delete=False) as pending:
@@ -324,6 +375,9 @@ def start(values, root, state, *, previous=None):
             end = monotonic() + READY_TIMEOUT
             while child.poll() is None and monotonic() < end:
                 if ready(record) and running(state) == record:
+                    status = pilot_refresh.read_status(state)
+                    status.update(pid=child.pid, anchor=monotonic())
+                    pilot_refresh.write_status(state, status)
                     report(record, state)
                     if not scientific:
                         print("[WARN] HTTP ready for Archive and RT4SV++ Online. SSDDR astronomy unavailable.")
@@ -358,6 +412,16 @@ def main():
     state = state_directory(state_path, root, create=action not in ("stop", "status", "logs"))
     if action == "logs":
         os.execlp("tail", "tail", "-n", "25", "-F", str(state / "rt4fv.log"), str(state / "refresh.log"))
+    if action == "status":
+        record = running(state)
+        if not record:
+            raise ValueError("No managed pilot running (missing or stale PID).")
+        if not ready(record):
+            raise ValueError(f"PID {record['pid']} is running but Archive is not ready.")
+        report(record, state)
+        pilot_refresh.report(state, record)
+        astronomy(record)
+        return
     with lock(state / "operation.lock"):
         record = running(state)
         if action == "setup-astronomy":
@@ -365,19 +429,15 @@ def main():
             require_root(repair_root, for_repair=True)
             if not astronomy(record, repair_root=repair_root, state=state):
                 sys.exit(1)
-        elif action == "status":
-            if not record:
-                raise ValueError("No managed pilot running (missing or stale PID).")
-            if not ready(record):
-                raise ValueError(f"PID {record['pid']} is running but Archive is not ready.")
-            report(record, state)
-            astronomy(record)
         elif action == "stop":
             stop(state, record)
         elif action == "refresh":
             if record and record["root"] != str(root):
                 raise ValueError("The running pilot uses another FITS root.")
-            update(root, state)
+            try:
+                update(root, state)
+            except BlockingIOError:
+                raise ValueError("Archive refresh already running. Check status before retrying.") from None
         else:
             if record and action == "start":
                 raise ValueError(f"Pilot already running (PID {record['pid']}).")

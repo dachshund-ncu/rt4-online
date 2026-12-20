@@ -26,6 +26,8 @@ Save the file. On this and subsequent launches run
 
 Wait for **Archive ready** and open <http://127.0.0.1:8090/> on the server. Archive, RT4SV++ Online and SSDDR Online share one listener. The first launch may take several minutes to prepare astronomy resources and build the index. Check for **SSDDR offline astronomy initialization verified** before reducing RAW data. Use `./start_archive.sh status` for readiness and `./start_archive.sh stop` for shutdown.
 
+The managed server [refreshes the archive hourly](#automatic-archive-refresh) without restarting. No cron entry or additional service is needed.
+
 For [trusted LAN access](#trusted-network-access), add the server’s interface address, network opt-in and your client subnet to `archive.conf`. The default allows local access only.
 
 ### Migrate a home-directory configuration
@@ -120,6 +122,7 @@ The two files are never merged. Even an empty local file suppresses the legacy f
 | `RT4_ARCHIVE_STATE` | `~/.local/state/rt4-pilot` | Dedicated operator-owned directory outside the tree |
 | `RT4_ARCHIVE_HOST` | `127.0.0.1` | Literal bind address or `localhost` |
 | `RT4_ARCHIVE_PORT` | `8090` | Decimal TCP port from 1 to 65535 |
+| `RT4_ARCHIVE_REFRESH_INTERVAL` | `3600` | Seconds between automatic archive refreshes. Use `0` for startup and manual refresh only |
 | `RT4_ARCHIVE_ALLOW_NETWORK` | `0` | Set to `1` to permit a non-loopback listener |
 | `RT4_ARCHIVE_ALLOWED_HOSTS` | unset | Optional comma-separated exact DNS names accepted in the HTTP Host header |
 | `RT4_ARCHIVE_ALLOWED_CIDRS` | unset | Optional comma-separated direct client networks. Requires network opt-in |
@@ -197,15 +200,33 @@ List multiple direct client networks with commas. Empty values, malformed CIDRs 
 
 Startup refreshes the index. For a direct `rt4fv --integrated` live launch, refresh an older index once and append `--allow-flag-writes`. Optionally add `--flag-write-cidrs 192.168.10.42/32`. The application factory takes `ARCHIVE_ALLOW_FLAG_WRITES=True` and an optional `ARCHIVE_FLAG_WRITE_CIDRS` string, defaulting to `None`. See [flag behavior, recovery and verification](rt4-archive-pilot.md#session-and-permanent-flags).
 
+## Automatic archive refresh
+
+The default installation needs no configuration change. Follow the [usual update procedure](#update-an-existing-pilot) once. Later archive refreshes preserve active sessions.
+
+For a different schedule, set a positive whole number of seconds in `archive.conf` before starting or restarting. Environment overrides follow the same precedence as the other settings. For example, the following setting requests a scan every 15 minutes.
+
+```ini
+RT4_ARCHIVE_REFRESH_INTERVAL=900
+```
+
+Zero disables the timer. Empty, negative and non-integer values are invalid. Startup still performs its usual incremental scan and requires a successful result. The first automatic scan is due one interval after the integrated HTTP readiness check succeeds. The next interval starts when an attempt finishes. A successful `./start_archive.sh refresh` also resets the timer. Use this command for an immediate update. If a scan is already running, the command reports busy. There is no queue of missed scans.
+
+One server thread waits on a monotonic clock. It starts one lower-priority Python process per scan and reaps it on completion or shutdown. Only the managed live launcher enables this timer. Direct viewer launches and pinned installations keep their existing behavior. Use the managed refresh command to reset the timer. A separate `rt4-archive-refresh` invocation uses the same scan lock but does not manage the timer.
+
+Use `./start_archive.sh status` for the running interval, next estimated UTC time, current activity, last success, duration and most recent failure. The failure timestamp remains visible after recovery. Compare it with the last success. The private `refresh.json` holds this history. A failed scan leaves the previous catalogue available and the next automatic attempt scheduled. Check `refresh.log`, the mount, read permissions and free space. If the archive unexpectedly appears empty, restore the mount before retrying. To intentionally start over with an empty collection, use a fresh state directory after stopping the server.
+
+For external transfers, stage a complete file under an unrecognized extension such as `.part` and rename it into place on the same filesystem. See the [transfer limitations](rt4-archive-pilot.md#refresh-index) and [local verification and benchmarks](archive-refresh-verification.md).
+
 ## Lifecycle and refresh
 
 | Command | Effect |
 | --- | --- |
 | `./start_archive.sh` or `./start_archive.sh start` | Check settings, root, port and ownership, prepare astronomy, refresh the index and start in the background |
-| `./start_archive.sh status` | Verify process identity, listener and integrated HTTP response and report offline astronomy separately. Exit status tracks HTTP readiness |
+| `./start_archive.sh status` | Verify process identity, listener and integrated HTTP response. Report refresh status and offline astronomy separately. Exit status tracks HTTP readiness |
 | `./start_archive.sh setup-astronomy` | Repair missing or invalid cache inputs and verify offline. Exit nonzero on failure |
 | `./start_archive.sh check-astronomy` | Read-only offline SALSA check. Exit 0 on success, nonzero if unavailable |
-| `./start_archive.sh refresh` | Publish an updated live index without restarting |
+| `./start_archive.sh refresh` | Scan immediately and publish changes without restarting |
 | `./start_archive.sh logs` | Follow both logs across rotations. Ctrl+C stops following |
 | `./start_archive.sh restart` | Stop a verified instance and start again. Active sessions are lost |
 | `./start_archive.sh stop` | Send SIGTERM to the verified process and wait up to 15 seconds |
@@ -220,15 +241,15 @@ The launcher serializes lifecycle operations with `operation.lock`. The child re
 
 Startup tests a bind before scanning. After spawning, it retries for 60 seconds with individually bounded Python HTTP probes. Readiness requires HTTP 200, the active live Archive and both embedded modules, plus a listening socket on the requested address and port owned by the child. Failed readiness stops the new child. No curl, tmux or screen is required.
 
-Startup and refresh call the same [live index publisher](../src/rt4_simple_fits_viewer/archive_live.py) as `rt4-archive-refresh`. It reuses unchanged observations and atomically replaces `index.zip` only after a complete scan. A failed scan retains the last good generation and fails the command. Startup never falls back to serving an older generation. A running server continues serving its last good index after a failed refresh. No watcher runs.
+Startup and refresh call the same [live index publisher](../src/rt4_simple_fits_viewer/archive_live.py) as `rt4-archive-refresh`. It reuses unchanged observations and atomically replaces `index.zip` only after a complete scan. A failed scan retains the last good generation and fails the command. Startup never falls back to serving an older generation. A running server continues serving its last good index after a failed refresh.
 
-Return to Archive after a successful refresh. All eligible datasets in the current generation appear automatically. Review occurrences and withheld datasets remain excluded. An open viewer keeps its existing membership and flag overrides. Opening again uses the new generation. See [live index grouping and flags](rt4-archive-pilot.md#live-observational-archive).
+Return to Archive or click its active tab to fetch the latest catalogue. The search, source and band stay selected when available. Review occurrences and withheld datasets remain excluded. The viewer keeps its decoded observations, selection, zoom, analyses and pending flags. SSDDR uploads, decisions, queue and products stay in the same sessions. Opening a dataset explicitly uses the latest published membership and replaces the current viewer workspace. Reconcile local flags before reopening. See [live index grouping and flags](rt4-archive-pilot.md#live-observational-archive).
 
 ## Private logs
 
 The launcher reports the index and log paths. Under the state directory, each UTF-8 log rotates at 5 MiB and retains up to four previous files (`.1` through `.4`). Budget about 50 MiB total for both logs. Use the built-in rotation.
 
-* `refresh.log` records UTC start time, Git revision, interpreter, elapsed seconds, scan and reuse counts, eligible datasets, review, flag issues and withheld totals or failure diagnostics. It also records astronomy setup attempts, sizes, validation results and failures. Read-only astronomy checks write no logs.
+* `refresh.log` records UTC start time, trigger (`startup`, `manual` or `automatic`), Git revision, interpreter, process ID and elapsed seconds. Completed scans include process CPU seconds and peak RSS in KiB, discovered, scanned and reused FITS counts, additions, modifications, removals, flag changes, eligible datasets, review and withheld counts, publication result and ZIP publication time. A failed attempt reports the reason. Counts are unavailable when discovery cannot finish. It also records astronomy setup attempts, sizes, validation results and failures. Read-only astronomy checks write no logs.
 * `rt4fv.log` records UTC startup, revision, Python, PID, mode, listener, Waitress thread count and orderly shutdown. It includes FITS load timings, archive-open, viewer upload, RAW validation and handoff outcomes, preparation times and Flask error responses including queue or resource rejections. For example, look for `main.open_archive`, `review_add`, `handoff_single`, `handoff_bulk` and status 429 or 507.
 * Each successful publication adds an `archive_flags_published` entry to `rt4fv.log` with the UTC timestamp, direct client IP, stable archive dataset ID, observing band, added exclusions, restored observations and resulting exclusion count. Direct CLI launches without a managed log write these events to standard error.
 * The application logs registered endpoint names and status codes. Unexpected exceptions retain the type and up to six file basenames, functions and line numbers. Raw exception text, URLs, request headers and bodies, credentials, cookies, product references, filenames and samples are excluded. Standard output and error from the running app and workers pass through a classifier for known diagnostics. Unknown free text is discarded. Very early import failures can precede logging. Keep the controller's terminal error when troubleshooting.
