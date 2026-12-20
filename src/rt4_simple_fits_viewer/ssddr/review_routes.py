@@ -72,7 +72,7 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
         return None
 
     if viewer is not None:
-        from ..handoff import open_product
+        from ..handoff import open_product, stage_products
 
         @app.get("/review/products")
         def review_products():
@@ -93,12 +93,21 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
                 return failure("Reload SSDDR Online before opening a result.", 403)
             return open_product(viewer, reviews, owner, identifier, export_filename)
 
+        @app.post("/review/archive")
+        def review_archive():
+            owner = authorized()
+            if owner is None:
+                return failure("Reload SSDDR Online before transferring results.", 403)
+            return stage_products(viewer, reviews, owner, export_filename)
+
     @app.get("/")
     def index():
         if "owner" not in session:
             session["owner"] = token_hex(32)
         owner = session["owner"]
+        imports = viewer.extensions.get("imports") if viewer is not None else None
         return render_template("review.html", csrf_token=owner, initial=reviews.outlines(owner),
+                               archive_uploads=imports and imports.available(),
                                integrated=viewer is not None, defaults=defaults, factory_version=VERSION)
 
     @app.post("/review/uploads")

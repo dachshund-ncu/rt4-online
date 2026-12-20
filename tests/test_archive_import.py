@@ -28,8 +28,8 @@ def app(tree):
 
 
 class Client:
-    def __init__(self, app):
-        self.client = app.test_client()
+    def __init__(self, app, client=None):
+        self.client = client if client is not None else app.test_client()
         self.page = self.client.get("/")
         with self.client.session_transaction() as state:
             self.token = state["csrf"]

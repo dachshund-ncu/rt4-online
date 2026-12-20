@@ -59,6 +59,15 @@
     document.addEventListener("archive-imported", refresh);
     document.addEventListener("archive-opened", showReplacement);
     reducer.addEventListener("product-opened", showReplacement);
+    const imports = document.getElementById("archive-import");
+    if (imports) {
+        reducer.archiveCredentials = () => imports.dataset.csrf;
+        reducer.addEventListener("products-staged", event => {
+            location.hash = "archive";
+            navigate();
+            imports.dispatchEvent(new CustomEvent("review-staged", {detail: event.detail}));
+        });
+    }
     reducer.viewerCredentials = () => {
         // Before the first viewer visit the landing page owns the expected revision.
         if (!viewer.src) return {csrf: viewer.dataset.csrf, revision: viewer.dataset.revision};

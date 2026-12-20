@@ -7,6 +7,7 @@ const review = form.action;
 const openViewer = $('open-viewer');
 let product, expiryTimer;
 const selectionTools = window.frameElement?.viewerCredentials && $('viewer-selection');
+const archiveProduct = window.frameElement?.archiveCredentials && $('archive-product');
 const products = new Map();
 const chosen = new Map();
 let productRequest = 0, checkingProducts = false, selectionTimer;
@@ -215,7 +216,7 @@ function paintArchive() {
             const check = document.createElement('input');
             check.type = 'checkbox';
             check.value = item.id;
-            check.setAttribute('aria-label', `Select ${item.filename} for RT4SV++ Online`);
+            check.setAttribute('aria-label', `Select ${item.filename} for ${archiveProduct ? 'viewer or archive' : 'RT4SV++ Online'}`);
             line.cells[0].prepend(check);
         }
         const statusCell = line.cells[1];
@@ -273,6 +274,7 @@ function paintControls() {
     $('menu-members').disabled = busy || workspaceVisible || mode !== 'scan' || !row().bbc;
     $('bbc-lhc-controls').hidden = $('bbc-rhc-controls').hidden = workspaceVisible || mode !== 'scan';
     if (openViewer) openViewer.disabled = busy;
+    paintArchiveProduct();
     if (workspaceVisible) paintArchive();
     else $('observation-preparation').hidden = true;
     if (!state || workspaceVisible) return;
@@ -1544,22 +1546,34 @@ function paintSelection() {
         if (!item) continue;
         const ref = currentProduct(item, now);
         if (ref) nextExpiry = Math.min(nextExpiry, ref.expires);
-        input.disabled = locked || !ref;
+        input.disabled = locked || (!archiveProduct && !ref);
         input.checked = chosen.has(item.id);
-        input.title = ref ? 'Select for RT4SV++ Online' : item.completed
+        input.title = archiveProduct ? 'Select observation for viewer or archive review' : ref ? 'Select for RT4SV++ Online' : item.completed
             ? 'A current FITS is required. Revisit Final spectra or renew an expired link with Download FITS.'
             : 'Finish the reduction to select it.';
     }
     if (Number.isFinite(nextExpiry)) selectionTimer = setTimeout(paintSelection, nextExpiry - now + 1);
     const blocked = [...chosen.values()].find(ref => {
         const item = entries.get(ref.id);
-        return !item || currentProduct(item, now)?.value !== ref.value;
+        return !item || !ref.value || currentProduct(item, now)?.value !== ref.value;
     });
     $('selected-count').textContent = `${chosen.size} selected`;
     $('open-selected').disabled = locked || !chosen.size || Boolean(blocked);
     $('select-completed').disabled = locked || !entries.size;
     $('clear-selected').disabled = locked || !chosen.size;
     const note = $('selection-note');
+    if (archiveProduct) {
+        const selected = transferSelection(false);
+        const all = transferSelection(true);
+        for (const [button, selection] of [[$('archive-selected'), selected], [$('archive-reduced'), all]]) {
+            button.disabled = locked || !selection.ready.length;
+            button.title = selection.ready.length ? 'Review finalized FITS in Archive before importing.'
+                : 'No eligible FITS. Select a completed reduction or renew its link with Download FITS.';
+        }
+        note.hidden = !blocked;
+        note.textContent = blocked ? selected.summary + ' The viewer requires all selected FITS to be current.' : '';
+        return;
+    }
     note.hidden = !blocked;
     note.textContent = blocked
         ? `${blocked.filename} changed or expired. Clear the selection or select all completed again.` : '';
@@ -1580,7 +1594,8 @@ async function refreshProducts(selectAll = false) {
         for (const {entry, token, remaining_ms} of result.products) {
             const {id, revision, filename} = entry;
             if (entries.get(id)?.revision > revision) continue;
-            entries.set(id, entry);
+            const local = entries.get(id);
+            if (!local || !reducing(local) || local.revision < revision) entries.set(id, entry);
             products.set(id, {id, revision, filename, expires: start + remaining_ms, value: `${id}:${revision}:${token}`});
         }
         if (selectAll) {
@@ -1609,7 +1624,10 @@ if (selectionTools) {
     $('archive-rows').addEventListener('change', event => {
         const input = event.target;
         if (input.type !== 'checkbox') return;
-        if (input.checked) chosen.set(input.value, products.get(input.value));
+        if (input.checked) {
+            const item = entries.get(input.value);
+            chosen.set(item.id, currentProduct(item, performance.now()) || {id: item.id, filename: item.filename});
+        }
         else chosen.delete(input.value);
         paintSelection();
     });
@@ -1624,6 +1642,85 @@ if (selectionTools) {
         for (const ref of chosen.values()) body.append('selection', ref.value);
         openInViewer(`${review}/viewer`, body, true);
     });
+}
+
+function paintArchiveProduct() {
+    if (!archiveProduct) return;
+    archiveProduct.disabled = busy || !product;
+    archiveProduct.title = product ? 'Review this finalized FITS in Archive before importing.'
+        : 'Finish the reduction or renew its link with Download FITS.';
+}
+
+function transferSelection(all) {
+    const now = performance.now();
+    const selection = all ? [...entries.values()].filter(item => item.completed) : [...chosen.values()];
+    const ready = [];
+    let unfinished = 0;
+    for (const selected of selection) {
+        const item = entries.get(selected.id);
+        const ref = item && currentProduct(item, now);
+        if (ref && (all || ref.value === selected.value)) ready.push(ref.value);
+        else if (item && !item.completed && !selected.value && item.automatic?.status !== 'failed' &&
+                item.job?.status !== 'failed') unfinished++;
+    }
+    const failed = selection.length - ready.length - unfinished;
+    const summary = `Total selected ${selection.length} · Ready for transfer ${ready.length} · ` +
+        `Not yet reduced ${unfinished} · Failed or unavailable ${failed}.`;
+    return {ready, summary, partial: Boolean(unfinished || failed)};
+}
+
+function transferChoice(title, note, append) {
+    const dialog = $('archive-transfer-dialog');
+    $('archive-transfer-title').textContent = title;
+    $('archive-transfer-note').textContent = note;
+    $('archive-replace').hidden = !append;
+    $('archive-continue').textContent = append ? 'Append to batch' : 'Continue with ready observations';
+    dialog.returnValue = '';
+    dialog.showModal();
+    return new Promise(resolve => dialog.addEventListener('close', () => resolve(dialog.returnValue), {once: true}));
+}
+
+async function transferToArchive({ready, summary, partial}) {
+    if (busy || !ready.length) return;
+    busy = true;
+    paintControls();
+    try {
+        if (partial && await transferChoice('Review selection', summary, false) !== 'continue') return;
+        const body = new URLSearchParams({csrf: window.frameElement.archiveCredentials(), action: 'new', generation: ''});
+        for (const value of ready) body.append('selection', value);
+        const stage = () => json(`${review}/archive`, {method: 'POST', headers, body});
+        message('Staging finalized FITS for archive review…');
+        let result = await stage();
+        if (result.pending) {
+            const choice = await transferChoice('Pending archive import',
+                `The previous batch contains ${result.observations} observations and ${result.lists} flag lists. ` +
+                'Append and review together, discard that batch and stage only this transfer, or cancel.', true);
+            if (!['continue', 'replace'].includes(choice)) {
+                message('Transfer cancelled. The previous batch is unchanged.');
+                return;
+            }
+            body.set('generation', result.pending);
+            body.set('action', choice === 'replace' ? 'replace' : 'append');
+            result = await stage();
+        }
+        if (!result.batch) throw new Error('No products staged. Check your archive session.');
+        message('');
+        window.frameElement.dispatchEvent(new CustomEvent('products-staged', {detail: result.batch}));
+    } catch (error) {
+        if (['unavailable', 'stale'].includes(error.result?.kind)) {
+            if (workspaceVisible) await refreshProducts();
+            else setProduct(null);
+        }
+        message(error.message, 'error');
+    } finally { busy = false; paintControls(); }
+}
+
+if (archiveProduct) {
+    archiveProduct.onclick = () => {
+        if (product) transferToArchive({ready: [`${product.id}:${product.revision}:${product.token}`]});
+    };
+    $('archive-selected').onclick = () => transferToArchive(transferSelection(false));
+    $('archive-reduced').onclick = () => transferToArchive(transferSelection(true));
 }
 
 async function prepareProduct(result, valid) {
@@ -1644,9 +1741,11 @@ function setProduct(reference) {
     clearTimeout(expiryTimer);
     product = null;
     openViewer.hidden = true;
+    paintArchiveProduct();
     if (!reference?.remaining_ms || !state?.completed || !window.frameElement?.viewerCredentials) return;
     product = {id: state.id, revision: state.revision, token: reference.token};
     openViewer.hidden = false;
+    paintArchiveProduct();
     expiryTimer = setTimeout(() => setProduct(null), reference.remaining_ms);
 }
 
@@ -1779,7 +1878,10 @@ const automatic = automation({
     error: text => message(text, 'error'), clear: clearReduction,
     refresh: done => {
         if (workspaceVisible) paintArchive();
-        if (done) refreshProducts();
+        // Make completed members available while later reductions are still queued.
+        if (done || (archiveProduct && !checkingProducts && [...entries.values()].some(item =>
+                item.automatic?.status === 'completed' && item.export_current &&
+                products.get(item.id)?.revision !== item.revision))) refreshProducts();
     },
 });
 $('show-proposals').onclick = () => inspect(state, pol, pair, mode);

@@ -172,6 +172,24 @@
         review(names);
     };
 
+    function calibrationSummary(node, members) {
+        const notes = [];
+        const states = new Set(members.map(r => r.calibration).filter(Boolean));
+        const units = new Set(members.map(r => r.intensity_unit).filter(Boolean));
+        const warnings = members.filter(r => Object.keys(r.calibration_warnings || {}).length);
+        if (states.size > 1) notes.push("Mixed calibration states.");
+        const uncalibrated = members.filter(r => r.calibration === "Uncalibrated").length;
+        if (uncalibrated) notes.push("Uncalibrated observations " + uncalibrated + ".");
+        if (members.some(r => !["K", "Jy"].includes(r.intensity_unit))) {
+            notes.push("Unknown or uncertain intensity units. Check FITS declarations.");
+        }
+        if (units.size) notes.push("Intensity units " + [...units].join(", ") + ".");
+        if (warnings.length) notes.push("Outside calibration coverage " + warnings.length +
+            ". Check the applied endpoint in Inspect.");
+        node.hidden = !notes.length;
+        node.textContent = notes.join(" ");
+    }
+
     function summary() {
         const ready = rows.filter(selectable).length;
         const duplicates = rows.filter(r => r.status === "Duplicate").length;
@@ -203,6 +221,7 @@
         if (!permitted.all) get("all").disabled = true;
         if (!permitted.chosen) get("chosen").disabled = true;
         get("flags").inert = busy;
+        get("keep").hidden = busy || !batch || ![...rows, ...flags].some(r => r.id);
         get("refresh").disabled = busy || !batch;
         picker.disabled = busy || !batch;
         body.inert = get("pages").inert = get("sources").inert = busy;
@@ -265,6 +284,12 @@
             for (const value of [row.path, header.OBJECT, header["DATE-OBS"], header.MOLECULE, row.destination]) {
                 tr.insertCell().textContent = value || "—";
             }
+            const science = document.createElement("div");
+            science.textContent = (row.calibration || "Calibration unknown") + " · " +
+                (row.intensity_unit || "Unknown intensity units");
+            const warnings = Object.keys(row.calibration_warnings || {});
+            if (warnings.length) science.textContent += " · " + warnings.join(", ") + " outside calibration coverage";
+            tr.cells[4].append(science);
             const status = tr.insertCell();
             status.textContent = status.dataset.status = row.status;
             status.title = row.reasons.join(" ");
@@ -275,6 +300,7 @@
         get("progress").max = rows.length || 1;
         get("progress").value = rows.length;
         summary();
+        calibrationSummary(get("calibration"), rows);
         controls();
     }
 
@@ -488,6 +514,7 @@
                 " · No flag list supplied. All imported observations will be active.";
             summaries.append(paragraph);
         }
+        calibrationSummary(get("calibration-summary"), rowsToAdd);
         confirmation.showModal();
     }
 
@@ -511,7 +538,12 @@
                     result[key].map(id => filenames.get(id)).join(", ")).join("\n");
             } else {
                 const count = result.committed.length;
+                const duplicates = rows.filter(r => r.status === "Duplicate").length;
+                const conflicts = rows.filter(r => ["Filename conflict", "Possible re-reduction", "Ambiguous"]
+                    .includes(r.status)).length;
+                const skipped = rows.length - count - duplicates - conflicts;
                 message.textContent = "Imported " + count + (count === 1 ? " observation. " : " observations. ") +
+                    "Duplicates " + duplicates + " · Conflicts " + conflicts + " · Skipped " + skipped + ". " +
                     (result.flag_lists ? "Flag lists imported " + result.flag_lists + ". " : "") +
                     "Reopen the dataset to use the updated archive.";
             }
@@ -545,8 +577,7 @@
         }
     }
 
-    document.addEventListener("click", async event => {
-        if (!event.target.closest("#add-observations")) return;
+    async function openReview(staged) {
         busy = true;
         batch = revision = null;
         transfers = new Set();
@@ -567,7 +598,7 @@
         draw();
         dialog.showModal();
         try {
-            batch = "/" + (await request("", "POST")).batch;
+            batch = "/" + (staged || (await request("", "POST")).batch);
             await review();
         } catch (e) {
             message.textContent = "";
@@ -575,7 +606,13 @@
         } finally {
             get("cancel").disabled = false;
         }
+    }
+
+    document.addEventListener("click", event => {
+        if (event.target.closest("#add-observations")) openReview();
     });
+    dialog.addEventListener("review-staged", event => openReview(event.detail));
+    get("keep").onclick = () => dialog.close();
     picker.onchange = () => { const files = Array.from(picker.files); picker.value = ""; add(files); };
     const drop = get("drop");
     drop.ondragover = event => { event.preventDefault(); drop.dataset.dragging = ""; };

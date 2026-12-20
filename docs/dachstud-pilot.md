@@ -180,7 +180,7 @@ Run `./start_archive.sh restart` after changing the list. Invalid names are reje
 
 ## Optional observation imports
 
-**Setting `RT4_ARCHIVE_ALLOW_UPLOADS=1` grants permanent FITS import capability to every client admitted to the pilot.** There is no separate upload allowlist. Uploads include the initial `flagged_obs.dat` for newly created bands. The flag-write switch and its optional CIDRs govern later flag edits. Leave uploads disabled on a read-only installation.
+**Setting `RT4_ARCHIVE_ALLOW_UPLOADS=1` grants permanent FITS import capability to every client admitted to the pilot.** This includes [finalized products from SSDDR Online](archive-ingestion.md#direct-ssddr-staging). Both entry points require the same final **Confirm import** action. There is no separate upload allowlist. Uploads include the initial `flagged_obs.dat` for newly created bands. The flag-write switch and its optional CIDRs govern later flag edits. Leave uploads disabled on a read-only installation.
 
 For an existing writable live pilot, add the upload switch to `archive.conf` or the launch environment. A minimal loopback configuration is
 

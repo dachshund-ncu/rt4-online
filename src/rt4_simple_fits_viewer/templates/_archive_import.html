@@ -16,6 +16,7 @@
             <button class="control" id="import-refresh">Refresh review</button>
         </div>
         <p id="import-transfer" class="muted"></p>
+        <p id="import-calibration" role="status" hidden></p>
         <section id="import-sources" hidden aria-label="New source and band review">
             <div id="import-groups"></div>
             <div class="import-tools">
@@ -48,6 +49,7 @@
     <p id="import-message" role="status"></p>
     <div class="import-tools">
         <span id="import-error" role="alert"></span>
+        <button class="control" id="import-keep" hidden>Keep for later</button>
         <button class="control" id="import-cancel">Cancel</button>
     </div>
 </dialog>
@@ -59,6 +61,7 @@
 <dialog id="import-confirm" aria-labelledby="confirm-title">
     <h2 id="confirm-title">Import observations permanently?</h2>
     <p></p><ul></ul>
+    <p id="import-calibration-summary" role="status" hidden></p>
     <div id="import-flag-summary"></div>
     <p class="muted">This adds original files to the live archive. Unselected files will be discarded from staging.
         Open datasets will stay unchanged.</p>

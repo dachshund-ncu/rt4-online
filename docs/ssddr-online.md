@@ -7,7 +7,7 @@ uv sync --locked
 uv run --locked ssddr-online
 ```
 
-To use the reducer alongside Archive and RT4SV++ Online, follow the [integrated launch instructions](rt4-archive-pilot.md#integrated-rt4-prototype). Select **SSDDR Online** in the top navigation. Switching tabs keeps the current scan and reduction decisions in place under the usual workspace lifetime. When the reduction is complete you can [open its FITS in the viewer](#open-a-completed-reduction-in-the-viewer) or download it.
+To use the reducer alongside Archive and RT4SV++ Online, follow the [integrated launch instructions](rt4-archive-pilot.md#integrated-rt4-prototype). Select **SSDDR Online** in the top navigation. Switching tabs keeps the current scan and reduction decisions in place under the usual workspace lifetime. When the reduction is complete you can [open its FITS in the viewer](#open-a-completed-reduction-in-the-viewer) or download it. On a writable pilot with imports enabled you can also [stage the finalized FITS in Archive](#add-reductions-to-archive).
 
 Choose **Light** or **Dark** beside the NCU logo in the top bar. The integrated page shares one theme across all three tabs. The standalone reducer uses the same control and keeps **File**, **Advanced** and **Help** beside its title. Changing the theme redraws the current plots without restarting the reduction. The [Firefox regression](rt4-archive-pilot.md#integrated-verification-on-19-december-2026) covers the active scan, zoom and accepted pair during a theme change.
 
@@ -22,6 +22,18 @@ New observations start with calibration enabled. Automatic reduction requires ta
 Successful rows have a FITS file immediately. Use **Resume reduction** and **Automatic decisions** to compare model labels and support with the current scans, fits, stack and calibration. Manual corrections take precedence. Reconfirm after changes to obtain the updated FITS. Use the existing ZIP and viewer actions for collections. No result is added to Archive.
 
 The CPU models ship with the application and initialize on first automatic use. See [settings, model identity, review and scientific verification](ssddr-online-automation.md) and [local automatic capacity measurements](ssddr-online-automation-benchmarks.md).
+
+## Add reductions to Archive
+
+These actions appear in the integrated pilot when [archive ingestion](archive-ingestion.md#operator-setup) is enabled and writable. They use the FITS already prepared by manual confirmation or automatic reduction. No download step is needed.
+
+1. On **Final spectra**, choose **Add to archive…** for the current finalized reduction. In **Observational Workspace**, check any combination of rows and choose **Add selected to archive…**. **Add all reduced to archive…** uses the completed observations in the workspace, including results of **Reduce all**. Neither action runs a reduction.
+2. Check the counts for a partial selection. Continue with the ready observations or cancel. With no ready observations the button stays disabled. Finish unfinished reductions, inspect failed jobs or use **Download FITS** to renew an expired link. Reselect any result whose reduction changed.
+3. For an existing staged batch, choose **Append to batch**, **Discard previous batch** or **Cancel**. Discard replaces the previous staging only when the new transfer succeeds. Appending checks the combined selection for conflicts.
+4. Archive opens **Add observations** in the same window. Check filenames, intensity units, calibration warnings and proposed destinations. Use **Inspect** for the full FITS cards and any calibration coverage details. Verify new source names and approve each new source or band. You can add a [Desktop flag list](archive-ingestion.md#importing-flagged_obsdat) for a new band. Rejected RAW scans and stack decisions never create archive exclusions.
+5. Choose **Import selected** or **Import all ready**, check the exact selection and choose **Confirm import** to publish. **Keep for later** closes review and preserves the private batch for up to 30 minutes idle. **Cancel** discards the staging. The original reductions remain available under their ordinary expiry rules in either case.
+
+The archive batch owns its snapshot. If you change a reduction afterwards, remove its old staged copy and transfer the new result explicitly. A transfer error leaves you in SSDDR. Return to the mounted reduction or viewer with the top bar. Explicitly opening an archive dataset replaces the current viewer revision. See [handoff verification and timings](archive-handoff-verification.md).
 
 ## Open a completed reduction in the viewer
 
@@ -41,7 +53,7 @@ The [handoff](../src/rt4_simple_fits_viewer/handoff.py) uses one form POST to `/
 
 In integrated **SSDDR Online**, return to **Observation workspace**. Check the boxes beside the RAW filenames you want to compare, or use **Select all completed** to select every eligible observation in the workspace, including rows outside the visible area. The count shows the size of the selection. Clicking a row still chooses the observation for reduction. Checking a box leaves that choice alone.
 
-Only completed observations with a stored FITS and a live product reference are selectable. Queued, preparing, failed, unfinished and **Needs finalization** entries are unavailable. If a completed entry has no FITS yet, revisit **Final spectra** and wait for the viewer action to appear. **Download FITS** can renew an expired link while the product is still current.
+The viewer requires a completed observation with a stored FITS and a live product reference for every selected row. On pilots with archive ingestion enabled, the shared checkboxes also allow mixed selections for archive review. An unfinished or unavailable selection disables the viewer action. If a completed entry has no FITS yet, revisit **Final spectra** and wait for the viewer action to appear. **Download FITS** can renew an expired link while the product is still current.
 
 Click **Open selected in RT4SV++ Online** to open the selection as one viewer dataset. Returning to SSDDR keeps the selection and reduction work. Equal UTC MJDs and identical filenames remain separate observations. The viewer orders observations by UTC MJD and keeps request order for ties.
 

@@ -78,8 +78,17 @@ def validate(folder, name, stream, length):
                    reasons=["Excessive FITS metadata. Check the header."])
     if not row["reasons"]:
         row["galactic"] = source_coordinates(row, row["reasons"])
-    if row["reasons"]:
+    # A scientifically withheld product still has a private snapshot. Discard
+    # malformed uploads for which the reader could not decode a spectrum.
+    if "spectral_sha256" not in row:
         path.unlink()
+    header = row.get("header", {})
+    methods = [header.get(f"CALMETH{i}") for i in (1, 2)]
+    if methods == ["NONE", "NONE"]:
+        row["calibration"] = "Uncalibrated"
+    elif all(method and method != "NONE" for method in methods) and all(
+            isinstance(header.get(f"CALCOEF{i}"), (int, float)) for i in (1, 2)):
+        row["calibration"] = "Calibrated"
     # Persist the full cards for Inspect. Keep only matching and table fields in memory.
     cards = {key: row.pop(key) for key in ("header", "primary") if key in row}
     (folder / "cards.json").write_text(json.dumps(cards), encoding="utf-8")
@@ -105,6 +114,11 @@ class Batch:
     datasets: dict = field(default_factory=dict)
     groups: dict = field(default_factory=dict)
     names: dict = field(default_factory=dict)
+
+    @property
+    def generation(self):
+        # Bind an append/discard decision to this exact private file selection.
+        return sha256((self.path.name + "".join(self.sizes)).encode()).hexdigest()
 
     def idle(self, now):
         return not self.transfers and not self.operation and now - self.touched >= RETENTION
@@ -175,8 +189,15 @@ class Imports:
                 os.close(self.lease)
                 self.lease = None
 
+    def available(self):
+        try:
+            return available(self.archive, self.archive.snapshot()[0])
+        except (OSError, ArchiveConfigError):
+            # An unavailable live index must not prevent use of the reducer.
+            return False
+
     def start(self, owner):
-        if not available(self.archive, self.archive.snapshot()[0]):
+        if not self.available():
             raise ViewerError("read_only", "No writable live destination is available.", 403)
         with self.lock:
             current = self.batches.get(owner)
@@ -222,6 +243,78 @@ class Imports:
             else:
                 raise ViewerError("import_missing", "File unavailable. Refresh review.", 404)
 
+    def _admit(self, batch, count, length):
+        """Reserve a validation slot under the staging lock."""
+        if (len(batch.sizes) - batch.flag_slots + count > self.max_files
+                or batch.reserved + length > BATCH_BYTES):
+            raise ViewerError("import_limit", f"Keep at most {self.max_files} FITS files and 256 MiB. "
+                              "Remove files before adding more.", 413)
+        if (sum(b.reserved for b in self.batches.values()) + length > GLOBAL_BYTES
+                or disk_usage(self.root).free < length + 8 * FILE_BYTES + self.resources.temp_reserve):
+            raise ViewerError("import_disk", "Staging storage is full. Free space or try again later.", 503)
+        if not self.slots.acquire(blocking=False):
+            raise ViewerError("import_busy", "All validation workers are busy. Try again shortly.", 503)
+
+    def transfer(self, owner, products, guard, action, generation):
+        """Stage a whole selection or leave the previous batch and its review intact."""
+        identifier = self.start(owner)
+        with self.exclusive(owner, identifier, "transfer") as batch:
+            if batch.sizes and action == "new":
+                return dict(pending=batch.generation, observations=len(batch.entries), lists=len(batch.flags))
+            if action != "new" and generation != batch.generation:
+                raise ViewerError("changed", "The pending import changed. Start the transfer again.", 409)
+            replace = action == "replace"
+            target = Batch(self.root / ("batch-" + uuid4().hex)) if replace else batch
+            sizes = {uuid4().hex: product.identity.st_size for product in products}
+            if not all(0 < size <= FILE_BYTES for size in sizes.values()):
+                raise ViewerError("import_size", "Each finalized observation must fit within 4 MiB.", 413)
+            total = sum(sizes.values())
+            with self.lock:
+                self._admit(target, len(sizes), total)
+                batch.reserved += total
+            staged = {}
+            accepted = False
+            validation = 0
+            started = monotonic()
+            try:
+                if replace:
+                    target.path.mkdir(mode=0o700)
+                for key, product in zip(sizes, products, strict=True):
+                    with self.resources.begin("upload", memory=32 * MiB, temp=sizes[key] + 2 * FILE_BYTES):
+                        with product.open() as stream:
+                            row, seconds = validate(target.path / key, product.name, stream, sizes[key])
+                        row.update(product.provenance)
+                        staged[key] = row
+                        validation += seconds
+                elapsed = monotonic() - started
+                if not self.available():
+                    raise ViewerError("read_only", "No writable live destination is available.", 403)
+                # Recheck the reducer selection under its lock only for the final
+                # metadata swap. No file copying or FITS decoding holds that lock.
+                with guard(), self.lock:
+                    if batch.cancelled:
+                        raise ViewerError("cancelled", "Import cancelled.", 409)
+                    target.entries, target.sizes = target.entries | staged, target.sizes | sizes
+                    target.revision = None
+                    if replace:
+                        target.reserved = total
+                        self.batches[owner] = target
+                    accepted = True
+                return dict(batch=target.path.name, staged=len(staged), staging_seconds=elapsed - validation,
+                            validation_seconds=validation)
+            finally:
+                self.slots.release()
+                if not accepted:
+                    with self.lock:
+                        batch.reserved -= total
+                    if replace:
+                        rmtree(target.path, ignore_errors=True)
+                    else:
+                        for key in sizes:
+                            rmtree(target.path / key, ignore_errors=True)
+                elif replace:
+                    rmtree(batch.path, ignore_errors=True)
+
     def upload(self, owner, identifier, name, stream, length):
         flag = name == FLAG_FILENAME
         if flag:
@@ -234,15 +327,7 @@ class Imports:
             batch = self._get(owner, identifier, transfer=True)
             if flag and batch.flag_slots >= MAX_LISTS:
                 raise ViewerError("import_limit", f"Keep at most {MAX_LISTS} flag lists.", 413)
-            if ((not flag and len(batch.sizes) - batch.flag_slots >= self.max_files)
-                    or batch.reserved + length > BATCH_BYTES):
-                raise ViewerError("import_limit", f"Keep at most {self.max_files} FITS files and 256 MiB. "
-                                  "Remove files before adding more.", 413)
-            if (sum(b.reserved for b in self.batches.values()) + length > GLOBAL_BYTES
-                    or disk_usage(self.root).free < length + 8 * FILE_BYTES + self.resources.temp_reserve):
-                raise ViewerError("import_disk", "Staging storage is full. Free space or try again later.", 503)
-            if not self.slots.acquire(blocking=False):
-                raise ViewerError("import_busy", "All validation workers are busy. Try again shortly.", 503)
+            self._admit(batch, int(not flag), length)
             collection = batch.flags if flag else batch.entries
             if flag:
                 batch.flag_slots += 1
@@ -284,7 +369,7 @@ class Imports:
             with self.lock:
                 batch.operation = None
                 batch.touched = monotonic()
-                if batch.cancelled:
+                if batch.cancelled and self.batches.get(owner) is batch:
                     self._discard(owner)
 
     def detail(self, owner, identifier, key):

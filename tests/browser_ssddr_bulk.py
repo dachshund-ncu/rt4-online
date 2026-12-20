@@ -12,6 +12,7 @@ from rt4_simple_fits_viewer.datasets import load_dataset
 
 
 def exercise(browser, home, downloads, integrated):
+    assert browser.js("return !document.querySelector('#archive-product, #archive-selected, #archive-reduced')")
     if not integrated:
         assert browser.js("return !document.querySelector('#viewer-selection, #open-selected, #open-viewer')")
         return

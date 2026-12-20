@@ -262,6 +262,7 @@ def read_observation(directory, path, stage, *, band=None, strict=False, upload_
                 row["spectral_sha256"] = spectral_digest(fits[1], record)
         if upload_limit:
             units = record.unit_diagnostics
+            row["intensity_unit"] = units.label
             if units.malformed_count or units.conflicting_fallback_count or len(units.declared) > 1:
                 row["reasons"].append("Malformed or conflicting amplitude units")
         metadata = record.metadata

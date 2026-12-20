@@ -1,10 +1,14 @@
-"""One-request handoff from the integrated reducer to the signed viewer workspace."""
+"""Session-bound handoff of current SSDDR downloads to the viewer or archive staging."""
 
 from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
 import os
+from pathlib import Path
 import re
+from secrets import compare_digest
+from time import monotonic
 
-from flask import jsonify, request
+from flask import jsonify, request, session
 from werkzeug.datastructures import FileStorage
 from werkzeug.exceptions import RequestEntityTooLarge
 
@@ -25,6 +29,10 @@ def references(identifier, limit):
     if (set(form) != {"csrf", "revision", "selection"} or len(form.getlist("csrf")) != 1
             or len(form.getlist("revision")) != 1 or not 1 <= len(selected) <= limit):
         raise ViewerError("invalid_request", "Send a selection of completed observations and the viewer revision.", 400)
+    return selection_references(selected)
+
+
+def selection_references(selected):
     result = []
     seen = set()
     for value in selected:
@@ -58,22 +66,23 @@ def open_product(viewer, reviews, owner, identifier, export_filename):
         return jsonify(opened=True)
 
 
+def checked_product(entries, selected, index, *, bulk=True):
+    identifier, revision, token = selected[index]
+    entry = entries.get(identifier)
+    label = f"Selection {index + 1}"
+    if entry:
+        label += f" ({entry.filename})"
+    if not (entry and entry.metadata.get("completed") and entry.downloadable(token)):
+        raise ViewerError("unavailable", f"{label} is no longer current or has expired. Review the selection.", 404)
+    if str(entry.revision) != revision:
+        raise ViewerError("stale", f"{label} changed. Reopen its final spectra.", 409)
+    if bulk and not entry.matches_download():
+        raise ViewerError("stale", f"{label} was replaced. Reopen its final spectra.", 409)
+    return entry, label
+
+
 def admit_products(reviews, owner, selected, export_filename, expected, *, bulk):
     sources = []
-
-    def check(entries, index):
-        identifier, revision, token = selected[index]
-        entry = entries.get(identifier)
-        label = f"Selection {index + 1}"
-        if entry:
-            label += f" ({entry.filename})"
-        if not (entry and entry.metadata.get("completed") and entry.downloadable(token)):
-            raise ViewerError("unavailable", f"{label} is no longer current or has expired. Review the selection.", 404)
-        if str(entry.revision) != revision:
-            raise ViewerError("stale", f"{label} changed. Reopen its final spectra.", 409)
-        if bulk and not entry.matches_download():
-            raise ViewerError("stale", f"{label} was replaced. Reopen its final spectra.", 409)
-        return entry, label
 
     @contextmanager
     def publish_guard(dataset):
@@ -88,7 +97,7 @@ def admit_products(reviews, owner, selected, export_filename, expected, *, bulk)
                 raise
         with reviews.workspace(owner) as entries:
             for index, source in enumerate(sources):
-                entry, label = check(entries, index)
+                entry, label = checked_product(entries, selected, index, bulk=bulk)
                 opened = os.fstat(source.stream.fileno())
                 if not os.path.samestat(opened, entry.result.stat()):
                     raise ViewerError("stale", f"{label} was replaced. Reopen its final spectra.", 409)
@@ -99,10 +108,86 @@ def admit_products(reviews, owner, selected, export_filename, expected, *, bulk)
     with ExitStack() as stack:
         with reviews.workspace(owner) as entries:
             for index in range(len(selected)):
-                entry, label = check(entries, index)
+                entry, label = checked_product(entries, selected, index, bulk=bulk)
                 try:
                     stream = stack.enter_context(entry.result.open("rb"))
                 except OSError:
                     raise ViewerError("unavailable", f"{label} could not be opened.", 503) from None
                 sources.append(FileStorage(stream, export_filename(entry)))
         admit(expected, sources, publish_guard=publish_guard)
+
+
+@dataclass(frozen=True)
+class Product:
+    path: Path
+    name: str
+    identity: os.stat_result
+    provenance: dict
+
+    @contextmanager
+    def open(self):
+        with os.fdopen(os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+            if not os.path.samestat(self.identity, os.fstat(stream.fileno())):
+                raise ViewerError("stale", "A product changed. Review the reductions and try again.", 409)
+            yield stream
+
+
+def transfer_products(imports, workspace, reviews, owner, selected, export_filename, action, generation):
+    products = []
+    started = monotonic()
+    with reviews.workspace(owner) as entries:
+        for index in range(len(selected)):
+            entry, _ = checked_product(entries, selected, index)
+            provenance = dict(calibration="Calibrated" if entry.metadata["calibrated"] else "Uncalibrated",
+                              calibration_warnings=entry.metadata.get("calibration_warnings", {}))
+            products.append(Product(entry.result, export_filename(entry), entry.download_stat, provenance))
+    elapsed = monotonic() - started
+
+    @contextmanager
+    def guard():
+        nonlocal elapsed
+        started = monotonic()
+        with reviews.workspace(owner) as entries:
+            for index, product in enumerate(products):
+                entry, label = checked_product(entries, selected, index)
+                if not os.path.samestat(product.identity, entry.download_stat):
+                    raise ViewerError("stale", f"{label} changed. Review the selection.", 409)
+            elapsed += monotonic() - started
+            yield
+
+    result = imports.transfer(workspace, products, guard, action, generation)
+    return dict(result, reference_seconds=elapsed)
+
+
+def stage_products(viewer, reviews, owner, export_filename):
+    imports = viewer.extensions.get("imports")
+    if imports is None:
+        return jsonify(error="Archive ingestion is disabled."), 403
+    if request.mimetype != "application/x-www-form-urlencoded":
+        return jsonify(error="Send finalized product references only."), 415
+    # The outer request authenticates the SSDDR session. Open the other signed
+    # session without touching its active viewer revision.
+    with viewer.request_context(request.environ.copy()):
+        limit = 4096 + 160 * reviews.max_entries
+        request.max_content_length = min(request.max_content_length or limit, limit)
+        try:
+            form = request.form
+            workspace = session.get("workspace")
+            if not workspace or not session.get("csrf") or not compare_digest(
+                    session["csrf"].encode(), form.get("csrf", "").encode()):
+                raise ViewerError("invalid_session", "Reload Archive to renew your session.", 403)
+            action = form.get("action")
+            selected = form.getlist("selection")
+            fields = {"csrf", "action", "generation"}
+            if (set(form) != fields | {"selection"} or any(len(form.getlist(k)) != 1 for k in fields)
+                    or action not in ("new", "append", "replace") or not 1 <= len(selected) <= reviews.max_entries
+                    or (action == "new") != (form["generation"] == "")):
+                raise ViewerError("invalid_request", "Send one current selection and import decision.", 400)
+            return jsonify(transfer_products(imports, workspace, reviews, owner, selection_references(selected),
+                                             export_filename, action, form["generation"]))
+        except ViewerError as exc:
+            return jsonify(error=str(exc), kind=exc.code), exc.status
+        except RequestEntityTooLarge:
+            return jsonify(error="The product selection exceeds the request limit."), 413
+        except (OSError, MemoryError, ValueError):
+            return jsonify(error="Transfer failed. Check finalized downloads and archive storage, then retry."), 503

@@ -76,6 +76,10 @@
               <button type="button" id="clear-selected" disabled>Clear selection</button>
               <span id="selected-count" role="status">0 selected</span>
               <button type="button" id="open-selected" class="primary" disabled>Open selected in RT4SV++ Online</button>
+              {% if archive_uploads %}
+              <button type="button" id="archive-selected" disabled>{{ icon('paper-plane-regular') }}Add selected to archive…</button>
+              <button type="button" id="archive-reduced" disabled>Add all reduced to archive…</button>
+              {% endif %}
             </div>
             <p id="selection-note" role="status" hidden></p>
           </div>
@@ -212,6 +216,7 @@
             <label for="exported-name">Exported FITS</label><input id="exported-name" readonly>
             <button type="button" id="download" class="primary">{{ icon('flag-checkered-solid') }}Download FITS</button>
             {% if integrated %}<button type="button" id="open-viewer" hidden>Open in RT4SV++ Online</button>{% endif %}
+            {% if archive_uploads %}<button type="button" id="archive-product" disabled>{{ icon('paper-plane-regular') }}Add to archive…</button>{% endif %}
           </div>
           <p id="export-block"></p><button id="allow-grid" type="button" hidden>Allow index-wise pairing</button><p id="export-calibration"></p></div>
       </section>
@@ -231,6 +236,19 @@
       </div>
     </form>
   </dialog>
+  {% if archive_uploads %}
+  <dialog id="archive-transfer-dialog" aria-labelledby="archive-transfer-title">
+    <form method="dialog">
+      <h2 id="archive-transfer-title"></h2>
+      <p id="archive-transfer-note"></p>
+      <div class="dialog-actions">
+        <button value="cancel" autofocus>Cancel</button>
+        <button value="replace" id="archive-replace" class="danger">Discard previous batch</button>
+        <button value="continue" id="archive-continue" class="primary"></button>
+      </div>
+    </form>
+  </dialog>
+  {% endif %}
   <dialog id="fits-collection-dialog" aria-labelledby="fits-collection-title" aria-describedby="fits-collection-note">
     <form method="dialog">
       <h2 id="fits-collection-title">Download all FITS</h2>

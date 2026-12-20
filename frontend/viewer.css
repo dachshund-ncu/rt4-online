@@ -444,7 +444,8 @@
   #import-flags section { margin-block: 8px; padding: 8px; background: var(--surface); }
   #import-flags select { max-width: 100%; }
   #import-flags p, #import-flag-summary p { margin-top: 6px; font-size: 13px; }
-  #import-flags [role=alert] { color: var(--warning); }
+  #import-calibration, #import-calibration-summary { margin-top: 6px; font-size: 13px; overflow-wrap: anywhere; }
+  #import-calibration, #import-calibration-summary, #import-flags [role=alert] { color: var(--warning); }
   #import-groups { max-height: 28dvh; overflow: auto; }
   #import-groups section { padding: 10px; background: var(--surface); overflow-wrap: anywhere; }
   #import-groups p { margin-top: 6px; font-size: 13px; }
