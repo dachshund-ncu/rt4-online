@@ -54,6 +54,12 @@ class Review:
     download_stat: stat_result | None = None
     start: Start | None = None
     metadata: dict = field(default_factory=dict)
+    automatic: object | None = None
+
+    def invalidate_automatic(self):
+        if self.automatic:
+            self.automatic.cancel()
+            self.automatic = None
 
     @property
     def workspace(self):
@@ -101,6 +107,7 @@ class Review:
         return dict(id=self.identifier, revision=self.revision, filename=self.filename,
                     observing_mode=self.observing_mode, prepared=bool(self.metadata),
                     export_current=self.download is not None, automatic_calibration=self.automatic_calibration,
+                    automatic=self.automatic.payload() if self.automatic else None,
                     job=self.start.payload() if self.start else None, **self.metadata)
 
     def revoke_product(self):
@@ -138,6 +145,7 @@ class Reviews:
         self.total_entries = global_bytes // ENTRY_BYTES
         self.entries = {}
         self.pending = OrderedDict()
+        self.batches = OrderedDict()
         self.lock = RLock()
         self.counts = Counter()
         self.uploads = Counter()
@@ -160,6 +168,7 @@ class Reviews:
 
     def _remove(self, identifier):
         entry = self.entries[identifier]
+        entry.invalidate_automatic()
         rmtree(entry.path)
         self.entries.pop(identifier)
         self.pending.pop(identifier, None)
@@ -167,6 +176,8 @@ class Reviews:
         if not self.counts[entry.owner]:
             self.counts.pop(entry.owner)
             self.deadlines.pop(entry.owner, None)
+            if (batch := self.batches.get(entry.owner)) and batch.done:
+                self.batches.pop(entry.owner)
 
     def _expire(self):
         with self.lock:
@@ -192,6 +203,8 @@ class Reviews:
     def close(self):
         with self.lock:
             self.closed = True
+            for batch in self.batches.values():
+                batch.cancel()
             if self.timer is not None:
                 self.timer.cancel()
 
@@ -272,6 +285,7 @@ class Reviews:
         # Called under the same lock as publication. A restarted observation
         # keeps its identifier, so never reuse its earlier revision or Start.
         self.pending.pop(entry.identifier, None)
+        entry.invalidate_automatic()
         entry.start = None
         entry.revision += 1
         entry.metadata.clear()
@@ -287,6 +301,7 @@ class Reviews:
             raise ReviewError("Choose whether to enable calibration.")
         if not entry.metadata:
             if entry.automatic_calibration != enabled:
+                entry.invalidate_automatic()
                 entry.automatic_calibration = enabled
                 entry.revision += 1
             return
@@ -305,6 +320,7 @@ class Reviews:
         if previous is None:
             previous = entry.workspace
         if workspace != previous:
+            entry.invalidate_automatic()
             changed = workspace.export_signature() != previous.export_signature()
             if changed:
                 entry.revoke_product()

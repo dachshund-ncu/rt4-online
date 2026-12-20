@@ -6,6 +6,7 @@ from importlib.metadata import version
 import json
 from pathlib import Path
 import sys
+import tempfile
 
 from ncu_salsa_rt4 import AstronomyInitializationError, initialize_astronomy
 from ncu_salsa_rt4.reduction import BaselineSupportError
@@ -16,8 +17,15 @@ from .workspace import ReviewError
 
 
 def view(directory, producer_release):
+    if (request := directory / "prepare.json").is_file():
+        source = json.loads(request.read_bytes())
+        return prepare(directory, Path(source) if source else None)
     try:
-        process_view(directory, producer_release)
+        if (directory / "auto.pickle").is_file():
+            from .automation import run_candidate
+            run_candidate(directory, producer_release)
+        else:
+            process_view(directory, producer_release)
     except (ReviewError, ValueError, ArithmeticError) as exc:
         return report_error(directory, exc)
     return 0
@@ -43,23 +51,33 @@ def main():
                 result = view(Path(json.loads(line)), release)
             print(result, flush=True)
         return 0
+    return prepare(Path.cwd(), args.astronomy_dir)
+
+
+def prepare(directory, astronomy_dir):
+    # This subprocess runs one request at a time. Keep SALSA temporary
+    # extraction inside the private job, including on killed-worker cleanup.
+    previous = tempfile.tempdir
+    tempfile.tempdir = str(directory)
     try:
-        resources = {} if args.astronomy_dir is None else {
-            name: args.astronomy_dir / filename for name, filename in (
+        resources = {} if astronomy_dir is None else {
+            name: astronomy_dir / filename for name, filename in (
                 ("iers_a", "finals2000A.all"), ("iers_b", "eopc04.1962-now"),
                 ("ut1_iers_b", "bundled-eopc04.1962-now"), ("leap_seconds", "Leap_Second.dat"),
                 ("de430", "de430.bsp"),
             )
         }
         initialize_astronomy(**resources)
-        prepare_review(Path("observation.tar.bz2"), Path("review"),
-                       on_off=Path("mode.txt").read_text(encoding="ascii") == "on-off")
+        prepare_review(directory / "observation.tar.bz2", directory / "review",
+                       on_off=(directory / "mode.txt").read_text(encoding="ascii") == "on-off")
     except AstronomyInitializationError as exc:
         print(exc, file=sys.stderr)
-        Path("error.txt").write_text("Local astronomy data is unavailable. Check the server's IERS and DE430 setup.", encoding="utf-8")
+        (directory / "error.txt").write_text("Local astronomy data is unavailable. Check the server's IERS and DE430 setup.", encoding="utf-8")
         return 3
     except (ReviewError, ValueError, ArithmeticError) as exc:
-        return report_error(Path.cwd(), exc)
+        return report_error(directory, exc)
+    finally:
+        tempfile.tempdir = previous
     return 0
 
 

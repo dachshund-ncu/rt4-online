@@ -1,3 +1,4 @@
+import {automation, reducing, inspect} from './automation.js';
 import {SpectrumPlot} from './review_plot.js';
 
 const $ = id => document.getElementById(id);
@@ -156,6 +157,7 @@ function paintArchiveSelection() {
     }
     $('archive-name').textContent = item?.filename || '';
     const starting = isStarting(item);
+    automatic.paint(busy, starting || submittingStarts.has(item?.id));
     const queued = item?.job?.status === 'queued';
     $('observation-preparation').hidden = !starting;
     $('preparation-stage').textContent = queued ? 'Queued' : 'Preparing observation…';
@@ -163,11 +165,11 @@ function paintArchiveSelection() {
     $('open-archive').querySelector('span:last-child').textContent = item?.prepared ? 'Resume reduction'
         : starting ? 'Open when ready' : 'Start reduction';
     $('open-archive').disabled = busy || !item || submittingStarts.has(item.id)
-        || (starting && openWhenReady === item.id);
+        || reducing(item) || (starting && openWhenReady === item.id);
     $('remove-archive').disabled = busy || !item || submittingStarts.has(item.id);
     $('archive').disabled = busy;
     $('disable-all').disabled = busy || !entries.size || submittingStarts.size > 0;
-    $('observing-mode').disabled = busy || Boolean(item?.prepared) || starting;
+    $('observing-mode').disabled = busy || Boolean(item?.prepared) || starting || reducing(item);
     $('observing-mode').value = item?.observing_mode ?? defaultMode;
     $('download-all').disabled = busy;
     paintEntryActions();
@@ -178,9 +180,9 @@ function paintEntryActions() {
     const tools = $('observation-tools');
     const container = workspaceVisible ? document.querySelector('.workspace-tools') : $('active-tools');
     if (tools.parentNode !== container) container.prepend(tools);
-    $('disable-tables').disabled = busy || isStarting(item);
+    $('disable-tables').disabled = busy || isStarting(item) || reducing(item);
     $('disable-tables').checked = item ? !(item.automatic_calibration || item.calibrated) : !defaultCalibration;
-    $('reset-reduction').disabled = busy || !item || submittingStarts.has(item.id) || !(item.prepared || item.job);
+    $('reset-reduction').disabled = busy || !item || submittingStarts.has(item.id) || !(item.prepared || item.job || reducing(item));
     $('menu-properties').disabled = !item?.prepared;
     $('menu-tables').disabled = busy || !item?.prepared;
     $('menu-fetch-tables').disabled = busy || !item?.prepared;
@@ -192,7 +194,10 @@ function paintArchive() {
     $('archive-rows').replaceChildren(...items.map(item => {
         const statusIndex = item.completed ? 2 : item.prepared ? 1 : 0;
         const jobLabel = {queued: 'Queued', preparing: 'Preparing observation…', failed: 'Preparation failed'}[item.job?.status];
-        const cells = [item.filename, jobLabel || ['Not started', 'In progress', 'Completed'][statusIndex],
+        const autoLabel = {queued: 'Queued', running: 'Reducing…', failed: 'Auto failed', cancelled: 'Cancelled'}[item.automatic?.status];
+        const lifecycle = ['Not started', 'In progress', 'Completed'][statusIndex];
+        const label = item.prepared && autoLabel ? lifecycle + ' · ' + autoLabel : autoLabel || jobLabel || lifecycle;
+        const cells = [item.filename, label,
             observingLabel(item.observing_mode), item.source || '',
             item.needs_finalization ? 'Needs finalization' : item.stage === 'Export' ? 'Final spectra' : item.stage ?
                 `${item.stage} · ${item.summary ? 'Final-spectrum editing' : 'Scan selection'}` : '',
@@ -215,6 +220,12 @@ function paintArchive() {
         }
         const statusCell = line.cells[1];
         statusCell.firstChild.before($('archive-status-icons').content.children[statusIndex].cloneNode());
+        if (item.automatic?.error) {
+            const hint = document.createElement('div');
+            hint.className = 'auto-failure';
+            hint.textContent = item.automatic.error;
+            line.cells[4].append(hint);
+        }
         const warnings = Object.keys(item.calibration_warnings || {});
         if (warnings.length) {
             const warning = $('archive-calibration-warning').content.firstElementChild.cloneNode(true);
@@ -225,8 +236,8 @@ function paintArchive() {
         return line;
     }));
     const completed = items.filter(item => item.completed).length;
-    const pending = items.filter(item => !item.prepared && !isStarting(item)).length;
-    const queued = items.filter(item => item.job?.status === 'queued').length;
+    const pending = items.filter(item => !item.prepared && !isStarting(item) && !reducing(item)).length;
+    const queued = items.filter(item => item.job?.status === 'queued' || (!item.prepared && item.automatic?.status === 'queued')).length;
     $('workspace-counts').textContent = `Not started ${pending}   ·   Queued ${queued}   ·   In progress ${items.length - completed - pending - queued}   ·   Completed ${completed}`;
     paintArchiveSelection();
     paintSelection();
@@ -267,6 +278,7 @@ function paintControls() {
     if (!state || workspaceVisible) return;
     const combined = mode === 'combined', scan = mode === 'scan', settings = row();
     $('observation').textContent = `${state.source} · ${state.filename} · ${combined ? `${state.completed ? 'Completed · ' : ''}Final spectra` : `${pol} · ${scan ? 'Scan selection' : 'Final-spectrum editing'}`}`;
+    $('show-proposals').hidden = !state.automation || (!combined && !settings.proposals);
     $('work-title').textContent = combined ? 'Final spectra' : scan ? `${pol} · Pair ${selected().number}` : `${pol} · Stack summary`;
     $('view-tabs').hidden = mode !== 'final';
     $('properties').hidden = !combined;
@@ -994,7 +1006,7 @@ function watchStart(id) {
 form.addEventListener('submit', async event => {
     event.preventDefault();
     const item = entries.get(selectedEntry);
-    if (busy || !item || submittingStarts.has(item.id)) return;
+    if (busy || !item || reducing(item) || submittingStarts.has(item.id)) return;
     openWhenReady = item.id;
     if (isStarting(item)) {
         watchStart(item.id);
@@ -1762,6 +1774,16 @@ document.addEventListener('keydown', event => {
     else return;
     event.preventDefault();
 });
+const automatic = automation({
+    entries, review, headers, json, selected: () => entries.get(selectedEntry),
+    error: text => message(text, 'error'), clear: clearReduction,
+    refresh: done => {
+        if (workspaceVisible) paintArchive();
+        if (done) refreshProducts();
+    },
+});
+$('show-proposals').onclick = () => inspect(state, pol, pair, mode);
 paintControls();
+automatic.poll();
 if (selectionTools) refreshProducts();
 for (const item of entries.values()) if (isStarting(item)) watchStart(item.id);

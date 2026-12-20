@@ -41,6 +41,8 @@ class Polarization:
     scan_fit: Fit | None = None
     table: TableFiles | None = None
     calibration_warning: dict | None = None
+    proposals: dict | None = None
+    table_details: dict | None = None
 
     def invalidate_stack(self):
         # Final edits depend on the stack. The manual factor belongs to this BBC.
@@ -48,7 +50,8 @@ class Polarization:
         self.summary = False
         self.confirmed = False
 
-    def set_calibration(self, factor, table=None, warning=None):
+    def set_calibration(self, factor, table=None, warning=None, details=None):
+        self.table_details = details
         self.calibration_warning = warning
         if (self.factor, self.table) != (factor, table):
             self.factor, self.table = factor, table
@@ -137,11 +140,11 @@ class Workspace:
         frequencies = {item["slot"]: item["rest_mhz"] for item in self.metadata["bbcs"]}
         for pol, row in self.polarizations.items():
             polarizations[pol] = dict(
-                bbc=row.bbc, order=[ids[i] for i in row.order], summary=row.summary,
+                bbc=row.bbc, proposals=row.proposals, order=[ids[i] for i in row.order], summary=row.summary,
                 confirmed=row.confirmed, factor=row.factor, scan_fit=fit_data(row.scan_fit),
                 calibration_block=self.calibration_block(pol) if row.summary else None,
                 calibration_band=band_for(frequencies[row.bbc]) if row.bbc is not None else None,
-                table=row.table.band if row.table else None,
+                table=row.table.band if row.table else None, table_details=row.table_details,
                 final=[{"kind": "fit", **fit_data(step)} if isinstance(step, Fit)
                        else dict(kind="edit", bounds=step) for step in row.final],
                 decisions={ids[i]: dict(status=pair.status, fit=fit_data(pair.fit), edits=pair.edits)
@@ -230,20 +233,24 @@ def rest_frequency(workspace, pol):
     return next((item["rest_mhz"] for item in workspace.metadata["bbcs"] if item["slot"] == slot), None)
 
 
-def apply_table(workspace, row, pol, *, required):
+def apply_table(workspace, row, pol, *, required, use_nearest=True):
     rest_mhz = rest_frequency(workspace, pol)
     table = workspace.tables.get(band_for(rest_mhz))
     if table is None:
         if required:
             raise ReviewError(f"No imported calibration table covers BBC {row.bbc} at {rest_mhz:g} MHz.")
         return
-    evaluated = table.evaluate(rest_mhz=rest_mhz, observation_mjd=workspace.metadata["mjd"], polarization=pol)
+    evaluated = table.evaluate(rest_mhz=rest_mhz, observation_mjd=workspace.metadata["mjd"],
+                               polarization=pol, use_nearest=use_nearest)
+    source = evaluated.table
     warning = None
     if evaluated.method == "ENDPOINT":
-        source = evaluated.table
         warning = dict(observation_mjd=source.observation_mjd, coverage=source.curve.coverage_mjd,
                        endpoint_mjd=source.epochs[0])
-    row.set_calibration(evaluated.factor, table, warning)
+    details = dict(method=evaluated.method, identity=source.curve.identity, checksum=source.curve.checksum,
+                   generation=source.band.generation, coverage=source.curve.coverage_mjd, epochs=source.epochs)
+    row.set_calibration(evaluated.factor, table, warning, details)
+    return evaluated
 
 
 def apply_threshold(workspace, row, command):

@@ -202,7 +202,7 @@ def exercise(browser, home, downloads, integrated):
     print(home.name, "passed")
 
 
-def main(workflow=exercise):
+def main(workflow=exercise, *, launcher_setup=OBSERVE):
     with TemporaryDirectory() as tmp:
         directory = Path(tmp)
         profile = directory / "profile"
@@ -248,7 +248,7 @@ user_pref("network.trr.mode", 5);
                     http = free_port()
                     url = f"http://127.0.0.1:{http}/"
                     launcher = Path(sys.executable).with_name("rt4fv" if integrated else "ssddr-online")
-                    cmd = [sys.executable, "-c", OBSERVE, home / "events.log", launcher, "--port", str(http)]
+                    cmd = [sys.executable, "-c", launcher_setup, home / "events.log", launcher, "--port", str(http)]
                     if integrated:
                         cmd.extend(["--no-browser", "--integrated", "--archive-root", root,
                                     "--archive-index", index, "--archive-enable-all"])

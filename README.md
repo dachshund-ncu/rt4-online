@@ -44,7 +44,7 @@ With a live index or approved snapshots configured, add `--integrated` to `rt4fv
 
 ## SSDDR Online
 
-Run `uv run --locked ssddr-online` and open `http://127.0.0.1:5001/` for the standalone reducer. Add RAW archives, select an observation, and review and calibrate each polarization. Download its confirmed FITS directly or download all completed products as a ZIP. See the [Desktop 1.40 comparison and manual workflow](docs/ssddr-online.md).
+Run `uv run --locked ssddr-online` and open `http://127.0.0.1:5001/` for the standalone reducer. Add RAW archives and choose manual review, **Auto reduce selected** or **Reduce all**. You can inspect and edit automatic results before use. Download its confirmed FITS directly or download all completed products as a ZIP. See the [reducer guide](docs/ssddr-online.md) and [Desktop 1.41 automatic workflow](docs/ssddr-online-automation.md).
 
 ## Tests
 

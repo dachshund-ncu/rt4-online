@@ -1,17 +1,16 @@
 """Revision-checked HTTP operations and the lifetime of private workspaces."""
 
-from contextlib import closing
+from contextlib import closing, nullcontext
 from copy import deepcopy
 from io import BytesIO
 import json
-from os import link
 from pathlib import Path
 import pickle
 from secrets import compare_digest, token_hex
-from shutil import copyfile, rmtree
+from shutil import rmtree
 from subprocess import TimeoutExpired
 from tempfile import TemporaryDirectory, TemporaryFile
-from threading import Thread
+from threading import Lock, Thread
 from time import monotonic
 from weakref import finalize
 from zipfile import ZipFile
@@ -23,9 +22,11 @@ from werkzeug.utils import secure_filename
 from ..operations import events
 from . import DOWNLOAD_NAME, run_worker, stage
 from .archive import MAX_ARCHIVE_BYTES, MAX_FITS_BYTES, MAX_REVIEW_BYTES, validate_archive
+from .batch import Batch
+from .segmentation import VERSION
 from .calibration_tables import (CalibrationCache, CalibrationDownloadError, DESKTOP_BANDS, DESKTOP_SHARES,
                                  TABLE_LIMIT, TableFiles, band_for, table_url)
-from .worker_process import BASELINE_REJECTED
+from .worker_process import BASELINE_REJECTED, clone_snapshot, worker_failure
 from .workspace import ReviewError, Workspace, rest_frequency, transition
 from .workspace_storage import MAX_FIRST_VIEW_BYTES, Reviews, Start
 
@@ -39,22 +40,6 @@ def stale(entry):
         return failure("This observation has expired or been removed.", 409, kind="gone")
     current = dict(state=entry.payload()) if entry.metadata else dict(entry=entry.outline())
     return jsonify(error="The workspace changed. Review the current state before retrying.", kind="stale", **current), 409
-
-
-def worker_failure(directory, status, message):
-    if status in (2, 3, BASELINE_REJECTED):
-        return (directory / "error.txt").read_text(encoding="utf-8"), 503 if status == 3 else 422
-    return message, 500
-
-
-def clone_snapshot(source, destination, names=("prepared.pickle", "native.npy", "cache.pickle")):
-    for name in names:
-        path = source / name
-        if path.exists():
-            try:
-                link(path, destination / name)
-            except OSError:
-                copyfile(path, destination / name)
 
 
 def request_data():
@@ -71,6 +56,7 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
     download_ttl = app.config["SSDDR_DOWNLOAD_TTL"]
     queue_capacity = app.config["SSDDR_QUEUE_CAPACITY"]
     runners = set()
+    interactive_turn = Lock()
     # Keep interactive requests serialized on the first slot. Extra slots only
     # run initial reductions for queued observations.
     active, interactive_worker = slots[0]
@@ -113,7 +99,7 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
             session["owner"] = token_hex(32)
         owner = session["owner"]
         return render_template("review.html", csrf_token=owner, initial=reviews.outlines(owner),
-                               integrated=viewer is not None)
+                               integrated=viewer is not None, defaults=defaults, factory_version=VERSION)
 
     @app.post("/review/uploads")
     def review_upload_activity():
@@ -170,6 +156,8 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
             with reviews.current(owner, identifier) as entry:
                 if entry is None:
                     return stale(entry)
+                if entry.automatic and entry.automatic.status in ("queued", "running"):
+                    return failure("Automatic reduction is in progress.", 409)
                 if entry.metadata:
                     return jsonify(state=entry.payload())
                 if entry.start is not None and entry.start.status in ("queued", "preparing"):
@@ -180,7 +168,7 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
                 enabled = body.get("automatic_calibration", entry.automatic_calibration)
                 if mode not in ("frequency-switch", "on-off") or type(enabled) is not bool:
                     raise ReviewError("Select an observing mode and calibration preference.")
-                if len(reviews.pending) >= queue_capacity:
+                if queue_full():
                     return failure("The reduction queue is full. Start this observation later.", 429)
                 previous = entry.start
                 entry.start = Start(mode)
@@ -192,6 +180,7 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
                     entry.start = previous
                     app.logger.exception("SSDDR Online could not start a reduction worker")
                     return failure("Could not start a reduction worker. Try again later.", 503)
+                entry.invalidate_automatic()
                 entry.observing_mode = mode
                 entry.automatic_calibration = enabled
                 return jsonify(entry=entry.outline()), 202
@@ -217,10 +206,58 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
             plots = json.loads(path.read_bytes()) if path.is_file() else None
             return jsonify(state=entry.payload(), plots=plots)
 
-    def launch_runner():
-        # Called with the queue lock held. Prefer a slot that is not running
-        # interactive science, while letting the first slot wait if necessary.
-        idle = [index for index in range(len(slots)) if index not in runners]
+    def queue_full():
+        # A batch reserves one requeue position for its entire lifetime.
+        return len(reviews.pending) + sum(not b.done for b in reviews.batches.values()) >= queue_capacity
+
+    @app.route("/review/automation", methods=["GET", "POST", "DELETE"])
+    def review_automation():
+        owner = authorized()
+        if owner is None:
+            return failure("Reload SSDDR Online before automatic reduction.", 403)
+        with reviews.workspace(owner) as entries:
+            batch = reviews.batches.get(owner)
+            if request.method == "GET":
+                since = max(0, request.args.get("since", 0, type=int))
+                if batch and request.args.get("id") != batch.identifier:
+                    since = 0
+                return jsonify(batch=batch.payload(entries, since) if batch else None)
+            request.max_content_length = 64 * 1024
+            body = request.get_json(silent=True)
+            if not isinstance(body, dict) or not isinstance(body.get("id"), str) or not 1 <= len(body["id"]) <= 64:
+                return failure("Supply the automatic batch identifier.", 400)
+            if request.method == "DELETE":
+                if not batch or batch.identifier != body["id"]:
+                    return failure("This batch is no longer current.", 409)
+                batch.cancel()
+                return jsonify(batch=batch.payload(entries))
+            if batch and batch.identifier == body["id"]:
+                return jsonify(batch=batch.payload(entries))
+            if batch and not batch.done:
+                return failure("An automatic reduction is already running in this workspace.", 409)
+            if queue_full():
+                return failure("The reduction queue is full. Try again later.", 429)
+            try:
+                new = Batch.create(owner, body, entries, defaults, calibration_cache)
+            except ReviewError as exc:
+                return failure(str(exc), 422)
+            try:
+                launch_runner(automatic=True)
+            except RuntimeError:
+                return failure("Could not start a reduction worker. Try again later.", 503)
+            reviews.batches[owner] = new
+            reviews.active[owner] += 1
+            for item in new.members:
+                entry = entries[item.identifier]
+                entry.automatic = item
+                entry.start = None
+                entry.observing_mode = item.mode
+            return jsonify(batch=new.payload(entries)), 202
+
+    def launch_runner(*, automatic=False):
+        # A second configured slot lets the interactive worker stay available.
+        first = int(automatic and len(slots) > 1)
+        idle = [index for index in range(first, len(slots)) if index not in runners]
         if idle:
             index = next((item for item in idle if not slots[item][0].locked()), idle[0])
             runners.add(index)
@@ -231,36 +268,96 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
                 runners.remove(index)
                 raise
 
+    def finish_batch(batch):
+        batch.done = True
+        batch.tables.clear()
+        reviews._release(batch.owner)
+        if not reviews.counts[batch.owner]:
+            reviews.batches.pop(batch.owner, None)
+
+    def next_job(index):
+        if reviews.pending:
+            _, entry = reviews.pending.popitem(last=False)
+            entry.start.started_at = monotonic()
+            entry.start.status = "preparing"
+            reviews.active[entry.owner] += 1
+            return entry, entry.start, None
+        if index or len(slots) == 1:
+            for batch in tuple(reviews.batches.values()):
+                if batch.done or batch.current:
+                    continue
+                entry = batch.advance(reviews.entries)
+                if entry:
+                    return entry, None, batch
+                finish_batch(batch)
+        runners.remove(index)
+        return None
+
     def run_starts(index):
         slot_lock, view_worker = slots[index]
         while True:
-            with slot_lock:
+            # Give an interactive request waiting for this entry to finish
+            # priority over the next background entry on a single-slot server.
+            with interactive_turn if index == 0 else nullcontext():
+                slot_lock.acquire()
+            try:
                 with reviews.lock:
-                    if not reviews.pending:
-                        runners.remove(index)
+                    job = next_job(index)
+                    if job is None:
                         return
-                    _, entry = reviews.pending.popitem(last=False)
-                    start = entry.start
-                    start.started_at = monotonic()
-                    start.status = "preparing"
-                    reviews.active[entry.owner] += 1
+                    entry, start, batch = job
+                began = monotonic()
                 error = None
                 try:
-                    error = prepare_entry(entry, start, view_worker)
+                    if batch:
+                        error = batch.run(reviews, entry, view_worker, astronomy_dir, download_ttl)
+                    else:
+                        error = prepare_entry(entry, start, view_worker)
                 except TimeoutExpired:
-                    error = ("Preparing the observation exceeded the time limit.", 504)
+                    error = ("Reducing the observation exceeded the time limit.", 504)
                 except ReviewError as exc:
                     error = (str(exc), 422)
                 except Exception:
                     app.logger.exception("SSDDR Online could not prepare the observation")
                     error = ("Could not prepare the observation. Check the server log.", 500)
                 finally:
-                    events.info("SSDDR preparation status=%d elapsed=%.3fs",
-                                error[1] if error else 200, monotonic() - start.started_at)
+                    elapsed = monotonic() - began
+                    events.info("SSDDR %s status=%d elapsed=%.3fs", "automation" if batch else "preparation",
+                                error[1] if error else 200, elapsed)
                     with reviews.lock:
-                        if error is not None:
-                            start.error, start.status = error, "failed"
-                        reviews._release(entry.owner)
+                        if batch:
+                            item = batch.current
+                            item.timings["total"] = elapsed
+                            item.directory = None
+                            if item.status == "running":
+                                if error:
+                                    item.status, item.error = "failed", error[0]
+                                else:
+                                    item.cancel()
+                            batch.current = None
+                            batch.queued = monotonic()
+                            reviews.batches.move_to_end(entry.owner)
+                            if batch.cursor == len(batch.members):
+                                finish_batch(batch)
+                        else:
+                            if error is not None:
+                                start.error, start.status = error, "failed"
+                            reviews._release(entry.owner)
+            finally:
+                slot_lock.release()
+
+    def acquire_interactive():
+        # At most one Waitress thread waits for the current candidate.
+        if not interactive_turn.acquire(blocking=False):
+            return False
+        try:
+            return active.acquire(timeout=2 if any_running() else 0)
+        finally:
+            interactive_turn.release()
+
+    def any_running():
+        with reviews.lock:
+            return any(batch.current for batch in reviews.batches.values())
 
     def prepare_entry(original, start, view_worker):
         with TemporaryDirectory(dir=root, prefix="job-") as temporary:
@@ -371,7 +468,7 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
                     transition(candidate, body)
                     reviews.commit(entry, candidate)
                     return jsonify(state=entry.payload())
-            if not active.acquire(blocking=False):
+            if not acquire_interactive():
                 return failure("A scientific operation is running. Try again when it finishes.", 409, kind="busy")
             try:
                 with reviews.hold(owner):
@@ -593,7 +690,7 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
         if owner is None:
             return failure("Reload SSDDR Online before downloading FITS.", 403)
         request.max_content_length = 64 * 1024
-        if not active.acquire(blocking=False):
+        if not acquire_interactive():
             return failure("A scientific operation is running. Try again when it finishes.", 409, kind="busy")
         try:
             collection = fits_collection(owner)

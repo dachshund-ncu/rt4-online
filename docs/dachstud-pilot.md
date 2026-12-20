@@ -25,23 +25,20 @@ Wait for **SSDDR offline astronomy initialization verified** and **Archive ready
 After the maintainer has published the changes to the deployment branch, run the following from the existing checkout as the same operator. Check that the working tree is clean and save any active reductions first. Stopping loses active sessions. Retain the existing private configuration and any exported launch settings.
 
 ```sh
-git status --short
-./start_archive.sh stop &&
-git pull --ff-only &&
-uv sync --locked --python 3.13 &&
-./start_archive.sh &&
-./start_archive.sh status
+git pull --ff-only
+uv sync --locked --python 3.13
+./start_archive.sh restart
 ```
 
-The normal start performs astronomy setup. To confirm the scientific result separately for monitoring, use `./start_archive.sh check-astronomy`.
+Wait for each command to succeed before continuing. Restart clears batch progress and temporary reductions. The normal start performs astronomy setup. To confirm the scientific result separately for monitoring, use `./start_archive.sh check-astronomy`.
 
 ## Prerequisites and migration
 
 Use an unprivileged Linux account with Bash, a local filesystem supporting advisory locks, access to its own processes in `/proc`, and Linux process file descriptors (`pidfd_open`, normally Linux 5.3 or later). Use Git for revision reporting, uv for setup and GNU core utilities including `tail` for log following. The initial sync requires the locked Git dependencies and package artifacts or a populated uv cache. The operator needs free disk space for the index, temporary generation, workspaces, upload buffering and caches.
 
-The package allows Python 3.11 and newer. That range previously allowed uv to select an interpreter where SALSA's checked tar member lacked `TarInfo.replace`. RAW validation failed while canonicalizing a member name. The repository [Python pin](../.python-version) selects 3.13 for uv. The [launcher](../start_archive.sh) checks the repository environment, interpreter version, method and console scripts before indexing. The direct integrated CLI checks for the method. The package range, lockfile, standalone viewer support and SALSA revision `f4bac30279d120b29acb9d840cd32f215eccd5a5` are unchanged.
+The package allows Python 3.11 and newer. That range previously allowed uv to select an interpreter where SALSA's checked tar member lacked `TarInfo.replace`. RAW validation failed while canonicalizing a member name. The repository [Python pin](../.python-version) selects 3.13 for uv. The [launcher](../start_archive.sh) checks the repository environment, interpreter version, method and console scripts before indexing. The direct integrated CLI checks for the method. The lockfile now includes CPU ONNX Runtime. The package range, standalone viewer support and SALSA revision `f4bac30279d120b29acb9d840cd32f215eccd5a5` are unchanged.
 
-Stop any existing service using its own launcher before replacing its environment. Deactivate other virtual environments and unset conflicting uv interpreter or project environment overrides. Run the first command block above. uv can recreate the repository's `.venv` without changing the system Python. The launcher always uses that checkout's `.venv`, regardless of the calling directory. It never syncs at startup.
+For a Python migration, stop any existing service using its own launcher before replacing its environment. Deactivate other virtual environments and unset conflicting uv interpreter or project environment overrides. Run the first command block above. uv can recreate the repository's `.venv` without changing the system Python. The launcher always uses that checkout's `.venv`, regardless of the calling directory. It never syncs at startup.
 
 ### SSDDR astronomy and calibration
 
@@ -63,9 +60,17 @@ A warm launch verifies local resources offline. It has no scheduled astronomy re
 ./start_archive.sh status
 ```
 
-The first two commands also work with the server stopped. Neither starts a listener or refreshes the archive. After a successful repair, retry **Start reduction** in SSDDR. Each preparation uses a fresh process, so a cache repair requires no HTTP restart. The operator lock serializes lifecycle changes, and a separate lock on the Astropy cache prevents competing pilot setups from different state directories. Retry a busy setup after the other operation finishes.
+The first two commands also work with the server stopped. Neither starts a listener or refreshes the archive. After a successful repair, retry **Start reduction** in SSDDR. Manual preparation starts a fresh process. Automatic jobs reuse a worker. If replacing astronomy resources that a worker already loaded, save active work and restart to load the new snapshot. The operator lock serializes lifecycle changes, and a separate lock on the Astropy cache prevents competing pilot setups from different state directories. Retry a busy setup after the other operation finishes.
 
 The [calibration cache](ssddr-online.md#shared-calibration-cache) remains under `$XDG_CACHE_HOME/ssddr-online/calibration` or `~/.cache/ssddr-online/calibration`. Valid pairs persist across restarts. The background refresh needs access to the configured table sources when pairs are missing or due. A failed transfer preserves an existing validated pair. Check cache permissions and availability before a calibrated run. The usual import, manual coefficient and uncalibrated choices remain available. No launcher option changes the scientific defaults.
+
+### SSDDR automatic reduction
+
+The usual locked sync installs the CPU runtime. The two factory models and manifest ship in the checkout and wheel. No separate installation, GPU, external inference service or change to the host, DNS, LAN configuration, archive or launch command is required. Workers verify the packaged checksums on first automatic use. If validation fails, restore the packaged files, check the locked environment and restart after saving work. Manual reduction and the other applications remain available.
+
+In SSDDR use **Auto reduce selected** or **Reduce all**. New entries default to calibration on, with strict table coverage for automatic processing. Wait for the shared cache to populate before a calibrated batch. Only opt in to nearest endpoints when scientifically appropriate. **Resume reduction** opens the full editor. See the [operator and scientific guide](ssddr-online-automation.md) for cancellation, review and attribution.
+
+One automatic batch reserves one of the 32 queue positions and processes at most one observation at a time. The default remains one science worker. Manual starts take priority and automatic workspaces rotate between observations. In-flight batches hold their private workspace idle lease. The service discards temporary work at shutdown. Budget for the existing 49 MiB reservation per observation plus transient work, uploads and exports. The [local CPU measurements](ssddr-online-automation-benchmarks.md) cover 200 repeated observations and 15 simultaneous signed sessions. They do not measure throughput on Dachstud.
 
 ## Operator settings
 

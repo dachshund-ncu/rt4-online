@@ -85,9 +85,9 @@ class TableFiles:
         return CalibrationBand(self.band, DESKTOP_BANDS[self.band], lhc=self.lhc, rhc=self.rhc,
                                generation=sha256(digest.encode("ascii")).hexdigest())
 
-    def evaluate(self, *, rest_mhz, observation_mjd, polarization):
+    def evaluate(self, *, rest_mhz, observation_mjd, polarization, use_nearest=True):
         return table_calibration((self.as_band(),), rest_mhz=rest_mhz, observation_mjd=observation_mjd,
-                                 polarization=polarization, use_nearest=True)
+                                 polarization=polarization, use_nearest=use_nearest)
 
 
 @dataclass(frozen=True)

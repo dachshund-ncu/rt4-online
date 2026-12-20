@@ -226,3 +226,31 @@ dialog dd { margin: 0; }
     .workspace-panel { overflow-x: auto; }
     .context-actions { flex-wrap: wrap; }
 }
+
+.workspace-actions { flex-wrap: wrap; }
+#batch-panel { padding: 5px 0; border-top: 1px solid var(--line); }
+#batch-current { flex: 1; min-width: 10rem; overflow-wrap: anywhere; }
+#batch-progress { display: block; width: 100%; accent-color: var(--accent); }
+#batch-panel button { border-color: var(--outline); }
+#auto-dialog, #proposals { width: min(36rem, calc(100vw - 2rem)); overflow-wrap: anywhere; }
+#auto-dialog :is(p, label), #proposals p { margin: 7px 0; }
+#auto-dialog label { display: block; }
+#auto-dialog .auto-options label:not([hidden]) { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.auto-options input { width: 7rem; }
+.auto-options select { max-width: 72%; }
+#auto-dialog summary, #proposals h3 { font-weight: 600; color: var(--accent); }
+#auto-error, .auto-failure { color: var(--danger); }
+#proposals dl { grid-template-columns: minmax(7rem, 1fr) 2fr; gap: 6px; align-items: start; }
+@media (max-width: 920px), (max-height: 640px) {
+    .welcome { height: auto; min-height: calc(100dvh - 54px); padding: 12px; }
+    .archive-list { flex: auto; min-height: 10rem; max-height: 45dvh; }
+    .workspace-actions, .dialog-actions { flex-wrap: wrap; }
+    .workspace-panel td:first-child { overflow-wrap: anywhere; }
+}
+.annotation-strip { grid-column: 1 / -1; display: flex; height: 14px; }
+#proposals [data-label="continuum"] { --label: var(--continuum-color); }
+#proposals [data-label="rfi"] { --label: var(--removal-color); }
+#proposals [data-label="emission"] { --label: var(--cursor-color); }
+#proposals [data-label="edge"] { --label: var(--residual-color); }
+.annotation-strip span, #proposals dt[data-label]::before { background: var(--label); }
+#proposals dt[data-label]::before { content: ''; display: inline-block; width: 10px; height: 10px; margin-right: 5px; }

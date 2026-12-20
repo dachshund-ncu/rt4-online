@@ -1,6 +1,8 @@
 """Keep imports warm for serialized jobs on private prepared snapshots."""
 
 import json
+from os import link
+from shutil import copyfile
 from queue import Empty, Queue
 import subprocess
 import sys
@@ -8,6 +10,22 @@ from threading import Thread
 from weakref import finalize
 
 BASELINE_REJECTED = 4
+
+
+def worker_failure(directory, status, message):
+    if status in (2, 3, BASELINE_REJECTED):
+        return (directory / "error.txt").read_text(encoding="utf-8"), 503 if status == 3 else 422
+    return message, 500
+
+
+def clone_snapshot(source, destination, names=("prepared.pickle", "native.npy", "cache.pickle")):
+    for name in names:
+        path = source / name
+        if path.exists():
+            try:
+                link(path, destination / name)
+            except OSError:
+                copyfile(path, destination / name)
 
 
 def read_replies(stream, replies):

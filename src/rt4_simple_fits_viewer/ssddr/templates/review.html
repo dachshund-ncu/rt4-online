@@ -52,6 +52,15 @@
             <button type="button" id="disable-all" title="Calibrated observations will need to be finalized again">Disable calibration for all observations</button>
           </div>
           <p id="workspace-counts"></p>
+          <div id="batch-panel" hidden>
+            <div class="workspace-tools">
+              <strong id="batch-counts" role="status"></strong>
+              <span id="batch-current"></span>
+              <button type="button" id="cancel-batch" class="danger">Cancel batch</button>
+              <button type="button" id="dismiss-batch">Dismiss</button>
+            </div>
+            <progress id="batch-progress" aria-labelledby="batch-counts"></progress>
+          </div>
           <div id="archive-transfer" hidden>
             <div class="archive-transfer-heading"><span id="archive-transfer-stage" role="status"></span><span id="archive-transfer-percent" aria-hidden="true"></span></div>
             <progress id="archive-progress" aria-labelledby="archive-transfer-stage" max="1"></progress>
@@ -78,7 +87,13 @@
           <div class="workspace-bottom"><p id="archive-name"></p>
             <label for="observing-mode">Observing mode</label>
             <select id="observing-mode" name="mode"><option value="frequency-switch">Frequency-switch</option><option value="on-off">On-off</option></select>
-            <div class="workspace-actions"><button id="download-all" type="button">Download all FITS</button><button id="remove-archive" type="button">{{ icon('trash-can-solid') }}Remove entry</button><button type="submit" id="open-archive" class="primary">{{ icon('play-solid') }}<span>Start reduction</span></button></div>
+            <div class="workspace-actions">
+              <button id="download-all" type="button">Download all FITS</button>
+              <button id="remove-archive" type="button">{{ icon('trash-can-solid') }}Remove entry</button>
+              <button id="auto-selected" type="button">{{ icon('robot-solid') }}Auto reduce selected</button>
+              <button id="reduce-all" type="button">{{ icon('gears-solid') }}Reduce all</button>
+              <button type="submit" id="open-archive" class="primary">{{ icon('play-solid') }}<span>Start reduction</span></button>
+            </div>
           </div>
         </div>
       </form>
@@ -87,6 +102,7 @@
       <div class="context-bar" role="group" aria-label="Reduction controls">
         <button id="back-workspace" type="button" class="primary">{{ icon('house-solid') }}Back to workspace</button>
         <span id="observation" class="context-text"></span>
+        <button type="button" id="show-proposals" hidden>{{ icon('robot-solid') }}Automatic decisions</button>
         <div id="active-tools"></div>
         <div id="view-tabs" class="context-actions" role="group" aria-label="Polarization view">
           <button type="button" id="pairs-tab">{{ icon('rotate-left-solid') }}Return to scan edit</button>
@@ -202,6 +218,7 @@
     </section>
   </main>
   <footer id="status" role="status" aria-live="polite"></footer>
+  {% include "_automation.html" %}
   <dialog id="reset-dialog" aria-labelledby="reset-title">
     <form method="dialog">
       <h2 id="reset-title">Reset reduction?</h2>

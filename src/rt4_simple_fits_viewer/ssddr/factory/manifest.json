@@ -1,0 +1,138 @@
+{
+  "schema_version": 1,
+  "model_version": "0.1.0",
+  "dataset_id": "520a07958590655323e7889bd2f45e7243eb81d6d4e65c2f3da4ebf4f34c2355",
+  "split_id": "660053440d7f13649053b16b1a6479f347ac6aec269eb6f9f9707bcab4ed0d6c",
+  "models": {
+    "scan": {
+      "file": "scan_annotator.onnx",
+      "input": {
+        "name": "spectrum",
+        "dtype": "float32",
+        "shape": [
+          "batch",
+          1,
+          "channels"
+        ]
+      },
+      "output": {
+        "name": "logits",
+        "dtype": "float32",
+        "shape": [
+          "batch",
+          4,
+          "channels"
+        ],
+        "kind": "unnormalized logits"
+      },
+      "supported_lengths": [
+        2048,
+        4096
+      ],
+      "class_index": {
+        "0": "continuum",
+        "1": "emission",
+        "2": "rfi",
+        "3": "edge"
+      },
+      "channel_order": "Zero-based storage order; one BBC or polarization per batch item",
+      "preprocessing": {
+        "location": "NumPy client before ONNX inference",
+        "statistics_dtype": "float64",
+        "quartiles": "linear interpolation",
+        "center": "median",
+        "scale": "Q75 - Q25; use 1 when IQR is below the floor",
+        "iqr_floor": 1e-08,
+        "clip": [
+          -64.0,
+          64.0
+        ],
+        "nonfinite": "reject",
+        "pytorch_required": false,
+        "version": 1
+      },
+      "input_processing_stage": "One 4096-channel BBC of a frequency-switch pair difference before per-scan baseline fitting and RFI removal.",
+      "training_lengths": [
+        4096
+      ],
+      "sha256": "b1e2b6d6933cef318b10a5eb56e71e21b37d6b2c61902969ea31ae1f356ce7c1",
+      "checkpoint_sha256": "b580af509cf5e919dafb4758dc7f4f79e2a629da550bbd5ef5ef3678d594c138",
+      "selected_epoch": 24,
+      "profile": "full",
+      "reports": {
+        "benchmark": "reports/scan/benchmark.json",
+        "config": "reports/scan/config.json",
+        "environment": "reports/scan/environment.json",
+        "metrics": "reports/scan/metrics.json",
+        "parity": "reports/scan/parity.json",
+        "scientific": "reports/scan/scientific.json",
+        "training_metrics": "reports/scan/training_metrics.json"
+      }
+    },
+    "final": {
+      "file": "final_scan_annotator.onnx",
+      "input": {
+        "name": "spectrum",
+        "dtype": "float32",
+        "shape": [
+          "batch",
+          1,
+          "channels"
+        ]
+      },
+      "output": {
+        "name": "logits",
+        "dtype": "float32",
+        "shape": [
+          "batch",
+          3,
+          "channels"
+        ],
+        "kind": "unnormalized logits"
+      },
+      "supported_lengths": [
+        2048,
+        4096
+      ],
+      "class_index": {
+        "0": "continuum",
+        "1": "emission",
+        "2": "rfi"
+      },
+      "channel_order": "Zero-based storage order; one BBC or polarization per batch item",
+      "preprocessing": {
+        "location": "NumPy client before ONNX inference",
+        "statistics_dtype": "float64",
+        "quartiles": "linear interpolation",
+        "center": "median",
+        "scale": "Q75 - Q25; use 1 when IQR is below the floor",
+        "iqr_floor": 1e-08,
+        "clip": [
+          -64.0,
+          64.0
+        ],
+        "nonfinite": "reject",
+        "pytorch_required": false,
+        "version": 1
+      },
+      "input_processing_stage": "One 2048-channel polarization from the stacked reduced-spectrum export in ASCII channel order, with 24 outer channels zeroed on each side. Optional final-fit and RFI interpolation history is unavailable.",
+      "training_lengths": [
+        2048
+      ],
+      "sha256": "0e6e9938bb019873275e927217a7d3ffd3c57da67756a03bd5920ea0a9703061",
+      "checkpoint_sha256": "79961987d1c50fea4a0676bae9fa0ee83bb8fe3492a1533a73015e6394610ceb",
+      "selected_epoch": 46,
+      "profile": "full",
+      "reports": {
+        "benchmark": "reports/final/benchmark.json",
+        "config": "reports/final/config.json",
+        "environment": "reports/final/environment.json",
+        "metrics": "reports/final/metrics.json",
+        "parity": "reports/final/parity.json",
+        "scientific": "reports/final/scientific.json",
+        "training_metrics": "reports/final/training_metrics.json"
+      }
+    }
+  },
+  "inference_compatibility_version": 1
+}

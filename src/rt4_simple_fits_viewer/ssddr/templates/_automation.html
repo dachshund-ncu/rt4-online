@@ -1,0 +1,57 @@
+<dialog id="auto-dialog" aria-labelledby="auto-title">
+  <form id="auto-form">
+    <h2 id="auto-title">Automatic reduction</h2>
+    <p id="auto-counts"></p>
+    <p id="auto-modes"></p>
+    <p>Factory models {{ factory_version }} · CPU inference · Inspect results before scientific use.</p>
+    <label id="replace-option" class="danger"><input type="checkbox" id="auto-replace">
+      Replace existing reductions, including manual edits, only on success</label>
+    <div class="auto-options">
+      {% for pol in ('LHC', 'RHC') %}
+      <label>{{ pol }} BBC
+        <select id="auto-{{ pol }}">
+          {% for slot in range(1, 5) %}<option{% if defaults[0 if pol == "LHC" else 1] == slot %} selected{% endif %}>{{ slot }}</option>{% endfor %}
+        </select>
+      </label>
+      {% endfor %}
+      <label>Calibration
+        <select id="auto-policy">
+          <option value="inherit">Use each observation’s setting (require coverage)</option>
+          <option value="table">Local tables, require coverage</option>
+          <option value="endpoint">Local tables, allow nearest endpoints</option>
+          <option value="none">Uncalibrated (K)</option>
+          <option value="retain">Retain both saved coefficients</option>
+        </select>
+      </label>
+    </div>
+    <p id="auto-bbc-note">Existing reductions keep their selected BBCs.</p>
+    <details>
+      <summary>Fit, scan quality and inference settings</summary>
+      <div class="auto-options">
+        {% for name, label, value, low, high, step in [
+          ('scan_order', 'Scan polynomial order', 10, 0, 100, 1),
+          ('final_order', 'Final polynomial order', 10, 0, 100, 1),
+          ('edge', 'Edge exclusion per side (%)', 1, 0, 49.999, 0.001),
+          ('min_continuum_fraction', 'Minimum continuum fraction', 0.5, 0, 1, 0.001),
+          ('min_continuum_span', 'Minimum continuum span', 0.5, 0, 1, 0.001),
+          ('max_tsys_k', 'Maximum Tsys (K, 0 for no limit)', 0, 0, 1000000, 0.001),
+          ('min_span_k', 'Minimum spectral span (K)', 0, 0, 1000000, 0.000001),
+          ('batch_size', 'Spectra per inference batch', 32, 1, 4096, 1)] %}
+        <label>{{ label }} <input name="{{ name }}" type="number" value="{{ value }}" min="{{ low }}" max="{{ high }}" step="{{ step }}" required></label>
+        {% endfor %}
+      </div>
+      <label><input id="auto-repair" type="checkbox" checked> Repair predicted RFI channels</label>
+      <label><input id="auto-mismatch" type="checkbox"> Allow index-wise pairing of different grids</label>
+    </details>
+    <p id="auto-error" role="alert"></p>
+    <div class="dialog-actions">
+      <button type="button" data-close="auto-dialog">Cancel</button>
+      <button type="submit" class="primary" id="auto-submit">Start automatic reduction</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="proposals" aria-labelledby="proposal-title">
+  <h2 id="proposal-title">Automatic decisions</h2>
+  <div id="proposal-info"></div>
+  <div class="dialog-actions"><button type="button" data-close="proposals">Close</button></div>
+</dialog>

@@ -8,6 +8,8 @@ dependencies = [
     "flask>=3.1",
     "fitsio>=1.3",
     "numpy>=2.0",
+    "onnxruntime==1.23.2; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    "onnxruntime>=1.23.2,<2; sys_platform != 'darwin' or platform_machine != 'x86_64'",
     "psutil>=6.0",
     "ncu-salsa-rt4 @ git+https://github.com/dachshund-ncu/ncu-salsa-rt4.git@f4bac30279d120b29acb9d840cd32f215eccd5a5",
     "waitress"
