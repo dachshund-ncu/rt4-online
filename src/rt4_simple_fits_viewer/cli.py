@@ -1,4 +1,5 @@
 import argparse
+import logging
 import os
 import signal
 import sys
@@ -8,7 +9,7 @@ import webbrowser
 from threading import Timer
 from rt4_simple_fits_viewer import create_app
 from rt4_simple_fits_viewer.network import Listener
-from rt4_simple_fits_viewer.operations import capture_diagnostics, configure_log, events
+from rt4_simple_fits_viewer.operations import PilotFormatter, capture_diagnostics, configure_log, events
 from waitress import serve
 import glob
 
@@ -75,8 +76,9 @@ def launch():
     parser.add_argument("--archive-root", help="Read-only reduced FITS directory")
     parser.add_argument("--archive-manifest", help="Existing rt4-archive-pilot-v1 JSON manifest")
     parser.add_argument("--archive-approvals", help="Server-side rt4-archive-approvals-v1 JSON file")
-    parser.add_argument("--allow-flag-writes", action="store_true", help="Enable operator flag writes on a live integrated archive")
-    parser.add_argument("--flag-write-cidrs", help="Explicit direct operator IP networks for flag writes")
+    parser.add_argument("--allow-flag-writes", action="store_true",
+                        help="Allow all admitted clients to publish live flags unless --flag-write-cidrs restricts them")
+    parser.add_argument("--flag-write-cidrs", help="Optional additional network restriction for flag writes")
     parser.add_argument("--archive-index", help="Live index built by rt4-archive-refresh")
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--archive-enable", action="append", metavar="ID",
@@ -130,6 +132,13 @@ def launch():
         })
     except ValueError as exc:
         parser.error(str(exc))
+    if args.allow_flag_writes and not events.hasHandlers():
+        # Direct launches outside the managed pilot have no rotating log.
+        handler = logging.StreamHandler()
+        handler.setFormatter(PilotFormatter())
+        events.addHandler(handler)
+        events.setLevel(logging.INFO)
+        events.propagate = False
     url = f"http://{browser_host}:{args.port}"
 
     if not args.no_browser:

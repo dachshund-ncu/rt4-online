@@ -154,7 +154,7 @@ def listener_for(values):
     writes = values["RT4_ARCHIVE_ALLOW_FLAG_WRITES"]
     if writes not in ("0", "1"):
         raise ValueError("RT4_ARCHIVE_ALLOW_FLAG_WRITES must be 0 or 1.")
-    flag_networks(writes == "1", values["RT4_ARCHIVE_FLAG_WRITE_CIDRS"])
+    flag_networks(values["RT4_ARCHIVE_FLAG_WRITE_CIDRS"])
     flag = values["RT4_ARCHIVE_ALLOW_NETWORK"]
     if flag not in ("0", "1"):
         raise ValueError("RT4_ARCHIVE_ALLOW_NETWORK must be 0 or 1.")
@@ -298,7 +298,9 @@ def start(values, root, state, *, previous=None):
         print("Trusted network mode. No authentication or TLS. Wildcard binds all interfaces.")
         args.append("--allow-network")
     if values["RT4_ARCHIVE_ALLOW_FLAG_WRITES"] == "1":
-        args.extend(["--allow-flag-writes", "--flag-write-cidrs", values["RT4_ARCHIVE_FLAG_WRITE_CIDRS"]])
+        args.append("--allow-flag-writes")
+        if values["RT4_ARCHIVE_FLAG_WRITE_CIDRS"] is not None:
+            args.extend(["--flag-write-cidrs", values["RT4_ARCHIVE_FLAG_WRITE_CIDRS"]])
     if listener.networks:
         args.extend(["--allowed-cidrs", ",".join(map(str, listener.networks))])
     if listener.allowed_hosts:

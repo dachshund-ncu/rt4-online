@@ -158,15 +158,21 @@ def same_origin(environ, host):
     return True
 
 
-def flag_networks(enabled, cidrs):
-    if type(enabled) is not bool:
-        raise ValueError("Flag write capability must be a boolean.")
-    if not enabled:
-        return ()
+def flag_networks(cidrs):
+    """None leaves admission to Listener. An explicit list can only narrow it."""
+    if cidrs is None:
+        return None
     try:
-        networks = tuple(ip_network(value.strip()) for value in cidrs.split(",") if "/" in value)
-        if len(networks) != len(cidrs.split(",")) or any(not net.prefixlen for net in networks):
-            raise ValueError
-        return networks
-    except (AttributeError, ValueError):
-        raise ValueError("Flag writes require explicit operator CIDRs in RT4_ARCHIVE_FLAG_WRITE_CIDRS.") from None
+        networks = []
+        for item in cidrs.split(","):
+            address, prefix = item.strip().split("/")
+            if not prefix.isdecimal() or "%" in address:
+                raise ValueError
+            network = ip_network(f"{address}/{prefix}")
+            if not network.prefixlen:
+                raise ValueError
+            networks.append(network)
+        return tuple(networks)
+    except (AttributeError, TypeError, ValueError):
+        raise ValueError("Use comma-separated CIDRs with nonzero prefixes in RT4_ARCHIVE_FLAG_WRITE_CIDRS "
+                         "(--flag-write-cidrs), or omit the setting.") from None

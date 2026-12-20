@@ -47,10 +47,12 @@ def create_app(initial_fits=None, config=None) -> Flask:
     archive = configured_archive(app.config)
     from .network import flag_networks
     from .archive_live import LiveArchive
-    networks = flag_networks(app.config["ARCHIVE_ALLOW_FLAG_WRITES"], app.config["ARCHIVE_FLAG_WRITE_CIDRS"])
-    if networks and (not app.config["INTEGRATED"] or not isinstance(archive, LiveArchive)):
+    writes = app.config["ARCHIVE_ALLOW_FLAG_WRITES"]
+    if not isinstance(writes, bool):
+        raise ArchiveConfigError("ARCHIVE_ALLOW_FLAG_WRITES must be a boolean.")
+    if writes and (not app.config["INTEGRATED"] or not isinstance(archive, LiveArchive)):
         raise ArchiveConfigError("Flag writes require an integrated live archive.")
-    app.extensions["flag_networks"] = networks
+    app.extensions["flag_networks"] = flag_networks(app.config["ARCHIVE_FLAG_WRITE_CIDRS"])
     if archive:
         app.extensions["archive"] = archive
     app.extensions["workspaces"] = Workspaces()

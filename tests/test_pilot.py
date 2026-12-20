@@ -476,8 +476,11 @@ def test_managed_lifecycle(tmp_path, monkeypatch, launcher, settings_files):
     assert "No signal sent" in run("stop", ok=False)
     with manager.lock(state / "operation.lock"):
         assert "busy" in run("start", ok=False)
+    monkeypatch.setenv("RT4_ARCHIVE_ALLOW_FLAG_WRITES", "1")
     try:
         initial_start = run()
+        argv = manager.running(state)["argv"]
+        assert "--allow-flag-writes" in argv and "--flag-write-cidrs" not in argv
         assert '"scanned": 1' in initial_start and "SSDDR astronomy unavailable" in initial_start
         status = run("status")
         assert "Archive ready" in status and "SSDDR scientific operations unavailable" in status
@@ -512,8 +515,10 @@ def test_managed_lifecycle(tmp_path, monkeypatch, launcher, settings_files):
         assert "allowed-hosts" in run("restart", ok=False)
         assert pidfile.read_bytes() == initial
         assert "Archive ready" in run("status")
-        config.write_text("RT4_ARCHIVE_ALLOWED_HOSTS=dachstud\n")
+        config.write_text("RT4_ARCHIVE_ALLOWED_HOSTS=dachstud\nRT4_ARCHIVE_FLAG_WRITE_CIDRS=127.0.0.1/32\n")
         restarted = run("restart")
+        argv = manager.running(state)["argv"]
+        assert "--allow-flag-writes" in argv and argv[argv.index("--flag-write-cidrs") + 1] == "127.0.0.1/32"
         assert str(config) in restarted and "Archive ready" in restarted
         assert pidfile.read_bytes() != initial
         with http.open(named, timeout=5) as response:
@@ -566,13 +571,32 @@ def test_managed_lifecycle(tmp_path, monkeypatch, launcher, settings_files):
     assert not pidfile.exists()
     manager.check_port(manager.listener_for(manager.configuration()))
 
-def test_flag_write_settings(settings_files):
+
+def test_flag_write_settings(settings_files, monkeypatch):
     local, _ = settings_files
+    defaults = manager.configuration()
+    assert defaults["RT4_ARCHIVE_ALLOW_FLAG_WRITES"] == "0"
     local.write_text("RT4_ARCHIVE_ALLOW_FLAG_WRITES=1\n")
-    with pytest.raises(ValueError, match="CIDR"):
-        manager.listener_for(manager.configuration())
+    enabled = manager.configuration()
+    assert enabled["RT4_ARCHIVE_FLAG_WRITE_CIDRS"] is None
+    assert manager.listener_for(enabled) == manager.listener_for(defaults)
+    monkeypatch.setenv("RT4_ARCHIVE_FLAG_WRITE_CIDRS", "127.0.0.1/32, ::1/128")
+    assert manager.listener_for(manager.configuration()) == manager.listener_for(defaults)
+    monkeypatch.setenv("RT4_ARCHIVE_FLAG_WRITE_CIDRS", "")
+    with pytest.raises(ValueError, match="Empty"):
+        manager.configuration()
+    monkeypatch.delenv("RT4_ARCHIVE_FLAG_WRITE_CIDRS")
+    local.write_text("RT4_ARCHIVE_FLAG_WRITE_CIDRS=\n")
+    with pytest.raises(ValueError, match="Invalid RT4 setting"):
+        manager.configuration()
     local.write_text("RT4_ARCHIVE_ALLOW_FLAG_WRITES=1\nRT4_ARCHIVE_FLAG_WRITE_CIDRS=0.0.0.0/0\n")
     with pytest.raises(ValueError, match="CIDR"):
         manager.listener_for(manager.configuration())
-    local.write_text("RT4_ARCHIVE_ALLOW_FLAG_WRITES=1\nRT4_ARCHIVE_FLAG_WRITE_CIDRS=127.0.0.1/32\n")
-    manager.listener_for(manager.configuration())
+    monkeypatch.setenv("RT4_ARCHIVE_ALLOW_FLAG_WRITES", "yes")
+    with pytest.raises(ValueError, match="0 or 1"):
+        manager.listener_for(manager.configuration())
+
+
+def test_pinned_flag_writes_rejected(pilot):
+    with pytest.raises(ValueError, match="integrated live"):
+        create_app(config={**pilot, "INTEGRATED": True, "ARCHIVE_ALLOW_FLAG_WRITES": True})

@@ -11,10 +11,12 @@ from werkzeug.wsgi import wrap_file
 
 from ..archive import BAND_NAMES
 from ..archive_live import LiveArchive
+from ..archive_pilot import dataset_id as archive_dataset_id
 from ..archive_write import save_flags, writable
 from ..flags import ArchiveFlags
 from ..datasets import ViewerError
 from ..main.routes import check_mutation, current_revision, replace_revision
+from ..operations import events
 from .analysis import (average_estimate, averaged_spectrum, diagnostic_data, diagnostic_estimate, epoch_slice,
                        integrated_light_curve, integration_estimate, physical_integration, velocity_average,
                        velocity_average_estimate)
@@ -124,15 +126,19 @@ def array_response(dataset_id, revision, kind, binary_estimate, produce):
 
 
 def can_write_flags(flags):
+    if not current_app.config["ARCHIVE_ALLOW_FLAG_WRITES"] or not flags.source:
+        return False
     archive = current_app.extensions.get("archive")
-    if not flags.source or not isinstance(archive, LiveArchive):
+    if not isinstance(archive, LiveArchive):
         return False
     try:
         peer = ip_address(request.remote_addr)
     except ValueError:
         return False
-    return (any(peer in network for network in current_app.extensions["flag_networks"])
-            and writable(archive.root, flags.source))
+    networks = current_app.extensions["flag_networks"]
+    if networks is not None and not any(peer in network for network in networks):
+        return False
+    return writable(archive.root, flags.source)
 
 
 def check_flags_form(revision):
@@ -156,14 +162,19 @@ def apply_flags(dataset_id, revision):
     check_flags_form(revision)
     flags = active.flags
     if not flags or not can_write_flags(flags):
-        raise ViewerError("read_only", "Only designated operators can apply flags to a live archive.", 403)
+        raise ViewerError("read_only", "Permanent flag writes are unavailable for this dataset or connection.", 403)
     if (set(request.form) != {"csrf", "revision", "confirm"} or request.form.getlist("confirm") != ["apply"]
             or flags.archived == flags.excluded):
         raise ViewerError("invalid_flags", "Confirm pending session changes in Flags before applying.", 400)
     archive = current_app.extensions["archive"]
     result = current_app.extensions["workspaces"].persist_flags(
         session["workspace"], active, lambda current: save_flags(archive, current))
-    return jsonify(flag_summary(result))
+    summary = flag_summary(result)
+    events.info("operation=archive_flags_published client_ip=%s dataset_id=%s band=%s added=%d restored=%d total=%d",
+                request.remote_addr, archive_dataset_id(flags.source.source_label, flags.source.transition_label),
+                summary["band"], len(flags.excluded - flags.archived), len(flags.archived - flags.excluded),
+                summary["count"])
+    return jsonify(summary)
 
 
 @bp.route("/archive-flags", methods=["GET", "POST"], defaults={"local": False})

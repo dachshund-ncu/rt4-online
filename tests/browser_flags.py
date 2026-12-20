@@ -194,6 +194,7 @@ def verify(browser, url, root, index, band, total, log, large):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--flag-write-cidrs", help="Exercise the optional direct CLI write restriction")
     parser.add_argument("--g107", type=Path, help="Read-only path to the archive's G107 m_band")
     args = parser.parse_args()
     with TemporaryDirectory() as work:
@@ -222,8 +223,9 @@ def main():
         log = tmp / "events.log"
         command = [sys.executable, "-c", OBSERVE, log, Path(sys.executable).with_name("rt4fv"),
                    "--no-browser", "--integrated", "--port", str(port), "--archive-root", root,
-                   "--archive-index", index, "--archive-enable", key, "--allow-flag-writes",
-                   "--flag-write-cidrs", "127.0.0.1/32"]
+                   "--archive-index", index, "--archive-enable", key, "--allow-flag-writes"]
+        if args.flag_write_cidrs is not None:
+            command.extend(["--flag-write-cidrs", args.flag_write_cidrs])
         profile = tmp / "profile"
         profile.mkdir()
         (profile / "user.js").write_text(f"""
@@ -252,6 +254,11 @@ user_pref("network.trr.mode", 5);
                 browser.command("WebDriver:SetWindowRect", width=1440, height=920)
                 verify(browser, url, root, index, band, listing[key]["observation_count"], log, bool(args.g107))
                 browser.command("WebDriver:DeleteSession")
+        published = [line for line in (tmp / "server.log").read_text().splitlines()
+                     if "archive_flags_published" in line]
+        assert len(published) == 1, published
+        assert published[0].endswith(f"Z INFO operation=archive_flags_published client_ip=127.0.0.1 "
+                                     f"dataset_id={key} band=M added=2 restored=1 total=2"), published
         assert pristine == hashes(root)
         if args.g107:
             assert originals == hashes(args.g107)
