@@ -41,6 +41,9 @@ function bindPeriodicity(signal) {
         active = null;
         clearTimeout(offsetTimer);
         controller.abort();
+        results.hidden = true;
+        compute.disabled = exportButton.disabled = true;
+        get("trace").textContent = "";
         for (const [key, chart] of Object.entries(charts ?? {})) {
             chart.dispose();
             get(key).scientificPlot = null;
@@ -48,7 +51,13 @@ function bindPeriodicity(signal) {
         if (endpoint) fetch(endpoint, {method: "DELETE", headers, keepalive: true}).catch(() => {});
     }
 
-    async function open({data, polarization, name}, dataset) {
+    function invalidate(uid) {
+        if (!active || (uid !== undefined && active.uid !== uid)) return;
+        close();
+        dialog.close();
+    }
+
+    async function open({uid, data, polarization, name}, dataset) {
         close();
         searchForm.reset();
         foldForm.reset();
@@ -72,7 +81,7 @@ function bindPeriodicity(signal) {
             ["native_velocity", "native_channel", "velocity_start", "velocity_end", "channel_count"]
                 .map(key => [key, data[key]?.slice()]));
         const state = active = {
-            controller, source, sampled,
+            uid, controller, source, sampled,
             observations: dataset.observations,
             expected: {datasetId: dataset.dataset_id, revision: dataset.revision, observationIds: source.observation_ids},
         };
@@ -328,5 +337,5 @@ function bindPeriodicity(signal) {
     on(document.getElementById("close-periodicity"), "click", () => dialog.close());
     signal.addEventListener("abort", close, {once: true});
     on(exportButton, "click", () => downloadPeriodicity(active, weightedWindow.checked));
-    return {open};
+    return {open, invalidate};
 }

@@ -50,7 +50,7 @@ class PlotFrame {
             ["pan", "Pan", "Pan", () => this.setMode("pan")],
             ["in", "Zoom in", "+", () => this.zoom(0.8)],
             ["out", "Zoom out", "−", () => this.zoom(1.25)],
-            ["reset", "Reset axes", null, () => this.reset()],
+            ["reset", this.options.resetRanges ? "Set default range" : "Reset axes", null, () => this.reset()],
             ["image", "Download plot as PNG", null, () => this.download()],
         ];
         for (const [action, title, text, run] of tools) {
@@ -105,6 +105,11 @@ class PlotFrame {
     }
 
     reset() {
+        if (this.options.resetRanges) {
+            const ranges = this.options.resetRanges();
+            if (!ranges) return;
+            this.defaults = ranges;
+        }
         this.setRange({x: null, y: null}, true);
     }
 

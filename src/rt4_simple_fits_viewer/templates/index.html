@@ -56,7 +56,7 @@
                         <option>I</option><option>V</option><option>LHC</option><option>RHC</option>
                     </select>
                 </label>
-                <button id="reset-zoom" class="control" type="button" title="Fit the complete dynamic spectrum and reset analysis bounds" disabled>{{ icon('maximize') }} Reset Zoom</button>
+                <button id="reset-zoom" class="control" type="button" title="Fit the complete dynamic spectrum and reset analysis bounds" disabled>{{ icon('maximize') }} <span id="reset-zoom-label">Reset Zoom</span></button>
                 <span id="active-filename-badge" class="truncate muted"></span>
             </div>
             <div id="view-panels" class="plot-grid" data-view="dynamic" role="tabpanel" aria-labelledby="tab-dynamic">
@@ -193,6 +193,7 @@
     <div id="trace-manager" popover role="group" aria-labelledby="trace-manager-heading">
         <div class="section-bar preview-toolbar">
             <h2 id="trace-manager-heading">Collected traces</h2>
+            <button class="control" type="button" id="remove-selected" disabled>Remove selected</button>
             <button class="control" type="button" popovertarget="trace-manager" popovertargetaction="hide">Close</button>
         </div>
         <ul id="trace-manager-list"></ul>

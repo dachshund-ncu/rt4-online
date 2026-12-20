@@ -362,7 +362,34 @@ def verify(browser, downloads, paths):
         print(f"{trace_type}: {len(trials)} trials, 10/12 used rows, linked axes, grid and manual period markers, and all three ZIP members.")
 
     assert browser.js("return scienceCalls.filter(call => call.endsWith('/search')).length") == 2
+    browser.click("#light-workspace-tools [popovertarget=trace-manager]")
+    browser.click("#remove-selected")
+    remaining = workspace_state(browser, "light")
+    assert remaining["traces"] == [before["traces"][0]] == [remaining["selected"]]
+    assert remaining["range"] == before["range"]
+    browser.key("Escape")
+    browser.click("#analyze-periodicity")
+    browser.until("return !document.querySelector('#periodicity-search [type=submit]').disabled",
+                  "The neighboring trace did not open a fresh snapshot")
+    assert browser.js("""
+        const trace = document.getElementById('light-workspace-chart').scientificPlot.traces[0];
+        return document.getElementById('periodicity-trace').textContent === trace.name &&
+            document.getElementById('periodicity-results').hidden &&
+            document.getElementById('periodicity-export').disabled &&
+            !document.getElementById('periodicity-fold').scientificPlot &&
+            scienceCalls.filter(call => call.endsWith('/search')).length === 2;
+    """)
+    browser.click("#close-periodicity")
+    # Remove Last still clears a selected target even when another trace remains.
+    browser.click("#tab-dynamic")
+    browser.click("#open-velocity-average")
+    browser.click("#velocity-average-form [type=submit]")
+    browser.until("return document.querySelector('#light-workspace-tools [data-count]').textContent === '2 curves'",
+                  "The replacement velocity average did not arrive")
+    browser.click("#tab-light")
+    select_trace(browser, 2)
     browser.click("#light-workspace-tools [data-remove]")
+    assert workspace_state(browser, "light") == {**remaining, "selected": None}
     assert browser.js(hint + """
         return button.disabled && wrapper.tabIndex === 0 && wrapper.getAttribute('aria-describedby') === tip.id;
     """)

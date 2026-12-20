@@ -20,6 +20,7 @@ import numpy as np
 
 from browser_analysis import verify as compatible_analysis
 from browser_smoke import Browser, PLOTS_READY, SAMPLES, download, free_port, process, wait_for
+from browser_traces import verify as verify_collected
 
 
 def fixtures(directory):
@@ -266,6 +267,19 @@ def verify_workspace_layout(browser, downloads):
     browser.click("#tab-spectrum")
     assert workspace_state(browser, "spectrum") == spectrum
     browser.click("#tab-light")
+    assert workspace_state(browser, "light") == light
+    browser.click("#tab-spectrum")
+    browser.click("#spectrum-workspace-tools [popovertarget=trace-manager]")
+    browser.click("#trace-manager-list li:first-child input[type=checkbox]")
+    browser.key("Escape")
+    browser.click("#reset-zoom")
+    narrow = workspace_state(browser, "spectrum")["range"]["x"]
+    assert narrow != spectrum["defaults"]["x"]
+    assert narrow == browser.js("""
+        const {x} = document.getElementById('spectrum-workspace-chart').scientificPlot.traces[1];
+        const pad = (x.at(-1) - x[0]) * .035;
+        return [x[0] - pad, x.at(-1) + pad];
+    """)
     assert workspace_state(browser, "light") == light
     browser.click("#tab-dynamic")
     browser.click("#reset-zoom")
@@ -668,6 +682,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--launcher", type=Path, default=Path(sys.executable).with_name("rt4fv"))
     parser.add_argument("--firefox", default="firefox")
+    parser.add_argument("--g107", type=Path, help="Run collected-trace checks on a directory of genuine G107 FITS files")
     args = parser.parse_args()
     launcher = args.launcher.absolute()
     http_port, browser_port = free_port(), free_port()
@@ -692,27 +707,37 @@ user_pref("browser.download.dir", {json.dumps(str(downloads))});
 user_pref("browser.download.useDownloadDir", true);
 user_pref("browser.helperApps.neverAsk.saveToDisk", "text/plain,text/csv,application/zip");
 """)
-        paths = fixtures(root)
+        if args.g107:
+            paths = sorted(args.g107.resolve().glob("*.fits"))
+            if len(paths) < 4:
+                parser.error("--g107 requires at least four FITS observations")
+            seeds = [paths]
+        else:
+            paths = fixtures(root)
+            seeds = [[], SAMPLES]
         before = hashes([*SAMPLES, *paths])
-        for seed in ([], SAMPLES):
+        for seed in seeds:
             args_server = [str(launcher), "--no-browser", "--port", str(http_port), *map(str, seed)]
             with process(args_server, root / "server.log", root):
                 with process([args.firefox, "--headless", "--no-remote", "--profile", str(profile),
                               "--marionette", "about:blank"], root / "firefox.log", root):
                     def connect():
                         try:
-                            with urlopen(url, timeout=0.5):
+                            # A GET of the viewer itself loads every seed file into a new session.
+                            with urlopen(url + "static/scripts/viewer.js", timeout=0.5):
                                 return socket.create_connection(("127.0.0.1", browser_port), timeout=0.5)
                         except OSError:
                             return None
 
-                    with wait_for(connect, "Firefox or rt4fv did not start") as channel:
-                        channel.settimeout(30)
+                    with wait_for(connect, "Firefox or rt4fv did not start", timeout=120 if args.g107 else 15) as channel:
+                        channel.settimeout(120 if args.g107 else 30)
                         browser = Browser(channel)
                         if seed:
+                            verify_collected(browser, url, downloads, compatible=not args.g107)
+                        if seed and not args.g107:
                             verify_year_display(browser, url)
                             compatible_analysis(browser, url, None, downloads)
-                        else:
+                        elif not seed:
                             browser.command("WebDriver:SetWindowRect", width=1366, height=820)
                             chrome = browser.js("return [outerWidth - innerWidth, outerHeight - innerHeight]")
                             browser.command("WebDriver:SetWindowRect", width=1366 + chrome[0], height=820 + chrome[1])
@@ -720,7 +745,8 @@ user_pref("browser.helperApps.neverAsk.saveToDisk", "text/plain,text/csv,applica
                             verify_native(browser, downloads, paths)
                         browser.command("WebDriver:DeleteSession")
         assert hashes(before) == before
-        print("PASS. Mixed-grid upload and compatible-grid analysis in Firefox. All FITS checksums unchanged.")
+        cases = f"{len(paths)} G107 observations" if args.g107 else "Mixed-grid upload and compatible-grid analysis"
+        print(f"PASS. {cases} in Firefox. All FITS checksums unchanged.")
 
 
 if __name__ == "__main__":

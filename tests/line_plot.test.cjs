@@ -1,0 +1,71 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const {readFileSync} = require("node:fs");
+const {resolve} = require("node:path");
+const {test} = require("node:test");
+const {runInThisContext} = require("node:vm");
+
+const scripts = resolve(__dirname, "../src/rt4_simple_fits_viewer/static/scripts");
+const source = ["plot_geometry", "line_plot"].map(name => readFileSync(resolve(scripts, name + ".js"), "utf8"));
+const {LinePlot, traceWindow} = runInThisContext(source.join("\n") + "\n({LinePlot, traceWindow})");
+
+function plotWith(...traces) {
+    return Object.assign(Object.create(LinePlot.prototype), {traces, hidden: new Set()});
+}
+
+for (const light of [false, true]) {
+    const view = light ? "Light Curve" : "Single Spectrum";
+    const origin = light ? 59434.123456789 : -4.123456789;
+    const narrow = {
+        id: "narrow",
+        x: Float64Array.from([0, 0.000001, 3, 10], offset => origin + offset),
+        y: Float64Array.of(NaN, 0, 5, Infinity),
+        error: light ? Float64Array.of(1000, NaN, 1, 1000) : null,
+    };
+    const wide = {
+        id: "wide", x: light ? [origin - 10, origin + 20] : [origin + 20, origin - 10],
+        y: [-100, 500],
+    };
+
+    test(view + " fits full visible native coverage, including masked edges and finite error bars", () => {
+        const plot = plotWith(wide, narrow);
+        plot.selectedTrace = wide.id;
+        plot.frame = {range: {x: [origin, origin + 1], y: [-1, 1]}};
+        const both = plot.visibleRanges();
+        assert.deepEqual(both, {x: [origin - 10 - 1.05, origin + 20 + 1.05], y: [-130, 530]});
+        plot.hidden.add(wide.id);
+        const top = light ? 6 : 5;
+        assert.deepEqual(plot.visibleRanges(), {
+            x: [origin - 0.35, origin + 10 + 0.35], y: [-0.05 * top, top + 0.05 * top],
+        });
+        plot.hidden.add(narrow.id);
+        assert.deepEqual(plot.visibleRanges(), {x: null, y: null});
+        plot.hidden.clear();
+        assert.deepEqual(plot.visibleRanges(), both);
+        assert.deepEqual(plot.frame.range, {x: [origin, origin + 1], y: [-1, 1]});
+    });
+
+    test(view + " handles constant, coincident and missing samples", () => {
+        const trace = {id: "only", x: [origin, origin, origin], y: [NaN, -Infinity, Infinity]};
+        const plot = plotWith(trace);
+        assert.equal(plot.visibleRanges().y, null);
+        trace.y = [0, NaN, 0];
+        assert.deepEqual(plot.visibleRanges(), {x: [origin - 0.5, origin + 0.5], y: [-0.5, 0.5]});
+        trace.y = [-10, -10, -10];
+        assert.deepEqual(plot.visibleRanges().y, [-10.5, -9.5]);
+        trace.x = [NaN, origin, Infinity];
+        trace.y = [-1e6, 0, 1e6];
+        assert.deepEqual(plot.visibleRanges(), {x: [origin - 0.5, origin + 0.5], y: [-0.5, 0.5]});
+    });
+}
+
+test("descending native spectra draw and hit-test the same samples through zoom", () => {
+    const trace = {x: [15, 8, 3, 2, -7, -21], y: [1, 1, 2, 1, 1, 1]};
+    const plot = plotWith(trace);
+    assert.deepEqual(plot.visibleRanges().x, [-22.26, 16.26]);
+    assert.deepEqual(traceWindow(trace.x, 2, 8), [1, 4]);
+    assert.deepEqual(traceWindow(trace.x, 2, 8, 1), [0, 5]);
+    plot.frame = {inside: () => true, x: {fromPixel: p => p / 10, toPixel: x => 10 * x}, y: {toPixel: y => y}};
+    assert.equal(plot.nearest({x: 30, y: 2}).index, 2);
+});

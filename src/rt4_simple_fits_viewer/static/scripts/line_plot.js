@@ -1,5 +1,12 @@
 "use strict";
 
+function traceWindow(x, low, high, margin = 0) {
+    const descending = x[0] > x.at(-1);
+    const first = plotGeometry.boundary(x, descending ? high : low, false, descending);
+    const end = plotGeometry.boundary(x, descending ? low : high, true, descending);
+    return [Math.max(0, first - margin), Math.min(x.length, end + margin)];
+}
+
 class LinePlot {
     constructor(node, options = {}) {
         this.options = options;
@@ -23,38 +30,52 @@ class LinePlot {
                 if (match) this.options.click?.(match.index);
             },
             change: options.change,
+            resetRanges: options.resetRanges,
             error: options.error,
         });
     }
 
     setData(traces, labels, showLegend, selection, fitIndices = null) {
-        this.traces = traces;
-        this.showLegend = showLegend;
+        this.setTraces(traces, labels, showLegend);
         this.selection = selection;
-        this.fit(labels, fitIndices);
+        this.fit(fitIndices);
     }
 
-    fit(labels = this.frame.labels, fitIndices = null) {
+    setTraces(traces, labels, showLegend) {
+        this.traces = traces;
+        this.showLegend = showLegend;
+        this.frame.labels = labels;
+        this.frame.schedule();
+    }
+
+    visibleRanges(fitIndices = null) {
         let xMin = Infinity, xMax = -Infinity, yMin = Infinity, yMax = -Infinity;
         for (const trace of this.traces) {
             if (this.hidden.has(trace.id)) continue;
             const {x, y, error} = trace;
-            xMin = Math.min(xMin, x[0]);
-            xMax = Math.max(xMax, x.at(-1));
             const [first, last] = fitIndices ?? this.selection?.indices ?? [0, y.length - 1];
-            for (let i = first; i <= last; i++) {
-                if (!Number.isFinite(y[i])) continue;
+            for (let i = 0; i < x.length; i++) {
+                if (!Number.isFinite(x[i])) continue;
+                // Masked amplitudes still have physical velocity or time coverage.
+                xMin = Math.min(xMin, x[i]);
+                xMax = Math.max(xMax, x[i]);
+                if (i < first || i > last || !Number.isFinite(y[i])) continue;
                 const spread = Number.isFinite(error?.[i]) ? error[i] : 0;
                 yMin = Math.min(yMin, Math.max(-Number.MAX_VALUE, y[i] - spread));
                 yMax = Math.max(yMax, Math.min(Number.MAX_VALUE, y[i] + spread));
             }
         }
-        const selectedX = this.selection?.range;
-        this.frame.limits.x = selectedX;
-        this.frame.setDefaults({
-            x: selectedX ?? (Number.isFinite(xMin) ? plotGeometry.expand([xMin, xMax], xMin === xMax ? 0 : 0.035) : [0, 1]),
-            y: Number.isFinite(yMin) ? plotGeometry.expand([yMin, yMax]) : [0, 1],
-        }, labels);
+        return {
+            x: Number.isFinite(xMin) && Number.isFinite(xMax)
+                ? plotGeometry.expand([xMin, xMax], xMin === xMax ? 0 : 0.035) : null,
+            y: Number.isFinite(yMin) ? plotGeometry.expand([yMin, yMax]) : null,
+        };
+    }
+
+    fit(fitIndices = null) {
+        const {x, y} = this.visibleRanges(fitIndices);
+        this.frame.limits.x = this.selection?.range;
+        this.frame.setDefaults({x: this.selection?.range ?? x ?? [0, 1], y: y ?? [0, 1]}, this.frame.labels);
     }
 
     setMarker(marker) {
@@ -139,9 +160,7 @@ class LinePlot {
     drawTrace(frame, {id, x, y, error, color, connected, points}) {
         const ctx = frame.ink;
         const emphasized = id === this.selectedTrace;
-        const [low, high] = frame.range.x;
-        const first = Math.max(0, plotGeometry.boundary(x, low) - Number(connected));
-        const end = Math.min(x.length, plotGeometry.boundary(x, high, true) + Number(connected));
+        const [first, end] = traceWindow(x, ...frame.range.x, connected ? 1 : 0);
         const xPixel = frame.x.toPixel;
         const yPixel = frame.y.toPixel;
         ctx.strokeStyle = ctx.fillStyle = color;
@@ -214,8 +233,7 @@ class LinePlot {
         let best = 100;
         for (const trace of this.traces) {
             if (this.hidden.has(trace.id)) continue;
-            const first = plotGeometry.boundary(trace.x, frame.x.fromPixel(point.x - 10));
-            const end = plotGeometry.boundary(trace.x, frame.x.fromPixel(point.x + 10), true);
+            const [first, end] = traceWindow(trace.x, frame.x.fromPixel(point.x - 10), frame.x.fromPixel(point.x + 10));
             for (let i = first; i < end; i++) {
                 if (!Number.isFinite(trace.y[i])) continue;
                 const dx = frame.x.toPixel(trace.x[i]) - point.x;

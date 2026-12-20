@@ -17,12 +17,13 @@ const plotGeometry = (() => {
         };
     }
 
-    function boundary(sorted, value, after = false) {
+    function boundary(sorted, value, after = false, descending = false) {
         let first = 0;
         let last = sorted.length;
         while (first < last) {
             const middle = Math.floor((first + last) / 2);
-            if (sorted[middle] < value || (after && sorted[middle] === value)) first = middle + 1;
+            const sample = sorted[middle];
+            if ((descending ? sample > value : sample < value) || (after && sample === value)) first = middle + 1;
             else last = middle;
         }
         return first;

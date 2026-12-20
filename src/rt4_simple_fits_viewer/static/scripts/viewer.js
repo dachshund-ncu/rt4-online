@@ -53,6 +53,8 @@ async function startViewer(url) {
     const openProperties = byId("open-properties");
     const traceManager = byId("trace-manager");
     const traceList = byId("trace-manager-list");
+    const removeSelected = byId("remove-selected");
+    const noVisibleSamples = "No visible samples to fit.";
     const analyzePeriodicity = byId("analyze-periodicity");
     const analyzePeriodicityControl = byId("analyze-periodicity-control");
     const periodicity = bindPeriodicity(signal);
@@ -95,7 +97,10 @@ async function startViewer(url) {
         panels.querySelectorAll("[data-panel]").forEach(panel =>
             panel.toggleAttribute("data-active", panel.dataset.panel === view));
         byId("polarization").parentElement.hidden = view !== "dynamic";
-        reset.title = view === "dynamic" ? "Fit the complete dynamic spectrum and reset analysis bounds" : "Fit the plots in this view";
+        byId("reset-zoom-label").textContent = workspaces[view] ? "Set default range" : "Reset Zoom";
+        reset.title = workspaces[view] ? "Fit visible traces" :
+            view === "dynamic" ? "Fit the complete dynamic spectrum and reset analysis bounds" : "Fit the plots in this view";
+        if (actionStatus.textContent === noVisibleSamples) actionStatus.textContent = "";
         closeMenu();
         rangeMenu.open = false;
         if (workspaces[view]) renderWorkspace(view);
@@ -557,8 +562,15 @@ async function startViewer(url) {
 
     const curveColors = ["#467fbd", "#bf497a", "#36895a", "#b57521", "#9164bf", "#b14e48"];
 
+    function collectCurve(workspace, data, polarization, name) {
+        const used = new Set(workspace.curves.map(curve => curve.color));
+        const color = curveColors.find(value => !used.has(value)) ?? curveColors[workspace.curves.length % curveColors.length];
+        workspace.curves.push({data, polarization, name, color, uid: String(nextCurveId++)});
+        workspace.dirty = true;
+    }
+
     function renderTraceManager(workspace) {
-        const rows = workspace.curves.map(({uid, name}, index) => {
+        const rows = workspace.curves.map(({uid, name, color}) => {
             const row = document.createElement("li");
             const trace = document.createElement("label");
             const selection = document.createElement("input");
@@ -568,7 +580,7 @@ async function startViewer(url) {
             selection.checked = workspace.selectedTrace === uid;
             const swatch = document.createElement("span");
             swatch.className = "trace-swatch";
-            swatch.style.backgroundColor = curveColors[index % curveColors.length];
+            swatch.style.backgroundColor = color;
             swatch.setAttribute("aria-hidden", "true");
             trace.append(selection, swatch, name);
 
@@ -584,9 +596,11 @@ async function startViewer(url) {
         });
         const focusedIndex = [...traceList.querySelectorAll("input")].indexOf(document.activeElement);
         traceList.replaceChildren(...rows);
+        byId("trace-manager-heading").textContent = rows.length ? "Collected traces" : "No curves added";
+        removeSelected.disabled = workspace.selectedTrace === null;
         if (focusedIndex >= 0) {
             const replacement = traceList.querySelectorAll("input")[focusedIndex];
-            (replacement ?? traceManager.querySelector("button")).focus({preventScroll: true});
+            (replacement ?? traceManager.querySelector("[popovertargetaction=hide]")).focus({preventScroll: true});
         }
     }
 
@@ -595,10 +609,12 @@ async function startViewer(url) {
         const {type, value, checked} = event.target;
         if (type === "radio") {
             workspace.selectedTrace = value;
+            removeSelected.disabled = false;
             if (workspace.chart) workspace.chart.selectedTrace = value;
             if (workspace === workspaces.light) updatePeriodicityControl();
         } else if (checked) workspace.hidden.delete(value);
         else workspace.hidden.add(value);
+        if (actionStatus.textContent === noVisibleSamples) actionStatus.textContent = "";
         workspace.chart?.frame.schedule();
     });
 
@@ -623,7 +639,7 @@ async function startViewer(url) {
         }
     });
 
-    function renderWorkspace(key) {
+    function renderWorkspace(key, {preserveRange = false} = {}) {
         const workspace = workspaces[key];
         const {tools, curves} = workspace;
         const legend = tools.querySelector("[data-legend]");
@@ -638,17 +654,25 @@ async function startViewer(url) {
             workspace.node.hidden = false;
             const scatter = key === "light";
             const connected = scatter && tools.querySelector("[data-connect]").checked;
-            const traces = curves.map(({data, polarization, name, uid}, index) => ({
-                ...canvasTrace(data, polarization, scatter, curveColors[index % curveColors.length], connected),
+            const traces = curves.map(({data, polarization, name, uid, color}) => ({
+                ...canvasTrace(data, polarization, scatter, color, connected),
                 name, id: uid,
             }));
             const chart = workspace.chart ??= new LinePlot(workspace.node, {
                 hidden: workspace.hidden, error: error => failWorkspace(workspace, error),
+                resetRanges: () => {
+                    const ranges = chart.visibleRanges();
+                    if (ranges.x && ranges.y) return ranges;
+                    actionStatus.textContent = noVisibleSamples;
+                    return null;
+                },
             });
             chart.selectedTrace = workspace.selectedTrace;
             workspace.node.scientificPlot = chart;
-            chart.setData(traces, {x: scatter ? canvasCalendarTime : canvasVelocity,
+            chart.setTraces(traces, {x: scatter ? canvasCalendarTime : canvasVelocity,
                 y: {title: curves.length ? amplitudeLabel(curves[0].data) : "Amplitude"}}, legend.checked);
+            if (!preserveRange) chart.fit();
+            if (!curves.length) chart.frame.setRange({x: null, y: null});
             chart.frame.draw();
             workspace.ready = true;
             reset.disabled = false;
@@ -657,32 +681,53 @@ async function startViewer(url) {
         }
     }
 
+    function removeCurve(key, index, selectNeighbor = false) {
+        const workspace = workspaces[key];
+        const {curves} = workspace;
+        if (index < 0 || index >= curves.length) return;
+        const [{uid}] = curves.splice(index, 1);
+        workspace.hidden.delete(uid);
+        if (key === "light") periodicity.invalidate(uid);
+        if (workspace.selectedTrace === uid) {
+            workspace.selectedTrace = selectNeighbor ? curves[Math.min(index, curves.length - 1)]?.uid ?? null : null;
+        }
+        workspace.dirty = true;
+        actionStatus.textContent = "";
+        renderWorkspace(key, {preserveRange: curves.length > 0});
+    }
+
+    on(removeSelected, "click", () => {
+        const key = panels.dataset.view;
+        const {curves, selectedTrace} = workspaces[key];
+        removeCurve(key, curves.findIndex(curve => curve.uid === selectedTrace), true);
+        const next = traceList.querySelector("input[type=radio]:checked");
+        (next ?? traceManager.querySelector("[popovertargetaction=hide]")).focus();
+    });
+
     for (const [key, workspace] of Object.entries(workspaces)) {
         const manageTraces = workspace.tools.querySelector("[popovertarget]");
         on(manageTraces, "click", () => {
             if (!traceManager.matches(":popover-open")) renderTraceManager(workspace);
         });
-        const changed = () => {
-            workspace.dirty = true;
-            renderWorkspace(key);
-        };
         on(workspace.tools.querySelector("[data-remove]"), "click", () => {
-            const {uid} = workspace.curves.pop();
-            workspace.hidden.delete(uid);
-            if (workspace.selectedTrace === uid) workspace.selectedTrace = null;
-            changed();
+            removeCurve(key, workspace.curves.length - 1);
         });
         on(workspace.tools.querySelector("[data-clear]"), "click", () => {
             workspace.generation++;
             for (const request of workspace.requests) request.abort();
             workspace.requests.clear();
+            if (key === "light") periodicity.invalidate();
             workspace.curves.length = 0;
             workspace.hidden.clear();
             workspace.selectedTrace = null;
             actionStatus.textContent = "";
-            changed();
+            workspace.dirty = true;
+            renderWorkspace(key);
         });
-        on(workspace.tools.querySelector("[data-legend]"), "change", changed);
+        on(workspace.tools.querySelector("[data-legend]"), "change", event => {
+            workspace.chart.showLegend = event.target.checked;
+            workspace.chart.frame.schedule();
+        });
         const connect = workspace.tools.querySelector("[data-connect]");
         if (connect) on(connect, "change", event => {
             if (workspace.ready && workspace.curves.length) {
@@ -761,8 +806,7 @@ async function startViewer(url) {
             }, requestSignal);
             if (requestSignal.aborted || !averageDialog.open) return;
             const name = `Mean · ${velocityMin} to ${velocityMax} km/s · ${polarization}`;
-            workspace.curves.push({data, polarization, name, uid: String(nextCurveId++)});
-            workspace.dirty = true;
+            collectCurve(workspace, data, polarization, name);
             actionStatus.textContent = data.warnings.join(" ") || "Averaged light curve added.";
             averageDialog.close();
             renderWorkspace("light");
@@ -815,9 +859,7 @@ async function startViewer(url) {
             if (signal.aborted || request.signal.aborted || workspace.generation !== generation || data.dataset_id !== selected.datasetId ||
                 data.revision !== selected.revision) return;
             const label = isSpectrum ? `[${state.observations.get(selected.id).ordinal - 1}] ${data.observation.utc}` : previewName("light", data, 4);
-            workspace.curves.push({data, polarization: selected.polarization,
-                name: `${label} · ${selected.polarization}`, uid: String(nextCurveId++)});
-            workspace.dirty = true;
+            collectCurve(workspace, data, selected.polarization, `${label} · ${selected.polarization}`);
             actionStatus.textContent = `Curve added to ${title}.`;
             renderWorkspace(key);
         } catch (error) {
@@ -1094,8 +1136,7 @@ async function startViewer(url) {
                 kind: "average", datasetId: state.dataset.dataset_id, revision: state.dataset.revision, ...epochs,
             }, requestSignal);
             if (requestSignal.aborted) return;
-            workspace.curves.push({data, polarization, name: `Mean · ${label} · ${polarization}`, uid: String(nextCurveId++)});
-            workspace.dirty = true;
+            collectCurve(workspace, data, polarization, `Mean · ${label} · ${polarization}`);
             selectView(byId("tab-spectrum"));
             actionStatus.textContent = data.warnings.join(" ");
         } catch (error) {
