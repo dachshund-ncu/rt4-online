@@ -20,6 +20,11 @@
     const flagName = "flagged_obs.dat";
     let groups, approved, pendingSources, flags, pendingFlags;
 
+    function scope(id) {
+        const group = groups[id];
+        return group && group.name + "/" + group.band;
+    }
+
     function flagSummary(flag, members) {
         const group = groups[flag.group];
         const matched = members.filter(row => flag.matches[row.id]);
@@ -49,12 +54,14 @@
             select.add(new Option("Assign source and band…", ""));
             const hits = new Map();
             for (const row of rows) {
-                if (flag.matches?.[row.id]) hits.set(row.group, (hits.get(row.group) || 0) + 1);
+                if (flag.matches?.[row.id]) hits.set(scope(row.group), (hits.get(scope(row.group)) || 0) + 1);
             }
+            const listed = new Set();
             for (const group of Object.values(groups)) {
-                if (group.blocked) continue;
-                select.add(new Option(group.label + " · " + group.name + "/" + group.band +
-                    " · " + (hits.get(group.id) || 0) + " matches", group.id));
+                if (group.blocked || listed.has(scope(group.id))) continue;
+                listed.add(scope(group.id));
+                select.add(new Option(group.label + " · " + scope(group.id) +
+                    " · " + (hits.get(scope(group.id)) || 0) + " matches", group.id));
             }
             select.value = flag.group;
             select.disabled = !!flag.reasons.length || select.length === 1;
@@ -80,8 +87,8 @@
             let issue = flag.reasons.join(" ");
             if (!issue && !revision) issue = "Check the destinations before assigning this list.";
             if (!issue && (!group || group.blocked)) issue = "Assign this list to a new source or band, or remove it.";
-            if (!issue && assigned.has(flag.group)) issue = "Choose a different destination for each list.";
-            assigned.add(flag.group);
+            if (!issue && assigned.has(scope(flag.group))) issue = "Choose a different destination for each list.";
+            assigned.add(scope(flag.group));
             if (issue) {
                 flag.summary.setAttribute("role", "alert");
                 flag.summary.textContent = issue;
@@ -89,12 +96,12 @@
                 continue;
             }
             flag.summary.removeAttribute("role");
-            const members = rows.filter(row => row.group === flag.group &&
+            const members = rows.filter(row => scope(row.group) === scope(flag.group) &&
                 ["New source", "New band"].includes(row.status));
             const included = members.filter(row => selected.has(row.id));
             flag.summary.textContent = (included.length ? "Selected · " : "Proposed · ") +
                 flagSummary(flag, included.length ? included : members);
-            if (!approved.has(flag.group)) all = false;
+            if (!members.some(row => approved.has(row.group))) all = false;
             if (!included.length) chosen = false;
         }
         return {all, chosen};
@@ -237,8 +244,14 @@
 
     async function inspect(row) {
         detail.querySelector("h2").textContent = row.path + " · " + row.status;
-        detail.querySelector("p").textContent = row.reasons.join(" ");
-        const {id, reasons, status, ...metadata} = row;
+        const {id, reasons, blockers, warnings, status, ...metadata} = row;
+        get("blockers").textContent = (blockers || reasons).join(" ") || "None";
+        const notes = [...(warnings || []), ...(groups[row.group]?.warnings || [])];
+        if (row.calibration === "Uncalibrated") notes.push("Uncalibrated observation.");
+        for (const hand of Object.keys(row.calibration_warnings || {})) {
+            notes.push(hand + " outside calibration coverage. Check the applied endpoint.");
+        }
+        get("warnings").textContent = notes.join(" ") || "None";
         const pre = detail.querySelector("pre");
         pre.textContent = JSON.stringify(metadata, null, 2);
         detail.dataset.key = id || "";
@@ -289,10 +302,17 @@
                 (row.intensity_unit || "Unknown intensity units");
             const warnings = Object.keys(row.calibration_warnings || {});
             if (warnings.length) science.textContent += " · " + warnings.join(", ") + " outside calibration coverage";
+            if (row.rest_frequency_hz) tr.cells[4].append(" · " + row.rest_frequency_hz + " Hz");
             tr.cells[4].append(science);
             const status = tr.insertCell();
             status.textContent = status.dataset.status = row.status;
             status.title = row.reasons.join(" ");
+            const reason = (row.blockers || row.reasons)[0];
+            if (reason) {
+                const why = document.createElement("div");
+                why.textContent = reason;
+                status.append(why);
+            }
             const actions = tr.insertCell();
             actions.append(button("Inspect", () => inspect(row)), button("Remove", () => remove(row)));
         }
@@ -502,13 +522,16 @@
         const summaries = get("flag-summary");
         summaries.replaceChildren();
         for (const flag of flags) {
-            pendingFlags[flag.id] = flag.group;
+            const members = rowsToAdd.filter(row => scope(row.group) === scope(flag.group));
+            pendingFlags[flag.id] = members[0].group;
             const paragraph = document.createElement("p");
-            paragraph.textContent = flagSummary(flag, rowsToAdd.filter(row => row.group === flag.group));
+            paragraph.textContent = flagSummary(flag, members);
             summaries.append(paragraph);
         }
+        const covered = new Set(flags.map(flag => scope(flag.group)));
         for (const key of Object.keys(pendingSources)) {
-            if (flags.some(flag => flag.group === key)) continue;
+            if (covered.has(scope(key))) continue;
+            covered.add(scope(key));
             const paragraph = document.createElement("p");
             paragraph.textContent = groups[key].name + "/" + groups[key].band +
                 " · No flag list supplied. All imported observations will be active.";

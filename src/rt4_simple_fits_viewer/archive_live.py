@@ -16,10 +16,11 @@ from time import monotonic
 from zipfile import BadZipFile, ZipFile, ZIP_DEFLATED
 from zlib import error as ZlibError
 
-from .archive import (ArchiveConfigError, BAND_NAMES, FLAG_FILENAME, SOURCE,
+from .archive import (ArchiveConfigError, FLAG_FILENAME, SOURCE,
                       approved_dataset, has_text, validate_entry)
 from .archive_pilot import (associate_flags, dataset_id, group_observations,
                             read_observation, read_sidecar, walk)
+from .transitions import load_registry, published_registry, valid_sub_cat
 
 
 SCHEMA = "rt4-live-index-v1"
@@ -49,7 +50,7 @@ def layout(path):
     if len(path.parts) == 1:
         return SOURCE.fullmatch(path.name)
     if len(path.parts) == 2:
-        return path.name in BAND_NAMES
+        return valid_sub_cat(path.name)
     return True
 
 
@@ -88,7 +89,25 @@ def supported_path(path, name):
     return len(path.parts) >= 3 and "\\" not in name and os.fsencode(name).decode(errors="replace") == name
 
 
-def scan(directory, stage, previous):
+def cached_row(old, before, migrating):
+    if not old or old["stat"] != before:
+        return None
+    row = old["row"]
+    if "mjd_utc" not in row or "sha256" not in row:
+        return None
+    if migrating and row["reasons"]:
+        # v1 mixed policy and scientific errors. Only split known reasons.
+        # Re-read other rejected files once rather than erase an independent failure.
+        policy = {"Unrecognized MOLECULE transition", "FREQ outside verified settings for MOLECULE",
+                  "Legacy-only FREQ with polarization rest cards", "Band directory disagrees with MOLECULE"}
+        independent = [reason for reason in row["reasons"] if reason not in policy]
+        if any(reason != "Filename label disagrees with OBJECT" for reason in independent):
+            return None
+        return dict(row, reasons=independent)
+    return row
+
+
+def scan(directory, stage, previous, registry, migrating):
     cache = {}
     locations = defaultdict(set)
     labels = defaultdict(Counter)
@@ -119,14 +138,11 @@ def scan(directory, stage, previous):
             continue
 
         before = fingerprint(os.stat(path.name, dir_fd=value, follow_symlinks=False))
-        old = previous.get(name)
-        if old and old["stat"] == before and "mjd_utc" in old["row"] and "sha256" in old["row"]:
-            row = old["row"]
+        row = cached_row(previous.get(name), before, migrating)
+        if row is not None:
             reused += 1
         else:
-            row = read_observation(value, path, stage, band=path.parts[1], strict=True)
-            if path.parts[1] == "k_band":
-                row["reasons"].append("No verified K-band transition in the pilot")
+            row = read_observation(value, path, stage, strict=True)
             if before != fingerprint(os.stat(path.name, dir_fd=value, follow_symlinks=False)):
                 raise ArchiveConfigError(f"File changed during refresh: {name}")
         cache[name] = {"stat": before, "row": row}
@@ -137,7 +153,17 @@ def scan(directory, stage, previous):
             if path.parent != band_folder(path):
                 labels[band_folder(path).as_posix()][label] += 1
 
-    entries, rejected = group_observations((item["row"] for item in cache.values()), locations)
+    def classified():
+        # No policy decisions in cache.json. Reconsider even previously withheld rows.
+        for name, item in cache.items():
+            row = item["row"]
+            if "mjd_utc" in row:
+                issues = list(registry.issues(row["header"], name.split("/", 2)[1]))
+                if issues:
+                    row = dict(row, reasons=row["reasons"] + issues)
+            yield row
+
+    entries, rejected = group_observations(classified(), locations)
     # Capture discovery inputs before association adds derived review issues.
     auxiliary = {"flags": {record["path"]: record["sha256"] for record, _ in sidecars.values()},
                  "issues": sha256(json.dumps([skipped, issues], sort_keys=True).encode()).hexdigest()}
@@ -167,7 +193,7 @@ def inventory_digest(items):
     return sha256(json.dumps(sorted(items), separators=(",", ":")).encode()).hexdigest()
 
 
-def publish(target, root, cache, entries, review, stats, auxiliary):
+def publish(target, root, cache, entries, review, stats, auxiliary, registry):
     def write(name, data):
         zipped.writestr(name, json.dumps(data, allow_nan=False, separators=(",", ":")))
 
@@ -187,6 +213,7 @@ def publish(target, root, cache, entries, review, stats, auxiliary):
             write("cache.json", cache)
             write("review.json", review)
             write("index.json", {"schema": SCHEMA, "root": str(root), "stats": stats, "auxiliary": auxiliary,
+                                 "transition_digest": registry.digest, "transitions": registry.document(),
                                  "inventory": {k: inventory_digest(v) for k, v in by_band.items()},
                                  "generated_utc": datetime.now(timezone.utc).isoformat(), "datasets": listing})
         stream.flush()
@@ -253,12 +280,14 @@ def verify_inputs(directory, cache, flag_stats):
         raise ArchiveConfigError("Archive membership changed during refresh.")
 
 
-def refresh_locked(root, index, *, parent_fd=None):
+def refresh_locked(root, index, *, parent_fd=None, registry=None):
     """Run under the scan lease or an exclusive import publication/recovery lock."""
     def guard():
         return publication_lock(root, index) if parent_fd is None else nullcontext(parent_fd)
 
     root, index = paths(root, index)
+    pinned = registry is not None
+    registry = registry or load_registry()
     previous, info, version = {}, {}, None
     with guard():
         stream = index.open("rb") if index.exists() else None
@@ -272,22 +301,27 @@ def refresh_locked(root, index, *, parent_fd=None):
         directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
             cache, entries, review, stats, auxiliary, flag_stats = scan(
-                directory, Path(scratch) / "observation.fits", previous)
+                directory, Path(scratch) / "observation.fits", previous, registry, "transition_digest" not in info)
             if previous and not cache:
                 raise ArchiveConfigError("Previously populated archive is empty. Check the mount and archive root.")
             if info.get("datasets") and not entries and not any("mjd_utc" in item["row"] for item in cache.values()):
                 raise ArchiveConfigError("No readable FITS remain. Check permissions, transfers and the mount.")
-            stats.update(changes(cache, previous))
+            stats.update(changes({k: v["stat"] for k, v in cache.items()},
+                                 {k: v["stat"] for k, v in previous.items()}))
             stats["flag_changes"] = changes(auxiliary["flags"], info.get("auxiliary", {}).get("flags", {}))
-            changed = cache != previous or auxiliary != info.get("auxiliary")
+            changed = (cache != previous or auxiliary != info.get("auxiliary")
+                       or registry.digest != info.get("transition_digest")
+                       or registry.document() != info.get("transitions"))
             target = Path(scratch) / "generation.zip"
             if changed:
                 started = monotonic()
-                publish(target, root, cache, entries, review, stats, auxiliary)
+                publish(target, root, cache, entries, review, stats, auxiliary, registry)
                 staged = monotonic() - started
                 verify_inputs(directory, cache, flag_stats)
 
             with guard() as parent:
+                if not pinned and load_registry().digest != registry.digest:
+                    raise ArchiveConfigError("Transition registry changed during refresh. Retry refresh.")
                 if not os.path.samestat(os.fstat(directory), root.stat(follow_symlinks=False)):
                     raise ArchiveConfigError("Archive root changed during refresh.")
                 current = fingerprint(index.stat(follow_symlinks=False)) if index.exists() else None
@@ -324,7 +358,10 @@ class LiveArchive:
         self.version = None
         try:
             self.root, self.index = paths(root, index)
+            registry = load_registry()
             self.snapshot()
+            if self.registry.digest != registry.digest:
+                raise ArchiveConfigError("Transition registry changed. Run rt4-archive-refresh before startup.")
         except (OSError, TypeError, ValueError) as exc:
             raise ArchiveConfigError(f"Cannot load live archive index: {exc}") from exc
 
@@ -340,8 +377,10 @@ class LiveArchive:
                 if not stat.S_ISREG(info.st_mode):
                     raise ArchiveConfigError("Expected a regular index file.")
                 if fingerprint(info) != self.version:
-                    self.current, self.version = self._read_generation()
+                    self.current, self.version, self.registry = self._read_generation()
                 return (self.current, self.version) if versioned else self.current
+            except ArchiveConfigError:
+                raise
             except (BadZipFile, ZlibError, KeyError, TypeError, OSError, ValueError) as exc:
                 raise ArchiveConfigError("Cannot read live index.") from exc
 
@@ -351,6 +390,9 @@ class LiveArchive:
         fd = os.open(self.index, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, "rb") as stream, ZipFile(stream) as zipped:
             generation = metadata(zipped, self.root)
+            if "transition_digest" not in generation:
+                raise ArchiveConfigError("Run rt4-archive-refresh to migrate the live index.")
+            registry = published_registry(generation)
             # Only the published dataset mapping defines eligible IDs. Resolve
             # it anew on each generation, retaining explicit selection order.
             listing = generation["datasets"]
@@ -361,16 +403,21 @@ class LiveArchive:
             for key in keys:
                 if key not in listing:
                     continue
+                summary = listing[key]
+                rule = registry.lines.get(summary["transition"])
+                if not rule or Path(summary["band"]).name != rule.sub_cat:
+                    raise ArchiveConfigError("Live dataset disagrees with the published transition registry.")
                 if (self.version and generation.get("flag_parent") == self.version
                         and listing[key]["band"] != generation["changed_band"]):
                     choices[key] = self.current[0][key]
                     continue
                 entry = json.loads(zipped.read(f"datasets/{key}.json"))
                 validate_entry(entry, live=True)
-                if entry["dataset_id"] != key or dataset_id(entry["object"], entry["transition"]) != key:
+                if (entry["dataset_id"] != key or dataset_id(entry["object"], entry["transition"]) != key
+                        or entry["object"] != summary["object"] or entry["transition"] != summary["transition"]):
                     raise ArchiveConfigError("Live dataset ID mismatch.")
                 choices[key] = approved_dataset(self.root, entry, {})
-            return (choices, generation["generated_utc"]), fingerprint(os.fstat(fd))
+            return (choices, generation["generated_utc"]), fingerprint(os.fstat(fd)), registry
 
 
 def main(argv=None):

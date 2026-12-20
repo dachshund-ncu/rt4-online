@@ -9,13 +9,14 @@ from pathlib import Path
 from threading import Lock
 from zipfile import ZipFile
 
-from .archive import BAND_NAMES, FLAG_FILENAME, has_text
+from .archive import FLAG_FILENAME, band_label, has_text
 from .archive_live import band_folder, fingerprint, metadata
-from .archive_pilot import BANDS, dataset_id
-from .archive_sources import BAND, History, alias, new_groups
+from .archive_pilot import dataset_id
+from .archive_sources import History, alias, new_groups
 from .archive_write import directory, read_current
 from .datasets import ViewerError
 from .flags import exclusions
+from .transitions import published_registry
 
 
 def identity(row):
@@ -28,7 +29,7 @@ def identity(row):
 def destination(source):
     folders = {member.path.parent for member in source.members}
     bands = {band_folder(folder) for folder in folders}
-    if len(bands) != 1 or BANDS.get(next(iter(bands)).name) != source.transition_label:
+    if len(bands) != 1:
         return None
     return next(iter(folders)) if len(folders) == 1 else next(iter(bands))
 
@@ -73,15 +74,18 @@ class Inventory:
         self.version = version
         self.folders = {key: destination(source) for key, source in choices.items()}
         self.ambiguous = set()
-        self.withheld = set()
+        self.withheld = {}
         self.root = archive.root
         self.matches = {}
         self.legacy = False
         info = metadata(zipped, archive.root)
+        self.registry = published_registry(info)
+        self.shared = {(choices[key].source_label, band_folder(folder))
+                       for key, folder in self.folders.items() if folder}
         self.flags = info.get("auxiliary", {}).get("flags", {})
         enabled_pairs = {(s.source_label, s.transition_label) for s in choices.values()}
         self.creation = archive.enabled is None
-        self.history = History(archive.index, choices) if self.creation else None
+        self.history = History(archive.index, choices, self.registry) if self.creation else None
         self.locations = {}
         self.aliases = {alias(value) for source in choices.values()
                         for value in (*source.summary.aliases, *source.summary.catalogue_ids, source.display_label)
@@ -98,7 +102,8 @@ class Inventory:
             key = identity(row)
             enabled = key and key[:2] in enabled_pairs
             if key and not enabled:
-                self.withheld.add(key[:2])
+                issues = list(self.registry.issues(row["header"], name.split("/", 2)[1]))
+                self.withheld.setdefault(key[:2], issues or row["reasons"])
             if key and "spectral_sha256" not in row:
                 self.legacy = True
             reference = name if enabled else "another indexed file"
@@ -122,31 +127,46 @@ class Inventory:
         return names
 
     def propose(self, row, scopes, requested):
+        key_fields = identity(row)
+        reviewable = all(reason in ("Filename label disagrees with OBJECT", "Unresolved OBJECT")
+                         for reason in row["reasons"])
+        if key_fields:
+            issues = list(self.registry.issues(row["header"]))
+            if issues:
+                row["reasons"].extend(issues)
+                reviewable = reviewable and key_fields[1] not in self.registry.lines
         if row["reasons"]:
-            if all(reason in ("Unrecognized MOLECULE transition", "Filename label disagrees with OBJECT",
-                              "Unresolved OBJECT") for reason in row["reasons"]):
-                return "Requires review"
-            return "Invalid"
-        if not identity(row):
+            return "Requires review" if reviewable else "Invalid"
+        if not key_fields:
             row["reasons"].append("Missing validated source, transition or UTC MJD.")
             return "Invalid"
-        label, line, _ = identity(row)
+        label, line, _ = key_fields
         key = dataset_id(label, line)
         if label in self.ambiguous:
             row["reasons"].append("OBJECT appears in multiple source directories.")
             return "Ambiguous"
+        band = self.registry.lines[line].sub_cat
         if key not in self.folders:
-            if (not self.creation or (label, line) in self.withheld or line not in BAND
+            if (not self.creation or (label, line) in self.withheld
                     or label in self.locations and label not in self.enabled_labels):
-                row["reasons"].append("No eligible live dataset for this exact OBJECT and transition.")
+                row["reasons"].extend(self.withheld.get((label, line)) or [
+                    "No eligible live dataset for this exact OBJECT and transition. Check catalogue access and flags."])
                 return "Requires review"
             row["dataset"] = key
-            return "New source"
-        folder = self.folders[key]
+            # A different verified transition may already occupy this source and band.
+            folder = Path(self.locations[label]) / band if label in self.locations else None
+            if (label, folder) not in self.shared:
+                return "New source"
+            row["warnings"].append("First observation of this transition in the existing source and band.")
+        else:
+            folder = self.folders[key]
         if not folder:
             row["reasons"].append("No unique verified band directory.")
             return "Ambiguous"
-        row.update(dataset=key, band=BAND_NAMES[folder.parts[1]], destination=str(folder / row["path"]))
+        if folder.parts[1] != band:
+            row["reasons"].append(f"Incorrect archive subdirectory. Expected {band}.")
+            return "Requires review"
+        row.update(dataset=key, band=band_label(band), destination=str(folder / row["path"]))
         try:
             if folder not in scopes:
                 scopes[folder] = self.inspect_folder(folder, requested)
@@ -174,8 +194,13 @@ class Inventory:
         requested = {row["path"] for row in entries.values()}
         rows = []
         for identifier, original in entries.items():
-            row = dict(original, id=identifier, reasons=original["reasons"].copy())
+            row = dict(original, id=identifier, reasons=original["reasons"].copy(), warnings=[])
             row["status"] = self.propose(row, scopes, requested)
+            if "header" in row:
+                header = row["header"]
+                row["header"] = {k: v for k, v in header.items() if k in ("OBJECT", "MOLECULE", "DATE-OBS")}
+                if "mjd_utc" in row:
+                    row["rest_frequency_hz"] = header["FREQ"]
             rows.append(row)
             if row["status"] == "New source" and ("file", row["sha256"]) not in self.matches:
                 candidates[row["dataset"]].append(row)
@@ -185,7 +210,7 @@ class Inventory:
             group = groups[key]
             for row in members:
                 row["group"] = key
-                row["band"] = BAND_NAMES[group["band"]]
+                row["band"] = band_label(group["band"])
                 if group["name"]:
                     row["destination"] = str(Path(group["name"]) / group["band"] / row["path"])
                 if group["blocked"]:
@@ -217,18 +242,20 @@ class Inventory:
                         and all((item.get("dataset"), item.get("destination"), item.get("sha256"))
                                 in self.history.ties for item in by_time[identity(row)])):
                     # Only a trusted previous generation can prove both exact occurrences coexisted.
-                    row["reasons"].append("Shared UTC MJD. Exact originals coexisted in the historical index.")
+                    row["warnings"].append("Shared UTC MJD. Exact originals coexisted in the historical index.")
                     groups[row["group"]]["restored"].append(row["path"])
                 elif same_time:
                     if row["status"] != "Filename conflict":
                         row["status"] = "Possible re-reduction"
                     row["reasons"].append("Same OBJECT, transition and UTC MJD as " + same_time + ".")
                 if samples:
-                    row["reasons"].append("Both native polarization arrays, grid and units match " + samples +
+                    row["warnings"].append("Both native polarization arrays, grid and units match " + samples +
                                           ". This alone does not identify an observation.")
                 elif self.legacy:
-                    row["reasons"].append("Some older index records lack spectral comparisons.")
-            if row["status"] == "Ready":
+                    row["warnings"].append("Some older index records lack spectral comparisons.")
+            row["blockers"] = row["reasons"].copy()
+            row["reasons"].extend(row["warnings"])
+            if row["status"] == "Ready" and row["dataset"] in self.folders:
                 row["reasons"].append("Exact OBJECT and transition match an eligible live dataset.")
             if row["status"] in ("New source", "New band"):
                 groups[row["group"]]["count"] += 1

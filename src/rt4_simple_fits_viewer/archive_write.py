@@ -16,11 +16,12 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 from zipfile import BadZipFile, ZipFile, ZIP_DEFLATED
 
-from .archive import (ArchiveFile, BAND_NAMES, FLAG_FILENAME, SOURCE, approved_dataset,
+from .archive import (ArchiveFile, FLAG_FILENAME, SOURCE, approved_dataset,
                       validate_entry)
 from .archive_live import (band_folder, fingerprint, inventory_digest, metadata, paths,
                            publication_lock)
 from .archive_pilot import dataset_id, walk
+from .transitions import load_registry, published_registry, valid_sub_cat
 from .datasets import ViewerError
 from .flags import MAX_FLAG_BYTES, exclusions
 
@@ -36,7 +37,7 @@ def stale():
 @contextmanager
 def directory(root, folder):
     parts = folder.parts
-    if (len(parts) < 2 or not SOURCE.fullmatch(parts[0]) or parts[1] not in BAND_NAMES
+    if (len(parts) < 2 or not SOURCE.fullmatch(parts[0]) or not valid_sub_cat(parts[1])
             or ".." in parts or root.resolve(strict=True) != root):
         raise ValueError("Invalid flag directory")
     flags = os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW
@@ -243,7 +244,9 @@ def publish_flags(archive, flags):
         version = fingerprint(index.stat(follow_symlinks=False))
         with ZipFile(index) as old:
             info = metadata(old, root)
-            if key not in info["datasets"] or "inventory" not in info:
+            registry = published_registry(info)
+            if (registry.digest != load_registry().digest
+                    or key not in info["datasets"] or "inventory" not in info):
                 stale()
             entry = json.loads(old.read(f"datasets/{key}.json"))
             validate_entry(entry, live=True)
@@ -254,7 +257,8 @@ def publish_flags(archive, flags):
                 stale()
             folders = {m.path.parent for m in source.members}
             band = band_folder(source.members[0].path)
-            if any(band_folder(p) != band for p in folders) or info["datasets"][key]["band"] != str(band):
+            if (any(band_folder(p) != band for p in folders) or info["datasets"][key]["band"] != str(band)
+                    or registry.lines[current.transition_label].sub_cat != band.name):
                 stale()
             folder = flag_folder(source)
             digest, names = band_inventory(root, band, folder)

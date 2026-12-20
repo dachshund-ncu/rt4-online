@@ -8,8 +8,8 @@ Use a regular Linux account with Git, uv and read access to an existing FITS arc
 git clone https://github.com/dachshund-ncu/rt4-simple-fits-viewer.git
 cd rt4-simple-fits-viewer
 uv sync --locked
-cp archive.conf.example archive.conf
-nano archive.conf
+cp -n configs/archive.conf.example configs/archive.conf
+nano configs/archive.conf
 ```
 
 Set **`RT4_ARCHIVE_ROOT`** to your archive directory. This single line is sufficient for a local installation. Replace the example path with an absolute path without symlinks.
@@ -30,20 +30,20 @@ The managed server [refreshes the archive hourly](#automatic-archive-refresh) wi
 
 For [trusted LAN access](#trusted-network-access), add the server’s interface address, network opt-in and your client subnet to `archive.conf`. The default allows local access only.
 
-### Migrate a home-directory configuration
+### Keep or migrate an existing configuration
 
-The old `~/.config/rt4-pilot/archive.conf` still works when there is no file beside the launcher. To move it, run these commands from the updated checkout as the serving operator. The copy leaves any existing destination in place.
+No move is required. The launcher still reads a root `archive.conf` or the older `~/.config/rt4-pilot/archive.conf` if higher-priority files are absent. To opt in to the new location, copy only the currently active file. For example, for an installation using the root file, run
 
 ```sh
-cp -n "$HOME/.config/rt4-pilot/archive.conf" ./archive.conf
-nano archive.conf
+cp -n archive.conf configs/archive.conf
+nano configs/archive.conf
 ```
 
-Check the archive path, listener, approved hostnames, client networks and any custom state path. Save any active results, then run `./start_archive.sh restart` and `./start_archive.sh status`. Check the printed configuration path and environment overrides. The home-directory file can remain in place. Removing the local file makes the legacy file active again.
+Check the archive path, listener, approved hostnames, client networks and any custom state path. Save any active results, then run `./start_archive.sh restart` and `./start_archive.sh status`. Check the printed configuration path and environment overrides. The old files can remain in place. Removing the selected file makes the next available file active.
 
 ### Migrate an installation that used the old built-in FITS path
 
-There is no default archive directory. If you have a configuration file, add `RT4_ARCHIVE_ROOT` there, keeping the other settings. If you have neither file, copy [archive.conf.example](../archive.conf.example) to `archive.conf` and edit it as in the quick start. Set the actual directory that supplied the current index. The launcher never creates the scientific archive. Missing or unreadable roots block startup, restart and refresh. You can still check or stop an existing server using the same state directory.
+There is no default archive directory. If you have a configuration file, add `RT4_ARCHIVE_ROOT` there, keeping the other settings. If you have no file, copy [archive.conf.example](../configs/archive.conf.example) to `configs/archive.conf` and edit it as in the quick start. Set the actual directory that supplied the current index. The launcher never creates the scientific archive. Missing or unreadable roots block startup, restart and refresh. You can still check or stop an existing server using the same state directory.
 
 ### Update an existing pilot
 
@@ -110,11 +110,12 @@ One automatic batch reserves one of the 32 queue positions and processes at most
 The launcher resolves its own directory, including when started through a symlink or from another directory. It reports the selected file and names the environment overrides. Settings take precedence in this order, highest first.
 
 1. Explicit environment variables.
-2. `archive.conf` beside `start_archive.sh`.
-3. `~/.config/rt4-pilot/archive.conf`, **only when the local file is absent**.
-4. Portable built-in defaults.
+2. `configs/archive.conf` in the checkout.
+3. `archive.conf` beside `start_archive.sh`.
+4. `~/.config/rt4-pilot/archive.conf`.
+5. Portable built-in defaults.
 
-The two files are never merged. Even an empty local file suppresses the legacy file. An invalid or unreadable local file stops the command. Without either file, an environment variable alone can supply the root, for example `RT4_ARCHIVE_ROOT=/path/to/fits_sources ./start_archive.sh`. One-command overrides expire with the command. Keep the same state directory for every lifecycle command.
+The first file found supplies all file settings. Even an empty file suppresses later files. An invalid or unreadable selected file stops the command. Without a file, an environment variable alone can supply the root, for example `RT4_ARCHIVE_ROOT=/path/to/fits_sources ./start_archive.sh`. One-command overrides expire with the command. Keep the same state directory for every lifecycle command.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -133,9 +134,9 @@ The two files are never merged. Even an empty local file suppresses the legacy f
 
 ### Configuration and private state
 
-The [example](../archive.conf.example) documents all settings. Use one literal `KEY=value` per line and whole-line `#` comments. Omit unused keys. The parser rejects empty settings, unknown file keys and command substitution. Shell quoting and variable expansion are unsupported. A leading `~` in the root or state path expands to the serving account’s home directory.
+The [example](../configs/archive.conf.example) documents all settings. Use one literal `KEY=value` per line and whole-line `#` comments. Omit unused keys. The parser rejects empty settings, unknown file keys and command substitution. Shell quoting and variable expansion are unsupported. A leading `~` in the root or state path expands to the serving account’s home directory.
 
-**No `chmod 600` or matching file owner is required for `archive.conf`.** Both locations accept readable regular files, including hard links and symlinks to regular files. Broken links, directories and special files are invalid. The launcher never writes the file or changes its permissions or ownership. Keep secrets out of it. The administrator must protect the trusted checkout, file and any link targets against unauthorized changes. A change could expose a listener or select a different archive.
+**No `chmod 600` or matching file owner is required for `archive.conf`.** All three locations accept readable regular files, including hard links and symlinks to regular files. Broken links, directories and special files are invalid. The launcher never writes the file or changes its permissions or ownership. Keep secrets out of it. The administrator must protect the trusted checkout, file and any link targets against unauthorized changes. A change could expose a listener or select a different archive.
 
 Use absolute root and state paths without symlink components. Keep a separate private state directory for each operator and archive, outside the FITS tree. The launcher sets umask 077 and creates missing state directories for startup. Existing state must be operator-owned and private (0700). PID records, locks, index and logs remain private, single-link regular files (0600). To move state, stop the old instance **before** changing the state setting.
 
@@ -217,6 +218,12 @@ List multiple direct client networks with commas. Empty values, malformed CIDRs 
 **Every user sharing an authorized address can write.** A proxy, shared NAT or SSH forward can make multiple users appear to originate from one permitted host. Do not authorize such an address for untrusted users. The pilot has no login or TLS and ignores forwarded IPs. Protect the checkout, configuration, archive directories and private state. Use a single shared index for all publishers of a tree. The service needs permission to replace the sidecar in its directory and to publish the index in private state. Keep FITS protected against removal and modification by filesystem policy. Atomic replacement needs directory write permission, which may also allow a compromised process to rename other files there.
 
 Startup refreshes the index. For a direct `rt4fv --integrated` live launch, refresh an older index once and append `--allow-flag-writes`. Optionally add `--flag-write-cidrs 192.168.10.42/32`. The application factory takes `ARCHIVE_ALLOW_FLAG_WRITES=True` and an optional `ARCHIVE_FLAG_WRITE_CIDRS` string, defaulting to `None`. See [flag behavior, recovery and verification](rt4-archive-pilot.md#session-and-permanent-flags).
+
+## Transition changes
+
+Startup reports the registry path and SHA-256. The [tracked YAML](../configs/transitions.yaml) supplies exact molecule declarations, rest-frequency policy in Hz and destination directories. See [configuration, migration and recovery](archive-configuration.md) before editing. The first startup refresh migrates older indexes. Keep `index.zip` and any recovery journals in place.
+
+After a registry edit, run `./start_archive.sh refresh` or let the timer refresh it. The serving process retains the last valid catalogue if validation fails. Check `refresh.log` in the private state directory, correct the named entry and retry. A change to operator settings still requires a restart.
 
 ## Automatic archive refresh
 

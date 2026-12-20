@@ -15,13 +15,12 @@ from astropy.time import Time
 
 from .archive import SOURCE, has_text, validate_entry
 from .archive_live import SCHEMA
-from .archive_pilot import BANDS, dataset_id, numeric
+from .archive_pilot import dataset_id, numeric
 from .datasets import ViewerError
 
 
 # The pilot has both LL.ll+BB.bb legacy names and three-place Galactic names.
 NAME = re.compile(r"[0-9]{2,3}([.][0-9]{2}[+-][0-9]{1,2}[.][0-9]{2}|[.][0-9]{3}[+-][0-9]{1,2}[.][0-9]{3})")
-BAND = {line: band for band, line in BANDS.items()}
 
 
 def position(name):
@@ -92,7 +91,7 @@ def source_coordinates(cards, reasons):
 class History:
     """Optional operator-supplied historical generation, outside live discovery."""
 
-    def __init__(self, index, enabled):
+    def __init__(self, index, enabled, registry):
         self.bands = {}
         self.ties = set()
         self.digests = {}
@@ -119,7 +118,8 @@ class History:
                         continue
                     folder = folders.pop()
                     if (len(folder.parts) != 2 or not valid_name(folder.parts[0])
-                            or BANDS.get(folder.name) != entry["transition"]):
+                            or entry["transition"] not in registry.lines
+                            or registry.lines[entry["transition"]].sub_cat != folder.name):
                         continue
                     self.bands[key] = str(folder)
                     if "flag_file" in entry:
@@ -158,7 +158,7 @@ def new_groups(inventory, candidates, names):
         first = rows[0]["header"]
         label, line = first["OBJECT"], first["MOLECULE"]
         prior = history.bands.get(key)
-        band = BAND[line]
+        band = inventory.registry.lines[line].sub_cat
         points = {row["galactic"] for row in rows if row.get("galactic")}
         bins = {formatted(point) for point in points}
         existing = inventory.locations.get(label)

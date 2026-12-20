@@ -24,6 +24,7 @@ from .archive import ArchiveConfigError, DEFAULT_UPLOAD_FILES, upload_file_limit
 from .archive_live import refresh_lock, refresh_locked
 from .network import Listener, flag_networks
 from .operations import configure_log, events
+from .transitions import load_registry, registry_path
 
 
 DEFAULTS = {
@@ -46,7 +47,8 @@ ASTROPY_ENV = ("HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "ASTROPY_CACHE_DIR",
 
 def configuration_file():
     # start_archive.sh changes to its own resolved directory before invoking Python.
-    for path in (Path.cwd() / "archive.conf", Path.home() / ".config/rt4-pilot/archive.conf"):
+    for path in (Path.cwd() / "configs/archive.conf", Path.cwd() / "archive.conf",
+                 Path.home() / ".config/rt4-pilot/archive.conf"):
         try:
             path.lstat()
         except FileNotFoundError:
@@ -95,8 +97,8 @@ def configuration():
 def require_root(root, *, for_repair=False):
     if root is None:
         raise ValueError("Archive root is not configured.\n"
-                         "If archive.conf is missing, create it next to start_archive.sh.\n"
-                         "    cp archive.conf.example archive.conf\n"
+                         "If archive.conf is missing, create it under configs/.\n"
+                         "    cp configs/archive.conf.example configs/archive.conf\n"
                          "Set RT4_ARCHIVE_ROOT to the directory containing your FITS archive.")
     # Cache repair only needs the path to keep writes outside the archive.
     if not root.is_absolute() or root.resolve() != root:
@@ -341,6 +343,9 @@ def start(values, root, state, *, previous=None):
     interval = int(values["RT4_ARCHIVE_REFRESH_INTERVAL"])
     listener = listener_for(values)
     probe = listener.probe_address()
+    # Catch a bad edit before stopping a healthy process or preparing astronomy data.
+    registry = load_registry()
+    print(f"Transition registry: {registry_path()} (SHA-256 {registry.digest})", flush=True)
     if previous:
         if previous["root"] != str(root):
             raise ValueError("The running pilot uses another FITS root. Use a separate state directory per archive.")

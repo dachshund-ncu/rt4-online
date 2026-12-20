@@ -1,0 +1,104 @@
+# Configuring the RT4 archive
+
+## Upgrading an existing pilot
+
+Keep the active operator file, archive root, state directory and index in place. Save active viewer and SSDDR results before restarting the process for this software upgrade. Once the updated code is in the checkout, run these commands as the serving account.
+
+```sh
+uv sync --locked --python 3.13
+./start_archive.sh restart
+./start_archive.sh status
+```
+
+For a stopped pilot, use `./start_archive.sh` in place of `restart`. Check the printed operator file, environment overrides, registry path and digest. Startup refreshes the existing index automatically. It never relocates configuration or observations. See the [operator guide](dachstud-pilot.md) for network and storage controls.
+
+## New installations and file selection
+
+For a new installation copy [the example](../configs/archive.conf.example) to `configs/archive.conf` and set the real absolute path. A minimal local file contains one setting.
+
+```ini
+RT4_ARCHIVE_ROOT=/srv/rt4/fits_sources
+```
+
+The launcher resolves paths relative to its own checkout. Explicit environment variables take precedence. It reads the **first** file present in this order.
+
+1. `configs/archive.conf`
+2. `archive.conf` beside `start_archive.sh`
+3. `~/.config/rt4-pilot/archive.conf`
+
+Portable defaults fill unset values. There is no default archive root. Files never merge. An empty file suppresses lower-priority files. A broken, unreadable or invalid selected file stops startup. Both checkout paths are ignored by Git. No file owner or special mode is required for these readable regular files. Keep runtime state private and outside the archive. Permanent flag changes and ingestion remain disabled by default.
+
+## Transition registry
+
+[configs/transitions.yaml](../configs/transitions.yaml) is the single source for the default registry. A source checkout and an editable installation read it from the checkout. The wheel build includes that file as `rt4_simple_fits_viewer/configs/transitions.yaml`. The initializer, refresh command and direct viewer resolve it independently of the caller's working directory. Standalone viewer and reducer startup do not depend on reading it.
+
+For a separate deployment copy, such as a wheel installation with local rules, set the optional environment variable `RT4_ARCHIVE_TRANSITIONS_FILE` to its absolute path for **every** launcher and refresh process. This variable is environment-only. No registry setting is needed in `archive.conf`. Use the same path for the lifetime of the process. Changing its contents takes effect on refresh.
+
+Each top-level key is the **exact HDU 1 MOLECULE string**, including case and internal spacing. Quote the key. An entry has the following fields.
+
+| Field | Rule |
+| --- | --- |
+| `sub_cat` | Required single lowercase ASCII component, at most 255 characters, beginning with a letter. Digits and single underscores between alphanumeric groups are allowed. Paths, dots, spaces, repeated or trailing underscores and mixed case are invalid. |
+| `frequency_range` | Required pair `[minimum, maximum]` of finite positive numbers in Hz. Both endpoints are included. Equal endpoints select one exact setting. |
+| `accepted_frequencies` | Optional nonempty list of distinct allowed settings in Hz within the range. When present it further restricts the range. |
+| `legacy_frequencies` | Optional nonempty list of distinct settings in Hz within the range. They must also be in the accepted list when specified. These settings require absence of polarization-specific rest declarations in the spectrum extension. |
+
+A nonempty YAML mapping is required. Duplicate keys, unknown fields, missing properties, numeric strings, booleans, nonfinite values, reversed ranges and inconsistent lists fail the entire load. Use plain numeric literals. The loader uses PyYAML's safe constructors.
+
+The supplied policy preserves the historical distinction between the two allowed methanol settings.
+
+```yaml
+"CH3OH 6668":
+  sub_cat: m_band
+  frequency_range: [6668518000, 6668518070]
+  accepted_frequencies: [6668518000, 6668518070]
+  legacy_frequencies: [6668518070]
+```
+
+No intermediate setting is accepted. The higher value is limited to legacy observations. The other shipped entries are `CH3OH 12178` in `x_band` at 12,178,595,000 Hz and `H2O 22235` in `k_band` at 22,235,080,000 Hz.
+
+## Adding a transition
+
+1. Confirm the exact declaration, authorized rest setting or bounds and intended directory from the scientific evidence. Inspect a representative observation and check the existing source and flag scope.
+2. Add a top-level entry to the registry. A minimal exact-setting example is the following **already shipped** entry. Avoid adding it twice.
+
+   ```yaml
+   "H2O 22235":
+     sub_cat: k_band
+     frequency_range: [22235080000, 22235080000]
+   ```
+
+3. Validate the entire file with the same environment as the pilot. The command prints the normalized policy digest.
+
+   ```sh
+   .venv/bin/python -c 'from rt4_simple_fits_viewer.transitions import load_registry; print(load_registry().digest)'
+   ```
+
+4. Run `./start_archive.sh refresh` or wait for the next scheduled scan. Check the counts and `review.json` in the index. Re-enter **Archive** to see the new generation. For a pending import choose **Refresh review**, check the new destination and confirm again.
+
+No code edit or process restart is necessary for a rule change. The archive checks RT4 `FREQ` in Hz against the policy. `FRQ_BEG`, `FRQ_MID`, `FRQ_END` and bandwidth cannot substitute for it. Supplied rest cards in either HDU must agree with the extension setting within SALSA's existing 10⁻⁵ Hz comparison. The extension requires a complete `FREQ1` and `FREQ2` pair when either appears. The independent SALSA, FITS structure, grid, time, unit and source checks still apply. The registry does not identify lines, calibrate samples or infer frames. Review preserves K and Jy declarations.
+
+## Sharing a band
+
+Different transitions may use the same `sub_cat`. Observations stay at `<source>/<sub_cat>/<filename>`. The dataset ID still hashes the exact OBJECT and MOLECULE pair. A band has a **Transition** selector when it contains multiple choices. Each opens its own membership, native grid and exports. The catalogue shows actual rest settings from the observations.
+
+A band-level `flagged_obs.dat` is shared across transitions, including those with no current matches. Exact, case-sensitive basenames determine exclusions. A new band can receive one reviewed original list. Existing lists remain in place. Read [ingestion and recovery](archive-ingestion.md) before publishing.
+
+## Refresh, migration and recovery
+
+The registry SHA-256 covers validated settings serialized as compact sorted JSON. List order, mapping order, comments, whitespace and equivalent integral numbers do not invalidate a generation. `index.json` carries the document under `transitions` and its `transition_digest` together with the catalogue. Review and publication use the registry for that generation.
+
+Every refresh reevaluates policy against cached FITS declarations independently of SALSA results. It decodes new or changed observations and retries unreadable ones. An older ZIP without a digest migrates on its next refresh. Known policy-only errors are separated from independent checks. Older rejected records with uncertain provenance are decoded again. A changed `sub_cat` sends misplaced observations to review. Removing a rule withdraws those datasets from new opens. Both changes leave original bytes and already opened scientific revisions intact.
+
+A failed validation leaves the last published registry and catalogue available. Check `./start_archive.sh status` and the private `refresh.log`. Correct the named field or restore the last verified file and run `./start_archive.sh refresh`. Automatic refresh retries on the next scheduled run. Cold live startup requires a valid configuration. Publication of pending imports and flags checks for a matching registry. Once linking has begun the recovery journal records the approved snapshot. Keep the journal and ZIP together.
+
+For a direct installation, run the refresh command before first launch, after upgrading an old index and after editing rules. Set `root` and `index` to absolute paths for the FITS root and a private ZIP outside it.
+
+```sh
+rt4-archive-refresh --root "$root" --index "$index"
+unzip -p "$index" index.json | python3 -m json.tool
+unzip -p "$index" review.json | python3 -m json.tool
+rt4fv --archive-root "$root" --archive-index "$index" --archive-enable-all
+```
+
+Pinned snapshot approvals retain their reviewed membership and digests. The registry governs new inventories and live generations. See the [verification report](archive-transitions-verification.md) for compatibility results.

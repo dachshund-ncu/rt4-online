@@ -40,7 +40,10 @@
                 // A stale viewer must not silently acquire another tab's revision.
                 const revision = next.querySelector("[name=revision]");
                 if (revision) revision.value = document.querySelector("#viewer-actions [name=revision]").value;
-                if (page) page.replaceWith(next);
+                if (page) {
+                    preserveCatalogue(page, next);
+                    page.replaceWith(next);
+                }
                 else {
                     document.body.append(next);
                     window.addEventListener("popstate", navigate);
@@ -62,6 +65,19 @@
         history.back();
     });
 })();
+
+function preserveCatalogue(previous, next) {
+    const form = next.querySelector("#archive-form");
+    if (!form) return;
+    next.querySelector("#archive-search").value = previous.querySelector("#archive-search")?.value || "";
+    const id = previous.querySelector("[name=dataset_id]")?.value;
+    const directory = previous.querySelector("input[name=source]:checked")?.dataset.directory;
+    const band = previous.querySelector("#archive-bands [aria-selected=true]")?.dataset.band;
+    const entries = [...next.querySelectorAll("[data-id]")];
+    const same = entries.filter(node => directory && node.closest("label").querySelector("input").dataset.directory === directory);
+    const saved = entries.find(node => node.dataset.id === id) || same.find(node => node.dataset.band === band) || same[0];
+    form.elements.dataset_id.value = saved?.dataset.id || "";
+}
 
 function bindCatalogue(page) {
     const form = page.querySelector("#archive-form");

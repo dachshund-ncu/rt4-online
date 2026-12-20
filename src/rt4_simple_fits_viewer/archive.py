@@ -14,7 +14,6 @@ import stat
 
 
 SOURCE = re.compile(r"[Gg]?([0-9]+(?:\.[0-9]+)?)([+-][0-9]+(?:\.[0-9]+)?)")
-BAND_NAMES = {"m_band": "M", "x_band": "X", "k_band": "K"}
 SHA256 = re.compile(r"[0-9a-f]{64}")
 FLAG_FILENAME = "flagged_obs.dat"
 DEFAULT_UPLOAD_FILES = 3000
@@ -28,6 +27,11 @@ def upload_file_limit(value):
     return value
 
 
+def band_label(folder):
+    """Keep conventional short tabs distinct from other literal subdirectories."""
+    return folder[:-5].upper() if folder.endswith("_band") else folder
+
+
 def catalogue_sources(archive):
     """Group only the current authorized choices, using recorded paths as navigation hints."""
     directories = {}
@@ -37,7 +41,7 @@ def catalogue_sources(archive):
         for member in choice.members:
             parts = member.path.parts
             folders.add(parts[0] if len(parts) >= 2 else None)
-            bands.add(BAND_NAMES.get(parts[1]) if len(parts) >= 3 else None)
+            bands.add(band_label(parts[1]) if len(parts) >= 3 else None)
         band = next(iter(bands)) if len(bands) == 1 else None
         folder = next(iter(folders)) if len(folders) == 1 else None
         match = folder and SOURCE.fullmatch(folder)
@@ -47,10 +51,14 @@ def catalogue_sources(archive):
         position = Decimal(match[1]), Decimal(match[2]), folder
         directories.setdefault(position, []).append((band, key))
 
-    order = [*BAND_NAMES.values(), None]
     rows = []
     for (_, _, folder), items in sorted(directories.items()):
-        items.sort(key=lambda item: order.index(item[0]))
+        frequencies = {}
+        for band, key in items:
+            settings = archive[key].summary.frequencies_hz
+            if settings:
+                frequencies[band] = min(frequencies.get(band, settings[0]), settings[0])
+        items.sort(key=lambda item: (item[0] is None, frequencies.get(item[0], float("inf")), item[0]))
         rows.append((folder, items))
     return rows + unresolved
 
@@ -214,8 +222,9 @@ def archive_summary(entry, approval):
         settings.append(header.get("FREQ"))
     molecule = entry.get("molecule")
     if not has_text(molecule):
-        # These are the pilot's two documented MOLECULE labels.
-        molecule = "CH3OH" if entry["transition"] in ("CH3OH 6668", "CH3OH 12178") else None
+        # Only separate an explicit numeric suffix for presentation.
+        label, _, suffix = entry["transition"].rpartition(" ")
+        molecule = label if label and suffix.isdecimal() else None
     return ArchiveSummary(
         aliases=tuple(approval.get("aliases", ())),
         catalogue_ids=tuple(approval.get("catalogue_ids", ())),

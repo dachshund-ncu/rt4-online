@@ -1,4 +1,5 @@
-# Copy to archive.conf next to start_archive.sh. Use literal values without shell quotes.
+# Copy to configs/archive.conf. Use literal values without shell quotes.
+# Transition rules are in configs/transitions.yaml. Run ./start_archive.sh refresh after edits.
 # Required for startup and refresh. Set the absolute path to your existing FITS archive.
 RT4_ARCHIVE_ROOT=/path/to/fits_sources
 

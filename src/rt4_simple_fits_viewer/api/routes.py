@@ -9,7 +9,7 @@ from ncu_salsa_rt4.time_series_analysis import MAX_FREQUENCIES
 from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.wsgi import wrap_file
 
-from ..archive import BAND_NAMES
+from ..archive import band_label
 from ..archive_live import LiveArchive
 from ..archive_pilot import dataset_id as archive_dataset_id
 from ..archive_write import save_flags, writable
@@ -153,7 +153,7 @@ def flag_summary(flags):
     return dict(count=len(flags.excluded), added=len(flags.excluded - flags.archived),
                 restored=len(flags.archived - flags.excluded), writable=can_write_flags(flags),
                 source=flags.source.source_label if flags.source else None,
-                band=BAND_NAMES.get(parts[1]) if len(parts) >= 3 else None)
+                band=band_label(parts[1]) if len(parts) >= 3 else None)
 
 
 @bp.post("/archive-flags/apply")

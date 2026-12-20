@@ -10,8 +10,8 @@ On Linux with Git and uv, run these commands for a new installation. The checkou
 git clone https://github.com/dachshund-ncu/rt4-simple-fits-viewer.git
 cd rt4-simple-fits-viewer
 uv sync --locked
-cp archive.conf.example archive.conf
-nano archive.conf
+cp -n configs/archive.conf.example configs/archive.conf
+nano configs/archive.conf
 ```
 
 Set **`RT4_ARCHIVE_ROOT`** to the absolute path of your existing FITS archive. This is the only required setting. Start the pilot now and on subsequent visits with
@@ -22,7 +22,9 @@ Set **`RT4_ARCHIVE_ROOT`** to the absolute path of your existing FITS archive. T
 
 Wait for **Archive ready** and open <http://127.0.0.1:8090/> on the server. First startup builds the index and prepares astronomy resources. Use `./start_archive.sh status` to check readiness and `./start_archive.sh stop` to stop.
 
-Git ignores `archive.conf`. It replaces the entire legacy `~/.config/rt4-pilot/archive.conf` when present. Environment variables override the selected file. Existing installations that relied on a built-in archive path must now set the root explicitly. See the [pilot guide](docs/dachstud-pilot.md) for trusted LAN access, migration, updates and per-user state.
+Git ignores `configs/archive.conf` and the older root `archive.conf`. The launcher selects the first available file in that order, falling back to `~/.config/rt4-pilot/archive.conf`. Environment variables override individual settings. Files are never merged. Existing installations that relied on a built-in archive path must now set the root explicitly. See the [pilot guide](docs/dachstud-pilot.md) for trusted LAN access, migration, updates and per-user state.
+
+[Molecular transitions](configs/transitions.yaml) determine archive acceptance and the band directory. The supplied rules cover both historical settings for `CH3OH 6668`, `CH3OH 12178` and `H2O 22235`. After editing the registry, run `./start_archive.sh refresh` or wait for the next scheduled scan. Keep the existing index. See the [configuration guide](docs/archive-configuration.md) and [migration measurements](docs/archive-transitions-verification.md).
 
 ## Install
 

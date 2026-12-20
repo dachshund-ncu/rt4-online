@@ -1,0 +1,14 @@
+# Exact HDU 1 MOLECULE declarations.
+# Inclusive rest-frequency bounds in Hz (nominal ±16 MHz).
+
+"CH3OH 6668":
+  sub_cat: m_band
+  frequency_range: [6652518000, 6684518000]
+
+"CH3OH 12178":
+  sub_cat: x_band
+  frequency_range: [12162595000, 12194595000]
+
+"H2O 22235":
+  sub_cat: k_band
+  frequency_range: [22219080000, 22251080000]

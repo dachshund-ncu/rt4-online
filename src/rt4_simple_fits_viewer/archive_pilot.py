@@ -24,16 +24,10 @@ from ncu_salsa_rt4.fits_spectrum import REST_TOLERANCE_HZ
 
 from .archive import FLAG_FILENAME
 from .datasets import ViewerError
+from .transitions import load_registry
 from .flags import FITS_NAME, MAX_FLAG_BYTES, exclusions
 
 
-# Exact settings confirmed in the pilot. The 70 Hz difference is within
-# SALSA's legacy tolerance. Do not extend that tolerance to modern grids.
-LINES = {
-    "CH3OH 6668": (6_668_518_000, 6_668_518_070),
-    "CH3OH 12178": (12_178_595_000,),
-}
-BANDS = {"m_band": "CH3OH 6668", "x_band": "CH3OH 12178"}
 NAME = re.compile(r"([^_]+)_(?:[0-9]{6,8}(?:_AVR)?|[0-9]{5}noedt)\.fits", re.IGNORECASE)
 REST_KEYS = ("FREQ", "RESTFRQ", "RESTFREQ", "FREQ1", "FREQ2")
 CARDS = (*REST_KEYS, "OBJECT", "MOLECULE", "DATE-OBS", "TIME", "TIMESYS", "MJD-OBS",
@@ -41,7 +35,6 @@ CARDS = (*REST_KEYS, "OBJECT", "MOLECULE", "DATE-OBS", "TIME", "TIMESYS", "MJD-O
 PROVENANCE = {
     "source_label": "HDU 1 OBJECT (physical source unverified)",
     "transition": "HDU 1 MOLECULE checked against RT4 FREQ in Hz and all supplied rest cards",
-    "verified_settings_hz": LINES,
     "mjd_utc": "SALSA FitsSpectrum from HDU 1 DATE-OBS, UTC, days",
     "hints": "Directory names and filename prefix only",
 }
@@ -145,20 +138,12 @@ def read_cards(hdu, index, reasons):
     return values
 
 
-def header_issues(cards, primary, metadata, band, prefix):
-    source, line, hz = metadata.source_name, metadata.molecule, metadata.rest_frequency_hz
+def header_issues(cards, primary, metadata, prefix):
+    source, hz = metadata.source_name, metadata.rest_frequency_hz
     if source.strip().upper() in {"UNKNOWN", "UNDEFINED", "N/A", "NONE", "?"}:
         yield "Unresolved OBJECT"
     if prefix and prefix != source:
         yield "Filename label disagrees with OBJECT"
-    if line not in LINES:
-        yield "Unrecognized MOLECULE transition"
-    elif hz not in LINES[line]:
-        yield "FREQ outside verified settings for MOLECULE"
-    elif metadata.has_polarization_rest and hz != LINES[line][0]:
-        yield "Legacy-only FREQ with polarization rest cards"
-    if band in BANDS and BANDS[band] != line:
-        yield "Band directory disagrees with MOLECULE"
     if ("FREQ1" in cards) != ("FREQ2" in cards):
         yield "Incomplete FREQ1/FREQ2 pair"
     for issue in metadata.polarization_grid_mismatches:
@@ -229,7 +214,7 @@ def inspect_upload(hdus, row):
             row["reasons"].append(f"HDU 0 {key} disagrees with HDU 1")
 
 
-def read_observation(directory, path, stage, *, band=None, strict=False, upload_limit=None):
+def read_observation(directory, path, stage, *, strict=False, upload_limit=None):
     row = {"path": path.as_posix(), "reasons": []}
     match = NAME.fullmatch(path.name)
     prefix = match[1] if match else None
@@ -267,8 +252,7 @@ def read_observation(directory, path, stage, *, band=None, strict=False, upload_
                 row["reasons"].append("Malformed or conflicting amplitude units")
         metadata = record.metadata
         row["mjd_utc"] = float(metadata.mjd)
-        row["reasons"].extend(header_issues(row["header"], row.get("primary", {}), metadata,
-                                            band or path.parent.name, prefix))
+        row["reasons"].extend(header_issues(row["header"], row.get("primary", {}), metadata, prefix))
     except UploadFormatError as exc:
         row["reasons"].append(str(exc))
     except FitsLoadError as exc:
@@ -384,6 +368,8 @@ def group_observations(observations, locations):
 
 
 def inventory(root, stage):
+    registry = load_registry()
+    bands = {rule.sub_cat for rule in registry.lines.values()}
     directories = Counter({".": 0})
     auxiliary, skipped, observations = [], [], []
     labels = defaultdict(Counter)
@@ -408,14 +394,17 @@ def inventory(root, stage):
                 folder = path.parent.as_posix()
                 directories[folder] += 1
                 row = read_observation(value, path, stage)
+                band = path.parts[1] if len(path.parts) >= 3 else None
+                if "mjd_utc" in row:
+                    row["reasons"].extend(registry.issues(row["header"], band))
                 observations.append(row)
                 if "sha256" in row:
                     copies[row["sha256"]].append(row["path"])
                 label = row.get("header", {}).get("OBJECT")
                 if isinstance(label, str) and label.strip():
                     labels[folder][label] += 1
-                    if path.parent.name in BANDS:
-                        locations[label].add(path.parent.parent.as_posix())
+                    if band in bands:
+                        locations[label].add(path.parts[0])
     finally:
         os.close(descriptor)
 
@@ -432,7 +421,8 @@ def inventory(root, stage):
         "flag_review_items": len(flag_issues),
     }
     return {
-        "manifest": {"schema": "rt4-archive-pilot-v1", "provenance": PROVENANCE, "datasets": datasets},
+        "manifest": {"schema": "rt4-archive-pilot-v1", "datasets": datasets,
+                     "provenance": dict(PROVENANCE, transitions=registry.document(), transition_digest=registry.digest)},
         "inventory": {"summary": summary, "fits_per_directory": directories,
                       "objects_per_directory": labels, "auxiliary_paths": auxiliary},
         "review": {"files": review, "skipped": skipped, "flag_files": flag_issues,

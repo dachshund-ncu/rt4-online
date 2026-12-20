@@ -92,7 +92,7 @@ def validate(folder, name, stream, length):
     # Persist the full cards for Inspect. Keep only matching and table fields in memory.
     cards = {key: row.pop(key) for key in ("header", "primary") if key in row}
     (folder / "cards.json").write_text(json.dumps(cards), encoding="utf-8")
-    row["header"] = {key: cards["header"][key] for key in ("OBJECT", "MOLECULE", "DATE-OBS")
+    row["header"] = {key: cards["header"][key] for key in ("OBJECT", "MOLECULE", "DATE-OBS", "FREQ", "FREQ1", "FREQ2")
                      if key in cards.get("header", {})}
     return row, monotonic() - started
 
@@ -343,7 +343,9 @@ class Imports:
                 if batch.cancelled:
                     raise ViewerError("cancelled", "Import cancelled.", 409)
                 collection[key] = row
-            return dict(id=key, validation_seconds=duration, valid=not row["reasons"])
+            # A progress hint only. The final review uses one generation for the entire batch.
+            valid = not row["reasons"] and (flag or not any(self.archive.registry.issues(row["header"])))
+            return dict(id=key, validation_seconds=duration, valid=valid)
         finally:
             self.slots.release()
             with self.lock:
@@ -392,7 +394,8 @@ class Imports:
         if not batch.flags:
             return []
         destinations = {row["dataset"] for row in rows if "dataset" in row}
-        possible = len(batch.flags) == len(groups) == len(destinations) == 1
+        scopes = {(group["name"], group["band"]) for group in groups.values()}
+        possible = len(batch.flags) == len(scopes) == 1 and destinations == groups.keys()
         flags = []
         # Limit the response to matching staged IDs. Never send the full original list.
         for key, item in batch.flags.items():
@@ -432,7 +435,7 @@ class Imports:
                         batch.revision, peer, len(rows), json.dumps(Counter(r["status"] for r in rows)), duration)
             public = {key: {k: v for k, v in group.items() if k != "parent"} for key, group in groups.items()}
             return dict(rows=rows, groups=public, flags=self.flag_review(batch, rows, groups),
-                        revision=batch.revision, lookup_seconds=duration)
+                        revision=batch.revision, transition_digest=inventory.registry.digest, lookup_seconds=duration)
 
     def confirm(self, owner, identifier, peer, revision, selected, sources=None, flags=None):
         with self.exclusive(owner, identifier, "publish") as batch:
@@ -452,7 +455,8 @@ class Imports:
             flags = {} if flags is None else flags
             if (not isinstance(flags, dict) or flags.keys() != batch.flags.keys()
                     or not all(isinstance(group, str) and group in approved for group in flags.values())
-                    or len(set(flags.values())) != len(flags) or any(row["reasons"] for row in batch.flags.values())):
+                    or len({(approved[g]["name"], approved[g]["band"]) for g in flags.values()}) != len(flags)
+                    or any(row["reasons"] for row in batch.flags.values())):
                 raise ViewerError("flag_assignment", "Assign each valid list to a distinct confirmed new source "
                                   "or band. Remove invalid or conflicting lists before importing.")
             sidecars = {}
@@ -460,10 +464,13 @@ class Imports:
                 target = approved[group]
                 sidecars[key] = dict(batch.flags[key], id=key, dataset=group,
                                      destination=str(Path(target["name"]) / target["band"] / FLAG_FILENAME))
+            sources = set()
+            for item in selected:
+                group = approved.get(batch.datasets[item])
+                label = batch.entries[item]["header"]["OBJECT"]
+                sources.add(group["name"] if group else inventory.locations[label])
             events.info("Import requested transaction=%s peer=%s selected=%d datasets=%s sources=%s",
-                        revision, peer, len(selected), sorted(keys),
-                        sorted({approved[key]["name"] if key in approved else inventory.folders[key].parts[0]
-                                for key in keys}))
+                        revision, peer, len(selected), sorted(keys), sorted(sources))
             with self.resources.begin("load", memory=512 * MiB):
                 result = publish(self.archive, inventory, batch.entries, selected, batch.path, revision, peer,
                                  batch.names, approved, sidecars)

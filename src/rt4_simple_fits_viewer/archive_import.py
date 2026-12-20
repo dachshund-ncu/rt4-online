@@ -9,13 +9,14 @@ import stat
 from time import monotonic
 from zipfile import BadZipFile, ZipFile
 
-from .archive import BAND_NAMES, FLAG_FILENAME, SOURCE
+from .archive import FLAG_FILENAME, SOURCE
 from .archive_live import fingerprint, paths, publication_lock, refresh_lock, refresh_locked
 from .archive_matching import stale, writable
-from .archive_sources import BAND, directories, position, valid_name
+from .archive_sources import directories, position, valid_name
 from .archive_write import atomic_bytes, directory, read_current
 from .datasets import ViewerError
 from .operations import events
+from .transitions import RegistryError, load_registry, published_registry, valid_sub_cat
 
 
 LINK_GROUP = 64
@@ -33,14 +34,14 @@ def inode(fd):
 DIRECTORY = os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW
 
 
-def create_folders(root, groups, created):
+def create_folders(root, groups, created, registry):
     """Make only reviewed, previously absent components relative to pinned parents."""
     occupied = set(directories(root).values())
     base = os.open(root, DIRECTORY)
     try:
         for group in groups.values():
             name, band = group["name"], group["band"]
-            if not valid_name(name) or BAND.get(group["line"]) != band:
+            if not valid_name(name) or registry.lines[group["line"]].sub_cat != band:
                 stale()
             if not group["existing"] and name not in created:
                 if position(name) in occupied:
@@ -53,6 +54,8 @@ def create_folders(root, groups, created):
             try:
                 if inode(source) != (group["parent"] if group["existing"] else created[name]) or not writable(source):
                     stale()
+                if str(Path(name) / band) in created:
+                    continue
                 os.mkdir(band, mode=0o700, dir_fd=source)
                 info = os.stat(band, dir_fd=source, follow_symlinks=False)
                 created[str(Path(name) / band)] = [info.st_dev, info.st_ino]
@@ -68,7 +71,7 @@ def cleanup_empty(root, created):
     for name, expected in reversed(created.items()):
         path = Path(name)
         if (len(path.parts) not in (1, 2) or not SOURCE.fullmatch(path.parts[0])
-                or len(path.parts) == 2 and path.name not in BAND_NAMES):
+                or len(path.parts) == 2 and not valid_sub_cat(path.name)):
             raise ValueError("Invalid directory in import journal")
         try:
             fd = os.open(root / path.parent, DIRECTORY)
@@ -126,7 +129,9 @@ def link(root, fd, record, committed):
 
 def reconcile_lists(root, flags, committed):
     """Keep the original list for every surviving dataset, including partial imports."""
-    datasets = {record["dataset"] for record in committed}
+    datasets = {}
+    for member in committed:
+        datasets.setdefault(Path(member["destination"]).parent, set()).add(member["dataset"])
     expected = {}
     for record in flags:
         dest = Path(record["destination"])
@@ -141,14 +146,15 @@ def reconcile_lists(root, flags, committed):
             except FileNotFoundError:
                 ours = False
             if not ours:
-                if record["dataset"] in datasets:
+                if dest.parent in datasets:
                     raise ValueError("Imported flag list missing or replaced")
                 continue
             raw, _ = read_current(folder)
             if raw is None or sha256(raw).hexdigest() != record["sha256"]:
                 raise ValueError("Imported flags changed during publication")
-            if record["dataset"] in datasets:
-                expected[record["dataset"]] = record
+            if dest.parent in datasets:
+                for key in datasets[dest.parent]:
+                    expected[key] = record
             else:
                 # The transaction created this directory and list. No FITS survived here.
                 # Never remove a pre-existing, replaced, or externally edited list.
@@ -157,10 +163,10 @@ def reconcile_lists(root, flags, committed):
     return expected
 
 
-def finish(root, index, parent, transaction, committed, flags):
+def finish(root, index, parent, transaction, committed, flags, registry):
     """Make every surviving link visible in one incrementally built generation."""
     lists = reconcile_lists(root, flags, committed)
-    stats = refresh_locked(root, index, parent_fd=parent)
+    stats = refresh_locked(root, index, parent_fd=parent, registry=registry)
     with ZipFile(index) as zipped:
         expected = {}
         for record in committed:
@@ -179,7 +185,7 @@ def finish(root, index, parent, transaction, committed, flags):
     pending_path(index).unlink()
     os.fsync(parent)
     events.info("Import indexed transaction=%s committed=%d scanned=%d reused=%d flag_lists=%d",
-                transaction, len(committed), stats["scanned"], stats["reused"], len(lists))
+                transaction, len(committed), stats["scanned"], stats["reused"], len(flags))
 
 
 def recover_import(root, index, parent):
@@ -209,7 +215,8 @@ def recover_import(root, index, parent):
             if [info.st_dev, info.st_ino] == record["file"]:
                 committed.append(record)
                 os.fsync(folder)
-    finish(root, index, parent, transaction, committed, pending.get("flags", []))
+    registry = published_registry(pending) if "transitions" in pending else load_registry()
+    finish(root, index, parent, transaction, committed, pending.get("flags", []), registry)
     cleanup_empty(root, pending.get("created", {}))
     linked = {record["id"] for record in committed}
     unlinked = [record["id"] for record in pending["entries"] if record["id"] not in linked]
@@ -228,8 +235,12 @@ def publish(archive, inventory, entries, selected, staging, transaction, peer, n
     created = {}
     try:
         with refresh_lock(index), publication_lock(root, index, wait=True) as parent:
+            registry = inventory.registry
             if fingerprint(index.stat(follow_symlinks=False)) != inventory.version:
                 stale()
+            if load_registry().digest != registry.digest:
+                raise ViewerError("import_stale", "Transition settings changed. Ask the operator to refresh the "
+                                  "archive index, then refresh review and confirm the new destinations.", 409)
             reviewed, groups = inventory.classify(entries, names)
             rows = {r["id"]: r for r in reviewed}
             if any(groups.get(key) != group for key, group in approved.items()):
@@ -250,11 +261,12 @@ def publish(archive, inventory, entries, selected, staging, transaction, peer, n
             # One preflight for the complete selection, followed by one index update.
             if refresh_locked(root, index, parent_fd=parent)["published"]:
                 stale()
+            policy = dict(transitions=registry.document(), transition_digest=registry.digest)
             if approved:
-                create_folders(root, approved, created)
+                create_folders(root, approved, created, registry)
                 # A crash during preparation can leave empty directories but no links.
                 checkpoint = dict(root=str(root), transaction=transaction, entries=[], remaining=selected,
-                                  created=created)
+                                  created=created, **policy)
                 atomic_bytes(parent, pending_path(index).name, json.dumps(checkpoint).encode())
                 for key in selected:
                     row = rows[key]
@@ -292,7 +304,7 @@ def publish(archive, inventory, entries, selected, staging, transaction, peer, n
                     records.extend(record for _, record in prepared)
                     # Replace the durable checkpoint before linking any inode in this group.
                     journal = dict(root=str(root), transaction=transaction, entries=records,
-                                   remaining=selected[end:], created=created, flags=flags)
+                                   remaining=selected[end:], created=created, flags=flags, **policy)
                     atomic_bytes(parent, pending_path(index).name, json.dumps(journal).encode())
                     journaled = True
                     for fd, record in prepared:
@@ -300,7 +312,7 @@ def publish(archive, inventory, entries, selected, staging, transaction, peer, n
                         link(root, fd, record, committed)
                     result["failed"] = []
             update = monotonic()
-            finish(root, index, parent, transaction, records, flags)
+            finish(root, index, parent, transaction, records, flags, registry)
             result["index_seconds"] = monotonic() - update
             result["flag_lists"] = len(flags)
     except Exception as exc:
@@ -313,6 +325,10 @@ def publish(archive, inventory, entries, selected, staging, transaction, peer, n
         if not journaled:
             if isinstance(exc, ViewerError):
                 raise
+            if isinstance(exc, RegistryError):
+                events.error("Import blocked by invalid transition configuration. %s", exc)
+                raise ViewerError("import_stale", "Ask the operator to check transitions.yaml and refresh the "
+                                  "archive index, then refresh review.", 409) from None
             if isinstance(exc, BlockingIOError):
                 raise ViewerError("archive_busy", "Archive refresh or import in progress. Retry shortly.", 409) from None
             if not isinstance(exc, (OSError, ValueError, BadZipFile, KeyError)):

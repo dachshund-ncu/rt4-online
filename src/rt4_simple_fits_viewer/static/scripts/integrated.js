@@ -23,8 +23,7 @@
             if (controller.signal.aborted) return;
             const form = next.querySelector("#archive-form");
             if (form) {
-                next.querySelector("#archive-search").value = previous.querySelector("#archive-search")?.value || "";
-                form.elements.dataset_id.value = previous.querySelector("[name=dataset_id]")?.value || "";
+                preserveCatalogue(previous, next);
                 // Do not silently adopt a different browser tab's workspace revision.
                 const revision = viewer.contentDocument.querySelector("[name=revision]");
                 if (revision) form.elements.revision.value = revision.value;

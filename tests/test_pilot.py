@@ -321,7 +321,7 @@ def test_runtime_files_still_private(tmp_path, name, monkeypatch):
 
 def test_portable_example_and_gitignore(settings_files):
     local, _ = settings_files
-    example = SCRIPT.with_name("archive.conf.example")
+    example = SCRIPT.parent / "configs/archive.conf.example"
     shutil.copyfile(example, local)
     assert manager.configuration() == dict(manager.DEFAULTS, RT4_ARCHIVE_ROOT="/path/to/fits_sources")
     for path in (example, SCRIPT, Path(manager.__file__)):
@@ -385,7 +385,7 @@ def test_missing_root_and_environment_only(launcher, settings_files, tmp_path, m
     local, legacy = settings_files
     for action in ("start", "restart", "refresh"):
         error = launcher(action, ok=False)
-        assert "Archive root is not configured" in error and "cp archive.conf.example archive.conf" in error
+        assert "Archive root is not configured" in error and "cp configs/archive.conf.example configs/archive.conf" in error
         assert "RT4_ARCHIVE_ROOT" in error
     assert "IERS A missing" in launcher("check-astronomy", ok=False)
     root = tmp_path / "input"
@@ -733,3 +733,20 @@ def test_worker_failure_records_retry(tmp_path):
     assert "Refresh failed trigger=automatic" in (tmp_path / "refresh.log").read_text()
     timer.worker_failure(tmp_path, 1, 2)
     assert timer.read_status(tmp_path) == status
+
+
+def test_central_configuration_precedes_local_without_merging(settings_files, monkeypatch, capsys):
+    local, legacy = settings_files
+    local.write_text("RT4_ARCHIVE_ALLOW_NETWORK=1\n")
+    legacy.write_text("RT4_ARCHIVE_ALLOW_UPLOADS=1\n")
+    config = local.parent / "configs/archive.conf"
+    config.parent.mkdir()
+    config.write_text("RT4_ARCHIVE_PORT=8100\nRT4_ARCHIVE_ROOT=/test\n")
+    config.chmod(0o644)
+    monkeypatch.setenv("RT4_ARCHIVE_PORT", "8200")
+    assert manager.configuration() == dict(manager.DEFAULTS, RT4_ARCHIVE_PORT="8200", RT4_ARCHIVE_ROOT="/test")
+    assert str(config) in capsys.readouterr().out
+    config.write_text("INVALID=1\n")
+    with pytest.raises(ValueError, match="configs/archive.conf"):
+        manager.configuration()
+    assert subprocess.run(["git", "check-ignore", "-q", "configs/archive.conf"], cwd=SCRIPT.parent).returncode == 0
