@@ -19,7 +19,7 @@ from time import monotonic, sleep
 import psutil
 
 from .archive_live import refresh
-from .network import Listener
+from .network import Listener, flag_networks
 from .operations import configure_log, events
 
 
@@ -30,6 +30,8 @@ DEFAULTS = {
     "RT4_ARCHIVE_PORT": "8090",
     "RT4_ARCHIVE_ALLOW_NETWORK": "0",
     "RT4_ARCHIVE_ALLOWED_CIDRS": None,
+    "RT4_ARCHIVE_ALLOW_FLAG_WRITES": "0",
+    "RT4_ARCHIVE_FLAG_WRITE_CIDRS": None,
     "RT4_ARCHIVE_ALLOWED_HOSTS": None,
 }
 READY_TIMEOUT = 60
@@ -109,7 +111,7 @@ def state_directory(path, root, *, create=True):
     if info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise ValueError(f"Use an operator-owned state directory with mode 0700: {path}")
     for child in path.iterdir():
-        if child.name in ("operation.lock", "server.lock", "rt4fv.pid", "index.zip") or child.name.startswith(
+        if child.name in ("operation.lock", "server.lock", "rt4fv.pid", "index.zip", "index.zip.flags-pending") or child.name.startswith(
                 ("rt4fv.log", "refresh.log")):
             private_file(child)
     return path
@@ -149,6 +151,10 @@ def update(root, state):
 
 
 def listener_for(values):
+    writes = values["RT4_ARCHIVE_ALLOW_FLAG_WRITES"]
+    if writes not in ("0", "1"):
+        raise ValueError("RT4_ARCHIVE_ALLOW_FLAG_WRITES must be 0 or 1.")
+    flag_networks(writes == "1", values["RT4_ARCHIVE_FLAG_WRITE_CIDRS"])
     flag = values["RT4_ARCHIVE_ALLOW_NETWORK"]
     if flag not in ("0", "1"):
         raise ValueError("RT4_ARCHIVE_ALLOW_NETWORK must be 0 or 1.")
@@ -291,6 +297,8 @@ def start(values, root, state, *, previous=None):
     if values["RT4_ARCHIVE_ALLOW_NETWORK"] == "1":
         print("Trusted network mode. No authentication or TLS. Wildcard binds all interfaces.")
         args.append("--allow-network")
+    if values["RT4_ARCHIVE_ALLOW_FLAG_WRITES"] == "1":
+        args.extend(["--allow-flag-writes", "--flag-write-cidrs", values["RT4_ARCHIVE_FLAG_WRITE_CIDRS"]])
     if listener.networks:
         args.extend(["--allowed-cidrs", ",".join(map(str, listener.networks))])
     if listener.allowed_hosts:

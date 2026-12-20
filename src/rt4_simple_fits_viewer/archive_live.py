@@ -2,6 +2,8 @@
 
 import argparse
 from collections import Counter, defaultdict
+from contextlib import contextmanager
+from hashlib import sha256
 from datetime import datetime, timezone
 import json
 import os
@@ -73,6 +75,11 @@ def live_flags(entries, sidecars, labels, unsafe, issues):
             continue
         candidates.append(entry)
     invalid = associate_flags(candidates, sidecars, labels, issues, scope=scope)
+    # A shared list is also the optimistic baseline for a dataset with zero matches.
+    for entry in candidates:
+        folders = {scope(Path(row["path"]).parent) for row in entry["observations"]}
+        if len(folders) == 1 and (parent := folders.pop()) in sidecars:
+            entry["flag_file"] = sidecars[parent][0]
     return [entry for entry in candidates if entry["dataset_id"] not in invalid]
 
 
@@ -146,6 +153,10 @@ def metadata(zipped, root):
     return info
 
 
+def inventory_digest(items):
+    return sha256(json.dumps(sorted(items), separators=(",", ":")).encode()).hexdigest()
+
+
 def publish(target, root, cache, entries, review, stats):
     def write(name, data):
         zipped.writestr(name, json.dumps(data, allow_nan=False, separators=(",", ":")))
@@ -153,29 +164,44 @@ def publish(target, root, cache, entries, review, stats):
     with target.open("xb") as stream:
         os.fchmod(stream.fileno(), 0o600)
         with ZipFile(stream, "w", compression=ZIP_DEFLATED, compresslevel=1) as zipped:
+            by_band = defaultdict(list)
+            for path, item in cache.items():
+                by_band[str(band_folder(Path(path)))].append((path, item["stat"]))
             listing = {}
             for entry in entries:
                 validate_entry(entry, live=True)
                 key = entry["dataset_id"]
                 listing[key] = {k: entry[k] for k in ("object", "transition", "observation_count")}
+                listing[key]["band"] = str(band_folder(Path(entry["observations"][0]["path"])))
                 write(f"datasets/{key}.json", entry)
             write("cache.json", cache)
             write("review.json", review)
             write("index.json", {"schema": SCHEMA, "root": str(root), "stats": stats,
+                                 "inventory": {k: inventory_digest(v) for k, v in by_band.items()},
                                  "generated_utc": datetime.now(timezone.utc).isoformat(), "datasets": listing})
         stream.flush()
         os.fsync(stream.fileno())
 
 
+@contextmanager
+def publication_lock(root, index, *, wait=False):
+    import fcntl
+    from .archive_write import recover
+
+    parent = os.open(index.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(parent, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+        recover(root, index, parent)
+        yield parent
+    finally:
+        os.close(parent)
+
+
 def refresh(root, index):
     """Serialize publishers, then atomically replace a complete generation."""
     root, index = paths(root, index)
-    import fcntl
-
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-    parent = os.open(index.parent, flags)
-    try:
-        fcntl.flock(parent, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with publication_lock(root, index) as parent:
         previous = {}
         if index.exists():
             with ZipFile(index) as zipped:
@@ -192,9 +218,8 @@ def refresh(root, index):
             target = Path(scratch) / "generation.zip"
             publish(target, root, cache, entries, review, stats)
             os.replace(target, index)
+            os.fsync(parent)
             return stats
-    finally:
-        os.close(parent)
 
 
 class LiveArchive:
@@ -222,6 +247,10 @@ class LiveArchive:
     def snapshot(self):
         with self.lock:
             try:
+                from .archive_write import journal_path
+                if journal_path(self.index).exists():
+                    with publication_lock(self.root, self.index, wait=True):
+                        pass
                 info = self.index.stat(follow_symlinks=False)
                 if not stat.S_ISREG(info.st_mode):
                     raise ArchiveConfigError("Expected a regular index file.")
@@ -246,6 +275,10 @@ class LiveArchive:
             choices = {}
             for key in keys:
                 if key not in listing:
+                    continue
+                if (self.version and generation.get("flag_parent") == self.version
+                        and listing[key]["band"] != generation["changed_band"]):
+                    choices[key] = self.current[0][key]
                     continue
                 entry = json.loads(zipped.read(f"datasets/{key}.json"))
                 validate_entry(entry, live=True)

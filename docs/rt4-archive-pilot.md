@@ -99,7 +99,7 @@ The scanner descends through a Galactic-coordinate directory (numeric longitude 
 
 The [pilot validation rules](#evidence-and-grouping-policy) apply to the original headers. Stable IDs use the same exact OBJECT and verified transition as the pinned inventory. Directory names cannot fill missing molecule, rest frequency or identity information. K-band files are discovered and inspected. No K-band transition is currently verified by the pilot, so these files go to review. A label spanning different source directories goes to review across the whole generation. Distinct labels in one band stay separate and are reported for alias review. Equal MJDs remain separate occurrences ordered by relative path.
 
-A live band-level `flagged_obs.dat` applies to the band's direct and nested members using the [existing exact basename rules](#desktop-220-and-online-matching). One key excludes every matching occurrence. A shared scope requires an exact match to attach its list to a candidate. Without a band list, a nested list can apply when all members share its directory. Competing lists, a local list spanning only part of a candidate, unsafe sidecars and malformed lists withhold affected datasets for review. Unmatched names are reported. Complete exclusion fails on open. The next refresh captures additions, changes or removal of a sidecar. Every open verifies the indexed bytes, admits even excluded FITS and initializes the normal **Flags** controls. A running workspace retains its original observations and session-only flag edits across refreshes. Reopening starts from the new generation's archived flags.
+A live band-level `flagged_obs.dat` applies to the band's direct and nested members using the [existing exact basename rules](#desktop-220-and-online-matching). One key excludes every matching occurrence. Each candidate in a shared scope records the list digest, including candidates with zero matches. Only exact matches exclude observations. Without a band list, a nested list can apply when all members share its directory. Competing lists, a local list spanning only part of a candidate, unsafe sidecars and malformed lists withhold affected datasets for review. Unmatched names are reported. Complete exclusion fails on open. The next refresh captures additions, changes or removal of a sidecar. Every open verifies the indexed bytes, admits even excluded FITS and initializes the normal **Flags** controls. A running workspace retains its original observations and session-only flag edits across refreshes. Reopening starts from the new generation's archived flags.
 
 ### Integrated verification on 19 December 2026
 
@@ -343,7 +343,53 @@ uv run --locked rt4fv \
 
 Opening verifies the declared sidecar through the same no-follow file access as FITS. The parser receives exactly the bytes checked against its size and SHA-256. A missing, changed, unreadable or malformed declared file fails the open. Startup reads only configuration and manifest data. Every FITS, including an excluded occurrence, still passes integrity checks, resource limits and admission so that it can be restored. Desktop skips decoding excluded observations. Online retains them in memory and publishes only the active ordered selection to the existing science services.
 
-The Archive summary shows the original count. **Flags (N)…** shows the current number excluded. Open it to search filenames, check or clear individual occurrences, or choose **Restore archived flags**. **Apply flags** creates a fresh revision in the owning session and resets plots and analysis. The revision-scoped `archive-flags` API lists original observation IDs, archived and current states, and a count of distinct unmatched keys. Changes require the signed session, CSRF token and expected revision. The selected IDs drive the ordinary dataset used for observation selection, spectra, light curves, diagnostics, averages, integration and exports. A failed edit leaves the previous revision intact. Opening the snapshot again with **Open in RT4SV++ Online** verifies it anew and resets overrides. The viewer writes no flags, FITS or configuration files.
+### Session and permanent flags
+
+**Flag selected observation** in the Dynamic Spectrum context menu excludes the current selection even if the pointer is over a different epoch. The next surviving observation in dataset order becomes active, falling back to the preceding one at the end. Duplicate MJDs retain separate IDs. The last active observation cannot be excluded.
+
+**Flags (N)…** lists original observations, marks the archived exclusions and lets you search and edit the current checkboxes. **Use in session** applies a local selection. **Restore archived flags** discards pending changes and restores the baseline from the last open or successful publication. **Unsaved changes** means the active exclusions differ from that baseline. Reopening the dataset starts from the archive again. Pinned snapshots, CLI inputs, uploads and SSDDR products support session changes only. The latter three can restore all admitted observations. Files filtered before upload admission remain outside the workspace.
+
+A session change issues a new revision on the existing decoded collection. Only the active IDs feed the science services. The viewer reloads the manifest and linked plots in place, retains the requested radio velocity even when the new epoch lacks coverage, and keeps polarization, palette, log scale, gap mask and the physical camera within the new grid limits. Collected curves, analysis bounds, diagnostics, integrations and periodicity snapshots belong to the previous revision. The viewer clears them and computes fresh diagnostics when needed. A rejected selection leaves the old revision intact.
+
+**Permanent writes are off by default.** See the [operator settings and direct-peer restrictions](dachstud-pilot.md#optional-operator-flag-writes). On a writable live archive, **Apply flags…** first makes any checklist edits effective locally. Review the source, band, added, restored and total counts. Cancel preserves the local selection. Only the final **Apply flags** confirmation sends a persistent request. Success updates the current baseline without changing its active science revision. Future opens see the new list. Other open sessions keep their own decoded selection and baseline. Keep immutable publication data on an independent tree if it must remain reproducible across live edits.
+
+The signed workspace, CSRF token and expected revision govern the revision-scoped `archive-flags` selection endpoint and `archive-flags/apply`. The latter also checks the integrated listener's origin boundary and operator network. It takes the pending selection from the server. The browser never supplies a path. The equivalent local selection endpoint for non-archive data is `session-flags`.
+
+### Publication and recovery
+
+The [publisher](../src/rt4_simple_fits_viewer/archive_write.py) checks the enabled dataset ID, ordered indexed membership and original sidecar digest, including absence. The live index records a per-band digest of relative FITS paths and stat fingerprints. Apply checks this band before and after staging, including review files, without reading FITS contents. Refresh older indexes before the first write. A stale digest or membership requires a new open, with an operator refresh first if the files changed externally. Reconcile pending edits before reopening. A busy publisher returns a retryable conflict.
+
+A band list covers its nested observations. In the absence of a list, a single-folder dataset uses its own folder and a multi-folder dataset uses the band. Competing or partially applicable lists are refused. Changes remove every matching record for a restored basename and append new basenames, preserving other lines, whitespace, path prefixes, blank lines and CRLF bytes. Desktop treats comment-looking text as ordinary records. If a changed basename would affect another occurrence, all matches must belong to this dataset and undergo the same change. Otherwise keep the edit local. A cleared list may remain as a zero-byte file.
+
+Refresh and Apply use the same exclusive lock on the index directory. Apply rewrites the ZIP through a temporary file, updating affected dataset records, review metadata and generation identity. Unrelated records and the validation cache stream through without FITS revalidation. Both the ZIP and sidecar use synced temporary files followed by atomic replacement. A private `index.zip.flags-pending` journal stores the previous bytes, mode, target directory and transaction identity before the sidecar changes. **Index replacement is the commit point.** If publication fails before that point the old sidecar is restored, or a newly created one removed. The next catalogue snapshot, startup or refresh takes the lock and resolves any interrupted transaction using the published transaction ID. A committed update stays in place. If the response was lost, reopen to check the published state.
+
+Use one private, operator-owned state directory and index per writable tree on a filesystem with reliable advisory locks, rename and directory sync. External Desktop writers and separate index directories do not participate in this lock. Coordinate them manually. Readers outside the app can observe the brief interval between renames. If recovery detects an unexpected index or conflicting external edit, stop writers, retain the journal, reconcile the files against backups and the indexed digest, and retry recovery. Never discard a pending journal blindly. New lists use mode 0600. Replacement preserves existing permission bits, with the service account as owner. Check site-specific group and ACL requirements.
+
+### Interactive flag verification
+
+On 20 December 2026 the full Python suite passed **323 tests** and Node passed **17 tests** in four files. The [persistence tests](../tests/test_archive_write.py) use disposable trees and cover shared files, unmatched records, nested names, stale operators, read-only files, authorization, membership changes, overlapping refresh, failed replacements and simulated interruption on both sides of the commit point. Offline pip and uv wheel checks covered startup, dependency consistency and packaged assets.
+
+Headless Firefox 162.0 exercised the integrated launcher on loopback. The [browser test](../tests/browser_flags.py) checks selected versus pointed observations, consecutive edits, equal times, the final-observation guard, restoration, plot state, invalidation, cancellation and a fresh cookie session. The genuine G107 M-band input was copied into a temporary archive. Its index contained 3,339 eligible observations, initially 3,338 active. FITS checksums were unchanged and the test observed no new dataset decode during session edits or Apply.
+
+| G107 operation | Browser elapsed time |
+| --- | --- |
+| Context-menu click to first animation frame with the new three plots ready | 620, 597 and 610 ms, median 610 ms |
+| Final confirmation to first frame with the success dialog closed | 300 ms for one publication |
+
+These are local timings for a G107-only index, excluding initial admission, operator review time and reopening. The ZIP rewrite cost depends on total index size. No full-archive publication, production network, power-loss test or remote deployment was performed. The separate archive Firefox regression covered the read-only pinned catalogue, standalone uploads and globs, live refresh and the SSDDR handoff.
+
+```sh
+uv run --offline --locked python -m pytest -q -rs
+node --test tests/*.test.cjs
+uv run --offline --locked python tests/browser_flags.py
+uv run --offline --locked python tests/browser_flags.py --g107 /home/michu/Data/metvar_archive/fits_sources/107.29+5.64/m_band
+uv run --offline --locked python tests/browser_smoke.py
+uv run --offline --locked python tests/browser_smoke.py --polish-only
+uv run --offline --locked python tests/browser_native_grids.py
+uv run --offline --locked python tests/browser_periodicity.py
+uv run --offline --locked python tests/browser_renderer.py --ranges --duplicate-epochs
+```
+
 
 ### Flag verification on the supplied copy
 

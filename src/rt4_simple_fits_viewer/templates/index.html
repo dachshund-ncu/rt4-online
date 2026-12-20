@@ -2,22 +2,35 @@
 {% from "_loader.html" import icon, loader %}
 {% block content %}
 <main id="viewer" data-dataset-url="{{ dataset_url or '' }}">
-    {% if flag_count is not none %}
+    {% if dataset_url %}
     <dialog id="archive-flags" aria-labelledby="archive-flags-title">
         <h2 id="archive-flags-title">Observation flags</h2>
-        <p>Checked observations are excluded from plots, analysis and exports. Applying changes resets the plots and analysis in this session.</p>
-        <form method="post" action="{{ dataset_url }}/archive-flags">
+        <p>Checked observations are excluded from plots, analysis and exports. Changing the selection clears collected curves and analysis results.</p>
+        <form method="post" action="{{ dataset_url }}/{{ "archive-flags" if archive_flags else "session-flags" }}">
             <input type="hidden" name="csrf" value="{{ csrf }}">
             <input type="hidden" name="revision" value="{{ revision }}">
             <input type="search" class="control mt-3" aria-label="Filter by filename" placeholder="Filter by filename">
             <fieldset class="mt-3" aria-label="Excluded observations"></fieldset>
             <p role="status" class="mt-3"></p>
-            <div class="flex justify-end gap-2 mt-3">
-                <button type="reset" class="control">Restore archived flags</button>
+            <p id="flag-access" class="muted"></p>
+            <div class="flex flex-wrap justify-end gap-2 mt-3">
+                <button type="reset" class="control">{{ 'Restore archived flags' if archive_flags else 'Restore all' }}</button>
                 <button type="button" class="control">Cancel</button>
-                <button type="submit" class="control primary">Apply flags</button>
+                <button type="submit" class="control primary">Use in session</button>
+                <button type="button" class="control" id="apply-flags" disabled>Apply flags…</button>
             </div>
         </form>
+    </dialog>
+    <dialog id="confirm-flags" aria-labelledby="confirm-flags-title">
+        <h2 id="confirm-flags-title">Apply archive flags?</h2>
+        <p id="flag-target"></p>
+        <p id="flag-changes"></p>
+        <p>This changes flagged_obs.dat for everyone who opens this archive dataset in future. Open workspaces keep their current observations.</p>
+        <p role="status"></p>
+        <div class="flex justify-end gap-2 mt-3">
+            <button type="button" class="control" id="cancel-flags" autofocus>Cancel</button>
+            <button type="button" class="control primary" id="persist-flags">Apply flags</button>
+        </div>
     </dialog>
     {% endif %}
     <section class="welcome" id="welcome" {% if dataset_url %}hidden{% endif %}>
@@ -47,8 +60,8 @@
         <div class="work-area">
             <div class="toolbar workspace-tools flex flex-wrap items-center gap-2">
                 <button id="open-observations" type="button" class="control" aria-haspopup="dialog" disabled>Choose observation…</button>
-                {% if flag_count is not none %}
-                <button id="open-archive-flags" type="button" class="control" aria-haspopup="dialog">Flags ({{ flag_count }})…</button>
+                {% if dataset_url %}
+                <button id="open-archive-flags" type="button" class="control" aria-haspopup="dialog">Flags ({{ flag_count }}){% if pending_flags %} · {{ "Unsaved changes" if archive_flags else "Session only" }}{% endif %}…</button>
                 {% endif %}
                 <button id="open-properties" type="button" class="control" aria-haspopup="dialog" disabled>{{ icon('file-text') }} Properties…</button>
                 <label class="flex items-center gap-2">Polarization
@@ -201,6 +214,7 @@
     <div id="dynamic-menu" aria-label="Dynamic spectrum actions" hidden>
         <button type="button" data-add="spectrum">Add to Single Spectrum View</button>
         <button type="button" data-add="light">Add to Light Curve View</button>
+        <button type="button" id="flag-selected">{{ icon('flag') }} Flag selected observation</button>
     </div>
     <dialog id="velocity-average-dialog" aria-labelledby="velocity-average-heading">
         <h2 id="velocity-average-heading">Average over velocity</h2>

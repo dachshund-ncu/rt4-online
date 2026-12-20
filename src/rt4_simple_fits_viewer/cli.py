@@ -7,7 +7,6 @@ from math import ceil
 import webbrowser
 from threading import Timer
 from rt4_simple_fits_viewer import create_app
-from rt4_simple_fits_viewer.archive import ArchiveConfigError
 from rt4_simple_fits_viewer.network import Listener
 from rt4_simple_fits_viewer.operations import capture_diagnostics, configure_log, events
 from waitress import serve
@@ -76,6 +75,8 @@ def launch():
     parser.add_argument("--archive-root", help="Read-only reduced FITS directory")
     parser.add_argument("--archive-manifest", help="Existing rt4-archive-pilot-v1 JSON manifest")
     parser.add_argument("--archive-approvals", help="Server-side rt4-archive-approvals-v1 JSON file")
+    parser.add_argument("--allow-flag-writes", action="store_true", help="Enable operator flag writes on a live integrated archive")
+    parser.add_argument("--flag-write-cidrs", help="Explicit direct operator IP networks for flag writes")
     parser.add_argument("--archive-index", help="Live index built by rt4-archive-refresh")
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--archive-enable", action="append", metavar="ID",
@@ -87,6 +88,8 @@ def launch():
 
     if args.allow_network and "--allow-network" not in sys.argv[1:]:
         parser.error("Spell out --allow-network to opt into trusted network access.")
+    if args.allow_flag_writes and "--allow-flag-writes" not in sys.argv[1:]:
+        parser.error("Spell out --allow-flag-writes to opt into persistent changes.")
     listener = None
     if args.integrated:
         if not callable(getattr(tarfile.TarInfo, "replace", None)):
@@ -120,11 +123,12 @@ def launch():
         app = create_app(initial_fits=fits_paths, config={
             "INTEGRATED": args.integrated, "INTEGRATED_LISTENER": listener,
             "TRUSTED_HOSTS": trusted_hosts, "ARCHIVE_ROOT": args.archive_root,
+            "ARCHIVE_ALLOW_FLAG_WRITES": args.allow_flag_writes, "ARCHIVE_FLAG_WRITE_CIDRS": args.flag_write_cidrs,
             "ARCHIVE_MANIFEST": args.archive_manifest, "ARCHIVE_APPROVALS": args.archive_approvals,
             "ARCHIVE_INDEX": args.archive_index, "ARCHIVE_ENABLED": args.archive_enable,
             "ARCHIVE_ENABLE_ALL": args.archive_enable_all,
         })
-    except ArchiveConfigError as exc:
+    except ValueError as exc:
         parser.error(str(exc))
     url = f"http://{browser_host}:{args.port}"
 

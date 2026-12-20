@@ -1,6 +1,6 @@
 """Browser workspaces for the single-process viewer."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace as updated
 from threading import Lock
 from time import monotonic
 from uuid import uuid4
@@ -22,12 +22,13 @@ class Workspaces:
     def __init__(self):
         self._lock = Lock()
         self._entries = {}
+        self._saving = set()
 
     def _expire(self, now, ttl):
         if ttl is None:
             return
         for owner, (_, touched) in list(self._entries.items()):
-            if now - touched >= ttl:
+            if owner not in self._saving and now - touched >= ttl:
                 del self._entries[owner]
 
     def current(self, owner, ttl):
@@ -40,13 +41,14 @@ class Workspaces:
             self._entries[owner] = entry[0], now
             return entry[0]
 
-    def replace(self, owner, expected, dataset, *, ttl, capacity, flags=None):
+    def replace(self, owner, expected, dataset, *, ttl, capacity, flags=None, expected_entry=None):
         with self._lock:
             now = monotonic()
             self._expire(now, ttl)
             entry = self._entries.get(owner)
             actual = entry[0].revision if entry else ""
-            if actual != expected:
+            if (actual != expected or owner in self._saving
+                    or (expected_entry is not None and (not entry or entry[0] is not expected_entry))):
                 raise ViewerError("stale_workspace", "The workspace changed or expired. Reload the page and try again.", 409)
             if dataset is None:
                 self._entries.pop(owner, None)
@@ -56,3 +58,18 @@ class Workspaces:
             revision = Revision(dataset, uuid4().hex, flags=flags)
             self._entries[owner] = revision, now
             return revision
+
+    def persist_flags(self, owner, revision, save):
+        """Reserve just this workspace while publishing. Membership does not change."""
+        with self._lock:
+            if owner in self._saving or self._entries.get(owner, (None,))[0] is not revision:
+                raise ViewerError("stale_workspace", "Workspace changed or busy. Reopen Flags.", 409)
+            self._saving.add(owner)
+        try:
+            flags = save(revision.flags)
+            with self._lock:
+                self._entries[owner] = updated(revision, flags=flags), monotonic()
+            return flags
+        finally:
+            with self._lock:
+                self._saving.remove(owner)

@@ -297,7 +297,7 @@ def test_configuration_precedence_and_state(settings_files, tmp_path, monkeypatc
         manager.state_directory(state, root)
 
 
-@pytest.mark.parametrize("name", ["rt4fv.pid", "server.lock", "operation.lock", "index.zip", "rt4fv.log", "refresh.log"])
+@pytest.mark.parametrize("name", ["rt4fv.pid", "server.lock", "operation.lock", "index.zip", "index.zip.flags-pending", "rt4fv.log", "refresh.log"])
 def test_runtime_files_still_private(tmp_path, name, monkeypatch):
     root = tmp_path / "archive"
     state = manager.state_directory(tmp_path / "state", root)
@@ -565,3 +565,14 @@ def test_managed_lifecycle(tmp_path, monkeypatch, launcher, settings_files):
         manager.start(manager.configuration(), root, state)
     assert not pidfile.exists()
     manager.check_port(manager.listener_for(manager.configuration()))
+
+def test_flag_write_settings(settings_files):
+    local, _ = settings_files
+    local.write_text("RT4_ARCHIVE_ALLOW_FLAG_WRITES=1\n")
+    with pytest.raises(ValueError, match="CIDR"):
+        manager.listener_for(manager.configuration())
+    local.write_text("RT4_ARCHIVE_ALLOW_FLAG_WRITES=1\nRT4_ARCHIVE_FLAG_WRITE_CIDRS=0.0.0.0/0\n")
+    with pytest.raises(ValueError, match="CIDR"):
+        manager.listener_for(manager.configuration())
+    local.write_text("RT4_ARCHIVE_ALLOW_FLAG_WRITES=1\nRT4_ARCHIVE_FLAG_WRITE_CIDRS=127.0.0.1/32\n")
+    manager.listener_for(manager.configuration())

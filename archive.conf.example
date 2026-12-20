@@ -15,3 +15,8 @@ RT4_ARCHIVE_ALLOW_NETWORK=0
 
 # Optional. Keep private state outside the archive, one directory per operator and archive.
 # RT4_ARCHIVE_STATE=~/.local/state/rt4-pilot
+
+# Permanent flags are off by default. To enable them, set 1 and specify
+# direct operator networks. Every client on a listed address can write.
+RT4_ARCHIVE_ALLOW_FLAG_WRITES=0
+# RT4_ARCHIVE_FLAG_WRITE_CIDRS=127.0.0.1/32

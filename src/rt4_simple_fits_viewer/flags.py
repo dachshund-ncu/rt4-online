@@ -5,7 +5,7 @@ from io import BytesIO
 import re
 from pathlib import PureWindowsPath
 
-from .archive import FLAG_FILENAME
+from .archive import ApprovedDataset, FLAG_FILENAME
 from .datasets import Dataset, ViewerError
 
 MAX_FLAG_BYTES = 1024 * 1024
@@ -72,13 +72,14 @@ class ArchiveFlags:
     archived: frozenset[str]
     excluded: frozenset[str]
     unmatched: int
+    source: ApprovedDataset | None = None
 
     @classmethod
-    def initial(cls, dataset, names):
+    def initial(cls, dataset, names, source=None):
         filenames = [s.fits_original_fname for s in dataset._spectra]
         flagged = frozenset(oid for oid, name in zip(dataset.observation_ids, filenames, strict=True)
                             if name in names)
-        return cls(dataset, flagged, flagged, len(names.difference(filenames)))
+        return cls(dataset, flagged, flagged, len(names.difference(filenames)), source)
 
     def edited(self, ids):
         excluded = frozenset(ids)

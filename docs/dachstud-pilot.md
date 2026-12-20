@@ -123,6 +123,8 @@ The two files are never merged. Even an empty local file suppresses the legacy f
 | `RT4_ARCHIVE_ALLOW_NETWORK` | `0` | Set to `1` to permit a non-loopback listener |
 | `RT4_ARCHIVE_ALLOWED_HOSTS` | unset | Optional comma-separated exact DNS names accepted in the HTTP Host header |
 | `RT4_ARCHIVE_ALLOWED_CIDRS` | unset | Optional comma-separated direct client networks. Requires network opt-in |
+| `RT4_ARCHIVE_ALLOW_FLAG_WRITES` | `0` | Set to `1` for confirmed flag publication on the integrated live archive |
+| `RT4_ARCHIVE_FLAG_WRITE_CIDRS` | unset | Required with flag writes. Comma-separated direct operator networks, with explicit prefixes |
 
 ### Configuration and private state
 
@@ -167,9 +169,24 @@ Run `./start_archive.sh restart` after changing the list. Invalid names are reje
 * One Waitress listener serves the integrated shell, viewer, reducer, downloads, handoffs and static assets. [The shared middleware](../src/rt4_simple_fits_viewer/network.py) checks the direct socket peer before dispatch to either Flask app. Forwarded addresses confer no permission. A disallowed peer gets HTTP 403.
 * Host must match an accepted IP or explicit name and the listening port. Wildcard binds admit concrete local IPv4 addresses enumerated at startup. Remote peers cannot use loopback Host values. Restart after interface changes. Forwarded Host headers are ignored. Origin and Referer must agree with the actual request authority when present. Cross-origin Fetch Metadata signals are rejected, framing is same-origin only and the application grants no CORS access. A link from another site may therefore fail.
 * Header checks supplement the existing CSRF checks. Separate signed, HttpOnly, SameSite Strict cookies scope viewer and reducer workspaces. FITS downloads require an owned, current reference. Single and bulk handoffs check both sessions, CSRF values, revisions and product currency before publishing. Cookies are shared across ports on the same host. Avoid unrelated, untrusted applications on that host.
-* Network launches reject positional FITS paths and globs. HTTP clients can upload contents or select an eligible dataset ID. They cannot choose filesystem paths, rebuild the index or change approvals. Opening uses existing integrity, resource and archived flag checks. Flag overrides are private to the viewer revision. The source FITS and sidecars remain read-only.
+* Network launches reject positional FITS paths and globs. HTTP clients can upload contents or select an eligible dataset ID. They cannot choose filesystem paths, rebuild the index or change approvals. Opening uses existing integrity, resource and archived flag checks. Session exclusions are private. FITS remain read-only. Only designated operators can publish flags when enabled below.
 * The existing viewer uses resource-aware memory, temporary disk and concurrency admission. It has no default fixed file, byte, sample or viewer idle limit. Integrated Waitress uses up to eight request threads and an effectively unbounded body ceiling by default. **Waitress can buffer requests before the WSGI network and application checks.** An allowlist cannot prevent connection or buffering exhaustion. Monitor disk and memory and restrict reachability to trusted users.
 * SSDDR still enforces a 16 MiB RAW limit plus 64 KiB multipart overhead, 64 MiB expanded limit, 12 GiB workspace and 64 GiB server budgets, 32 waiting starts and one default science slot. See [the full queue and disk policy](ssddr-online.md#workspace-storage-and-the-reduction-queue). The standalone reducer's Waitress limits apply to its own listener.
+
+## Optional operator flag writes
+
+By default **Flag selected observation** and **Use in session** affect only the current workspace. To let operators on the server itself confirm **Flags → Apply flags**, add these two lines to the selected `archive.conf` and run `./start_archive.sh restart` (or `./start_archive.sh` if stopped).
+
+```ini
+RT4_ARCHIVE_ALLOW_FLAG_WRITES=1
+RT4_ARCHIVE_FLAG_WRITE_CIDRS=127.0.0.1/32
+```
+
+This example permits every process and user connecting directly from that loopback address. For a trusted workstation replace the CIDR with its fixed address, for example `192.168.10.42/32`. The normal network opt-in, listener and client network rules must also admit that workstation. Use the narrowest possible list. Empty lists, invalid CIDRs and /0 are rejected when enabled. Setting the switch back to `0` and restarting disables writes.
+
+**Every user sharing an authorized address can write.** A proxy, shared NAT or SSH forward can make multiple users appear to originate from one permitted host. Do not authorize such an address for untrusted users. The pilot has no login or TLS and ignores forwarded IPs. Protect the checkout, configuration, archive directories and private state. Use a single shared index for all publishers of a tree. The service needs permission to replace the sidecar in its directory and to publish the index in private state. Keep FITS protected against removal and modification by filesystem policy. Atomic replacement needs directory write permission, which may also allow a compromised process to rename other files there.
+
+Startup refreshes the index. When launching directly, refresh an older index once before enabling `--allow-flag-writes --flag-write-cidrs 127.0.0.1/32` on `rt4fv --integrated`. See [flag behavior, recovery and verification](rt4-archive-pilot.md#session-and-permanent-flags).
 
 ## Lifecycle and refresh
 

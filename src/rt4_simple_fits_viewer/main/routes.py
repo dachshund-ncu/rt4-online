@@ -36,17 +36,18 @@ def current_revision():
     return current_app.extensions["workspaces"].current(owner, current_app.config["WORKSPACE_TTL"])
 
 
-def replace_revision(expected, dataset, *, flags=None):
+def replace_revision(expected, dataset, *, flags=None, expected_entry=None):
     return current_app.extensions["workspaces"].replace(
         session["workspace"], expected, dataset,
         ttl=current_app.config["WORKSPACE_TTL"],
         capacity=current_app.config["WORKSPACE_CAPACITY"],
-        flags=flags,
+        flags=flags, expected_entry=expected_entry,
     )
 
 
 def admit(expected, sources, noise_estimator=POOLED_NOISE, *, publish_guard=nullcontext):
     with current_app.extensions["resources"].begin("load") as reservation:
+        archive_source = sources if isinstance(sources, ApprovedDataset) else None
         names = None
         if isinstance(sources, ApprovedDataset):
             names = archive_exclusions(sources.flag_file, reservation)
@@ -62,7 +63,7 @@ def admit(expected, sources, noise_estimator=POOLED_NOISE, *, publish_guard=null
             )
         finally:
             events.info("FITS load elapsed=%.3fs", monotonic() - started)
-        flags = ArchiveFlags.initial(dataset, names) if names is not None else None
+        flags = ArchiveFlags.initial(dataset, names, archive_source) if names is not None else None
         if flags is not None:
             dataset = flags.active_dataset()
         with publish_guard(dataset):
@@ -76,7 +77,9 @@ def render_view(revision=None, message=None, status=200):
     return render_template(
         "index.html", brand=BRAND, dataset_url=dataset_url,
         archive_enabled="archive" in current_app.extensions,
-        flag_count=len(revision.flags.excluded) if revision and revision.flags else None,
+        flag_count=len(revision.flags.excluded) if revision and revision.flags else 0,
+        archive_flags=revision and revision.flags and revision.flags.source is not None,
+        pending_flags=revision and revision.flags and revision.flags.excluded != revision.flags.archived,
         revision=revision.revision if revision else "",
         csrf=session.get("csrf", ""), message=message,
     ), status

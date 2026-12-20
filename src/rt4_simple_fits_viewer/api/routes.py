@@ -1,6 +1,7 @@
 """HTTP boundary for the revision-scoped scientific API."""
 
 from io import BytesIO
+from ipaddress import ip_address
 from secrets import compare_digest
 
 from flask import Blueprint, current_app, jsonify, request, send_file, session, url_for
@@ -8,6 +9,10 @@ from ncu_salsa_rt4.time_series_analysis import MAX_FREQUENCIES
 from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.wsgi import wrap_file
 
+from ..archive import BAND_NAMES
+from ..archive_live import LiveArchive
+from ..archive_write import save_flags, writable
+from ..flags import ArchiveFlags
 from ..datasets import ViewerError
 from ..main.routes import check_mutation, current_revision, replace_revision
 from .analysis import (average_estimate, averaged_spectrum, diagnostic_data, diagnostic_estimate, epoch_slice,
@@ -118,25 +123,74 @@ def array_response(dataset_id, revision, kind, binary_estimate, produce):
                              lambda ticket: binary_body(ticket, dataset_id, revision, kind, produce()))
 
 
-@bp.route("/archive-flags", methods=["GET", "POST"])
-def archive_flags(dataset_id, revision):
-    flags = owned_revision(dataset_id, revision).flags
-    if flags is None:
+def can_write_flags(flags):
+    archive = current_app.extensions.get("archive")
+    if not flags.source or not isinstance(archive, LiveArchive):
+        return False
+    try:
+        peer = ip_address(request.remote_addr)
+    except ValueError:
+        return False
+    return (any(peer in network for network in current_app.extensions["flag_networks"])
+            and writable(archive.root, flags.source))
+
+
+def check_flags_form(revision):
+    if request.mimetype != "application/x-www-form-urlencoded":
+        raise ViewerError("invalid_flags", "Expected a flag selection form.", 415)
+    if check_mutation() != revision:
+        raise ViewerError("stale_workspace", "Reload the workspace before changing flags.", 409)
+
+
+def flag_summary(flags):
+    parts = flags.source.members[0].path.parts if flags.source else ()
+    return dict(count=len(flags.excluded), added=len(flags.excluded - flags.archived),
+                restored=len(flags.archived - flags.excluded), writable=can_write_flags(flags),
+                source=flags.source.source_label if flags.source else None,
+                band=BAND_NAMES.get(parts[1]) if len(parts) >= 3 else None)
+
+
+@bp.post("/archive-flags/apply")
+def apply_flags(dataset_id, revision):
+    active = owned_revision(dataset_id, revision)
+    check_flags_form(revision)
+    flags = active.flags
+    if not flags or not can_write_flags(flags):
+        raise ViewerError("read_only", "Only designated operators can apply flags to a live archive.", 403)
+    if (set(request.form) != {"csrf", "revision", "confirm"} or request.form.getlist("confirm") != ["apply"]
+            or flags.archived == flags.excluded):
+        raise ViewerError("invalid_flags", "Confirm pending session changes in Flags before applying.", 400)
+    archive = current_app.extensions["archive"]
+    result = current_app.extensions["workspaces"].persist_flags(
+        session["workspace"], active, lambda current: save_flags(archive, current))
+    return jsonify(flag_summary(result))
+
+
+@bp.route("/archive-flags", methods=["GET", "POST"], defaults={"local": False})
+@bp.route("/session-flags", methods=["GET", "POST"], defaults={"local": True})
+def archive_flags(dataset_id, revision, local):
+    active = owned_revision(dataset_id, revision)
+    flags = active.flags or ArchiveFlags.initial(active.dataset, set())
+    if not local and flags.source is None:
         raise ViewerError("not_archive", "This workspace has no archive observations.", 404)
     original = flags.original
     count = len(original.observation_ids)
     if request.method == "POST":
-        if request.mimetype != "application/x-www-form-urlencoded":
-            raise ViewerError("invalid_flags", "Expected a flag selection form.", 415)
-        if check_mutation() != revision:
-            raise ViewerError("stale_workspace", "Reload the workspace before changing flags.", 409)
+        check_flags_form(revision)
         with current_app.extensions["resources"].begin("load", memory=BASE + count * 512):
-            edited = flags.edited(request.form.getlist("excluded"))
-            replace_revision(revision, edited.active_dataset(), flags=edited)
-        return jsonify(location=url_for("main.index"))
+            if "selected" in request.form:
+                oid = request.form["selected"]
+                active.dataset.observation_index(oid)
+                edited = flags.edited(flags.excluded | {oid})
+            else:
+                edited = flags.edited(request.form.getlist("excluded"))
+            result = replace_revision(revision, edited.active_dataset(), flags=edited, expected_entry=active)
+        return jsonify(location=url_for("main.index"), revision=result.revision,
+                       dataset_url=url_for("api.dataset", dataset_id=dataset_id, revision=result.revision),
+                       **flag_summary(edited))
 
     def selection():
-        return dict(unmatched=flags.unmatched, observations=[
+        return dict(**flag_summary(flags), unmatched=flags.unmatched, observations=[
             dict(observation(original, oid), archived=oid in flags.archived, excluded=oid in flags.excluded)
             for oid in original.observation_ids
         ])

@@ -81,6 +81,10 @@ def test_product_requires_both_signed_sessions_and_tokens(ready):
     assert p.client.get(p.result["download"]).data == SAMPLES[0].read_bytes()
     item, = p.client.get(url).json["observations"]
     assert item["filename"] == p.result["filename"]
+    assert not p.client.get(url + "/session-flags").json["writable"]
+    assert p.client.post(url + "/archive-flags/apply", data={
+        "csrf": p.form["csrf"], "revision": url.split("/")[-1], "confirm": "apply",
+    }).status_code == 403
     p.entry.download_deadline = 0
     assert p.client.get(p.result["download"]).status_code == 404
     with p.reviews.lock:

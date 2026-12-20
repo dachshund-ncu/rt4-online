@@ -4,7 +4,11 @@ const byId = (id) => document.getElementById(id);
 const datasetUrl = byId("viewer").dataset.datasetUrl;
 if (datasetUrl) startViewer(datasetUrl);
 
-async function startViewer(url) {
+window.addEventListener("pageshow", event => {
+    if (event.persisted) location.reload();
+});
+
+async function startViewer(url, previous = null) {
     const lifetime = new AbortController();
     const {signal} = lifetime;
     const on = (target, type, listener, options) => target.addEventListener(type, listener, {...options, signal});
@@ -30,7 +34,7 @@ async function startViewer(url) {
     const diagnosticsStatus = byId("diagnostics-status");
     let diagnosticRange;
     const state = {
-        dataset: null, observations: new Map(), id: null, polarization: "I", velocity: null,
+        dataset: null, observations: new Map(), id: null, polarization: byId("polarization").value, velocity: previous?.velocity ?? null,
         channel: null, epochRange: null, velocityRange: null,
         selectionBounds: null,
     };
@@ -65,7 +69,7 @@ async function startViewer(url) {
     let colorTimer;
     const allPlots = [...Object.values(plots), ...Object.values(workspaces), ...Object.values(diagnostics)];
 
-    window.addEventListener("pagehide", () => {
+    function disposeViewer() {
         lifetime.abort();
         clearTimeout(colorTimer);
         for (const plot of allPlots) {
@@ -80,9 +84,28 @@ async function startViewer(url) {
         state.observations.clear();
         state.observationIds = null;
         state.dataset = null;
-    }, {once: true});
-    window.addEventListener("pageshow", event => {
-        if (event.persisted) location.reload();
+    }
+    on(window, "pagehide", disposeViewer, {once: true});
+    on(document, "flag-revision", event => {
+        const saved = {
+            ids: state.observationIds ?? [], id: state.id, velocity: state.velocity,
+            range: plots.dynamic.chart?.frame.range,
+            mode: plots.dynamic.chart?.frame.mode,
+            previews: {light: plots.light.chart?.frame.manual, spectrum: plots.spectrum.chart?.frame.manual},
+        };
+        disposeViewer();
+        // A membership change invalidates every result and every revision-bound request.
+        for (const control of document.querySelectorAll("[data-export], #open-properties, #open-observations, #open-velocity-average")) {
+            control.disabled = true;
+        }
+        for (const id of ["diagnostic-epochs", "diagnostics-status", "tsys-status", "active-filename-badge",
+            "header-table-container", "scientific-range", "channel-readout", "observation-readout", "trace-manager-list"]) {
+            byId(id).replaceChildren();
+        }
+        byId("integration-range").textContent = "Use an integration action in Dynamic Spectrum.";
+        observationOptions.replaceChildren();
+        actionStatus.textContent = "Session flags updated. Collected curves and analysis were cleared.";
+        startViewer(event.detail.dataset_url, saved);
     });
 
     function selectView(button) {
@@ -308,6 +331,7 @@ async function startViewer(url) {
             plot.node.scientificPlot = plot.chart;
             plot.node.hidden = false;
             drawPreview(key);
+            if (!plot.ready && previous?.previews[key]) plot.chart.frame.setRange(previous.previews[key]);
             plot.chart.frame.draw();
             plot.ready = true;
             reset.disabled = false;
@@ -835,12 +859,22 @@ async function startViewer(url) {
             id: state.id, polarization: state.polarization,
             velocity: state.velocity,
         };
+        byId("flag-selected").disabled = state.observationIds.length <= 1;
+        byId("flag-selected").title = state.observationIds.length <= 1
+            ? "Keep at least one observation active" : state.observations.get(state.id).filename;
         menu.hidden = false;
         menu.style.left = `${Math.max(4, Math.min(event.clientX, window.innerWidth - menu.offsetWidth - 4))}px`;
         menu.style.top = `${Math.max(4, Math.min(event.clientY, window.innerHeight - menu.offsetHeight - 4))}px`;
         menu.querySelector("button").focus({preventScroll: true});
     }
 
+    on(byId("flag-selected"), "click", () => {
+        const selected = menuSelection;
+        closeMenu();
+        if (selected?.revision === state.dataset.revision && state.observationIds.length > 1) {
+            observationFlags.exclude(selected.id);
+        }
+    });
     on(menu, "click", async event => {
         const key = event.target.closest("[data-add]")?.dataset.add;
         if (!key || !menuSelection) return;
@@ -988,12 +1022,14 @@ async function startViewer(url) {
         refresh("light", curveEndpoint(velocity), velocity, showChannel);
     }
 
-    for (const name of Object.keys(dynamicColorScale.palettes)) colorPalette.add(new Option(name));
-    try {
-        const saved = localStorage.getItem("viewer-color-palette");
-        if (Object.hasOwn(dynamicColorScale.palettes, saved)) colorPalette.value = saved;
-        logColors.checked = localStorage.getItem("viewer-log-colors") === "true";
-    } catch { /* The active workspace works with browser storage disabled. */ }
+    if (!previous) {
+        for (const name of Object.keys(dynamicColorScale.palettes)) colorPalette.add(new Option(name));
+        try {
+            const saved = localStorage.getItem("viewer-color-palette");
+            if (Object.hasOwn(dynamicColorScale.palettes, saved)) colorPalette.value = saved;
+            logColors.checked = localStorage.getItem("viewer-log-colors") === "true";
+        } catch { /* The active workspace works with browser storage disabled. */ }
+    }
     for (const input of [logColors, colorPalette]) {
         on(input, "change", () => {
             try {
@@ -1082,7 +1118,21 @@ async function startViewer(url) {
                 chart.setData(data, {x: canvasCalendarTime, y: canvasVelocity});
                 chart.setGapMask(maskGaps.checked);
                 chart.frame.limits = chart.frame.defaults;
-                if (!old) fitLinkedPreviews();
+                if (!old && previous?.range) {
+                    chart.frame.setMode(previous.mode);
+                    chart.frame.setRange(previous.range);
+                    state.epochRange = chart.frame.range.x;
+                    state.velocityRange = chart.frame.range.y;
+                    previous.range = null;
+                }
+                if (!old) {
+                    fitLinkedPreviews();
+                    for (const key of ["spectrum", "light"]) {
+                        if (plots[key].ready && previous?.previews[key]) {
+                            plots[key].chart.frame.setRange(previous.previews[key]);
+                        }
+                    }
+                }
             }
             chart.normalize(colorPalette.value, logColors.checked);
             plot.node.hidden = false;
@@ -1242,6 +1292,12 @@ async function startViewer(url) {
         }
     }
 
+    if (previous) {
+        for (const key of Object.keys(workspaces)) renderWorkspace(key);
+        for (const key of Object.keys(plots)) setPlotControls(key, false);
+        reset.disabled = true;
+        byId("dataset-status").textContent = "Updating observations…";
+    }
     try {
         state.dataset = await readJSON(url, signal);
         if (signal.aborted) return;
@@ -1266,7 +1322,16 @@ async function startViewer(url) {
             recolorPreviews();
             loadMatrix();
         });
-        selectObservation(observations[0].id);
+        let selected = previous?.id;
+        if (previous && !state.observations.has(selected)) {
+            const position = previous.ids.indexOf(selected);
+            const remains = id => state.observations.has(id);
+            selected = previous.ids.slice(position + 1).find(remains) ??
+                previous.ids.slice(0, position).reverse().find(remains);
+        }
+        if (previous) previous.ids = null;
+        selectObservation(selected ?? observations[0].id);
+        if (state.velocity !== null) refresh("light", curveEndpoint(state.velocity), state.velocity, showChannel);
         openVelocityAverage.disabled = false;
         if (panels.dataset.view === "diagnostics") loadDiagnostics();
         loadMatrix();

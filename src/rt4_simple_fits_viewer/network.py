@@ -156,3 +156,17 @@ def same_origin(environ, host):
         if f"{ref.scheme}://{ref.netloc.lower()}" not in expected:
             return False
     return True
+
+
+def flag_networks(enabled, cidrs):
+    if type(enabled) is not bool:
+        raise ValueError("Flag write capability must be a boolean.")
+    if not enabled:
+        return ()
+    try:
+        networks = tuple(ip_network(value.strip()) for value in cidrs.split(",") if "/" in value)
+        if len(networks) != len(cidrs.split(",")) or any(not net.prefixlen for net in networks):
+            raise ValueError
+        return networks
+    except (AttributeError, ValueError):
+        raise ValueError("Flag writes require explicit operator CIDRs in RT4_ARCHIVE_FLAG_WRITE_CIDRS.") from None
