@@ -1,36 +1,67 @@
 # Integrated RT4 archive pilot on Linux
 
-## Operator quick start for Dachstud
+## Quick start
 
-Run these commands as the operator in the root of the deployed checkout. The default assumes the FITS root below is readable and there is no LAN override. For the first setup or a migration from Python 3.11 use the explicit interpreter selection.
-
-```sh
-uv python install 3.13
-uv sync --locked --python 3.13
-./start_archive.sh
-./start_archive.sh status
-```
-
-For a fresh checkout with uv and Python 3.13 available the ordinary workflow is enough.
+Use a regular Linux account with Git, uv and read access to an existing FITS archive. In a new installation run
 
 ```sh
+git clone https://github.com/dachshund-ncu/rt4-simple-fits-viewer.git
+cd rt4-simple-fits-viewer
 uv sync --locked
+cp archive.conf.example archive.conf
+nano archive.conf
+```
+
+Set **`RT4_ARCHIVE_ROOT`** to your archive directory. This single line is sufficient for a local installation. Replace the example path with an absolute path without symlinks.
+
+```ini
+RT4_ARCHIVE_ROOT=/path/to/fits_sources
+```
+
+Save the file. On this and subsequent launches run
+
+```sh
 ./start_archive.sh
 ```
 
-Wait for **SSDDR offline astronomy initialization verified** and **Archive ready**. The first launch may take several minutes while it downloads the astronomy data and builds the archive index. Open <http://127.0.0.1:8090/> on the server. Archive is the landing page. RT4SV++ Online and SSDDR Online share that listener. A remote browser's loopback address belongs to the browser's own computer. See [trusted network access](#trusted-network-access) before enabling remote users.
+Wait for **Archive ready** and open <http://127.0.0.1:8090/> on the server. Archive, RT4SV++ Online and SSDDR Online share one listener. The first launch may take several minutes to prepare astronomy resources and build the index. Check for **SSDDR offline astronomy initialization verified** before reducing RAW data. Use `./start_archive.sh status` for readiness and `./start_archive.sh stop` for shutdown.
+
+For [trusted LAN access](#trusted-network-access), add the server’s interface address, network opt-in and your client subnet to `archive.conf`. The default allows local access only.
+
+### Migrate a home-directory configuration
+
+The old `~/.config/rt4-pilot/archive.conf` still works when there is no file beside the launcher. To move it, run these commands from the updated checkout as the serving operator. The copy leaves any existing destination in place.
+
+```sh
+cp -n "$HOME/.config/rt4-pilot/archive.conf" ./archive.conf
+nano archive.conf
+```
+
+Check the archive path, listener, approved hostnames, client networks and any custom state path. Save any active results, then run `./start_archive.sh restart` and `./start_archive.sh status`. Check the printed configuration path and environment overrides. The home-directory file can remain in place. Removing the local file makes the legacy file active again.
+
+### Migrate an installation that used the old built-in FITS path
+
+There is no default archive directory. If you have a configuration file, add `RT4_ARCHIVE_ROOT` there, keeping the other settings. If you have neither file, copy [archive.conf.example](../archive.conf.example) to `archive.conf` and edit it as in the quick start. Set the actual directory that supplied the current index. The launcher never creates the scientific archive. Missing or unreadable roots block startup, restart and refresh. You can still check or stop an existing server using the same state directory.
 
 ### Update an existing pilot
 
-After the maintainer has published the changes to the deployment branch, run the following from the existing checkout as the same operator. Check that the working tree is clean and save any active reductions first. Stopping loses active sessions. Retain the existing private configuration and any exported launch settings.
+After the changes reach the deployment branch, save active products and run the following in the checkout as the serving account. Complete the one-time configuration steps above before restarting. Keep any environment overrides in effect.
 
 ```sh
 git pull --ff-only
 uv sync --locked --python 3.13
 ./start_archive.sh restart
+./start_archive.sh status
 ```
 
-Wait for each command to succeed before continuing. Restart clears batch progress and temporary reductions. The normal start performs astronomy setup. To confirm the scientific result separately for monitoring, use `./start_archive.sh check-astronomy`.
+Wait for each command to succeed before continuing. Git ignores the operator’s `archive.conf`. Restarts clear sessions, batch progress and temporary reductions. To confirm the scientific result separately for monitoring, use `./start_archive.sh check-astronomy`.
+
+### Move to another operator account
+
+1. Save current results. The old operator runs `./start_archive.sh stop` in the original checkout with its original state setting.
+2. Give the new operator read and directory traversal access to the FITS tree. Follow the quick start under that account with a fresh checkout and virtual environment. You can copy the trusted `archive.conf` instead of the example.
+3. Review all paths. Remove any old account’s `RT4_ARCHIVE_STATE` override to use the new account’s default, or select a fresh private directory. Review cache environment variables as well. Leave PID records, locks, workspaces, logs and the original index with the old account.
+4. Run `./start_archive.sh` under the new account. The launcher prepares the new account’s caches and builds its index.
 
 ## Prerequisites and migration
 
@@ -38,7 +69,7 @@ Use an unprivileged Linux account with Bash, a local filesystem supporting advis
 
 The package allows Python 3.11 and newer. That range previously allowed uv to select an interpreter where SALSA's checked tar member lacked `TarInfo.replace`. RAW validation failed while canonicalizing a member name. The repository [Python pin](../.python-version) selects 3.13 for uv. The [launcher](../start_archive.sh) checks the repository environment, interpreter version, method and console scripts before indexing. The direct integrated CLI checks for the method. The lockfile now includes CPU ONNX Runtime. The package range, standalone viewer support and SALSA revision `f4bac30279d120b29acb9d840cd32f215eccd5a5` are unchanged.
 
-For a Python migration, stop any existing service using its own launcher before replacing its environment. Deactivate other virtual environments and unset conflicting uv interpreter or project environment overrides. Run the first command block above. uv can recreate the repository's `.venv` without changing the system Python. The launcher always uses that checkout's `.venv`, regardless of the calling directory. It never syncs at startup.
+For a Python migration, stop any existing service using its own launcher before replacing its environment. Deactivate other virtual environments and unset conflicting uv interpreter or project environment overrides. Run `uv python install 3.13` and `uv sync --locked --python 3.13` in the checkout, then start with the reviewed configuration. uv can recreate the repository's `.venv` without changing the system Python. The launcher always uses that checkout's `.venv`, regardless of the calling directory. It never syncs at startup.
 
 ### SSDDR astronomy and calibration
 
@@ -74,11 +105,18 @@ One automatic batch reserves one of the 32 queue positions and processes at most
 
 ## Operator settings
 
-Environment variables override the optional private file, then the built-in defaults apply.
+The launcher resolves its own directory, including when started through a symlink or from another directory. It reports the selected file and names the environment overrides. Settings take precedence in this order, highest first.
+
+1. Explicit environment variables.
+2. `archive.conf` beside `start_archive.sh`.
+3. `~/.config/rt4-pilot/archive.conf`, **only when the local file is absent**.
+4. Portable built-in defaults.
+
+The two files are never merged. Even an empty local file suppresses the legacy file. An invalid or unreadable local file stops the command. Without either file, an environment variable alone can supply the root, for example `RT4_ARCHIVE_ROOT=/path/to/fits_sources ./start_archive.sh`. One-command overrides expire with the command. Keep the same state directory for every lifecycle command.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `RT4_ARCHIVE_ROOT` | `/home/mdurjasz/git/maser-archive-dashboard/metvar_archive/fits_sources` | Readable, searchable FITS tree |
+| `RT4_ARCHIVE_ROOT` | Required for start, restart and refresh | Readable, searchable FITS tree |
 | `RT4_ARCHIVE_STATE` | `~/.local/state/rt4-pilot` | Dedicated operator-owned directory outside the tree |
 | `RT4_ARCHIVE_HOST` | `127.0.0.1` | Literal bind address or `localhost` |
 | `RT4_ARCHIVE_PORT` | `8090` | Decimal TCP port from 1 to 65535 |
@@ -86,44 +124,29 @@ Environment variables override the optional private file, then the built-in defa
 | `RT4_ARCHIVE_ALLOWED_HOSTS` | unset | Optional comma-separated exact DNS names accepted in the HTTP Host header |
 | `RT4_ARCHIVE_ALLOWED_CIDRS` | unset | Optional comma-separated direct client networks. Requires network opt-in |
 
-Use absolute root and state directories without symlink components. A leading `~` expands to the home directory. Keep a separate state directory per root. The launcher sets umask 077 and creates missing state directories. Existing state must be private (0700), with owner-only regular files (0600). Keep the same state setting across commands.
+### Configuration and private state
 
-To install the [example configuration](../rt4-pilot.conf.example) once without overwriting an existing file, run the following in the checkout.
+The [example](../archive.conf.example) documents all settings. Use one literal `KEY=value` per line and whole-line `#` comments. Omit unused keys. The parser rejects empty settings, unknown file keys and command substitution. Shell quoting and variable expansion are unsupported. A leading `~` in the root or state path expands to the serving account’s home directory.
 
-```sh
-umask 077
-mkdir -p "$HOME/.config/rt4-pilot"
-config="$HOME/.config/rt4-pilot/archive.conf"
-if [ ! -e "$config" ] && [ ! -L "$config" ]; then
-    install -m 600 rt4-pilot.conf.example "$config"
-fi
-```
+**No `chmod 600` or matching file owner is required for `archive.conf`.** Both locations accept readable regular files, including hard links and symlinks to regular files. Broken links, directories and special files are invalid. The launcher never writes the file or changes its permissions or ownership. Keep secrets out of it. The administrator must protect the trusted checkout, file and any link targets against unauthorized changes. A change could expose a listener or select a different archive.
 
-Edit that file as its owner. Use one literal `KEY=value` per line and whole-line `#` comments. Replace existing assignments. Omit unused keys. The parser rejects empty settings and unknown file keys. It executes no shell code and does no shell quoting or variable substitution. Use `./start_archive.sh restart` after changing listener settings. To move state, stop the old instance **before** changing the state setting.
+Use absolute root and state paths without symlink components. Keep a separate private state directory for each operator and archive, outside the FITS tree. The launcher sets umask 077 and creates missing state directories for startup. Existing state must be operator-owned and private (0700). PID records, locks, index and logs remain private, single-link regular files (0600). To move state, stop the old instance **before** changing the state setting.
 
 ## Trusted network access
 
 **There is no user authentication or transport encryption.** Anyone with access can browse eligible observations, create workspaces and submit data. A party able to observe or modify HTTP traffic could obtain cookies, uploads or results. Use only a trusted, isolated network. **Binding to 0.0.0.0 exposes every IPv4 interface, including any public interface.** It imposes no LAN boundary. Prefer a specific interface and the smallest suitable client networks. There is no proxy or TLS configuration here.
 
-The old operator script requested a wildcard while the integrated CLI required loopback. Now both the script and CLI default to loopback. Granting permission alone leaves the bind address unchanged. For a specific interface, replace both example addresses with the actual listener IP and trusted subnet. Use `start` instead of `restart` for a stopped instance if preferred.
+To allow other computers on a trusted LAN, keep `RT4_ARCHIVE_ROOT` and replace the listener settings in `archive.conf`. Substitute your server’s actual IP address, approved client subnet and optional DNS name. Include the server’s own address in the subnet for readiness checks.
 
-```sh
-RT4_ARCHIVE_ALLOW_NETWORK=1 \
-RT4_ARCHIVE_HOST=192.168.10.20 \
-RT4_ARCHIVE_ALLOWED_CIDRS=192.168.10.0/24 \
-./start_archive.sh restart
+```ini
+RT4_ARCHIVE_HOST=192.168.10.20
+RT4_ARCHIVE_PORT=8090
+RT4_ARCHIVE_ALLOW_NETWORK=1
+RT4_ARCHIVE_ALLOWED_CIDRS=192.168.10.0/24
+# RT4_ARCHIVE_ALLOWED_HOSTS=archive.example.org
 ```
 
-With those example settings clients would open `http://192.168.10.20:8090/`. Enter the URL directly or use a bookmark. For a deliberately chosen wildcard, the following example allows a loopback probe and one example subnet. Replace that subnet before use.
-
-```sh
-RT4_ARCHIVE_ALLOW_NETWORK=1 \
-RT4_ARCHIVE_HOST=0.0.0.0 \
-RT4_ARCHIVE_ALLOWED_CIDRS=127.0.0.1/32,192.168.10.0/24 \
-./start_archive.sh restart
-```
-
-The same assignments can go in the private file without backslashes. One-shot environment settings do not persist across later starts. With the CIDR list omitted every reachable peer can use a network listener. Use canonical CIDR prefixes with network bits only, matching the listener's IP family. For a single client use `/32` or `/128`. Include the server's own bind address in the allowed networks for the local probe. A wildcard selects an allowed local IPv4 address, preferring 127.0.0.1. No peer gets an implicit allowlist exception.
+Run `./start_archive.sh` for a new instance or `./start_archive.sh restart` to apply the change. With those example settings clients would open `http://192.168.10.20:8090/`. Opt-in alone leaves the bind address on loopback. Omitting CIDRs allows every reachable peer to use a network listener. Use canonical CIDR prefixes matching the listener’s IP family. For a single client use `/32` or `/128`. A wildcard selects an allowed local IPv4 address for the readiness probe, preferring 127.0.0.1. No peer gets an implicit allowlist exception.
 
 The underlying foreground interface is `rt4fv --integrated --allow-network --host ADDRESS --allowed-cidrs NETWORKS` plus the [usual archive arguments](rt4-archive-pilot.md#integrated-rt4-prototype). The managed launcher supplies `--no-browser`, `--archive-root`, `--archive-index` and `--archive-enable-all`. No second HTTP service, debug server, administrative URL or system service is installed.
 
@@ -135,34 +158,9 @@ The browser sends the name typed in the URL as the HTTP Host, even when DNS reso
 * `RT4_ARCHIVE_ALLOWED_HOSTS` (`--allowed-hosts`) adds exact DNS names to the accepted HTTP authorities. The port comes from the listener. Existing interface IPs remain available. Neither authorization nor the local readiness probe resolves these names.
 * `RT4_ARCHIVE_ALLOWED_CIDRS` (`--allowed-cidrs`) limits direct client addresses, including clients using approved names. A Host header alone cannot establish client identity.
 
-For a pilot already using the wildcard on port 8090, the relevant lines of `~/.config/rt4-pilot/archive.conf` can look like this. Keep the existing CIDRs and other settings. If using a specific interface, keep that address.
+To accept a short name and a fully qualified name, use a single assignment such as `RT4_ARCHIVE_ALLOWED_HOSTS=archive,archive.example.org`. Replace these examples with names that resolve to the server for your clients. Keep the existing bind address, port and CIDRs. The equivalent foreground option is `--allowed-hosts archive,archive.example.org`. Names are case-insensitive. Surrounding spaces and duplicates are ignored. Use plain ASCII DNS labels without a trailing dot. Empty entries, wildcards, controls, IP addresses, URLs and explicit ports are invalid. Omitting the setting preserves the original Host policy.
 
-```ini
-RT4_ARCHIVE_ALLOW_NETWORK=1
-RT4_ARCHIVE_HOST=0.0.0.0
-RT4_ARCHIVE_PORT=8090
-RT4_ARCHIVE_ALLOWED_HOSTS=dachstud
-```
-
-For both a short name and a fully qualified name, use a single assignment such as `RT4_ARCHIVE_ALLOWED_HOSTS=dachstud,dachstud.example.org`. Replace the illustrative FQDN with the real approved name. The equivalent foreground option is `--allowed-hosts dachstud,dachstud.example.org`. Names are case-insensitive. Surrounding spaces and duplicates are ignored. Use plain ASCII DNS labels without a trailing dot. Empty entries, wildcards, controls, IP addresses, URLs and explicit ports are invalid. Omitting the setting preserves the original Host policy.
-
-For **this hostname-only update**, once the patch is on the tracked branch, run the following from the clean, already synced checkout as the serving account. Save active work first. This update changes no dependencies. Keep the existing network and state settings in effect. The commands add a hostname setting only if one is missing. To change an existing list, edit its assignment instead.
-
-```sh
-git status --short
-git pull --ff-only
-umask 077
-mkdir -p "$HOME/.config/rt4-pilot"
-config="$HOME/.config/rt4-pilot/archive.conf"
-unset RT4_ARCHIVE_ALLOWED_HOSTS
-if ! grep -qs '^[[:space:]]*RT4_ARCHIVE_ALLOWED_HOSTS=' "$config"; then
-    printf '\nRT4_ARCHIVE_ALLOWED_HOSTS=dachstud\n' >> "$config"
-fi
-./start_archive.sh restart
-./start_archive.sh status
-```
-
-Environment settings take precedence over the file. Subsequent hostname changes require only `./start_archive.sh restart`. Invalid names are rejected before stopping a verified running instance. Open `http://dachstud:8090/` directly from an allowed client whose resolver knows that name. Use the same address for the whole session. The short name, FQDN and literal IP are separate browser origins even if they reach the same server.
+Run `./start_archive.sh restart` after changing the list. Invalid names are rejected before stopping a verified running instance. Open the approved URL directly, for example `http://archive.example.org:8090/`. Use the same address for the whole session. The short name, FQDN and literal IP are separate browser origins even if they reach the same server.
 
 ### Request boundary and remaining risks
 
@@ -185,6 +183,10 @@ Environment settings take precedence over the file. Subsequent hostname changes 
 | `./start_archive.sh logs` | Follow both logs across rotations. Ctrl+C stops following |
 | `./start_archive.sh restart` | Stop a verified instance and start again. Active sessions are lost |
 | `./start_archive.sh stop` | Send SIGTERM to the verified process and wait up to 15 seconds |
+
+Start, restart and refresh require an existing, readable archive. Status, stop, log following and the read-only astronomy check work without a configured root. Astronomy repair uses the running server's recorded root or, when stopped, the configured path to keep the cache outside the FITS tree. It can repair the cache while the archive is offline.
+
+Restart checks the configuration, root, state and requested listener before stopping a verified instance. A different archive needs its own state directory. A successful preflight cannot guarantee that a later refresh, bind or readiness check will succeed. Save active work first.
 
 Wait for startup to finish before disconnecting. The controller creates a detached session with closed terminal input. Ordinary terminal disconnects leave the server running where account policy permits. Logout policies can still terminate processes. There is no boot startup or crash supervisor. A stopped process loses its viewer and reduction sessions. Download important products first. The managed reducer creates private run directories under `$RT4_ARCHIVE_STATE/ssddr-online/workspaces` and cleans them up on orderly shutdown.
 
@@ -210,6 +212,7 @@ The launcher reports the index and log paths. Under the state directory, each UT
 | Symptom | Check |
 | --- | --- |
 | Missing environment, wrong Python or missing `replace` | Run the explicit migration above. Verify the repository `.venv` and both `rt4fv` and `rt4-archive-refresh` scripts. |
+| Archive root is not configured | Check the selected file and environment overrides printed by the launcher. Set `RT4_ARCHIVE_ROOT` explicitly. A local file suppresses every setting in the legacy file. |
 | Root or state rejected | Check the absolute paths, ownership, permissions and symlink components. Keep the root readable and state private and separate. Use a fresh state location for a different root. |
 | Port busy or bind failure | Inspect `ss -ltn 'sport = :8090'` and the selected local address. Leave unrelated listeners alone. |
 | Already running, busy or stale record | Check `status`, the configured state directory and any operation in progress. A stale record can be superseded on start when the server lock is free. Never delete a lock to bypass a live instance. |
@@ -220,12 +223,20 @@ The launcher reports the index and log paths. Under the state directory, each UT
 | RAW preparation fails | Run `check-astronomy` as the serving account. For missing or invalid inputs run `setup-astronomy`. For a cache metadata or permission error inspect the reported cache and its ownership before retrying. Verify mode and BBCs for the observation. Calibration retrieval has separate cache and connectivity requirements. |
 | Session disappears after logout | Check host policy with the operator. There is no automatic login-session exemption. |
 
+## Portable configuration verification on 20 December 2026
+
+The locked Python 3.13.18 suite passed **303 tests** with `uv run --offline --locked python -m pytest -q -rs`. All three Node test files passed. The [launcher regressions](../tests/test_pilot.py) used disposable homes, checkouts, caches, state directories and FITS copies.
+
+* A symlink to the launcher invoked from a different directory selected the checkout’s 0664 file over both a conflicting legacy file and an invalid file in the caller’s directory. With only `RT4_ARCHIVE_ROOT` specified, the integrated application indexed one FITS file and passed readiness on `127.0.0.1:8090`. It retained its PID through invalid restarts, reported status with the root setting removed and stopped with the archive offline.
+* Tests covered 0600, 0640, 0644 and 0664 settings, simulated different ownership, symlinks, hard links, unreadable and malformed files, directories, a FIFO and a local socket. Separate checks retained private runtime permissions, verified PID ownership, exercised LAN and DNS rules and confirmed Git ignores the operator file.
+* Separate offline pip and uv wheel installs with locked dependencies passed dependency checks, refreshed one copied FITS file and followed logs without a root setting. Tests used local loopback and simulated network settings. No remote deployment or operator data was involved.
+
 ## Local verification on 19 December 2026
 
 All measurements below came from the local Linux checkout based on `197531c7257e` with these changes. No remote deployment, real LAN listener, server login or live calibration download was tested. The local archive and sibling RAW fixtures were read-only inputs. Test environments, deployment copy, index, logs and workspaces used private disposable directories under the ignored `build/` tree. Existing operator state and the development virtual environment were left intact.
 
 * uv 0.13.10 installed a private Python 3.13.18. Fresh `uv sync --locked` selected 3.13.18. Separate Python 3.11.18 environments migrated with the explicit procedure and with ordinary locked sync. The launcher interpreter exposed `TarInfo.replace`. Python 3.14 was rejected by the managed launcher. Installed versions included SALSA 0.2.2, Flask 3.1.3, Waitress 3.0.2, fitsio 1.4.2 and psutil 7.2.2. The 0.2.0 wheel passed pip and uv dependency, import and route checks in separate 3.13 environments with locked dependencies.
-* With `RT4_ARCHIVE_ROOT=/home/michu/Data/metvar_archive/fits_sources` and a private `RT4_ARCHIVE_STATE`, the default command served a single `127.0.0.1:8090` socket. First startup took 117.80 s including 115.024 s for 59,336 scanned FITS, zero reused. The live refresh during viewing took 3.582 s, zero rescanned and 59,336 reused. The generation had 56,622 candidate occurrences, 401 eligible datasets in 331 source rows, 2,714 review files, 35 flag review items and zero withheld datasets. Separate fixture tests covered withheld entries.
+* With an explicitly configured local FITS archive and a private `RT4_ARCHIVE_STATE`, the default command served a single `127.0.0.1:8090` socket. First startup took 117.80 s including 115.024 s for 59,336 scanned FITS, zero reused. The live refresh during viewing took 3.582 s, zero rescanned and 59,336 reused. The generation had 56,622 candidate occurrences, 401 eligible datasets in 331 source rows, 2,714 review files, 35 flag review items and zero withheld datasets. Separate fixture tests covered withheld entries.
 * Firefox 162.0 matched the landing page's full dataset ID set to the index. G107 M opened 3,338 active observations with one archived exclusion, Cep A M opened 1,548 with seven. Logged FITS loading times were 6.374 s and 3.031 s on the first run. The G107 revision and interactive selection survived refresh. The managed launch, archive opens and handoff passed again on a warm index.
 * A genuine `g30p398_20160517.tar.bz2` passed upload validation, uncalibrated reduction and single-result handoff. The first handoff took 0.014 s server-side. The Firefox regression compared UTC MJD, native velocities and 2,048 samples per polarization against a direct FITS load. Other checks covered pinned and live archive modes, session-only flags, separate browser sessions, private downloads, bulk transfer, stale products, standalone glob, uploads and reducer downloads. External calibration traffic was blocked for the managed run. Local astronomy data were available.
 * A disposable Linux network namespace created with `unshare --user --map-root-user --net` had only loopback and synthetic addresses 192.0.2.10 and 192.0.2.20. Both `--host 192.0.2.10` and `--host 0.0.0.0` with `--allow-network --allowed-cidrs 192.0.2.10/32` passed readiness, status, single-listener and stop checks. Direct HTTP probes across all three modules and static assets returned 200 from .10, 403 from .20 even with forged forwarding headers, 400 for a foreign Host and 403 for foreign origins. The regression suite also rejected malformed CIDRs and missing opt-in.

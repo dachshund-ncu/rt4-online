@@ -2,11 +2,31 @@
 
 A local browser viewer for reduced FITS observations from the Nicolaus Copernicus University 32-meter radio telescope.
 
+## Start Archive, RT4SV++ Online and SSDDR Online together
+
+On Linux with Git and uv, run these commands for a new installation. The checkout selects Python 3.13.
+
+```sh
+git clone https://github.com/dachshund-ncu/rt4-simple-fits-viewer.git
+cd rt4-simple-fits-viewer
+uv sync --locked
+cp archive.conf.example archive.conf
+nano archive.conf
+```
+
+Set **`RT4_ARCHIVE_ROOT`** to the absolute path of your existing FITS archive. This is the only required setting. Start the pilot now and on subsequent visits with
+
+```sh
+./start_archive.sh
+```
+
+Wait for **Archive ready** and open <http://127.0.0.1:8090/> on the server. First startup builds the index and prepares astronomy resources. Use `./start_archive.sh status` to check readiness and `./start_archive.sh stop` to stop.
+
+Git ignores `archive.conf`. It replaces the entire legacy `~/.config/rt4-pilot/archive.conf` when present. Environment variables override the selected file. Existing installations that relied on a built-in archive path must now set the root explicitly. See the [pilot guide](docs/dachstud-pilot.md) for trusted LAN access, migration, updates and per-user state.
+
 ## Install
 
-The repository pins Python 3.13 for uv and the managed integrated pilot. See the [Dachstud pilot guide](docs/dachstud-pilot.md) for private startup, explicit trusted LAN access and migration from a Python 3.11 environment.
-
-Use Python 3.11 or newer and Git. The scientific dependency and its astronomy dependency are pinned to specific Git revisions. The initial install needs access to those revisions and the Python package artifacts. Once installed, the viewer can load FITS files and display plots offline.
+For the standalone viewer use Python 3.11 or newer and Git. The scientific dependency and its astronomy dependency are pinned to specific Git revisions. The initial install needs access to those revisions and the Python package artifacts. Once installed, the viewer can load FITS files and display plots offline.
 
 With uv:
 

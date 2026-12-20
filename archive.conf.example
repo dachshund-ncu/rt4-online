@@ -1,0 +1,17 @@
+# Copy to archive.conf next to start_archive.sh. Use literal values without shell quotes.
+# Required for startup and refresh. Set the absolute path to your existing FITS archive.
+RT4_ARCHIVE_ROOT=/path/to/fits_sources
+
+# Optional. By default only this computer can connect.
+RT4_ARCHIVE_HOST=127.0.0.1
+RT4_ARCHIVE_PORT=8090
+RT4_ARCHIVE_ALLOW_NETWORK=0
+
+# For a trusted LAN, set HOST above to the server's IP and ALLOW_NETWORK to 1.
+# Restrict clients to your network, including the server for readiness checks.
+# RT4_ARCHIVE_ALLOWED_CIDRS=192.168.1.0/24
+# Optionally accept exact DNS names in browser URLs.
+# RT4_ARCHIVE_ALLOWED_HOSTS=archive.example.org
+
+# Optional. Keep private state outside the archive, one directory per operator and archive.
+# RT4_ARCHIVE_STATE=~/.local/state/rt4-pilot

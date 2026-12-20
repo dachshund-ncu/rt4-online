@@ -24,7 +24,7 @@ from .operations import configure_log, events
 
 
 DEFAULTS = {
-    "RT4_ARCHIVE_ROOT": "/home/mdurjasz/git/maser-archive-dashboard/metvar_archive/fits_sources",
+    "RT4_ARCHIVE_ROOT": None,
     "RT4_ARCHIVE_STATE": "~/.local/state/rt4-pilot",
     "RT4_ARCHIVE_HOST": "127.0.0.1",
     "RT4_ARCHIVE_PORT": "8090",
@@ -36,28 +36,61 @@ READY_TIMEOUT = 60
 ASTROPY_ENV = ("HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "ASTROPY_CACHE_DIR", "ASTROPY_CONFIG_DIR")
 
 
+def configuration_file():
+    # start_archive.sh changes to its own resolved directory before invoking Python.
+    for path in (Path.cwd() / "archive.conf", Path.home() / ".config/rt4-pilot/archive.conf"):
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            continue
+        # Only absence permits fallback. Follow links but never open a FIFO or device.
+        try:
+            if not stat.S_ISREG(path.stat().st_mode):
+                raise ValueError(f"Expected a regular configuration file at {path}.")
+            return path, path.read_text(encoding="utf-8")
+        except FileNotFoundError as exc:
+            raise ValueError(f"Broken configuration link or missing target at {path}.") from exc
+        except (OSError, UnicodeError) as exc:
+            raise ValueError(f"Cannot read configuration file {path}: {exc}") from exc
+    return None, ""
+
+
 def configuration():
+    path, contents = configuration_file()
     values = DEFAULTS.copy()
-    path = Path.home() / ".config/rt4-pilot/archive.conf"
-    if path.exists() or path.is_symlink():
-        private_file(path)
-        for number, line in enumerate(path.read_text().split("\n"), 1):
-            line = line.lstrip()
-            if not line or line.startswith("#"):
-                continue
-            key, sep, value = line.partition("=")
-            # Preserve trailing controls for hostname validation.
-            if key != "RT4_ARCHIVE_ALLOWED_HOSTS":
-                value = value.rstrip()
-            if not sep or key not in DEFAULTS or not value:
-                raise ValueError(f"Invalid RT4 setting on line {number} of {path}.")
-            values[key] = value
-    for key in values:
-        if key in os.environ:
-            if not os.environ[key]:
-                raise ValueError(f"Empty {key}. Unset it to use the default.")
-            values[key] = os.environ[key]
+    for number, line in enumerate(contents.split("\n"), 1):
+        line = line.lstrip()
+        if not line or line.startswith("#"):
+            continue
+        key, sep, value = line.partition("=")
+        # Preserve trailing controls for hostname validation.
+        if key != "RT4_ARCHIVE_ALLOWED_HOSTS":
+            value = value.rstrip()
+        if not sep or key not in DEFAULTS or not value or any(token in value for token in ("$(", "`", "\x00")):
+            raise ValueError(f"Invalid RT4 setting on line {number} of {path}. Use literal KEY=value.")
+        values[key] = value
+    overrides = [key for key in values if key in os.environ]
+    for key in overrides:
+        if not os.environ[key]:
+            raise ValueError(f"Empty {key}. Set a value or unset it.")
+        values[key] = os.environ[key]
+    print(f"Pilot configuration: {path or 'built-in defaults (no configuration file)'}", flush=True)
+    if overrides:
+        print(f"Environment overrides: {', '.join(overrides)}", flush=True)
     return values
+
+
+def require_root(root, *, for_repair=False):
+    if root is None:
+        raise ValueError("Archive root is not configured.\n"
+                         "If archive.conf is missing, create it next to start_archive.sh.\n"
+                         "    cp archive.conf.example archive.conf\n"
+                         "Set RT4_ARCHIVE_ROOT to the directory containing your FITS archive.")
+    # Cache repair only needs the path to keep writes outside the archive.
+    if not root.is_absolute() or root.resolve() != root:
+        raise ValueError(f"Use an absolute RT4_ARCHIVE_ROOT without symlinks: {root}")
+    if not for_repair and (not root.is_dir() or not os.access(root, os.R_OK | os.X_OK)):
+        raise ValueError(f"Expected a readable, absolute FITS directory without symlinks for RT4_ARCHIVE_ROOT: {root}")
 
 
 def private_file(path):
@@ -68,7 +101,7 @@ def private_file(path):
 
 
 def state_directory(path, root, *, create=True):
-    if not path.is_absolute() or path.resolve() != path or path.is_relative_to(root.resolve()):
+    if not path.is_absolute() or path.resolve() != path or (root is not None and path.is_relative_to(root.resolve())):
         raise ValueError("Use an absolute, non-symlink state directory outside the archive.")
     if create:
         path.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -125,12 +158,26 @@ def listener_for(values):
                               flag == "1", values["RT4_ARCHIVE_ALLOWED_CIDRS"], values["RT4_ARCHIVE_ALLOWED_HOSTS"])
 
 
-def check_port(listener):
+def check_port(listener, previous=None):
     family = socket.AF_INET6 if ":" in listener.host else socket.AF_INET
+    port = listener.port
+    if previous and previous["port"] == port:
+        if previous["host"] == listener.host:
+            return
+        # A wildcard overlaps the old IPv4 listener. When widening the bind,
+        # another interface may already have its own listener on this port.
+        if listener.host == "0.0.0.0" and ":" not in previous["host"]:
+            if any(item.status == psutil.CONN_LISTEN and item.laddr.port == port
+                   and item.laddr.ip != previous["host"] for item in psutil.net_connections(kind="tcp4")):
+                raise ValueError(f"Cannot bind {listener.host}:{port}: another interface is already listening.")
+            return
+        if previous["host"] == "0.0.0.0" and family == socket.AF_INET:
+            # Check the new address now, then the exact port after stop.
+            port = 0
     with socket.socket(family) as sock:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
-            sock.bind((listener.host, listener.port))
+            sock.bind((listener.host, port))
         except OSError as exc:
             raise ValueError(f"Cannot bind {listener.host}:{listener.port}: {exc.strerror}") from exc
 
@@ -226,12 +273,17 @@ def astronomy(record=None, *, repair_root=None, state=None):
     return False
 
 
-def start(values, root, state):
+def start(values, root, state, *, previous=None):
     if not hasattr(os, "pidfd_open") or not hasattr(signal, "pidfd_send_signal"):
         raise ValueError("This launcher requires Linux process file descriptors (pidfd).")
     os.close(os.pidfd_open(os.getpid()))
     listener = listener_for(values)
     probe = listener.probe_address()
+    if previous:
+        if previous["root"] != str(root):
+            raise ValueError("The running pilot uses another FITS root. Use a separate state directory per archive.")
+        check_port(listener, previous)
+        stop(state, previous)
     check_port(listener)
     args = [sys.executable, "-I", "-u", str(Path(sys.prefix) / "bin/rt4fv"), "--integrated", "--no-browser",
             "--host", listener.host, "--port", str(listener.port), "--archive-root", str(root),
@@ -284,7 +336,7 @@ def main():
     action = parser.parse_args().action
     os.umask(0o077)
     values = configuration()
-    root = Path(values["RT4_ARCHIVE_ROOT"]).expanduser()
+    root = Path(values["RT4_ARCHIVE_ROOT"]).expanduser() if values["RT4_ARCHIVE_ROOT"] else None
     state_path = Path(values["RT4_ARCHIVE_STATE"]).expanduser()
     if action == "check-astronomy":
         record = running(state_directory(state_path, root, create=False)) if state_path.exists() else None
@@ -292,16 +344,16 @@ def main():
             sys.exit(1)
         return
     if action in ("start", "restart", "refresh"):
-        if (not root.is_absolute() or root.resolve() != root or not root.is_dir()
-                or not os.access(root, os.R_OK | os.X_OK)):
-            raise ValueError(f"Expected a readable, absolute FITS directory without symlinks: {root}")
-    state = state_directory(state_path, root)
+        require_root(root)
+    state = state_directory(state_path, root, create=action not in ("stop", "status", "logs"))
     if action == "logs":
         os.execlp("tail", "tail", "-n", "25", "-F", str(state / "rt4fv.log"), str(state / "refresh.log"))
     with lock(state / "operation.lock"):
         record = running(state)
         if action == "setup-astronomy":
-            if not astronomy(record, repair_root=Path(record["root"]) if record else root, state=state):
+            repair_root = Path(record["root"]) if record else root
+            require_root(repair_root, for_repair=True)
+            if not astronomy(record, repair_root=repair_root, state=state):
                 sys.exit(1)
         elif action == "status":
             if not record:
@@ -317,12 +369,9 @@ def main():
                 raise ValueError("The running pilot uses another FITS root.")
             update(root, state)
         else:
-            if record:
-                if action == "start":
-                    raise ValueError(f"Pilot already running (PID {record['pid']}).")
-                listener_for(values).probe_address()
-                stop(state, record)
-            start(values, root, state)
+            if record and action == "start":
+                raise ValueError(f"Pilot already running (PID {record['pid']}).")
+            start(values, root, state, previous=record)
 
 
 if __name__ == "__main__":

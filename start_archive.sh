@@ -2,6 +2,7 @@
 # Linux operator entry point. Never provision or replace an environment at startup.
 set -euo pipefail
 umask 077
+# The pilot reads archive.conf here, even when invoked via a link or from another directory.
 cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")"
 export VIRTUAL_ENV="$PWD/.venv"
 export PATH="$VIRTUAL_ENV/bin:$PATH" PYTHONSAFEPATH=1

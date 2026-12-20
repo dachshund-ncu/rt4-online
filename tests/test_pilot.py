@@ -1,5 +1,6 @@
 """Local WSGI and Linux operator checks. No external interface is bound."""
 
+import errno
 import json
 import logging
 import os
@@ -16,7 +17,7 @@ import pytest
 
 from rt4_simple_fits_viewer import cli, create_app, operations, pilot as manager
 from rt4_simple_fits_viewer.network import Listener
-from test_archive import pilot, entries
+from test_archive import entries, pilot as pilot
 from test_viewer import SAMPLES
 
 
@@ -158,16 +159,117 @@ def test_private_rotation_and_exceptions(tmp_path, monkeypatch):
         "secret-token", "original.fits", "private-science-sample", "another-private-value", "Authorization"))
 
 
-def test_configuration_precedence_and_state(tmp_path, monkeypatch):
+@pytest.fixture
+def settings_files(tmp_path, monkeypatch):
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    monkeypatch.chdir(checkout)
     monkeypatch.setenv("HOME", str(tmp_path))
-    config = tmp_path / ".config/rt4-pilot/archive.conf"
-    config.parent.mkdir(parents=True)
+    for key in manager.DEFAULTS:
+        monkeypatch.delenv(key, raising=False)
+    legacy = tmp_path / ".config/rt4-pilot/archive.conf"
+    legacy.parent.mkdir(parents=True)
+    return checkout / "archive.conf", legacy
+
+
+@pytest.mark.parametrize("mode", [0o600, 0o640, 0o644, 0o664])
+def test_readable_configuration(settings_files, mode, monkeypatch):
+    local, legacy = settings_files
+    legacy.write_text("RT4_ARCHIVE_PORT=8080\n")
+    legacy.chmod(mode)
+    # Simulate another operator reading an administrator's file.
+    monkeypatch.setattr(os, "getuid", lambda: legacy.stat().st_uid + 1)
+    assert manager.configuration()["RT4_ARCHIVE_PORT"] == "8080"
+    local.hardlink_to(legacy)
+    assert manager.configuration()["RT4_ARCHIVE_PORT"] == "8080"
+    assert local.stat().st_mode & 0o777 == mode and local.stat().st_nlink == 2
+    local.unlink()
+    local.symlink_to(legacy)
+    assert manager.configuration()["RT4_ARCHIVE_PORT"] == "8080"
+    assert local.is_symlink() and legacy.stat().st_mode & 0o777 == mode
+
+
+def test_configuration_sources(settings_files, tmp_path, monkeypatch, capsys):
+    local, legacy = settings_files
+    assert manager.configuration()["RT4_ARCHIVE_ROOT"] is None
+    monkeypatch.setenv("RT4_ARCHIVE_ROOT", str(tmp_path))
+    assert manager.configuration()["RT4_ARCHIVE_ROOT"] == str(tmp_path)
+    output = capsys.readouterr().out
+    assert "no configuration file" in output and "Environment overrides: RT4_ARCHIVE_ROOT" in output
+    monkeypatch.delenv("RT4_ARCHIVE_ROOT")
+    legacy.write_text("RT4_ARCHIVE_ROOT=/old\nRT4_ARCHIVE_ALLOW_NETWORK=1\nRT4_ARCHIVE_HOST=0.0.0.0\n")
+    assert manager.configuration()["RT4_ARCHIVE_ROOT"] == "/old"
+    assert str(legacy) in capsys.readouterr().out
+    local.write_text("RT4_ARCHIVE_PORT=8080\n")
+    assert manager.configuration() == dict(manager.DEFAULTS, RT4_ARCHIVE_PORT="8080")
+    assert str(local) in capsys.readouterr().out
+    legacy.write_text("not a setting\n")
+    local.write_text("RT4_ARCHIVE_ROOT=/new\nRT4_ARCHIVE_PORT=8080\n")
+    monkeypatch.setenv("RT4_ARCHIVE_ROOT", str(tmp_path))
+    assert manager.configuration() == dict(manager.DEFAULTS, RT4_ARCHIVE_ROOT=str(tmp_path), RT4_ARCHIVE_PORT="8080")
+
+
+def test_local_lan_settings_and_restart_conflict(settings_files, monkeypatch):
+    local, _ = settings_files
+    local.write_text("RT4_ARCHIVE_HOST=0.0.0.0\nRT4_ARCHIVE_ALLOW_NETWORK=1\n"
+                     "RT4_ARCHIVE_ALLOWED_CIDRS=127.0.0.1/32,192.0.2.0/24\n"
+                     "RT4_ARCHIVE_ALLOWED_HOSTS=archive.example.org\n")
+    listener = manager.listener_for(manager.configuration())
+    assert listener.probe_address() == "127.0.0.1"
+    assert listener.allowed_hosts == ("archive.example.org",)
+    assert list(map(str, listener.networks)) == ["127.0.0.1/32", "192.0.2.0/24"]
+    previous = {"host": "127.0.0.1", "port": 8090}
+    sockets = [SimpleNamespace(status="LISTEN", laddr=SimpleNamespace(ip="127.0.0.1", port=8090))]
+    monkeypatch.setattr(manager.psutil, "net_connections", lambda kind: sockets)
+    manager.check_port(listener, previous)
+    sockets.append(SimpleNamespace(status="LISTEN", laddr=SimpleNamespace(ip="192.0.2.1", port=8090)))
+    with pytest.raises(ValueError, match="Cannot bind"):
+        manager.check_port(listener, previous)
+
+
+def test_invalid_local_configuration_never_falls_back(settings_files, tmp_path, monkeypatch):
+    local, legacy = settings_files
+    legacy.write_text("RT4_ARCHIVE_ROOT=/old\n")
+    local.symlink_to(tmp_path / "missing")
+    with pytest.raises(ValueError, match="Broken.*archive.conf"):
+        manager.configuration()
+    local.unlink()
+    local.mkdir()
+    with pytest.raises(ValueError, match="regular configuration"):
+        manager.configuration()
+    local.rmdir()
+    os.mkfifo(local)
+    with pytest.raises(ValueError, match="regular configuration"):
+        manager.configuration()
+    local.unlink()
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.bind(local.name)
+        with pytest.raises(ValueError, match="regular configuration"):
+            manager.configuration()
+    local.unlink()
+    for invalid in ("UNKNOWN=1", "RT4_ARCHIVE_PORT=", "echo unsafe",
+                    "RT4_ARCHIVE_ROOT=$(touch unsafe)", "RT4_ARCHIVE_STATE=`touch unsafe`"):
+        local.write_text("# comment\n" + invalid)
+        with pytest.raises(ValueError, match="Invalid RT4 setting on line 2"):
+            manager.configuration()
+    assert not (local.parent / "unsafe").exists()
+    local.write_bytes(b"\xff")
+    with pytest.raises(ValueError, match="Cannot read configuration"):
+        manager.configuration()
+    local.write_text("RT4_ARCHIVE_ROOT=/new\n")
+    local.chmod(0)
+    if os.access(local, os.R_OK):
+        def denied(*args, **kwargs):
+            raise PermissionError("Permission denied")
+        monkeypatch.setattr(Path, "read_text", denied)
+    with pytest.raises(ValueError, match="Cannot read configuration.*archive.conf"):
+        manager.configuration()
+
+
+def test_configuration_precedence_and_state(settings_files, tmp_path, monkeypatch):
+    config, _ = settings_files
     config.write_text("RT4_ARCHIVE_PORT=8080\n")
     config.chmod(0o644)
-    with pytest.raises(ValueError, match="0600"):
-        manager.configuration()
-    config.chmod(0o600)
-    monkeypatch.delenv("RT4_ARCHIVE_PORT", raising=False)
     assert manager.configuration()["RT4_ARCHIVE_PORT"] == "8080"
     monkeypatch.setenv("RT4_ARCHIVE_PORT", "8090")
     assert manager.configuration()["RT4_ARCHIVE_PORT"] == "8090"
@@ -195,6 +297,38 @@ def test_configuration_precedence_and_state(tmp_path, monkeypatch):
         manager.state_directory(state, root)
 
 
+@pytest.mark.parametrize("name", ["rt4fv.pid", "server.lock", "operation.lock", "index.zip", "rt4fv.log", "refresh.log"])
+def test_runtime_files_still_private(tmp_path, name, monkeypatch):
+    root = tmp_path / "archive"
+    state = manager.state_directory(tmp_path / "state", root)
+    target = state / name
+    target.touch()
+    target.chmod(0o644)
+    with pytest.raises(ValueError, match="0600"):
+        manager.state_directory(state, root)
+    target.chmod(0o600)
+    link = tmp_path / "extra"
+    link.hardlink_to(target)
+    with pytest.raises(ValueError, match="0600"):
+        manager.state_directory(state, root)
+    link.unlink()
+    manager.state_directory(state, root)
+    monkeypatch.setattr(os, "getuid", lambda: target.stat().st_uid + 1)
+    with pytest.raises(ValueError, match="operator-owned"):
+        manager.private_file(target)
+
+
+def test_portable_example_and_gitignore(settings_files):
+    local, _ = settings_files
+    example = SCRIPT.with_name("archive.conf.example")
+    shutil.copyfile(example, local)
+    assert manager.configuration() == dict(manager.DEFAULTS, RT4_ARCHIVE_ROOT="/path/to/fits_sources")
+    for path in (example, SCRIPT, Path(manager.__file__)):
+        assert "/home/" not in path.read_text()
+    assert subprocess.run(["git", "check-ignore", "-q", "archive.conf"], cwd=SCRIPT.parent).returncode == 0
+    assert subprocess.run(["git", "check-ignore", "-q", example.name], cwd=SCRIPT.parent).returncode == 1
+
+
 def test_wrong_http_service_is_not_ready(monkeypatch):
     class Response:
         status = 200
@@ -216,21 +350,19 @@ def test_missing_environment(tmp_path):
     assert result.returncode and "uv sync --locked --python 3.13" in result.stderr
 
 
-@pytest.mark.skipif(sys.version_info[:2] != (3, 13) or not sys.platform.startswith("linux"),
-                    reason="Managed deployment requires Linux and Python 3.13")
-def test_managed_lifecycle(tmp_path, monkeypatch):
-    checkout = tmp_path / "checkout"
-    checkout.mkdir()
-    script = shutil.copy(SCRIPT, checkout)
+@pytest.fixture
+def launcher(tmp_path, monkeypatch, settings_files):
+    if sys.version_info[:2] != (3, 13) or not sys.platform.startswith("linux"):
+        pytest.skip("Managed deployment requires Linux and Python 3.13")
+    checkout = settings_files[0].parent
+    script = tmp_path / "start"
+    script.symlink_to(shutil.copy(SCRIPT, checkout))
     (checkout / ".venv").symlink_to(sys.prefix)
     tools = tmp_path / "tools"
     tools.mkdir()
     for executable in ("bash", "readlink", "dirname", "git", "tail"):
         (tools / executable).symlink_to(shutil.which(executable))
-    root = tmp_path / "input"
-    state = tmp_path / "state"
     monkeypatch.setenv("PATH", str(tools))
-    monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "runtime"))
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     astro = tmp_path / "astronomy"
@@ -239,16 +371,89 @@ def test_managed_lifecycle(tmp_path, monkeypatch):
     monkeypatch.setenv("ASTROPY_CONFIG_DIR", str(tmp_path))
     monkeypatch.setenv("https_proxy", "http://127.0.0.1:1")
     monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
-    for key in manager.DEFAULTS:
-        monkeypatch.delenv(key, raising=False)
-    monkeypatch.setenv("RT4_ARCHIVE_ROOT", str(root))
-    monkeypatch.setenv("RT4_ARCHIVE_STATE", str(state))
 
     def run(*args, ok=True):
         result = subprocess.run([script, *args], cwd=tmp_path, capture_output=True, text=True, timeout=40)
         assert (result.returncode == 0) == ok, (result.stdout, result.stderr)
         return result.stdout + result.stderr
 
+    return run
+
+
+def test_missing_root_and_environment_only(launcher, settings_files, tmp_path, monkeypatch):
+    local, legacy = settings_files
+    for action in ("start", "restart", "refresh"):
+        error = launcher(action, ok=False)
+        assert "Archive root is not configured" in error and "cp archive.conf.example archive.conf" in error
+        assert "RT4_ARCHIVE_ROOT" in error
+    assert "IERS A missing" in launcher("check-astronomy", ok=False)
+    root = tmp_path / "input"
+    monkeypatch.setenv("RT4_ARCHIVE_ROOT", str(root))
+    assert "readable" in launcher("refresh", ok=False)
+    assert not root.exists()
+    root.mkdir()
+    alias = tmp_path / "alias"
+    alias.symlink_to(root)
+    with pytest.raises(ValueError, match="symlinks"):
+        manager.require_root(alias)
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "access", lambda *args: False)
+        with pytest.raises(ValueError, match="readable"):
+            manager.require_root(root)
+    output = launcher("refresh")
+    assert "Environment overrides: RT4_ARCHIVE_ROOT" in output and '"scanned": 0' in output
+    assert not local.exists() and not legacy.exists()
+
+
+def test_managed_root_only(launcher, settings_files, tmp_path):
+    local, legacy = settings_files
+    # This check intentionally exercises the actual default port. Never
+    # contact a service already using it on a developer's machine.
+    try:
+        manager.check_port(manager.listener_for(manager.DEFAULTS))
+    except ValueError as exc:
+        if exc.__cause__.errno == errno.EADDRINUSE:
+            pytest.skip("Loopback port 8090 is already occupied")
+        raise
+    root = tmp_path / "FITS archive"
+    band = root / "109.871+2.114/m_band"
+    band.mkdir(parents=True)
+    shutil.copyfile(SAMPLES[0], band / "a.fits")
+    state = tmp_path / ".local/state/rt4-pilot"
+    (tmp_path / "archive.conf").write_text("wrong working directory\n")
+    legacy.write_text("RT4_ARCHIVE_HOST=0.0.0.0\n")
+    local.write_text(f"RT4_ARCHIVE_ROOT={root}\n")
+    local.chmod(0o664)
+    original = local.read_bytes()
+    try:
+        output = launcher()
+        assert str(local) in output and "Archive ready on 127.0.0.1 port 8090" in output
+        assert '"scanned": 1' in output and (state / "index.zip").exists()
+        assert local.read_bytes() == original and local.stat().st_mode & 0o777 == 0o664
+        record = manager.running(state)
+        assert record and record["root"] == str(root)
+        local.write_text("# Root setting removed\n")
+        assert "Archive root is not configured" in launcher("restart", ok=False)
+        assert "Archive ready" in launcher("status")
+        assert manager.running(state) == record
+        root.rename(tmp_path / "offline")
+        local.write_bytes(original)
+        assert "readable" in launcher("restart", ok=False)
+        assert manager.running(state) == record
+        assert "Pilot stopped" in launcher("stop")
+    finally:
+        if record := manager.running(state):
+            manager.stop(state, record)
+
+
+def test_managed_lifecycle(tmp_path, monkeypatch, launcher, settings_files):
+    run = launcher
+    local, config = settings_files
+    root = tmp_path / "input"
+    state = tmp_path / "state"
+    astro = tmp_path / "astronomy"
+    monkeypatch.setenv("RT4_ARCHIVE_ROOT", str(root))
+    monkeypatch.setenv("RT4_ARCHIVE_STATE", str(state))
     assert "IERS A missing" in run("check-astronomy", ok=False)
     assert not state.exists() and not list(astro.iterdir())
     assert "IERS A download failed" in run("setup-astronomy", ok=False)
@@ -288,14 +493,28 @@ def test_managed_lifecycle(tmp_path, monkeypatch):
             http.open(named, timeout=5)
         assert failure.value.code == 400
         failure.value.close()
-        config = tmp_path / ".config/rt4-pilot/archive.conf"
-        config.parent.mkdir(parents=True, exist_ok=True)
+        local.write_text("invalid setting\n")
+        assert "Invalid RT4 setting" in run("restart", ok=False)
+        local.unlink()
+        with socket.socket() as busy:
+            busy.bind(("127.0.0.1", 0))
+            busy.listen()
+            with monkeypatch.context() as patch:
+                patch.setenv("RT4_ARCHIVE_PORT", str(busy.getsockname()[1]))
+                assert "Cannot bind" in run("restart", ok=False)
+                patch.setenv("RT4_ARCHIVE_PORT", "65536")
+                assert "65535" in run("restart", ok=False)
+        with monkeypatch.context() as patch:
+            patch.setenv("RT4_ARCHIVE_ROOT", str(band))
+            assert "another FITS root" in run("restart", ok=False)
         config.write_text("RT4_ARCHIVE_ALLOWED_HOSTS=*\n")
-        config.chmod(0o600)
+        config.chmod(0o644)
         assert "allowed-hosts" in run("restart", ok=False)
         assert pidfile.read_bytes() == initial
+        assert "Archive ready" in run("status")
         config.write_text("RT4_ARCHIVE_ALLOWED_HOSTS=dachstud\n")
-        assert "Archive ready" in run("restart")
+        restarted = run("restart")
+        assert str(config) in restarted and "Archive ready" in restarted
         assert pidfile.read_bytes() != initial
         with http.open(named, timeout=5) as response:
             assert response.status == 200 and b'id="applications"' in response.read()
