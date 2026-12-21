@@ -23,6 +23,7 @@ from ..operations import events
 from . import DOWNLOAD_NAME, run_worker, stage
 from .archive import MAX_ARCHIVE_BYTES, MAX_FITS_BYTES, MAX_REVIEW_BYTES, validate_archive
 from .batch import Batch
+from .rest import check_preparation, requested_policy, saved_policy
 from .segmentation import VERSION
 from .calibration_tables import (CalibrationCache, CalibrationDownloadError, DESKTOP_BANDS, DESKTOP_SHARES,
                                  TABLE_LIMIT, TableFiles, band_for, table_url)
@@ -168,6 +169,7 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
                 if entry.automatic and entry.automatic.status in ("queued", "running"):
                     return failure("Automatic reduction is in progress.", 409)
                 if entry.metadata:
+                    saved_policy(entry.metadata)
                     return jsonify(state=entry.payload())
                 if entry.start is not None and entry.start.status in ("queued", "preparing"):
                     return jsonify(entry=entry.outline()), 202
@@ -180,7 +182,7 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
                 if queue_full():
                     return failure("The reduction queue is full. Start this observation later.", 429)
                 previous = entry.start
-                entry.start = Start(mode)
+                entry.start = Start(mode, requested_policy(body))
                 reviews.pending[identifier] = entry
                 try:
                     launch_runner()
@@ -375,7 +377,7 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
                 if entry is not original or entry.start is not start:
                     return
                 clone_snapshot(entry.path, directory, ("observation.tar.bz2",))
-            (directory / "mode.txt").write_text(start.mode, encoding="ascii")
+            (directory / "tuning.json").write_text(json.dumps(dict(mode=start.mode, rest_policy=start.rest_policy)))
             status = run_worker(directory, astronomy_dir, operation="prepare")
             if status:
                 return worker_failure(directory, status, "Could not prepare the observation. Check the server log.")
@@ -383,6 +385,7 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
             if sum(path.stat().st_size for path in output.iterdir()) > MAX_REVIEW_BYTES:
                 return "This observation exceeds the prepared workspace storage limit.", 413
             metadata = json.loads((output / "metadata.json").read_bytes())
+            check_preparation(metadata, start.rest_policy)
             metadata.update(filename=original.filename, observing_mode=start.mode)
             workspace = Workspace.create(metadata, defaults)
             first_view = directory / "view.json"

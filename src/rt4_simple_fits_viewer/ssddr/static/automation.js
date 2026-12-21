@@ -16,6 +16,8 @@ export function automation({entries, review, headers, json, refresh, error, sele
 
     function summary() {
         const replace = $('auto-replace').checked;
+        $('auto-rest').textContent = 'New observations use ' + $('rest-policy').selectedOptions[0].text +
+            '. Prepared observations keep their REST settings.';
         targets = candidates.filter(item => !item.prepared || replace);
         const onOff = targets.filter(item => item.observing_mode === 'on-off').length;
         $('auto-counts').textContent = targets.length + ' to process · ' + (entries.size - targets.length) + ' skipped';
@@ -138,7 +140,7 @@ export function automation({entries, review, headers, json, refresh, error, sele
         delete settings.edge;
         // getRandomValues is also available on the pilot's HTTP LAN origin.
         const id = crypto.getRandomValues(new Uint32Array(4)).join('-');
-        submit('POST', {id, entries: targets.map(item => ({id: item.id, revision: item.revision, mode: item.observing_mode})),
+        submit('POST', {id, rest_policy: $('rest-policy').value, entries: targets.map(item => ({id: item.id, revision: item.revision, mode: item.observing_mode})),
             bbcs: ['LHC', 'RHC'].map(pol => Number($('auto-' + pol).value)), settings, replace: $('auto-replace').checked});
     };
     return {paint, poll};

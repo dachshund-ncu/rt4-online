@@ -13,6 +13,14 @@ Choose **Light** or **Dark** beside the NCU logo in the top bar. The integrated 
 
 Use **Add observation archives…** or drop one or more complete RT4 RAW `.tar.bz2` archives onto **Observational Workspace**. The bar above the workspace list shows bytes transferred for the current archive, then **Validating archives…** at 100% while the server checks it. Valid archives appear as workspace rows with a status icon and label. Rejected files appear in the error list. Select an entry, choose its recorded observing mode, **Frequency-switch** or **On-off**, and click **Start reduction** for manual review or use the automatic controls below. The RAW reader takes the mode from the caller. For instance-wide BBC defaults use `uv run --locked ssddr-online --bbcs 3 2` or `create_app(config={"SSDDR_BBC_DEFAULTS": (3, 2)})`. Slots are listed LHC first. The built-in defaults are 3 and 4. An unavailable or incompatible default requires an explicit selection. Use **Advanced → BBC for LHC/RHC** to override it for this observation.
 
+## Rest frequency handling
+
+Choose a preference in **Observation workspace** before starting manual or automatic reduction. **Historical — bounded** is the default. It applies the historical settings only inside SALSA’s correction ranges. **Native — RAW declaration** leaves the settings unchanged. **Historical — exact replay** uses the old integer-MHz substitutions. All three produce modern FITS metadata.
+
+The browser remembers your choice. Existing and queued observations retain their original settings, including during automatic replacement. To change one, choose the new preference, select **Reset reduction…**, confirm that the decisions, calibration and FITS may be discarded, then start again from the retained RAW.
+
+Open **Advanced → Observation properties** or the properties button on Final spectra for the first-scan declarations, effective values, signed corrections, reference frequencies, matches and warnings. The historical M-band value is 1200 Hz below the laboratory center. See the [scientific and archive details](salsa-0-3-0-integration.md).
+
 ## Automatic reduction with the Desktop 1.41 models
 
 Choose **Auto reduce selected** for one observation or **Reduce all** for all pending observations. Review the counts, modes, LHC and RHC BBC slots, calibration and factory version before starting. The default protects finished work and unfinished manual reviews. To rerun initialized entries, check **Replace existing reductions**. A failed or cancelled replacement leaves the earlier reduction and downloads intact. The manual editor's **Automatic mode** still uses an amplitude threshold.

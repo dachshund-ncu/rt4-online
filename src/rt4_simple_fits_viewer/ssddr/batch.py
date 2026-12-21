@@ -13,6 +13,7 @@ from time import monotonic
 from .archive import MAX_FITS_BYTES, MAX_REVIEW_BYTES
 from .automation import Settings
 from .calibration_tables import DESKTOP_BANDS, band_for
+from .rest import check_preparation, requested_policy, saved_policy
 from .segmentation import MANIFEST_SHA256, VERSION
 from .worker_process import clone_snapshot, worker_failure
 from .workspace import POLARIZATIONS, ReviewError, Workspace
@@ -25,6 +26,7 @@ class Member:
     revision: int
     mode: str
     filename: str
+    rest_policy: str
     status: str = "queued"
     error: str = ""
     timings: dict = field(default_factory=dict)
@@ -42,7 +44,7 @@ class Member:
 
     def payload(self):
         return dict(id=self.identifier, revision=self.revision, status=self.status,
-                    error=self.error, timings=self.timings)
+                    error=self.error, timings=self.timings, rest_policy=self.rest_policy)
 
 
 @dataclass
@@ -73,6 +75,7 @@ class Batch:
         if not isinstance(options, dict) or options.keys() - Settings.__dataclass_fields__.keys():
             raise ReviewError("Check the automatic reduction settings.")
         settings = Settings(**options)
+        policy = requested_policy(body)
         members = {}
         for record in ids:
             if not isinstance(record, dict) or not isinstance(record.get("id"), str):
@@ -86,7 +89,8 @@ class Batch:
             mode = record.get("mode", entry.observing_mode)
             if mode not in ("frequency-switch", "on-off") or (entry.metadata and mode != entry.observing_mode):
                 raise ReviewError("Check the observation mode before reducing.")
-            members[key] = Member(key, entry.revision, mode, entry.filename)
+            intended = saved_policy(entry.metadata) if entry.metadata else policy
+            members[key] = Member(key, entry.revision, mode, entry.filename, intended)
         tables = {name: pair for name in DESKTOP_BANDS if (pair := cache.available(name))}
         return cls(owner, body["id"], list(members.values()), len(entries) - len(members), settings, tuple(slots), tables)
 
@@ -178,7 +182,7 @@ class Batch:
                     clone_snapshot(original.path / "data", output, ("prepared.pickle", "native.npy", "metadata.json"))
             start = monotonic()
             if not previous:
-                (directory / "mode.txt").write_text(item.mode, encoding="ascii")
+                (directory / "tuning.json").write_text(json.dumps(dict(mode=item.mode, rest_policy=item.rest_policy)))
                 (directory / "prepare.json").write_text(json.dumps(astronomy_dir, default=str), encoding="utf-8")
                 status = worker.run(directory)
                 (directory / "prepare.json").unlink()
@@ -191,6 +195,7 @@ class Batch:
                 if not self.valid(reviews, original, item):
                     return
             metadata = json.loads((output / "metadata.json").read_bytes())
+            check_preparation(metadata, item.rest_policy, previous)
             metadata.update(filename=original.filename, observing_mode=item.mode)
             workspace = self.workspace(metadata, previous, enabled)
             with (directory / "auto.pickle").open("xb") as stream:

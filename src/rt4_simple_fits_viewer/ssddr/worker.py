@@ -43,7 +43,7 @@ def main():
     parser.add_argument("astronomy_dir", type=Path, nargs="?")
     args = parser.parse_args()
     if args.operation != "prepare":
-        release = f"Online {version('rt4-simple-fits-viewer')}"
+        release = f"Online {version('rt4-online')}"
         if args.operation == "view":
             return view(Path.cwd(), release)
         for line in sys.stdin:
@@ -68,8 +68,9 @@ def prepare(directory, astronomy_dir):
             )
         }
         initialize_astronomy(**resources)
+        tuning = json.loads((directory / "tuning.json").read_bytes())
         prepare_review(directory / "observation.tar.bz2", directory / "review",
-                       on_off=(directory / "mode.txt").read_text(encoding="ascii") == "on-off")
+                       on_off=tuning["mode"] == "on-off", rest_policy=tuning["rest_policy"])
     except AstronomyInitializationError as exc:
         print(exc, file=sys.stderr)
         (directory / "error.txt").write_text("Local astronomy data is unavailable. Check the server's IERS and DE430 setup.", encoding="utf-8")

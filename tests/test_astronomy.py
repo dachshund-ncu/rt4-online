@@ -121,7 +121,7 @@ def test_snapshot_worker_keeps_separate_merge_table(tmp_path, monkeypatch):
     monkeypatch.setattr(worker, "initialize_astronomy", lambda **paths: selected.update(paths))
     monkeypatch.setattr(worker, "prepare_review", lambda *args, **kwargs: None)
     monkeypatch.chdir(tmp_path)
-    Path("mode.txt").write_text("on-off")
+    Path("tuning.json").write_text('{"mode":"on-off","rest_policy":"native"}')
     monkeypatch.setattr(sys, "argv", ["worker", "prepare", str(tmp_path)])
     assert worker.main() == 0
     assert selected == {

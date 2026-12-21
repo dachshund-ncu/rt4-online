@@ -10,9 +10,10 @@ import numpy as np
 from ncu_salsa_rt4 import reduction
 from ncu_salsa_rt4.calibration import UnscaledSpectrum, apply_calibration, manual_calibration, no_calibration
 from ncu_salsa_rt4.programmatic import observation_diagnostics
-from ncu_salsa_rt4.reduced_product import ProductPolarization, ReducedProduct
+from ncu_salsa_rt4.reduced_product import ProductPolarization, ReducedProduct, SelectionProvenance
 
 from .archive import MAX_REVIEW_BYTES, prepare_archive, write_product
+from .rest import DEFAULT_POLICY, bbc_details, binding, verify_binding
 from .workspace import FINAL_CONTINUUM_CHANNELS, Fit, POLARIZATIONS, PairDecision, ReviewError
 
 
@@ -22,8 +23,8 @@ def pairs_metadata(prepared):
             for pair in prepared.pairs]
 
 
-def prepare_review(archive: Path, directory: Path, *, on_off):
-    raw, prepared = prepare_archive(archive, on_off=on_off)
+def prepare_review(archive: Path, directory: Path, *, on_off, rest_policy=DEFAULT_POLICY):
+    raw, prepared = prepare_archive(archive, on_off=on_off, rest_policy=rest_policy)
     directory.mkdir()
     bbcs = [bbc for bbc in prepared.bbcs if np.isfinite(bbc.grid.velocity_kms).all()
             and np.all(np.diff(bbc.grid.velocity_kms) > 0) and bbc.grid.velocity_kms.size > 50]
@@ -31,11 +32,11 @@ def prepare_review(archive: Path, directory: Path, *, on_off):
         raise ReviewError("The observation has no usable BBC grid.")
     diagnostics = observation_diagnostics(prepared)
     metadata = dict(
-        source=prepared.metadata.source, utc=prepared.metadata.first_utc,
+        rest=binding(prepared), source=prepared.metadata.source, utc=prepared.metadata.first_utc,
         mjd=float(prepared.metadata.observation_mjd),
         channels=prepared.pairs[0].row(bbcs[0].slot).size, pairs=pairs_metadata(prepared),
         bbcs=[dict(slot=bbc.slot, hardware=int(bbc.hardware_id) if bbc.hardware_id is not None else None,
-                   rest_mhz=float(bbc.rest_mhz),
+                   rest_mhz=float(bbc.rest_mhz), rest=bbc_details(prepared, bbc.slot),
                    velocity_kms=float(bbc.systemic_kms)) for bbc in bbcs],
         diagnostics=dict(scan_hours=numbers(diagnostics.scan_hours), pair_hours=numbers(diagnostics.pair_hours),
                          tsys=numbers(diagnostics.system_temperature_k.T), amplitude=numbers(diagnostics.total_amplitude)),
@@ -184,9 +185,13 @@ class PolarizationCache:
             else:
                 calibration = no_calibration() if row.factor is None else manual_calibration(row.factor)
             spectrum = apply_calibration(UnscaledSpectrum(corrected, amplitude_unit="K"), calibration)
+            selection = SelectionProvenance(
+                prepared.identity.observation_id, bbc.slot, prepared.rest_policy, tuple(row.order),
+                prepared.tuning_diagnostics(bbc.slot, row.order), prepared.registry.digest,
+            )
             self.product = key, ProductPolarization(spectrum, bbc.grid, bbc_slot=bbc.slot,
                                                      systemic_kms=bbc.systemic_kms, hardware_id=bbc.hardware_id,
-                                                     first_tsys_mk=bbc.first_tsys_mk)
+                                                     first_tsys_mk=bbc.first_tsys_mk, selection=selection)
         return self.product[1]
 
 
@@ -328,13 +333,17 @@ def process_view(directory, producer_release):
         prepared = pickle.load(source)
     with (directory / "request.pickle").open("rb") as source:
         workspace, view, pol, index, parts = pickle.load(source)
+    identity = verify_binding(prepared, workspace)
     location = directory / "cache.pickle"
+    cache = None
     if location.exists():
         with location.open("rb") as source:
-            cache = pickle.load(source)
-    else:
+            snapshot = pickle.load(source)
+        if isinstance(snapshot, tuple) and snapshot[0] == identity:
+            cache = snapshot[1]
+    if cache is None:
         cache = {pol: PolarizationCache() for pol in POLARIZATIONS}
     output = worker_output(directory, prepared, workspace, cache, view, pol, index, producer_release, parts)
     (directory / "view.json").write_text(json.dumps(output), encoding="utf-8")
     with (directory / "new-cache.pickle").open("xb") as target:
-        pickle.dump(cache, target, protocol=pickle.HIGHEST_PROTOCOL)
+        pickle.dump((identity, cache), target, protocol=pickle.HIGHEST_PROTOCOL)

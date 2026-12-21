@@ -79,3 +79,57 @@ def test_idle_cleanup_keeps_workspace_during_active_upload(tmp_path):
         assert not path.exists()
     finally:
         reviews.close()
+
+
+def test_snapshot_identity_and_cache_invalidation(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import pickle
+    import pytest
+    from rt4_simple_fits_viewer.ssddr import rest, review
+    from rt4_simple_fits_viewer.ssddr.workspace import ReviewError
+
+    prepared = SimpleNamespace(identity=SimpleNamespace(observation_id="a"),
+                               registry=SimpleNamespace(registry_version="2", digest="original"),
+                               rest_policy=SimpleNamespace(value="native"))
+    identity = rest.binding(prepared)
+    workspace = SimpleNamespace(metadata={})
+    with pytest.raises(ReviewError, match="Reset"):
+        rest.saved_policy(workspace.metadata)
+    for field in ("policy", "digest", "version", "observation"):
+        workspace.metadata["rest"] = {**identity, field: "different"}
+        with pytest.raises(ReviewError, match="Reset"):
+            rest.verify_binding(prepared, workspace)
+    workspace.metadata["rest"] = identity
+    (tmp_path / "prepared.pickle").write_bytes(pickle.dumps(prepared))
+    (tmp_path / "request.pickle").write_bytes(pickle.dumps((workspace, "scan", "LHC", 0, None)))
+    monkeypatch.setattr(review, "worker_output", lambda *args: {})
+    for old in ({"LHC": "unbound"}, (dict(identity, digest="different"), {"LHC": "old"})):
+        (tmp_path / "cache.pickle").write_bytes(pickle.dumps(old))
+        review.process_view(tmp_path, "test")
+        new = tmp_path / "new-cache.pickle"
+        key, cache = pickle.loads(new.read_bytes())
+        assert key == identity and isinstance(cache["LHC"], review.PolarizationCache)
+        new.unlink()
+
+
+def test_tuning_feedback_filters_possible_switch_phases():
+    from types import SimpleNamespace
+    from ncu_salsa_rt4 import load_transition_registry
+    from ncu_salsa_rt4.programmatic import TuningDifference
+    from rt4_simple_fits_viewer.ssddr.rest import bbc_details
+
+    registry = load_transition_registry()
+    record = SimpleNamespace(identification=registry.identify(6668519000), declared_mhz=6668.519,
+                             identify=lambda: registry.identify(6668518000), correction_hz=-1000,
+                             laboratory_frequency_hz=6668519200, decision=SimpleNamespace(value="normalized"))
+    changes = [TuningDifference(1, 1, ("declared_lo_mhz",), True, "ch3oh_6668", "ch3oh_6668", True)]
+    prepared = SimpleNamespace(scans=[SimpleNamespace(rest_frequencies=[record])],
+                               tuning_diagnostics=lambda slot: changes)
+    fields = bbc_details(prepared, 1)
+    assert fields["correction_hz"] == -1000 and not fields["warnings"]
+    changes.append(TuningDifference(2, 1, ("rest_mhz", "transition"), False, "ch3oh_6668", None, False))
+    prepared.scans.append(SimpleNamespace(rest_frequencies=[SimpleNamespace(
+        identification=registry.identify(5000000000), decision=SimpleNamespace(value="unidentified"))]))
+    warnings = bbc_details(prepared, 1)["warnings"]
+    assert "Unknown transition" in warnings and "Incompatible scan grids" in warnings
+    assert "Transition differs across scans" in warnings

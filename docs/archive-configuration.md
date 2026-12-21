@@ -45,7 +45,17 @@ Each top-level key is the **exact HDU 1 MOLECULE string**, including case and in
 
 A nonempty YAML mapping is required. Duplicate keys, unknown fields, missing properties, numeric strings, booleans, nonfinite values, reversed ranges and inconsistent lists fail the entire load. Use plain numeric literals. The loader uses PyYAML's safe constructors.
 
-The supplied policy preserves the historical distinction between the two allowed methanol settings.
+The shipped policy uses inclusive ±16 MHz ranges without either optional list.
+
+| Exact MOLECULE | Directory | Lower Hz | Upper Hz |
+| --- | --- | ---: | ---: |
+| CH3OH 6668 | m_band | 6652518000 | 6684518000 |
+| CH3OH 12178 | x_band | 12162595000 | 12194595000 |
+| H2O 22235 | k_band | 22219080000 | 22251080000 |
+
+These are archive admission ranges. SALSA independently identifies RAW settings and applies any permitted corrections before writing the FITS. The archive checks the effective setting against the exact label and all supplied rest cards. An original RAW declaration in RDECL1 or RDECL2 describes provenance and can differ from the effective setting.
+
+The following historical example demonstrates the optional lists for an operator who needs two discrete settings.
 
 ```yaml
 "CH3OH 6668":
@@ -55,12 +65,12 @@ The supplied policy preserves the historical distinction between the two allowed
   legacy_frequencies: [6668518070]
 ```
 
-No intermediate setting is accepted. The higher value is limited to legacy observations. The other shipped entries are `CH3OH 12178` in `x_band` at 12,178,595,000 Hz and `H2O 22235` in `k_band` at 22,235,080,000 Hz.
+Only this example excludes intermediate settings and limits the higher value to observations without polarization rest cards.
 
 ## Adding a transition
 
 1. Confirm the exact declaration, authorized rest setting or bounds and intended directory from the scientific evidence. Inspect a representative observation and check the existing source and flag scope.
-2. Add a top-level entry to the registry. A minimal exact-setting example is the following **already shipped** entry. Avoid adding it twice.
+2. Add a top-level entry to the registry. For a singleton range, use equal endpoints. This example would restrict the existing water entry, so avoid adding it twice.
 
    ```yaml
    "H2O 22235":

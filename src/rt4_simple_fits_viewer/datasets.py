@@ -133,6 +133,48 @@ def input_path(source, local, directory, size, remaining, reservation):
             path.unlink(missing_ok=True)
 
 
+def rest_properties(header):
+    """Report only recorded values. Older headers have no RAW normalization history."""
+    policies = {"legacy_bounded": "Historical — bounded", "legacy_exact": "Historical — exact replay",
+                "legacy": "Historical — exact replay", "native": "Native — RAW declaration"}
+    policy = header.get("RESTPOL")
+    fields = {"Rest frequency handling": policies.get(str(policy), str(policy or "Unknown"))}
+    cards = ["RESTPOL", "TRNVER", "TRNSHA", "TRNCONF", "RHDIFF", "GRIDMATCH"]
+    warnings = []
+    if header.get("GRIDMATCH") is False:
+        warnings.append("Polarization grids differ")
+    if header.get("TRNCONF") is True:
+        warnings.append("Conflicting polarization identifications")
+    if header.get("RHDIFF"):
+        warnings.append("RAW declarations differ between polarizations")
+    if "FREQ1" in header and "FREQ2" in header and header["FREQ1"] != header["FREQ2"]:
+        warnings.append("Effective REST settings differ")
+    for n, hand in enumerate(("LHC", "RHC"), 1):
+        cards.extend(f"{key}{n}" for key in ("FREQ", "RDECL", "RCHANG", "RDECIS", "RCORR",
+                                             "TRNID", "TRNMAT", "TUNDIFF", "TUNGRID"))
+        transition = header.get(f"TRNID{n}", "Unknown")
+        match = header.get(f"TRNMAT{n}", "Unknown")
+        fields[f"{hand} transition · match"] = f"{transition} · {match}"
+        for key, label in (("RDECL", "Declared REST"), ("FREQ", "Effective REST"), ("RCORR", "Correction")):
+            hz = header.get(f"{key}{n}")
+            value = "Unavailable"
+            if type(hz) in (float, int):
+                value = f"{hz:+.15g} Hz" if key == "RCORR" else f"{hz / 1e6:.6f} MHz"
+            fields[f"{hand} {label}"] = value
+        if transition == "UNKNOWN":
+            warnings.append(f"{hand} unidentified")
+        if header.get(f"RDECIS{n}") == "outside_correction_range":
+            warnings.append(f"{hand} outside correction range")
+        if header.get(f"TUNGRID{n}") is False:
+            warnings.append(f"{hand} incompatible scan grids")
+        if changes := header.get(f"TUNDIFF{n}"):
+            fields[f"{hand} tuning"] = f"Selected scans differing from first tuning · {changes}"
+    if warnings:
+        fields["REST warnings"] = " · ".join(warnings)
+    fields.update({key: str(header[key]) for key in cards if key in header})
+    return fields
+
+
 def original_properties(path):
     """Read only the desktop's relevant header cards, never observation paths."""
     fields = {"OBJECT": "", "EQUINOX": "", "SRC_RA": "", "SRC_DEC": "",
@@ -149,6 +191,7 @@ def original_properties(path):
             for hdu, cards in enumerate((primary, header)):
                 if key in cards:
                     properties[f"HDU {hdu} {key}"] = str(cards[key])
+        properties.update(rest_properties(header))
         return properties
 
 

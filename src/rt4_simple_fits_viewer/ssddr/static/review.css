@@ -254,3 +254,9 @@ dialog dd { margin: 0; }
 #proposals [data-label="edge"] { --label: var(--residual-color); }
 .annotation-strip span, #proposals dt[data-label]::before { background: var(--label); }
 #proposals dt[data-label]::before { content: ''; display: inline-block; width: 10px; height: 10px; margin-right: 5px; }
+
+#rest-help { margin-top: 5px; font-size: 12px; }
+.rest-note, #rest-warning { color: var(--danger); }
+#rest-warning { max-width: 24rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#properties-dialog { width: min(36rem, calc(100vw - 2rem)); overflow-wrap: anywhere; }
+#properties-data { gap: 5px; margin-bottom: 12px; }

@@ -30,6 +30,7 @@ WORKSPACE_TTL = 60 * 60
 @dataclass
 class Start:
     mode: str
+    rest_policy: str
     queued_at: float = field(default_factory=monotonic)
     started_at: float | None = None
     status: str = "queued"
@@ -37,7 +38,7 @@ class Start:
 
     def payload(self):
         wait = None if self.started_at is None else (self.started_at - self.queued_at) * 1000
-        return dict(status=self.status, queue_wait_ms=wait)
+        return dict(status=self.status, rest_policy=self.rest_policy, queue_wait_ms=wait)
 
 
 @dataclass
@@ -88,7 +89,7 @@ class Review:
         completed = workspace.export_block is None
         previously_final = self.metadata.get("completed") or self.metadata.get("needs_finalization", False)
         self.metadata = dict(
-            source=meta.get("source"), utc=meta.get("utc"), mjd=meta.get("mjd"),
+            rest=meta.get("rest"), source=meta.get("source"), utc=meta.get("utc"), mjd=meta.get("mjd"),
             bbcs=meta.get("bbcs", []), pair_count=len(meta.get("pairs", ())),
             selected_bbc={name: row.bbc for name, row in workspace.polarizations.items()},
             calibration_warnings={name: row.calibration_warning for name, row in workspace.polarizations.items()

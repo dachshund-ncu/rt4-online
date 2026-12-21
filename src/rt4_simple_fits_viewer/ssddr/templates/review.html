@@ -49,8 +49,16 @@
               <label id="table-preference"><input id="disable-tables" type="checkbox">Turn calibration off</label>
               <button type="button" id="reset-reduction" class="danger">Reset reduction…</button>
             </div>
+            <label>Rest frequency handling
+              <select id="rest-policy" aria-describedby="rest-help">
+                <option value="legacy_bounded" title="Apply configured historical rest frequencies within approved correction ranges.">Historical — bounded</option>
+                <option value="native" title="Use the rest frequencies declared in the original RAW data.">Native — RAW declaration</option>
+                <option value="legacy_exact" title="Reproduce the historical integer-MHz replacement algorithm.">Historical — exact replay</option>
+              </select>
+            </label>
             <button type="button" id="disable-all" title="Calibrated observations will need to be finalized again">Disable calibration for all observations</button>
           </div>
+          <div id="rest-help"></div>
           <p id="workspace-counts"></p>
           <div id="batch-panel" hidden>
             <div class="workspace-tools">
@@ -107,6 +115,7 @@
         <button id="back-workspace" type="button" class="primary">{{ icon('house-solid') }}Back to workspace</button>
         <span id="observation" class="context-text"></span>
         <button type="button" id="show-proposals" hidden>{{ icon('robot-solid') }}Automatic decisions</button>
+        <button id="rest-warning" type="button" hidden></button>
         <div id="active-tools"></div>
         <div id="view-tabs" class="context-actions" role="group" aria-label="Polarization view">
           <button type="button" id="pairs-tab">{{ icon('rotate-left-solid') }}Return to scan edit</button>
@@ -228,6 +237,7 @@
     <form method="dialog">
       <h2 id="reset-title">Reset reduction?</h2>
       <p id="reset-name"></p>
+      <p id="reset-policy"></p>
       <p>This clears scan decisions, edits, calibration coefficients and the current FITS.
         The uploaded RAW, observing mode and calibration preference will be kept.</p>
       <div class="dialog-actions">

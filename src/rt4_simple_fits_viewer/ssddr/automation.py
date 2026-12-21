@@ -15,6 +15,7 @@ from ncu_salsa_rt4.reduced_product import ReducedProduct
 
 from .archive import write_product
 from .segmentation import CLASS_IDS, load_factory, translate_probabilities
+from .rest import verify_binding
 from .workspace import Fit, POLARIZATIONS, PairDecision, ReviewError, apply_table
 
 
@@ -254,6 +255,7 @@ def run_candidate(directory, producer_release):
         workspace, settings = pickle.load(source)
     with (directory / "review/prepared.pickle").open("rb") as source:
         prepared = pickle.load(source)
+    verify_binding(prepared, workspace)
     product, timings = reduce_automatic(prepared, workspace, settings, checkpoint, progress)
     checkpoint()
     progress("Writing FITS")

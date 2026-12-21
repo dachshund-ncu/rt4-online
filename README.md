@@ -89,9 +89,9 @@ domain. Download responses identify the estimator and domain in
 `RT4-Noise-Window-Reference` headers. These headers preserve existing TXT, CSV
 and ZIP table layouts. Automated clients can persist them with a download.
 
-The migration requires the coordinated NCU-SALSA development source with
-`ncu_salsa_rt4.noise` on `PYTHONPATH` alongside this application's `src`.
-The historical lock is recorded pending approval of a new release pin.
+Use the locked NCU-SALSA v0.3.0 distribution. The [integration report](docs/salsa-0-3-0-integration.md)
+covers the SSDDR rest frequency preference, FITS provenance, archive rules and joint analysis limits.
+See the [changelog](CHANGELOG.md).
 
 
 ## addidtional: ssh tunnel (for researchers)

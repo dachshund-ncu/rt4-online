@@ -4,10 +4,11 @@ from pathlib import Path
 from tarfile import TarError
 from tempfile import TemporaryDirectory
 
-from ncu_salsa_rt4 import ArchiveLimits, ScanSet, programmatic, reduced_fits
+from ncu_salsa_rt4 import ArchiveLimits, ScanSet, load_transition_registry, programmatic, reduced_fits
 from ncu_salsa_rt4._raw_archive import unpack_archive
 from ncu_salsa_rt4.scan import Scan, ScanLoadError
 
+from .rest import DEFAULT_POLICY
 from .workspace import ReviewError
 
 
@@ -33,10 +34,12 @@ def validate_archive(archive: Path):
             raise ReviewError("The RAW archive is invalid, incomplete, or exceeds the supported archive limits.") from exc
 
 
-def prepare_archive(archive: Path, *, on_off=True):
+def prepare_archive(archive: Path, *, on_off=True, rest_policy=DEFAULT_POLICY):
     try:
-        raw = ScanSet(archive, on_off=on_off, archive_limits=ARCHIVE_LIMITS, compact_memory=True)
-        return raw, programmatic.prepare_observation(raw)
+        registry = load_transition_registry()
+        raw = ScanSet(archive, on_off=on_off, archive_limits=ARCHIVE_LIMITS, compact_memory=True,
+                      rest_policy=rest_policy, registry=registry)
+        return raw, programmatic.prepare_observation(raw, rest_policy=rest_policy, registry=registry)
     except ScanLoadError as exc:
         raise ReviewError("A RAW scan is invalid or incomplete. Upload the complete observation archive.") from exc
     except (TarError, ValueError, EOFError) as exc:

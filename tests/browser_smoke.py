@@ -371,7 +371,8 @@ def smoke(browser, url, screenshots, bad_file):
     assert browser.js("return document.querySelector('#active-filename-badge').textContent") == SAMPLES[1].name
     calls = browser.js("return performance.getEntriesByType('resource').filter(e => e.name.includes('/api/')).length")
     browser.click("#open-properties")
-    assert browser.js("return document.querySelector('#header-table-container').textContent.includes('Source name')")
+    properties = browser.js("return document.querySelector('#header-table-container').innerText")
+    assert "Source name" in properties and "Rest frequency handling" in properties and "Unknown" in properties
     browser.key("Escape")
     browser.click("#tab-spectrum")
     browser.until("""

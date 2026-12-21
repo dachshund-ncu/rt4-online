@@ -128,7 +128,8 @@ def controlled(monkeypatch, tmp_path):
         if (directory / "prepare.json").exists():
             path = directory / "review"
             path.mkdir()
-            (path / "metadata.json").write_text(json.dumps(META))
+            tuning = json.loads((directory / "tuning.json").read_bytes())
+            (path / "metadata.json").write_text(json.dumps(dict(META, rest=dict(META["rest"], policy=tuning["rest_policy"]))))
             return 0
         workspace, settings = pickle.loads((directory / "auto.pickle").read_bytes())
         workspace.rhc_unlocked = True
@@ -313,3 +314,18 @@ def test_batch_protects_idle_owner_and_then_expires(controlled, monkeypatch, tmp
     clock[0] += 7200
     assert client.get(URL, headers=headers).json["batch"] is None
     assert not list(tmp_path.rglob("result.fits"))
+
+
+def test_batch_keeps_prepared_policy_and_captures_new_policy(controlled):
+    app, starts, gate = controlled
+    client, headers = open_online(app)
+    first, second = [add(client, headers).json["entry"] for _ in range(2)]
+    assert submit(client, headers, [first], rest_policy="bogus").status_code == 422
+    gate.set()
+    assert submit(client, headers, [first], rest_policy="native").status_code == 202
+    current = completed(client, headers)["updates"][0]["entry"]
+    assert current["rest"]["policy"] == "native"
+    assert submit(client, headers, [current, second], key="replace", replace=True,
+                  rest_policy="legacy_exact").status_code == 202
+    updates = completed(client, headers)["updates"]
+    assert [u["entry"]["rest"]["policy"] for u in updates] == ["native", "legacy_exact"]

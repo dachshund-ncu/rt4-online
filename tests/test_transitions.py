@@ -25,7 +25,12 @@ X_CARDS = dict(MOLECULE=X, FREQ=12178595000, RESTFRQ=12178595000)
 
 @pytest.fixture
 def policy(tmp_path, monkeypatch):
-    document = load_registry().document()
+    # Historical operator policy, independent of the installed archive configuration.
+    document = {
+        M: dict(sub_cat="m_band", frequency_range=[6668518000, 6668518070],
+                accepted_frequencies=[6668518000, 6668518070], legacy_frequencies=[6668518070]),
+        X: dict(sub_cat="x_band", frequency_range=[12178595000, 12178595000]),
+    }
     path = tmp_path / "transitions.yaml"
     monkeypatch.setenv("RT4_ARCHIVE_TRANSITIONS_FILE", str(path))
 
@@ -158,7 +163,7 @@ def test_config_only_shared_band_flags_and_retained_open_session(tree, policy):
     assert original.exists() and flags.read_bytes() == b"first.fits\nhistorical.fits\n"
 
 
-def test_invalid_refresh_and_cold_start(tree, policy):
+def test_invalid_refresh_and_cold_start(policy, tree):
     root, index, _ = tree
     data, apply = policy
     client = pilot_app(tree).test_client()
@@ -277,7 +282,7 @@ def test_new_source_one_shared_list_and_recovery_under_original_registry(app, tr
     assert (folder / "x.fits").exists() and (folder / "m.fits").exists()
 
 
-def test_pending_policy_edit_blocks_publication_until_refreshed(tree, app, policy):
+def test_pending_policy_edit_blocks_publication_until_refreshed(policy, tree, app):
     root, index, band = tree
     data, apply = policy
     flags = Session(app)
@@ -317,3 +322,38 @@ def test_new_source_rejects_competing_lists_for_two_transitions_in_one_band(app,
     groups(user, names)
     assert user.confirm(*ids, sources=names, flags=dict(zip(lists, names, strict=True))).status_code == 422
     assert not (root / "107.29+5.64").exists()
+
+
+@pytest.mark.parametrize("label,band,low,nominal,high", [
+    (M, "m_band", 6652518000, 6668518000, 6684518000),
+    (X, "x_band", 12162595000, 12178595000, 12194595000),
+    ("H2O 22235", "k_band", 22219080000, 22235080000, 22251080000),
+])
+def test_shipped_ranges(tmp_path, monkeypatch, label, band, low, nominal, high):
+    monkeypatch.delenv("RT4_ARCHIVE_TRANSITIONS_FILE", raising=False)
+    assert load_registry().document()[label] == dict(sub_cat=band, frequency_range=[low, high])
+    root = tmp_path / "input"
+    folder = root / "109.871+2.114" / band
+    folder.mkdir(parents=True)
+    index = tmp_path / "index.zip"
+    valid = [low, nominal, nominal + 35, nominal + 70, high]
+    if label == M:
+        valid.append(6668519000)
+    for hz in valid + [low - 1, high + 1]:
+        amended(folder, f"{hz}.fits", MOLECULE=label, FREQ=hz, RESTFRQ=hz, FREQ1=hz, FREQ2=hz)
+    bad = {
+        "case": (dict(MOLECULE=label.lower()), "Unknown molecular"),
+        "unknown": (dict(MOLECULE="OH 1665"), "Unknown molecular"),
+        "conflict": (dict(RESTFREQ=nominal + 1000), "RESTFREQ"),
+        "one": (dict(FREQ1=nominal), "Incomplete"),
+        "two": (dict(FREQ2=nominal), "Incomplete"),
+        "grid": ({"HIERARCH GRIDMATCH": False}, "grid conflict"),
+    }
+    for name, (change, _) in bad.items():
+        amended(folder, name + ".fits", **(dict(MOLECULE=label, FREQ=nominal, RESTFRQ=nominal) | change))
+    assert refresh(root, index)["candidate_files"] == len(valid)
+    review = {Path(r["path"]).stem: str(r["reasons"]) for r in document(index, "review")["files"]}
+    for hz in (low - 1, high + 1):
+        assert "outside configured range" in review[str(hz)]
+    for name, (_, reason) in bad.items():
+        assert reason in review[name]

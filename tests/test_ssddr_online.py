@@ -17,7 +17,8 @@ from rt4_simple_fits_viewer import ssddr
 from rt4_simple_fits_viewer.ssddr import calibration_tables, review_routes, worker
 
 
-META = dict(source="example", utc="2018-01-01T00:00:00", mjd=58119.0, channels=4096,
+REST = dict(policy="legacy_bounded", digest="mock", version="2.0", observation="prepared")
+META = dict(rest=REST, source="example", utc="2018-01-01T00:00:00", mjd=58119.0, channels=4096,
             pairs=[dict(id=f"prepared.{i}", number=i + 1, members=[]) for i in range(2)],
             bbcs=[dict(slot=slot, hardware=slot, rest_mhz=6668.5) for slot in (1, 2, 3)],
             compatible=[[left, right] for left in (1, 2, 3) for right in (1, 2, 3)])
@@ -29,11 +30,13 @@ def online(monkeypatch, tmp_path, request):
 
     def worker(directory, _astronomy_dir, *, operation):
         if operation == "prepare":
-            assert sorted(path.name for path in directory.iterdir()) == ["mode.txt", "observation.tar.bz2"]
-            assert (directory / "mode.txt").read_text(encoding="ascii") == "on-off"
+            assert sorted(path.name for path in directory.iterdir()) == ["observation.tar.bz2", "tuning.json"]
+            tuning = json.loads((directory / "tuning.json").read_bytes())
+            assert tuning["mode"] == "on-off"
             output = directory / "review"
             output.mkdir()
-            (output / "metadata.json").write_text(json.dumps(META), encoding="utf-8")
+            meta = dict(META, rest=dict(REST, policy=tuning["rest_policy"]))
+            (output / "metadata.json").write_text(json.dumps(meta), encoding="utf-8")
         else:
             if blocked.is_set():
                 assert resume.wait(5)
@@ -134,7 +137,9 @@ def test_rejected_baseline_keeps_committed_fit_and_stack(online, monkeypatch, ex
 def test_defaults_override_stage_order_and_removed_replay(online):
     app, _, _, _ = online
     client, headers = open_online(app)
-    assert b'replay' not in client.get("/").data
+    page = client.get("/").text
+    assert "Historical — exact replay" in page
+    assert "replay" not in page.replace("Historical — exact replay", "")
     assert client.post("/reduce").status_code == 404
     assert prepare(client, {}).status_code == 403
     state = prepare(client, headers).json["state"]
@@ -674,3 +679,21 @@ def test_pending_preparations_follow_bulk_and_reset(online, reset_running):
     for item in reset:
         fresh = wait_start(client, headers, item).json["entry"]
         assert fresh["job"] is None and not fresh["prepared"] and not fresh["automatic_calibration"]
+
+
+def test_rest_preference_is_per_preparation(online):
+    app, *_ = online
+    client, headers = open_online(app)
+    item = add(client, headers).json["entry"]
+    for bad in ("legacy", "", None, [], 1):
+        assert call(client, headers, item, "open", rest_policy=bad).status_code == 422
+    for policy in ("legacy_bounded", "native", "legacy_exact"):
+        options = {} if policy == "legacy_bounded" else {"rest_policy": policy}
+        reply = call(client, headers, item, "open", **options)
+        assert reply.json["entry"]["job"]["rest_policy"] == policy
+        state = wait_start(client, headers, item).json["state"]
+        assert state["rest"]["policy"] == policy
+        restored = call(client, headers, state, "open", rest_policy="native").json["state"]
+        assert restored["rest"] == state["rest"]
+        item = call(client, headers, state, "reset").json["entry"]
+        assert not item["prepared"] and "rest" not in item

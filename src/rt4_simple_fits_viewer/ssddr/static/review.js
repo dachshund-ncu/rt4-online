@@ -3,6 +3,47 @@ import {SpectrumPlot} from './review_plot.js';
 
 const $ = id => document.getElementById(id);
 const form = $('archive-form');
+const restPolicy = $('rest-policy');
+const policyKey = 'ssddr-rest-policy';
+const policyName = value => [...restPolicy.options].find(option => option.value === value)?.text ?? 'Unknown';
+try {
+    const saved = localStorage.getItem(policyKey);
+    if ([...restPolicy.options].some(option => option.value === saved)) restPolicy.value = saved;
+} catch { /* Storage is optional. */ }
+function describePolicy() {
+    $('rest-help').textContent = restPolicy.selectedOptions[0].title +
+        ' Applies to new preparations. Reset an existing reduction to change its policy.';
+}
+describePolicy();
+restPolicy.addEventListener('change', () => {
+    describePolicy();
+    try { localStorage.setItem(policyKey, restPolicy.value); } catch { /* Keep this page’s selection. */ }
+});
+
+function restDetails(item) {
+    const hands = ['LHC', 'RHC'].map(pol => item.bbcs.find(b => b.slot === item.selected_bbc[pol]));
+    const [left, right] = hands;
+    const warnings = [];
+    const fields = [['Rest frequency handling', policyName(item.rest?.policy)]];
+    if (item.rest) fields.push(['Registry version', item.rest.version], ['REST reference', 'First scan']);
+    hands.forEach((bbc, index) => {
+        if (!bbc?.rest) return;
+        const pol = index ? 'RHC' : 'LHC';
+        const r = bbc.rest;
+        const mhz = value => value == null ? 'Unavailable' : value.toFixed(6) + ' MHz';
+        fields.push([pol + ' transition', r.label + ' · ' + r.match],
+            [pol + ' declared REST', mhz(r.declared_mhz)], [pol + ' effective REST', mhz(bbc.rest_mhz)],
+            [pol + ' correction', (r.correction_hz > 0 ? '+' : '') + r.correction_hz + ' Hz'],
+            [pol + ' laboratory reference', mhz(r.laboratory_hz == null ? null : r.laboratory_hz / 1e6)]);
+        if (r.declared_label !== r.label) fields.push([pol + ' declared transition', r.declared_label]);
+        for (const warning of r.warnings) warnings.push(pol + ' · ' + warning);
+    });
+    if (left && right) {
+        if (left.rest?.label !== right.rest?.label) warnings.push('Conflicting polarization transitions');
+        if (left.rest_mhz !== right.rest_mhz) warnings.push('Different effective REST settings');
+    }
+    return {fields, warnings};
+}
 const review = form.action;
 const openViewer = $('open-viewer');
 let product, expiryTimer;
@@ -227,6 +268,15 @@ function paintArchive() {
             hint.textContent = item.automatic.error;
             line.cells[4].append(hint);
         }
+        if (item.prepared) {
+            const issues = restDetails(item).warnings;
+            if (issues.length) {
+                const warning = document.createElement('div');
+                warning.className = 'rest-note';
+                warning.textContent = '⚠ ' + issues.join(' · ');
+                line.cells[4].append(warning);
+            }
+        }
         const warnings = Object.keys(item.calibration_warnings || {});
         if (warnings.length) {
             const warning = $('archive-calibration-warning').content.firstElementChild.cloneNode(true);
@@ -284,6 +334,10 @@ function paintControls() {
     $('work-title').textContent = combined ? 'Final spectra' : scan ? `${pol} · Pair ${selected().number}` : `${pol} · Stack summary`;
     $('view-tabs').hidden = mode !== 'final';
     $('properties').hidden = !combined;
+    const issues = restDetails(state).warnings;
+    $('rest-warning').hidden = !issues.length;
+    $('rest-warning').textContent = '⚠ ' + issues[0] + (issues.length > 1 ? ' …' : '');
+    $('rest-warning').title = issues.join('\n');
     $('end-reduction').hidden = !combined;
     for (const button of stages) {
         const stage = button.dataset.stage;
@@ -501,12 +555,12 @@ function calibrationEpochMessage(item, name) {
 function scanInputs() {
     const prefix = `${state.id}/${pol}`;
     const id = `${prefix}/${pair}`;
-    const signature = JSON.stringify([row().bbc, fitStatus(), decision().edits]);
+    const signature = JSON.stringify([state.rest, row().bbc, fitStatus(), decision().edits]);
     const order = row().order.map(id => {
         const {fit, edits} = row().decisions[id];
         return [id, fit, edits];
     });
-    const stack = JSON.stringify([row().bbc, order]);
+    const stack = JSON.stringify([state.rest, row().bbc, order]);
     return {prefix, id, signature, stack};
 }
 
@@ -1021,7 +1075,7 @@ form.addEventListener('submit', async event => {
     message('');
     try {
         const result = await callEntry(item, 'open', {
-            mode: item.observing_mode, automatic_calibration: item.automatic_calibration,
+            mode: item.observing_mode, rest_policy: restPolicy.value, automatic_calibration: item.automatic_calibration,
         });
         if (result.state) {
             if (openWhenReady === item.id && selectedEntry === item.id && workspaceVisible && !busy) {
@@ -1323,6 +1377,7 @@ $('reset-reduction').addEventListener('click', async () => {
     if (!item || busy) return;
     const dialog = $('reset-dialog');
     $('reset-name').textContent = item.filename;
+    $('reset-policy').textContent = 'Next preparation will use ' + restPolicy.selectedOptions[0].text + '.';
     dialog.returnValue = 'cancel';
     dialog.showModal();
     await new Promise(resolve => dialog.addEventListener('close', resolve, {once: true}));
@@ -1507,8 +1562,10 @@ $('menu-members').addEventListener('click', async () => {
 function showProperties() {
     const item = activeEntry();
     if (!item?.prepared) return;
+    const details = restDetails(item);
     const fields = [['Source', item.source], ['Archive', item.filename], ['Date (UTC)', item.utc], ['MJD', item.mjd],
         ['Observing mode', observingLabel(item.observing_mode)], ['Pairs', item.pair_count],
+        ...details.fields, ...details.warnings.map(issue => ['Warning', issue]),
         ...item.bbcs.map(bbc => [`BBC ${bbc.slot}`, `${bbc.rest_mhz} MHz · ${bbc.velocity_kms} km/s`])];
     $('properties-data').replaceChildren(...fields.flatMap(([label, value]) => {
         const dt = document.createElement('dt'), dd = document.createElement('dd');
@@ -1516,6 +1573,7 @@ function showProperties() {
     }));
     $('properties-dialog').showModal();
 }
+$('rest-warning').addEventListener('click', showProperties);
 $('properties').addEventListener('click', showProperties);
 $('menu-properties').addEventListener('click', showProperties);
 document.addEventListener('viewer-theme', () => {

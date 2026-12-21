@@ -191,3 +191,74 @@ def test_binary_reservation_admission_and_response_lifetime():
     assert mutation(client, "/close_dataset").status_code == 303
     assert upload(client, SAMPLES[0]).status_code == 303
     assert client.get(url, headers=ARRAYS).status_code == 404
+
+
+@pytest.mark.parametrize("explicit,first,second,native_error", [
+    (False, 6668518000, 6668518070, None),
+    (False, 6668518000, 6668519000, "transition_mismatch"),
+    (False, 6668518070, 6668519000, "transition_mismatch"),
+    (True, 6668518000, 6668518070, "transition_mismatch"),
+    (True, 6668518000, 6668519000, "transition_mismatch"),
+    (True, 6668518070, 6668519000, "transition_mismatch"),
+])
+def test_rest_compatibility_for_one_molecule(tmp_path, explicit, first, second, native_error):
+    def observation(hz):
+        hands = dict(FREQ1=hz, FREQ2=hz) if explicit else {}
+        return amended(tmp_path, f"{hz}.fits", MOLECULE="CH3OH 6668", FREQ=hz, RESTFRQ=hz, **hands)
+
+    check_layouts([observation(first), observation(second)], native_error,
+                  "incompatible_grid" if native_error else None)
+
+
+def check_layouts(paths, native_error, matrix_error):
+    client = create_app(paths, {"TESTING": True}).test_client()
+    manifest = client.get(dataset_url(client)).json
+    for query, error in (({"layout": "native"}, native_error), ({}, matrix_error)):
+        with client.get(manifest["dynamic_url"], query_string=query, headers=ARRAYS) as result:
+            if error:
+                assert result.status_code == 422 and result.json["error"]["code"] == error
+            else:
+                assert result.status_code == 200
+    for item in manifest["observations"]:
+        with client.get(item["spectrum_url"], headers=ARRAYS) as result:
+            assert result.status_code == 200
+
+
+def test_rest_properties_are_recorded_not_inferred(tmp_path):
+    from rt4_simple_fits_viewer.datasets import original_properties
+
+    old = original_properties(SAMPLES[0])
+    assert old["Rest frequency handling"] == "Unknown"
+    assert old["LHC Declared REST"] == "Unavailable" and "TRNID1" not in old
+    path = amended(tmp_path, RESTPOL="native", TRNCONF=True, FREQ1=6668519000, FREQ2=6668518000,
+                   TRNID1="ch3oh_6668", TRNID2="UNKNOWN", RDECL1=6668519000, RCORR1=0,
+                   TRNMAT1="range", TUNDIFF2=4, TUNGRID2=False)
+    fields = original_properties(path)
+    assert fields["LHC Effective REST"] == "6668.519000 MHz"
+    assert fields["RHC Effective REST"] == "6668.518000 MHz"
+    assert fields["LHC Correction"] == "+0 Hz" and fields["RHC Correction"] == "Unavailable"
+    assert fields["TRNID1"] == "ch3oh_6668" and fields["TRNMAT1"] == "range"
+    assert "Conflicting" in fields["REST warnings"] and "RHC incompatible" in fields["REST warnings"]
+    assert "RHC unidentified" in fields["REST warnings"] and "4" in fields["RHC tuning"]
+
+
+@pytest.mark.parametrize("change,native_error", [
+    ("channel_count", None),
+    ("shift", None),
+    ("hands", "incompatible_grid"),
+    ("water", "transition_mismatch"),
+])
+def test_native_vs_matrix_grid_requirements(tmp_path, change, native_error):
+    path = tmp_path / "second.fits"
+    with fits.open(SAMPLES[0]) as hdus:
+        table = hdus[1]
+        if change == "channel_count":
+            table.data = table.data[:1024].copy()
+        elif change == "shift":
+            table.header["DOPP_VTO"] += 1
+        elif change == "hands":
+            table.header.update(FREQ1=table.header["FREQ"], FREQ2=table.header["FREQ"] + 1000)
+        else:
+            table.header.update(MOLECULE="H2O 22235", FREQ=22235080000, RESTFRQ=22235080000)
+        hdus.writeto(path)
+    check_layouts([SAMPLES[0], path], native_error, native_error or "incompatible_grid")
