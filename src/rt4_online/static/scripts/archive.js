@@ -105,6 +105,8 @@ function renderAliasSummary(article, selected, kind) {
     ];
     const mismatches = selected.reduce((sum, item) => sum + item.filename_mismatches, 0);
     if (mismatches) fields.push(["Filename labels differing from OBJECT", [mismatches.toLocaleString("en")]]);
+    const declarations = selected.reduce((sum, item) => sum + item.molecule_mismatches, 0);
+    if (declarations) fields.push(["Historical MOLECULE declarations differing from transition", [declarations.toLocaleString("en")]]);
     article.querySelector("dl").replaceChildren(...fields.map(([title, list]) => {
         const div = document.createElement("div");
         div.append(node("dt", title), node("dd", list.map(v => v ?? "Unavailable").join(", ") || "Unavailable"));

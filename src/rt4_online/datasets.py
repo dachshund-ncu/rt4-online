@@ -19,6 +19,7 @@ from ncu_salsa_rt4.noise import (
 )
 
 from .archive import ArchiveMember, ArchiveMemberError, FILENAME_MISMATCH
+from .transitions import MOLECULE_MISMATCH
 
 STORAGE_FULL = (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC))
 
@@ -37,6 +38,7 @@ class Dataset:
     _spectra: tuple[FitsSpectrum, ...]
     export_source_label: str
     noise_estimator: str = POOLED_NOISE
+    archive_transition: str | None = None
     _desktop_noise_cache: dict = field(default_factory=dict, init=False, repr=False, compare=False)
 
     common_channel_count: int = field(init=False)
@@ -231,6 +233,7 @@ def _decode_dataset(sources, sizes, max_samples, reservation, directory, noise_e
     salsa_estimator = POOLED_NOISE if noise_estimator == POOLED_NOISE else LEGACY_SALSA_FITS_RMS
     total_samples = 0
     spectra = []
+    transitions = set()
     for source, size in zip(sources, sizes):
         local = isinstance(source, Path)
         filename = source.name if local else source.filename.rsplit("/", 1)[-1]
@@ -280,6 +283,25 @@ def _decode_dataset(sources, sizes, max_samples, reservation, directory, noise_e
         if isinstance(source, ArchiveMember) and source.differing_label is not None:
             spectrum.viewer_properties["Filename label"] = source.differing_label
             spectrum.viewer_properties["Archive provenance"] = FILENAME_MISMATCH
+        identification = source.transition if isinstance(source, ArchiveMember) else None
+        if identification:
+            if (spectrum._rest_frequency_hz != identification.rest_frequency_hz
+                    or spectrum.viewer_properties["MOLECULE"] != identification.molecule):
+                raise ArchiveMemberError(f"Archive member {name} disagrees with the indexed transition evidence.")
+            transitions.add((identification.name, identification.policy, identification.registry_digest))
+            hz = identification.rest_frequency_hz
+            spectrum.viewer_properties.update({
+                "Identified transition": identification.name,
+                "Original MOLECULE": identification.molecule,
+                "Rest frequency": f"{int(hz) if hz == int(hz) else hz} Hz",
+                "Identification": identification.method,
+                "Identification policy": identification.policy,
+                "Archive registry SHA-256": identification.registry_digest,
+            })
+            if identification.name != identification.molecule:
+                spectrum.viewer_properties["Diagnostic"] = MOLECULE_MISMATCH
+        else:
+            transitions.add(None)
         spectrum.fits_original_fname = name
         spectrum.fits_input = None
         if max_samples is not None:
@@ -291,4 +313,8 @@ def _decode_dataset(sources, sizes, max_samples, reservation, directory, noise_e
         spectra.append(spectrum)
     export_source_label = spectra[-1].sourcename
     spectra.sort(key=lambda spectrum: spectrum.mjd)
-    return Dataset(uuid4().hex, tuple(uuid4().hex for _ in spectra), tuple(spectra), export_source_label, noise_estimator)
+    if len(transitions) != 1:
+        raise ViewerError("transition_mismatch", "Select one archive transition and registry generation.")
+    verified = transitions.pop()
+    return Dataset(uuid4().hex, tuple(uuid4().hex for _ in spectra), tuple(spectra), export_source_label,
+                   noise_estimator, archive_transition=verified[0] if verified else None)

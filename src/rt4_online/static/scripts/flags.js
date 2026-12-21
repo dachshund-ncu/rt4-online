@@ -81,7 +81,8 @@ const observationFlags = (() => {
             box.name = "excluded";
             box.value = item.id;
             box.checked = item.excluded;
-            row.append(box, `${index + 1} · ${item.filename} · ${item.source} · ${item.unit_label}${item.archived ? " · Archived flag" : ""}`);
+            const rest = item.rest_frequency_hz ? " · " + item.rest_frequency_hz + " Hz" : "";
+            row.append(box, `${index + 1} · ${item.filename} · ${item.source}${rest} · ${item.unit_label}${item.archived ? " · Archived flag" : ""}`);
             rows.append(row);
         });
         list.append(rows);

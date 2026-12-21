@@ -21,7 +21,7 @@ from .archive import (ArchiveFile, FLAG_FILENAME, SOURCE, approved_dataset,
 from .archive_live import (band_folder, fingerprint, inventory_digest, metadata, paths,
                            publication_lock)
 from .archive_pilot import dataset_id, walk
-from .transitions import load_registry, published_registry, valid_sub_cat
+from .transitions import IDENTIFICATION_POLICY, load_registry, published_registry, require_policy, valid_sub_cat
 from .datasets import ViewerError
 from .flags import MAX_FLAG_BYTES, exclusions
 
@@ -99,8 +99,13 @@ def recover(root, index, parent):
         pending = json.load(stream)
     if pending["root"] != str(root) or index.is_symlink():
         raise ValueError("Flag journal root mismatch")
+    require_policy(pending)
     with ZipFile(index) as zipped:
-        committed = metadata(zipped, root).get("flag_transaction") == pending["transaction"]
+        info = metadata(zipped, root)
+        require_policy(info)
+        if info["transition_digest"] != pending["transition_digest"]:
+            raise ValueError("Flag transaction and index use different registry snapshots.")
+        committed = info.get("flag_transaction") == pending["transaction"]
     if not committed:
         if fingerprint(index.stat(follow_symlinks=False)) != pending["index"]:
             raise ValueError("Index changed outside flag publication")
@@ -269,7 +274,7 @@ def validate_selection(old, info, archive, source, band):
             stale()
         entry = json.loads(old.read(f"datasets/{key}.json"))
         validate_entry(entry, live=True)
-        current = approved_dataset(archive.root, entry, {})
+        current = approved_dataset(archive.root, entry, {}, registry=registry)
         if (entry["dataset_id"] != key or current.source_label != part.source_label
                 or current.transition_label != part.transition_label or current.members != part.members
                 or current.flag_file != part.flag_file or part.location != band.parts
@@ -324,7 +329,8 @@ def publish_flags(archive, flags):
             info["changed_band"] = str(band)
             stage_index(old, target, info, band, updates, transaction)
 
-        pending = dict(transaction=transaction, root=str(root), index=version, files=records)
+        pending = dict(transaction=transaction, root=str(root), index=version, files=records,
+                       identification_policy=IDENTIFICATION_POLICY, transition_digest=info["transition_digest"])
         journal = journal_path(index)
         if band_inventory(root, band, scopes)[0] != digest or fingerprint(index.stat(follow_symlinks=False)) != version:
             stale()
@@ -332,6 +338,8 @@ def publish_flags(archive, flags):
             with directory(root, folder) as fd:
                 if not os.path.samestat(identity, os.fstat(fd)) or read_current(fd) != (raw, mode):
                     stale()
+        if load_registry().digest != info["transition_digest"]:
+            stale()
         atomic_bytes(parent, journal.name, json.dumps(pending).encode())
         try:
             for folder, result in writes.items():

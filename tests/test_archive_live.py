@@ -128,7 +128,7 @@ def test_discovery_conflicts_and_allowlist(tree, tmp_path):
     assert stats["candidate_files"] == 5 and stats["review_files"] == 3
     review = document(index, "review")
     issues = {Path(r["path"]).name: str(r["reasons"]) for r in review["files"]}
-    assert "Incorrect archive subdirectory" in issues["wrong.fits"] and "Unknown molecular" in issues["unknown.fits"]
+    assert "Incorrect archive subdirectory" in issues["wrong.fits"] and "Expected m_band" in issues["unknown.fits"]
     assert "wrong_123456.fits" not in issues and "RESTFRQ" in issues["freq.fits"]
     members = document(index, "datasets/" + KEY)["observations"]
     assert next(r for r in members if r["path"].endswith("wrong_123456.fits"))["warnings"] == [

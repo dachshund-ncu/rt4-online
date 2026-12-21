@@ -71,7 +71,7 @@ def test_migration_reuses_cache_and_retains_independent_failures(tree, tmp_path,
     assert before.client.get(before.url).json == manifest
     assert len(Session(app, [KEY, OTHER]).dataset.observation_ids) == 2
     remaining = document(index, "review")["files"]
-    assert all(r["warnings"] == [FILENAME_MISMATCH] for r in remaining)
+    assert all(FILENAME_MISMATCH in r["warnings"] for r in remaining)
     assert {r["path"]: r["reasons"] for r in remaining} == {
         r["path"]: [issue for issue in r["reasons"] if issue != FILENAME_MISMATCH]
         for r in previous if len(r["reasons"]) > 1}
@@ -131,7 +131,7 @@ def test_old_cache_omitted_frame_contradictions(tree, tmp_path, monkeypatch):
     ({"OBJECT": 4}, "OBJECT"), ({"TIME": "2000-01-01"}, "TIME disagrees"),
     ({"DATE-OBS": "invalid"}, "DATE-OBS"), ({"FREQ1": 123}, "Incomplete FREQ1"),
     ({"HIERARCH GRIDMATCH": False}, "Polarization grid conflict"),
-    ({"RESTFRQ": 42}, "RESTFRQ"), ({"MOLECULE": "UNKNOWN"}, "Unknown molecular"),
+    ({"RESTFRQ": 42}, "RESTFRQ"), ({"MOLECULE": None}, "MOLECULE"),
     ({"MOLECULE": "CH3OH 12178", "FREQ": 12178595000, "RESTFRQ": 12178595000},
      "Incorrect archive subdirectory"),
 ])

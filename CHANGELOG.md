@@ -2,6 +2,8 @@
 
 ## 0.5.0 — Unreleased
 
+- The Archive now [identifies transitions by effective FITS rest frequency](docs/archive-frequency-identification-a3-4.md). Historical MOLECULE discrepancies appear in the catalogue, import review and Observation Properties. The first refresh upgrades the live index from cached evidence. Joint operations retain their independent REST and grid tolerances.
+
 - [Historical filename differences](docs/archive-filename-compatibility-a3-3.md) now appear in the live Archive summary and Observation Properties. An ordinary refresh recovers otherwise valid observations and keeps exact basename flags, independent review reasons, upload checks and pinned memberships intact.
 
 - [Historical FITS amplitude units](docs/archive-amplitude-unit-audit-a3-2.md) can be missing alongside a consistent declared unit. Viewer counts, per-hand Properties and exports show incomplete coverage. Conflicting declarations still block joint analysis. Session flags support selecting a compatible subset.

@@ -47,7 +47,7 @@ There is no default archive directory. If you have a configuration file, add `RT
 
 ### Update an existing pilot
 
-For 0.5.0 use the [Dachstud upgrade and rollback instructions](rt4-online-0-5-0-migration.md#dachstud-upgrade). You can keep the original checkout name.
+For 0.5.0 use the [Dachstud upgrade and rollback instructions](rt4-online-0-5-0-migration.md#dachstud-upgrade). You can keep the original checkout name. For [A.3.4](archive-frequency-identification-a3-4.md#production-upgrade), finish pending writes under the old software first. Startup upgrades the live ZIP in place. A downgrade needs a matching v1 index.
 
 After the changes reach the deployment branch, save active products and run the following in the checkout as the serving account. Complete the one-time configuration steps above before restarting. Keep any environment overrides in effect.
 

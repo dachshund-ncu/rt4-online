@@ -165,7 +165,7 @@ def browse(browser, entry, cep, log, screenshots=None):
     print("Catalogue browsing: zero FITS opens, zero sidecar opens and zero revision changes.", flush=True)
 
 
-def open_selected(browser, entry, log, *, integrated=False):
+def open_selected(browser, entry, log, *, integrated=False, rest_conflict=False):
     before = log.read_text()
     browser.js("""
         const posts = [];
@@ -188,8 +188,12 @@ def open_selected(browser, entry, log, *, integrated=False):
     if integrated:
         browser.until("return location.hash === '#viewer'", "The viewer tab did not open")
         switch_frame(browser, "viewer")
-    wait_for(lambda: browser.js("if (!['/', '/viewer'].includes(location.pathname)) return false;" + PLOTS_READY),
-             "Archive dataset did not render", timeout=90)
+    if rest_conflict:
+        browser.until("return document.querySelector('#dynamic-status')?.textContent.includes('compatible FITS rest')",
+                      "Missing REST conflict")
+    else:
+        wait_for(lambda: browser.js("if (!['/', '/viewer'].includes(location.pathname)) return false;" + PLOTS_READY),
+                 "Archive dataset did not render", timeout=90)
     assert browser.js("return JSON.parse(sessionStorage.getItem('archive-posts'))") == [
         ["/archive/open", True, ["csrf", "dataset_id", "revision"], entry["dataset_id"]]]
     assert not browser.js("return sessionStorage.getItem('archive-xhr')")
@@ -644,9 +648,10 @@ def all_live_datasets(browser, args, log):
                 row.hidden !== row.textContent.includes('CH3OH 12178'));
         """)
         search("S252")
-        assert summary()[:4] == ["188.946+0.886", "M", "M", "s252"]
-        assert any(row["path"].startswith("188.946+0.886/x_band/")
-                   for row in json.loads(generation.read("review.json"))["files"])
+        assert summary()[:4] == ["188.946+0.886", "MX", "M", "s252"]
+        browser.click("#band-X")
+        assert summary()[2:4] == ["X", "s252"]
+        assert "Historical MOLECULE" in browser.js("return document.querySelector('#archive article:not([hidden])').innerText")
         search("27.365-0.166")
         assert browser.js("return document.querySelector('#archive-dataset').parentNode.hidden")
         assert browser.js("return !document.querySelector('#archive-union').hidden")
@@ -685,9 +690,28 @@ def all_live_datasets(browser, args, log):
             assert summary()[3:] == [label, keys[label]]
             assert log.read_text() == before
             entry = json.loads(generation.read(f"datasets/{keys[label]}.json"))
-            open_selected(browser, entry, log, integrated=True)
-            assert browser.js("return document.querySelector('#spectrum-chart').scientificPlot.frame.colors.surface === '#fff'")
+            mixed = label == "xcepa"
+            open_selected(browser, entry, log, integrated=True, rest_conflict=mixed)
             check_archived_flags(browser, entry, args.live_root or args.root)
+            if mixed:
+                browser.click("#open-archive-flags")
+                browser.until("return document.querySelectorAll('#archive-flags label').length > 0", "Missing flags")
+                browser.js("""
+                    for (const label of document.querySelectorAll('#archive-flags label')) {
+                        const box = label.querySelector('input');
+                        if (!box.checked && label.textContent.includes('12178595000 Hz')) box.click();
+                    }
+                """)
+                browser.click("#archive-flags button[type=submit]")
+                browser.until(PLOTS_READY, "Historical X-band subset did not render")
+                assert browser.js("return document.querySelector('#observation-options').length") == 133
+                browser.click("#open-properties")
+                text = browser.js("return document.querySelector('#header-table-container').innerText")
+                for value in ("CH3OH 12178", "CH3OH 6668", "12178594730 Hz", "FITS rest frequency",
+                              "Historical MOLECULE declaration differs"):
+                    assert value in text, value
+                browser.key("Escape")
+            assert browser.js("return document.querySelector('#spectrum-chart').scientificPlot.frame.colors.surface === '#fff'")
             if label in recovered:
                 browser.click("#open-properties")
                 text = browser.js("return document.querySelector('#header-table-container').innerText")

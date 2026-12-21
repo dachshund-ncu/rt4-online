@@ -10,13 +10,13 @@ from time import monotonic
 from zipfile import BadZipFile, ZipFile
 
 from .archive import FLAG_FILENAME, SOURCE
-from .archive_live import fingerprint, paths, publication_lock, refresh_lock, refresh_locked
+from .archive_live import fingerprint, metadata, paths, publication_lock, refresh_lock, refresh_locked
 from .archive_matching import stale, writable
 from .archive_sources import directories, position, valid_name
 from .archive_write import atomic_bytes, directory, read_current
 from .datasets import ViewerError
 from .operations import events
-from .transitions import RegistryError, load_registry, published_registry, valid_sub_cat
+from .transitions import IDENTIFICATION_POLICY, RegistryError, load_registry, published_registry, valid_sub_cat
 
 
 LINK_GROUP = 64
@@ -205,6 +205,10 @@ def recover_import(root, index, parent):
         from .archive_replacement import recover
         recover(root, index, parent, pending)
         return
+    registry = published_registry(pending)
+    with ZipFile(index) as zipped:
+        if published_registry(metadata(zipped, root)) != registry:
+            raise RegistryError("Pending import and index use different transition policies.")
     events.warning("Import recovery started transaction=%s", transaction)
     committed = []
     for record in pending["entries"]:
@@ -219,7 +223,6 @@ def recover_import(root, index, parent):
             if [info.st_dev, info.st_ino] == record["file"]:
                 committed.append(record)
                 os.fsync(folder)
-    registry = published_registry(pending) if "transitions" in pending else load_registry()
     finish(root, index, parent, transaction, committed, pending.get("flags", []), registry)
     cleanup_empty(root, pending.get("created", {}))
     linked = {record["id"] for record in committed}
@@ -265,7 +268,8 @@ def publish(archive, inventory, entries, selected, staging, transaction, peer, n
             # One preflight for the complete selection, followed by one index update.
             if refresh_locked(root, index, parent_fd=parent)["published"]:
                 stale()
-            policy = dict(transitions=registry.document(), transition_digest=registry.digest)
+            policy = dict(transitions=registry.document(), transition_digest=registry.digest,
+                          identification_policy=IDENTIFICATION_POLICY)
             if approved:
                 create_folders(root, approved, created, registry)
                 # A crash during preparation can leave empty directories but no links.

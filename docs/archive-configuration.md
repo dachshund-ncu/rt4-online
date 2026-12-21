@@ -40,7 +40,7 @@ Before enabling, check free space and backup policy for the private state direct
 
 For a separate deployment copy, such as a wheel installation with local rules, set the optional environment variable `RT4_ARCHIVE_TRANSITIONS_FILE` to its absolute path for **every** launcher and refresh process. This variable is environment-only. No registry setting is needed in `archive.conf`. Use the same path for the lifetime of the process. Changing its contents takes effect on refresh.
 
-Each top-level key is the **exact HDU 1 MOLECULE string**, including case and internal spacing. Quote the key. An entry has the following fields.
+Each top-level key is the **canonical archive transition ID and display label**. Quote the key and preserve its spelling to retain dataset IDs. An entry has the following fields.
 
 | Field | Rule |
 | --- | --- |
@@ -53,13 +53,15 @@ A nonempty YAML mapping is required. Duplicate keys, unknown fields, missing pro
 
 The shipped policy uses inclusive ±16 MHz ranges without either optional list.
 
-| Exact MOLECULE | Directory | Lower Hz | Upper Hz |
+| Canonical transition | Directory | Lower Hz | Upper Hz |
 | --- | --- | ---: | ---: |
 | CH3OH 6668 | m_band | 6652518000 | 6684518000 |
 | CH3OH 12178 | x_band | 12162595000 | 12194595000 |
 | H2O 22235 | k_band | 22219080000 | 22251080000 |
 
-These are archive admission ranges. SALSA independently identifies RAW settings and applies any permitted corrections before writing the FITS. The archive checks the effective setting against the exact label and all supplied rest cards. An original RAW declaration in RDECL1 or RDECL2 describes provenance and can differ from the effective setting.
+These are archive admission ranges. SALSA independently identifies RAW settings and applies any permitted corrections before writing the FITS. The archive compares all supplied rest cards with HDU 1 `FREQ` in Hz. With valid metadata, the setting must match exactly one inclusive range and its optional discrete list. A legacy restriction can then veto polarization-specific settings. The required directory is checked last. Missing or malformed mandatory metadata still blocks admission.
+
+An overlap warning names both entries and a shared frequency. Resolve it by separating the bounds or permitted settings. A shared endpoint counts. Every ambiguous setting stays in review even if only one directory or MOLECULE matches. Unambiguous settings remain usable. A different original MOLECULE produces a diagnostic and remains available in Properties. An original RAW declaration in RDECL1 or RDECL2 describes provenance and can differ from the effective setting.
 
 The following historical example demonstrates the optional lists for an operator who needs two discrete settings.
 
@@ -75,7 +77,7 @@ Only this example excludes intermediate settings and limits the higher value to 
 
 ## Adding a transition
 
-1. Confirm the exact declaration, authorized rest setting or bounds and intended directory from the scientific evidence. Inspect a representative observation and check the existing source and flag scope.
+1. Confirm the canonical identifier, authorized rest setting or bounds and intended directory from the scientific evidence. Inspect a representative observation and check the existing source and flag scope.
 2. Add a top-level entry to the registry. For a singleton range, use equal endpoints. This example would restrict the existing water entry, so avoid adding it twice.
 
    ```yaml
@@ -92,25 +94,25 @@ Only this example excludes intermediate settings and limits the higher value to 
 
 4. Run `./start_archive.sh refresh` or wait for the next scheduled scan. Check the counts and `review.json` in the index. Re-enter **Archive** to see the new generation. For a pending import choose **Refresh review**, check the new destination and confirm again.
 
-No code edit or process restart is necessary for a rule change. The archive checks RT4 `FREQ` in Hz against the policy. `FRQ_BEG`, `FRQ_MID`, `FRQ_END` and bandwidth cannot substitute for it. Supplied rest cards in either HDU must agree with the extension setting within SALSA's existing 10⁻⁵ Hz comparison. The extension requires a complete `FREQ1` and `FREQ2` pair when either appears. The independent SALSA, FITS structure, grid, time, unit and source checks still apply. The registry does not identify lines, calibrate samples or infer frames. Review preserves K and Jy declarations.
+No code edit or process restart is necessary for a rule change. The archive checks RT4 `FREQ` in Hz against the policy. `FRQ_BEG`, `FRQ_MID`, `FRQ_END` and bandwidth cannot substitute for it. Supplied rest cards in either HDU must agree with the extension setting within SALSA's existing 10⁻⁵ Hz comparison. The extension requires a complete `FREQ1` and `FREQ2` pair when either appears. The independent SALSA, FITS structure, grid, time, unit and source checks still apply. An archive line match grants no numerical compatibility. The viewer keeps the original rest settings, velocity grids and frames. Review preserves K and Jy declarations.
 
 ## Source collections
 
 [Unified source loading](archive-unified-source-loading-a3-1.md) needs no new setting. Keep existing dataset IDs, approval digests, archive paths and write permissions. Enable-all and explicit allowlists still operate on the original entries. The browser combines only accessible aliases from one directory, band and verified transition. It searches all their labels without changing the default scientific selection.
 
-Existing live ZIPs remain readable. The next ordinary refresh adds indexed exclusion counts, reusing cached scientific validation where possible. Older summaries with a sidecar can omit the count until then. No manifest regeneration or reimport is needed. Finish any pending flag transaction under the version that created it before downgrading.
+[A.3.4 migration](archive-frequency-identification-a3-4.md#production-upgrade) reads the old ZIP during refresh and publishes `rt4-live-index-v2`. Finish pending transactions with the originating application first. Use the existing state directory, registry, ZIP and allowlists. Direct viewer startup needs the upgraded ZIP. No manifest regeneration or reimport is needed.
 
 [A.3.3 filename compatibility](archive-filename-compatibility-a3-3.md#production-upgrade) also takes effect on startup or refresh. Keep the existing ZIP. For each cached filename discrepancy, the first pass checks both headers for frame declarations missing from the old cache. The refresh log reports this work as `cached_frame_checks`, separately from newly decoded spectra. Check the new per-OBJECT IDs if using an explicit allowlist. The managed launcher enables all eligible entries.
 
 ## Sharing a band
 
-Different transitions may use the same `sub_cat`. Observations stay at `<source>/<sub_cat>/<filename>`. The dataset ID still hashes the exact OBJECT and MOLECULE pair. A band has a **Transition** selector when it contains multiple verified transitions. **Object filter** selects one or more original labels within that transition. Each opens its own membership, native grid and exports. The catalogue shows actual rest settings from the observations.
+Different transitions may use the same `sub_cat`. Observations stay at `<source>/<sub_cat>/<filename>`. The dataset ID hashes the exact OBJECT paired with the canonical transition. A band has a **Transition** selector when it contains multiple verified transitions. **Object filter** selects one or more original labels within that transition. Each opens its own membership, native grid and exports. The catalogue shows actual rest settings from the observations.
 
 A band-level `flagged_obs.dat` is shared across transitions, including those with no current matches. Exact, case-sensitive basenames determine exclusions. A new band can receive one reviewed original list. Existing lists remain in place. Read [ingestion and recovery](archive-ingestion.md) before publishing.
 
 ## Refresh, migration and recovery
 
-The registry SHA-256 covers validated settings serialized as compact sorted JSON. List order, mapping order, comments, whitespace and equivalent integral numbers do not invalidate a generation. `index.json` carries the document under `transitions` and its `transition_digest` together with the catalogue. Review and publication use the registry for that generation.
+The registry SHA-256 covers validated settings serialized as compact sorted JSON. List order, mapping order, comments, whitespace and equivalent integral numbers do not invalidate a generation. `index.json` carries the document under `transitions` and its `transition_digest` together with the catalogue. The separate `identification_policy` field records `fits-rest-frequency-v1`. Its change forces reclassification even with an identical registry digest. Review, publication and journal recovery check the generation's policy and registry. A journal from a different policy blocks recovery. Keep the original ZIP and journal intact and use the originating software to finish recovery before upgrading.
 
 Every refresh reevaluates policy against cached FITS declarations independently of SALSA results. It decodes new or changed observations and retries unreadable ones. An older ZIP without a digest migrates on its next refresh. Known policy-only errors are separated from independent checks. Older rejected records with uncertain provenance are decoded again. A changed `sub_cat` sends misplaced observations to review. Removing a rule withdraws those datasets from new opens. Both changes leave original bytes and already opened scientific revisions intact.
 

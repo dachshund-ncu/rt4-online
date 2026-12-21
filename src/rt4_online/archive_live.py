@@ -20,10 +20,11 @@ from .archive import (ArchiveConfigError, FILENAME_MISMATCH, FLAG_FILENAME, SOUR
                       approved_dataset, has_text, validate_entry)
 from .archive_pilot import (associate_flags, cached_source_frames, dataset_id, group_observations,
                             read_observation, read_sidecar, walk)
-from .transitions import load_registry, published_registry, valid_sub_cat
+from .transitions import IDENTIFICATION_POLICY, load_registry, published_registry, valid_sub_cat
 
 
-SCHEMA = "rt4-live-index-v1"
+LEGACY_SCHEMA = "rt4-live-index-v1"
+SCHEMA = "rt4-live-index-v2"
 DATASET_ID = re.compile(r"rt4-v1-[0-9a-f]{64}")
 
 
@@ -178,12 +179,7 @@ def scan(directory, stage, previous, registry, migrating):
     def classified():
         # Recompute registry and location checks even for previously withheld rows.
         for name, item in cache.items():
-            row = item["row"]
-            if "mjd_utc" in row:
-                issues = list(registry.issues(row["header"], name.split("/", 2)[1]))
-                if issues:
-                    row = dict(row, reasons=row["reasons"] + issues)
-            yield row
+            yield registry.classify(item["row"], name.split("/", 2)[1])
 
     entries, rejected = group_observations(classified(), locations)
     # Capture discovery inputs before association adds derived review issues.
@@ -205,9 +201,11 @@ def scan(directory, stage, previous, registry, migrating):
     return cache, candidates, review, stats, auxiliary, flag_stats
 
 
-def metadata(zipped, root):
+def metadata(zipped, root, *, upgrading=False):
     info = json.loads(zipped.read("index.json"))
-    if info["schema"] != SCHEMA or info["root"] != str(root):
+    if info["schema"] == LEGACY_SCHEMA and not upgrading:
+        raise ArchiveConfigError("Run rt4-archive-refresh to migrate the live index.")
+    if info["schema"] not in (SCHEMA, LEGACY_SCHEMA) or info["root"] != str(root):
         raise ArchiveConfigError("Live index schema or archive root mismatch.")
     return info
 
@@ -238,6 +236,7 @@ def publish(target, root, cache, entries, review, stats, auxiliary, registry):
             write("cache.json", cache)
             write("review.json", review)
             write("index.json", {"schema": SCHEMA, "root": str(root), "stats": stats, "auxiliary": auxiliary,
+                                 "identification_policy": IDENTIFICATION_POLICY,
                                  "transition_digest": registry.digest, "transitions": registry.document(),
                                  "inventory": {k: inventory_digest(v) for k, v in by_band.items()},
                                  "generated_utc": datetime.now(timezone.utc).isoformat(), "datasets": listing})
@@ -319,8 +318,10 @@ def refresh_locked(root, index, *, parent_fd=None, registry=None, replacement=No
     if stream:
         with stream, ZipFile(stream) as zipped:
             version = fingerprint(os.fstat(stream.fileno()))
-            info = metadata(zipped, root)
+            info = metadata(zipped, root, upgrading=not pinned and replacement is None)
             previous = json.loads(zipped.read("cache.json"))
+            if (pinned or replacement is not None) and published_registry(info) != registry:
+                raise ArchiveConfigError("Transition policy changed during publication.")
 
     with TemporaryDirectory(dir=index.parent, prefix=".refresh-") as scratch:
         directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -339,7 +340,8 @@ def refresh_locked(root, index, *, parent_fd=None, registry=None, replacement=No
                 if registry.digest != replacement["transition_digest"]:
                     raise ArchiveConfigError("Transition registry changed during replacement.")
                 validate_generation(entries, stats, auxiliary, info, replacement)
-            changed = (cache != previous or auxiliary != info.get("auxiliary")
+            changed = (info.get("schema") != SCHEMA or info.get("identification_policy") != IDENTIFICATION_POLICY
+                       or cache != previous or auxiliary != info.get("auxiliary")
                        or any("excluded_count" not in item for item in info.get("datasets", {}).values())
                        or registry.digest != info.get("transition_digest")
                        or registry.document() != info.get("transitions"))
@@ -447,7 +449,8 @@ class LiveArchive:
                 if (entry["dataset_id"] != key or dataset_id(entry["object"], entry["transition"]) != key
                         or entry["object"] != summary["object"] or entry["transition"] != summary["transition"]):
                     raise ArchiveConfigError("Live dataset ID mismatch.")
-                choices[key] = approved_dataset(self.root, entry, {}, excluded_count=summary.get("excluded_count"))
+                choices[key] = approved_dataset(self.root, entry, {}, excluded_count=summary.get("excluded_count"),
+                                                registry=registry)
             return (choices, generation["generated_utc"]), fingerprint(os.fstat(fd)), registry
 
 

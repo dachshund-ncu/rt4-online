@@ -43,8 +43,8 @@ def policy(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("bad,field", [
     ("{}", "nonempty"),
-    ("'': {}", "MOLECULE"),
-    ("' CH3OH 6668': {}", "MOLECULE"),
+    ("'': {}", "transition name"),
+    ("' CH3OH 6668': {}", "transition name"),
     ("'CH3OH 6668': {}\n'CH3OH 6668': {}", "duplicate"),
     ("'CH3OH 6668': {sub_cat: m_band, sub_cat: x_band}", "sub_cat"),
     ("'CH3OH 6668': {sub_cat: m_band}", "frequency_range"),
@@ -137,7 +137,7 @@ def test_config_only_shared_band_flags_and_retained_open_session(tree, policy):
     flags = band / "flagged_obs.dat"
     flags.write_bytes(b"a.fits\nfirst.fits\nhistorical.fits\n")
     assert refresh(root, index)["candidate_files"] == 2
-    assert "Unknown molecular transition" in str(document(index, "review"))
+    assert "outside configured ranges" in str(document(index, "review"))
     site = pilot_app(tree, ARCHIVE_ALLOW_FLAG_WRITES=True)
     data[X] = dict(rule, sub_cat="m_band")
     apply()
@@ -226,7 +226,7 @@ def test_staged_observation_reclassified_and_confirmation_bound_to_policy(app, t
     path = amended(tmp_path, "incoming.fits", **X_CARDS)
     key = user.add(path)
     unknown, = user.review()
-    assert unknown["status"] == "Requires review" and "Unknown molecular" in unknown["blockers"][0]
+    assert unknown["status"] == "Requires review" and "outside configured ranges" in unknown["blockers"][0]
     data[X] = rule
     apply()
     refresh(root, index)
@@ -301,7 +301,7 @@ def test_pending_policy_edit_blocks_publication_until_refreshed(policy, tree, ap
     assert not (band / "more.fits").exists() and index.read_bytes() == before
     assert refresh(root, index)["published"]
     row, = user.review()
-    assert row["status"] == "Requires review" and "Unknown molecular" in row["blockers"][0]
+    assert row["status"] == "Requires review" and "outside configured ranges" in row["blockers"][0]
     assert flags.apply().status_code == 409
 
 
@@ -341,9 +341,9 @@ def test_shipped_ranges(tmp_path, monkeypatch, label, band, low, nominal, high):
         valid.append(6668519000)
     for hz in valid + [low - 1, high + 1]:
         amended(folder, f"{hz}.fits", MOLECULE=label, FREQ=hz, RESTFRQ=hz, FREQ1=hz, FREQ2=hz)
+    for name, text in (("case", label.lower()), ("unknown", "OH 1665")):
+        amended(folder, name + ".fits", MOLECULE=text, FREQ=nominal, RESTFRQ=nominal)
     bad = {
-        "case": (dict(MOLECULE=label.lower()), "Unknown molecular"),
-        "unknown": (dict(MOLECULE="OH 1665"), "Unknown molecular"),
         "conflict": (dict(RESTFREQ=nominal + 1000), "RESTFREQ"),
         "one": (dict(FREQ1=nominal), "Incomplete"),
         "two": (dict(FREQ2=nominal), "Incomplete"),
@@ -351,7 +351,10 @@ def test_shipped_ranges(tmp_path, monkeypatch, label, band, low, nominal, high):
     }
     for name, (change, _) in bad.items():
         amended(folder, name + ".fits", **(dict(MOLECULE=label, FREQ=nominal, RESTFRQ=nominal) | change))
-    assert refresh(root, index)["candidate_files"] == len(valid)
+    assert refresh(root, index)["candidate_files"] == len(valid) + 2
+    entry = document(index, "datasets/" + dataset_id("cepa", label))
+    assert {r["header"]["MOLECULE"] for r in entry["observations"] if r.get("warnings")} == {
+        label.lower(), "OH 1665"}
     review = {Path(r["path"]).stem: str(r["reasons"]) for r in document(index, "review")["files"]}
     for hz in (low - 1, high + 1):
         assert "outside configured range" in review[str(hz)]

@@ -14,9 +14,10 @@ from astropy.coordinates import FK4, FK5, ICRS, SkyCoord, angular_separation
 from astropy.time import Time
 
 from .archive import SOURCE, has_text, validate_entry
-from .archive_live import SCHEMA
+from .archive_live import LEGACY_SCHEMA, SCHEMA
 from .archive_pilot import dataset_id, numeric
 from .datasets import ViewerError
+from .transitions import published_registry
 
 
 # The pilot has both LL.ll+BB.bb legacy names and three-place Galactic names.
@@ -106,8 +107,9 @@ class History:
                 raise ValueError("Invalid archive history")
             with ZipFile(stream) as archive:
                 info = json.loads(archive.read("index.json"))
-                if info["schema"] != SCHEMA:
+                if info["schema"] not in (LEGACY_SCHEMA, SCHEMA):
                     raise ValueError("Unknown archive history schema")
+                historical = published_registry(info) if info["schema"] == SCHEMA else None
                 for key in info["datasets"]:
                     entry = json.loads(archive.read(f"datasets/{key}.json"))
                     validate_entry(entry, live=True)
@@ -121,6 +123,10 @@ class History:
                             or entry["transition"] not in registry.lines
                             or registry.lines[entry["transition"]].sub_cat != folder.name):
                         continue
+                    # Preserve historical keys, hashes and flag evidence across policy edits.
+                    if historical:
+                        for row in entry["observations"]:
+                            historical.verify_member(row, folder.name)
                     self.bands[key] = str(folder)
                     if "flag_file" in entry:
                         self.flagged.add(key)
@@ -155,8 +161,7 @@ def new_groups(inventory, candidates, names):
     nearest = {}
     by_name, by_label = defaultdict(list), defaultdict(list)
     for key, rows in candidates.items():
-        first = rows[0]["header"]
-        label, line = first["OBJECT"], first["MOLECULE"]
+        label, line = rows[0]["header"]["OBJECT"], rows[0]["identified_transition"]
         prior = history.bands.get(key)
         band = inventory.registry.lines[line].sub_cat
         points = {row["galactic"] for row in rows if row.get("galactic")}

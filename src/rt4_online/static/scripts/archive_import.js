@@ -271,7 +271,8 @@
             (row.flagged ? " Archived exclusion retained." : " Observation stays unflagged.");
         const fields = [
             ["Filename", r => r.filename],
-            ["Source / transition", "OBJECT MOLECULE"],
+            ["Identified transition", () => row.identified_transition],
+            ["Original declarations", "OBJECT MOLECULE"],
             ["UTC", "DATE-OBS"],
             ["MJD (UTC)", r => r.mjd_utc],
             ["BBC selection", "BBC1 BBC2 BBCID1 BBCID2"],
@@ -358,7 +359,7 @@
                     selectable(row) ? "Add" : row.group && !groups[row.group]?.blocked ? "Review" : "Skip");
             }
             const header = row.header || {};
-            for (const value of [row.path, header.OBJECT, header["DATE-OBS"], header.MOLECULE, row.destination]) {
+            for (const value of [row.path, header.OBJECT, header["DATE-OBS"], row.identified_transition, row.destination]) {
                 tr.insertCell().textContent = value || "—";
             }
             const science = document.createElement("div");
@@ -367,6 +368,11 @@
             const warnings = Object.keys(row.calibration_warnings || {});
             if (warnings.length) science.textContent += " · " + warnings.join(", ") + " outside calibration coverage";
             if (row.rest_frequency_hz) tr.cells[4].append(" · " + row.rest_frequency_hz + " Hz");
+            if (header.MOLECULE && row.identified_transition !== header.MOLECULE) {
+                const note = document.createElement("div");
+                note.textContent = "Original MOLECULE: " + header.MOLECULE;
+                tr.cells[4].append(note);
+            }
             tr.cells[4].append(science);
             const status = tr.insertCell();
             status.textContent = status.dataset.status = row.status;

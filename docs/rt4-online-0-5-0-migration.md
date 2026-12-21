@@ -2,6 +2,8 @@
 
 The release is **unreleased**. These instructions assume the maintainer has renamed the GitHub repository and made the reviewed revision available on the deployment branch. No checkout rename or archive rebuild is required.
 
+**Archive A.3.4** adds an [incremental live index migration](archive-frequency-identification-a3-4.md#production-upgrade) after the original namespace change. The first refresh of a v1 ZIP publishes v2 even with the same registry. Complete outstanding writes and journal recovery with the originating version before switching code.
+
 | Identity | Before | 0.5.0 |
 | --- | --- | --- |
 | Project | RT4 Simple FITS Viewer | RT4 Online |
@@ -107,6 +109,8 @@ cd rt4-online
 Resume at the fast-forward step. The locked sync builds a fresh environment. Console script shebangs and editable installation records can contain absolute paths, so the moved environment cannot be reused at the new location.
 
 ### Rollback
+
+The commands below assume the target version can read the current index. If the upgrade published a v2 ZIP and the old release expects v1, follow [A.3.4 recovery and rollback](archive-frequency-identification-a3-4.md#recovery-and-rollback) before starting the old pilot.
 
 Save active results. Stop the new pilot if running. In a clean checkout set `previous` to the recorded full revision if the shell has changed. Check for operator changes before switching. Keep the same configuration, archive and state.
 

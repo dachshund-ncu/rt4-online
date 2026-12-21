@@ -2,6 +2,8 @@
 
 S.T3 · 21 December 2026 · Application 0.4.1 · Starting revision `526ddbb`
 
+[Archive A.3.4](archive-frequency-identification-a3-4.md) supersedes this report's historical archive admission behavior. Verified archive selections now use the canonical transition for the label check. The independent SALSA RAW registry, REST tolerances and numerical checks below remain in force.
+
 ## Dependency and scientific boundary
 
 Both [pyproject.toml](../pyproject.toml) and [uv.lock](../uv.lock) already specified NCU-SALSA v0.3.0. The installed distribution reported 0.3.0 and Git revision `c199912732b4abd4a26e991a12bcd5eeaa5b806c` with Git LFS. CPython 3.13.18 imported `.venv/lib64/python3.13/site-packages/ncu_salsa_rt4/__init__.py`. The two clean installations imported their own copies from site-packages. No sibling package was on the import path. The reducer worker now reads the installed application version from `rt4-online`. The previous distribution name failed at startup in this environment.
@@ -56,7 +58,7 @@ Each current reduction has one stored FITS. Single download, ZIP, viewer admissi
 | Different channel counts or shifted native axes, compatible REST | Pass | incompatible_grid |
 | Incompatible hands within an observation | incompatible_grid | incompatible_grid |
 
-The viewer compares stripped, case-folded molecular labels and checks units and the radio LSRK convention. It follows SALSA's historical 100 Hz allowance relative to the reference observation and a 10⁻⁵ Hz comparison between explicit hand settings. These are compatibility assumptions. A common numerical matrix additionally requires aligned samples. Archive membership or a common transition identifier cannot establish alignment. The joint checks remain unchanged.
+The standalone viewer compares stripped, case-folded molecular labels. A.3.4 uses verified archive identity for that check when available. Both paths check units and the radio LSRK convention. They follow SALSA's historical 100 Hz allowance relative to the reference observation and a 10⁻⁵ Hz comparison between explicit hand settings. A common numerical matrix additionally requires aligned samples. Archive membership or a common transition identifier cannot establish alignment.
 
 A separate scientific decision should define whether native-coordinate operations may combine verified matching identities with different REST references, how to disclose their velocity conventions, and what to do with incomplete legacy evidence. Keep shared-channel guards until a separately approved alignment algorithm has explicit interpolation, masking, uncertainty and provenance rules.
 

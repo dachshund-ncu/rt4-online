@@ -85,7 +85,8 @@ def test_import_mixed_batch_and_unchanged_viewer(tree, app, tmp_path, caplog):
     rows = {r["id"]: r for r in user.review()}
     assert [r["status"] for r in rows.values()] == [
         "Ready", "Duplicate", "Filename conflict", "New source", "Possible re-reduction", "Invalid",
-        "Requires review", "Invalid"]
+        "Possible re-reduction", "Invalid"]
+    assert "Historical MOLECULE" in str(list(rows.values())[6]["warnings"])
     assert rows[one]["channels"] == 2048 and rows[one]["products"] == ["Pol 1", "Pol 2"]
     assert "a.fits" in str(rows[flagged]["reasons"])
     assert "polarization arrays" in str(list(rows.values())[4]["reasons"])

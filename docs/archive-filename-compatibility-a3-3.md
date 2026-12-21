@@ -1,5 +1,7 @@
 # Archive A.3.3 — Historical FITS filename compatibility
 
+The inventory below describes A.3.3 at `a00d346`. [A.3.4](archive-frequency-identification-a3-4.md) reconciles all 481 frequency conflicts, including the `xw51` filename discrepancy. Use its upgrade instructions for the current software.
+
 **The live archive recovered 1,834 observations across 19 source directories.** Four carry existing archive flags, so 1,830 join normal active analysis. Nine other filename discrepancies still have independent blockers. No observation was renamed, moved or assigned a physical source identity.
 
 This audit used the local `/home/michu/Data/metvar_archive/fits_sources` tree read-only on 21 December 2026. All generated indexes, launcher state and write tests used disposable storage. The software remains RT4 Online 0.5.0 with the locked NCU-SALSA 0.3.0. No remote installation was accessed.

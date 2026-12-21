@@ -20,10 +20,13 @@ TIME = {"format": "MJD", "scale": "UTC", "unit": "d"}
 
 def observation(dataset, observation_id):
     spectrum = dataset.spectrum(observation_id)
-    return {
+    item = {
         "id": observation_id, "filename": spectrum.fits_original_fname,
         "mjd": float(spectrum.mjd), "utc": spectrum.isotime, "source": spectrum.sourcename,
     }
+    if dataset.archive_transition is not None:
+        item.update(identified_transition=dataset.archive_transition, rest_frequency_hz=spectrum._rest_frequency_hz)
+    return item
 
 
 def spectrum_data(dataset, observation_id):
@@ -41,8 +44,10 @@ def spectrum_data(dataset, observation_id):
     }
 
 
-def series_warnings(spectra):
-    if len({s.get_header_data()["Molecule"].strip().casefold() for s in spectra}) != 1:
+def series_warnings(spectra, archive_transition=None):
+    # Archive identity has been verified against every staged member. Standalone inputs retain
+    # the original label check. Native and shared-channel REST and grid guards still run below.
+    if archive_transition is None and len({s.get_header_data()["Molecule"].strip().casefold() for s in spectra}) != 1:
         raise ViewerError("transition_mismatch", "Select observations from the same spectral transition for joint analysis.")
     warnings = unit_warnings(spectra, joint=True)
     for spectrum in spectra:
@@ -68,12 +73,12 @@ def series_warnings(spectra):
 
 def series(dataset, start=0, stop=None):
     cube = dataset.cube(start, stop)
-    return cube, series_warnings(cube.spectra)
+    return cube, series_warnings(cube.spectra, dataset.archive_transition)
 
 
 def physical_series(dataset, start=0, stop=None):
     spectra = dataset._spectra[start:stop]
-    warnings = series_warnings(spectra)
+    warnings = series_warnings(spectra, dataset.archive_transition)
     reference = spectra[0]
     modern = next((s for s in spectra if s._has_polarization_rest), None)
     for spectrum in spectra:
@@ -81,7 +86,8 @@ def physical_series(dataset, start=0, stop=None):
         if (abs(spectrum._rest_frequency_hz - reference._rest_frequency_hz) > LEGACY_REST_TOLERANCE_HZ or
             spectrum._has_polarization_rest and
                 abs(spectrum._rest_frequency_hz - modern._rest_frequency_hz) > REST_TOLERANCE_HZ):
-            raise ViewerError("transition_mismatch", "Joint analysis requires compatible FITS rest frequencies.")
+            raise ViewerError("transition_mismatch", "Joint analysis requires compatible FITS rest frequencies. "
+                              "Check the Hz values in Flags and select a compatible subset.")
         if spectrum._polarization_grid_mismatches:
             raise ViewerError("incompatible_grid", "Circular polarizations must share a native velocity grid within each observation.")
     return spectra, warnings

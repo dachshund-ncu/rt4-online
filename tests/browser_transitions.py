@@ -27,9 +27,9 @@ def exercise(browser, url, root, state):
     browser.command("WebDriver:ElementSendKeys", id=browser.element("#import-picker"),
                     text=str(root.parent / "incoming.fits"))
     browser.until("""return document.querySelector('#import-list [data-status]')?.textContent
-                    .includes('Unknown molecular transition')""", "No reason in review")
+                    .includes('outside configured ranges')""", "No reason in review")
     browser.click("#import-list tbody button")
-    assert "MOLECULE" in browser.js("return document.querySelector('#import-blockers').textContent")
+    assert "FREQ" in browser.js("return document.querySelector('#import-blockers').textContent")
     assert browser.js("return !!document.querySelector('#import-warnings').textContent")
     browser.click("#import-detail button")
     config.write_text("'CH3OH 12178': {sub_cat: /unsafe, frequency_range: []}")
@@ -42,6 +42,11 @@ def exercise(browser, url, root, state):
     assert not document(index)["stats"]["scanned"]
     browser.click("#import-refresh")
     browser.until("""return !!document.querySelector('#import-list [data-status="Ready"]')""", "Review stale")
+    review = browser.js("return document.querySelector('#import-list tbody tr').innerText")
+    assert X in review and "Original MOLECULE: UNKNOWN" in review
+    browser.click("#import-list tbody button")
+    assert "Historical MOLECULE" in browser.js("return document.querySelector('#import-warnings').textContent")
+    browser.click("#import-detail button")
     browser.click("#import-cancel")
 
     def catalogue():
@@ -90,7 +95,7 @@ if __name__ == "__main__":
         copyfile(SAMPLES[0], band / "a.fits")
         amended(band, "x.fits", **X_CARDS)
         date = "2020-05-01T10:00:00"
-        amended(tmp, "incoming.fits", **X_CARDS, **{"DATE-OBS": date, "TIME": date})
+        amended(tmp, "incoming.fits", **(X_CARDS | {"DATE-OBS": date, "TIME": date, "MOLECULE": "UNKNOWN"}))
         data = load_registry().document()
         del data[X]
         (tmp / "configs").mkdir()

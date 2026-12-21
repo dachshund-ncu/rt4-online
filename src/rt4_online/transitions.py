@@ -2,7 +2,9 @@
 
 from dataclasses import dataclass
 from hashlib import sha256
+from itertools import combinations
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -13,6 +15,11 @@ from typing import Mapping
 import yaml
 
 from .archive import ArchiveConfigError
+
+
+IDENTIFICATION_POLICY = "fits-rest-frequency-v1"
+METHOD = "FITS rest frequency"
+MOLECULE_MISMATCH = "Historical MOLECULE declaration differs"
 
 
 class RegistryError(ArchiveConfigError):
@@ -46,6 +53,16 @@ class Transition:
         return {key: list(value) if isinstance(value, tuple) else value
                 for key, value in vars(self).items() if value}
 
+    def matches(self, hz):
+        return (self.frequency_range[0] <= hz <= self.frequency_range[1]
+                and (not self.accepted_frequencies or hz in self.accepted_frequencies))
+
+
+@dataclass(frozen=True)
+class Resolution:
+    transition: str | None
+    issues: tuple[str, ...] = ()
+
 
 @dataclass(frozen=True)
 class Registry:
@@ -55,34 +72,74 @@ class Registry:
     def document(self):
         return {name: line.settings() for name, line in self.lines.items()}
 
-    def issues(self, header, band=None):
-        """Apply policy only after the independent FITS and SALSA checks."""
-        name, hz = header.get("MOLECULE"), header.get("FREQ")
-        rule = self.lines.get(name)
-        if not rule:
-            yield f"Unknown molecular transition (MOLECULE {name!r}). Check transitions.yaml."
-            return
-        low, high = rule.frequency_range
-        if type(hz) not in (int, float) or not low <= hz <= high:
-            yield f"FREQ outside configured range for {name} ({low}–{high} Hz)."
-        elif rule.accepted_frequencies and hz not in rule.accepted_frequencies:
-            yield f"FREQ {hz} Hz is not an accepted discrete setting for {name}."
-        elif hz in rule.legacy_frequencies and ("FREQ1" in header or "FREQ2" in header):
-            yield f"Unsupported legacy FREQ {hz} Hz with polarization rest cards for {name}."
+    def overlaps(self):
+        """Report a witness for each ambiguous pair, respecting discrete subsets."""
+        for a, b in combinations(sorted(self.lines), 2):
+            left, right = self.lines[a], self.lines[b]
+            candidates = (left.accepted_frequencies or right.accepted_frequencies
+                          or (max(left.frequency_range[0], right.frequency_range[0]),))
+            for hz in candidates:
+                if left.matches(hz) and right.matches(hz):
+                    yield f"Ambiguous transitions {a!r} and {b!r} overlap at {hz} Hz. Shared settings are withheld."
+                    break
+
+    def resolve(self, header, band=None):
+        """Identify by effective Hz only. Check polarization restrictions and location afterwards."""
+        hz = header.get("FREQ")
+        if type(hz) not in (int, float) or not 0 < hz <= sys.float_info.max:
+            return Resolution(None, ("HDU 1 FREQ must be finite and positive in Hz.",))
+        matches = [name for name, line in self.lines.items() if line.matches(hz)]
+        if not matches:
+            discrete = sorted(name for name, line in self.lines.items()
+                              if line.frequency_range[0] <= hz <= line.frequency_range[1])
+            if discrete:
+                return Resolution(None, (f"FREQ {hz} Hz is not an accepted discrete setting for "
+                                         f"{', '.join(discrete)}. Check transitions.yaml.",))
+            return Resolution(None, (f"FREQ {hz} Hz outside configured ranges. Check transitions.yaml.",))
+        if len(matches) > 1:
+            return Resolution(None, (f"Ambiguous FREQ {hz} Hz matches {', '.join(sorted(matches))}. "
+                                     "Resolve the overlap in transitions.yaml.",))
+        name, = matches
+        rule = self.lines[name]
+        issues = []
+        if hz in rule.legacy_frequencies and ("FREQ1" in header or "FREQ2" in header):
+            issues.append(f"Unsupported legacy FREQ {hz} Hz with polarization rest cards for {name}.")
         if band is not None and band != rule.sub_cat:
-            yield f"Incorrect archive subdirectory {band} for {name}. Expected {rule.sub_cat}."
+            issues.append(f"Incorrect archive subdirectory {band} for {name}. Expected {rule.sub_cat}.")
+        return Resolution(name, tuple(issues))
+
+    def classify(self, row, band=None):
+        """Bind a decoded row to this generation without changing cached scientific evidence."""
+        if "mjd_utc" not in row:
+            return row
+        header = row["header"]
+        result = self.resolve(header, band)
+        classified = dict(row, identified_transition=result.transition, rest_frequency_hz=header.get("FREQ"),
+                          identification_method=METHOD, identification_policy=IDENTIFICATION_POLICY,
+                          transition_digest=self.digest, reasons=[*row["reasons"], *result.issues])
+        if result.transition and header.get("MOLECULE") != result.transition:
+            classified["warnings"] = [*row.get("warnings", ()), MOLECULE_MISMATCH]
+        return classified
+
+    def verify_member(self, row, band):
+        """Check live membership against the immutable generation before viewer handoff."""
+        require_policy(row)
+        decision = self.resolve(row["header"], band)
+        if (decision.issues or decision.transition != row["identified_transition"]
+                or row["transition_digest"] != self.digest or row["identification_method"] != METHOD):
+            raise RegistryError("Observation disagrees with the published transition registry.")
 
 
 def validate(document):
     if not isinstance(document, dict) or not document:
-        raise RegistryError("Expected a nonempty mapping of MOLECULE declarations.")
+        raise RegistryError("Expected a nonempty mapping of transition names.")
     lines = {}
     for name, fields in document.items():
         def invalid(field, reason):
             raise RegistryError(f"Transition {name!r}, {field} {reason}.")
 
         if not isinstance(name, str) or not name or not name.isprintable() or name.strip() != name:
-            invalid("MOLECULE", "must be a nonempty, printable name without surrounding spaces")
+            invalid("transition name", "must be nonempty and printable without surrounding spaces")
         if not isinstance(fields, dict):
             invalid("entry", "must be a mapping")
         for key in fields:
@@ -150,13 +207,25 @@ class _Loader(yaml.SafeLoader):
 def load_registry(path=None):
     path = registry_path() if path is None else Path(path)
     try:
-        return validate(yaml.load(path.read_text(encoding="utf-8"), Loader=_Loader))
+        registry = validate(yaml.load(path.read_text(encoding="utf-8"), Loader=_Loader))
+        for warning in registry.overlaps():
+            logging.getLogger(__name__).warning("%s: %s", path, warning)
+        return registry
     except (OSError, ValueError, TypeError, RecursionError, OverflowError, yaml.YAMLError) as exc:
         raise RegistryError(f"Check transition registry {path}. {exc}") from exc
 
 
+def require_policy(info):
+    if info.get("identification_policy") != IDENTIFICATION_POLICY:
+        raise RegistryError("Incompatible transition identification policy. Recover pending writes with "
+                            "their originating version before refreshing the archive index.")
+
+
 def published_registry(info):
+    if "transitions" not in info:
+        raise RegistryError("Missing transition registry snapshot. Recover with the originating version.")
     snapshot = validate(info["transitions"])
     if snapshot.digest != info["transition_digest"]:
         raise RegistryError("Transition registry digest mismatch. Refresh the archive index.")
+    require_policy(info)
     return snapshot

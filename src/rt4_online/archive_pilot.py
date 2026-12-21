@@ -24,7 +24,7 @@ from ncu_salsa_rt4.fits_spectrum import REST_TOLERANCE_HZ
 
 from .archive import FILENAME_MISMATCH, FLAG_FILENAME
 from .datasets import ViewerError
-from .transitions import load_registry
+from .transitions import IDENTIFICATION_POLICY, load_registry
 from .flags import FITS_NAME, MAX_FLAG_BYTES, exclusions
 
 
@@ -34,7 +34,8 @@ CARDS = (*REST_KEYS, "OBJECT", "MOLECULE", "DATE-OBS", "TIME", "TIMESYS", "MJD-O
          "SRC_RA", "SRC_DEC", "EQUINOX", "AZ", "Z", "FRQ_MID", "FRQ_RANG")
 PROVENANCE = {
     "source_label": "HDU 1 OBJECT (physical source unverified)",
-    "transition": "HDU 1 MOLECULE checked against RT4 FREQ in Hz and all supplied rest cards",
+    "transition": "HDU 1 RT4 FREQ in Hz checked against all supplied rest cards. MOLECULE is provenance.",
+    "identification_policy": IDENTIFICATION_POLICY,
     "mjd_utc": "SALSA FitsSpectrum from HDU 1 DATE-OBS, UTC, days",
     "hints": "Directory names and filename prefix only",
 }
@@ -172,7 +173,8 @@ def header_issues(cards, primary, metadata, prefix):
         yield f"Polarization grid conflict ({issue})"
     for hdu, header in enumerate((primary, cards)):
         for key in REST_KEYS:
-            if key in header and (not numeric(header[key]) or abs(header[key] - hz) > REST_TOLERANCE_HZ):
+            if key in header and (not numeric(header[key]) or header[key] <= 0
+                                  or abs(header[key] - hz) > REST_TOLERANCE_HZ):
                 yield f"HDU {hdu} {key} disagrees with RT4 FREQ"
         for key in ("OBJECT", "DATE-OBS", "MOLECULE"):
             if key in header and header[key] != cards[key]:
@@ -389,7 +391,7 @@ def group_observations(observations, locations):
         else:
             member = row.copy()
             del member["reasons"]
-            groups[label, header["MOLECULE"]].append(member)
+            groups[label, row["identified_transition"]].append(member)
     return [dataset(*key, groups[key]) for key in sorted(groups)], review
 
 
@@ -421,8 +423,7 @@ def inventory(root, stage):
                 directories[folder] += 1
                 row = read_observation(value, path, stage)
                 band = path.parts[1] if len(path.parts) >= 3 else None
-                if "mjd_utc" in row:
-                    row["reasons"].extend(registry.issues(row["header"], band))
+                row = registry.classify(row, band)
                 observations.append(row)
                 if "sha256" in row:
                     copies[row["sha256"]].append(row["path"])

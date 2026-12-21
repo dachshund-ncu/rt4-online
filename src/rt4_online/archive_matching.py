@@ -22,7 +22,7 @@ from .transitions import published_registry
 
 def identity(row):
     header = row.get("header", {})
-    source, line = header.get("OBJECT"), header.get("MOLECULE")
+    source, line = header.get("OBJECT"), row.get("identified_transition")
     if has_text(source) and has_text(line) and "mjd_utc" in row:
         return source, line, row["mjd_utc"]
 
@@ -107,7 +107,7 @@ class Inventory:
                         if has_text(value)}
         self.enabled_labels = {source.source_label for source in choices.values()}
         for name, item in json.loads(zipped.read("cache.json")).items():
-            row = item["row"]
+            row = self.registry.classify(item["row"], name.split("/", 2)[1])
             label = row.get("header", {}).get("OBJECT")
             if has_text(label):
                 location = name.partition("/")[0]
@@ -125,8 +125,7 @@ class Inventory:
                                              spectral_sha256=row.get("spectral_sha256"), stat=item["stat"],
                                              utc=row["header"].get("DATE-OBS"))
             if key and not enabled:
-                issues = list(self.registry.issues(row["header"], name.split("/", 2)[1]))
-                self.withheld.setdefault(key[:2], issues or row["reasons"])
+                self.withheld.setdefault(key[:2], row["reasons"])
             if key and "spectral_sha256" not in row:
                 self.legacy = True
             reference = name if enabled else "another indexed file"
@@ -149,16 +148,12 @@ class Inventory:
                     names.update(requested.intersection(exclusions(BytesIO(raw))))
         return names
 
-    def propose(self, row, scopes, requested):
+    def propose(self, row, scopes, requested, validation_errors):
         key_fields = identity(row)
-        reviewable = all(reason in (FILENAME_MISMATCH, "Unresolved OBJECT")
-                         for reason in row["reasons"])
-        if key_fields:
-            issues = list(self.registry.issues(row["header"]))
-            if issues:
-                row["reasons"].extend(issues)
-                reviewable = reviewable and key_fields[1] not in self.registry.lines
         if row["reasons"]:
+            if key_fields and row["reasons"] != validation_errors:
+                return "Invalid"
+            reviewable = all(reason in (FILENAME_MISMATCH, "Unresolved OBJECT") for reason in validation_errors)
             return "Requires review" if reviewable else "Invalid"
         if not key_fields:
             row["reasons"].append("Missing validated source, transition or UTC MJD.")
@@ -255,23 +250,20 @@ class Inventory:
         counts, scopes = Counter(), {}
         requested = {row["path"] for row in entries.values()}
         incoming = Counter()
+        rows = [self.registry.classify(dict(entry, id=identifier, reasons=entry["reasons"].copy(), warnings=[]))
+                for identifier, entry in entries.items()]
         if self.replacements:
-            for entry in entries.values():
+            for entry in rows:
                 key = identity(entry)
                 if key in self.targets:
                     requested.add(Path(self.targets[key]["destination"]).name)
                     if not entry.get("previous_duplicate") and ("file", entry.get("sha256")) not in self.matches:
                         incoming[key] += 1
-        rows = []
-        for identifier, original in entries.items():
-            row = dict(original, id=identifier, reasons=original["reasons"].copy(), warnings=[])
-            row["status"] = self.propose(row, scopes, requested)
+        for row in rows:
+            row["status"] = self.propose(row, scopes, requested, entries[row["id"]]["reasons"])
             if "header" in row:
                 header = row["header"]
                 row["header"] = {k: v for k, v in header.items() if k in ("OBJECT", "MOLECULE", "DATE-OBS")}
-                if "mjd_utc" in row:
-                    row["rest_frequency_hz"] = header["FREQ"]
-            rows.append(row)
             if row["status"] == "New source" and ("file", row["sha256"]) not in self.matches:
                 candidates[row["dataset"]].append(row)
 

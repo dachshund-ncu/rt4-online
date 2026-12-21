@@ -84,14 +84,15 @@ def test_conflicts_missing_cards_and_unreadable_inputs_are_reviewed(tmp_path):
     (root / "broken.fits").write_bytes(b"not a FITS file")
     output = tmp_path / "reports"
     summary = run(root, output)
-    assert summary["review_files"] == summary["fits_files"] == 14
-    assert read(output, "manifest")["datasets"] == []
+    assert summary["review_files"] == 12 and summary["fits_files"] == 14
+    recovered = read(output, "manifest")["datasets"]
+    assert {d["transition"] for d in recovered} == {"CH3OH 12178", "CH3OH 6668"}
+    assert all("Historical MOLECULE" in str(d["observations"][0]["warnings"]) for d in recovered)
     errors = {row["path"]: " ".join(row["reasons"]) for row in read(output, "review")["files"]}
     for key in ("OBJECT", "DATE-OBS", "FREQ", "MOLECULE"):
         assert key in errors[f"{key}.fits"] and "missing" in errors[f"{key}.fits"]
     for path, issue in [
-        ("source/x_band/old_AVR.fits", "FREQ outside"), ("rest.fits", "RESTFRQ"),
-        ("pol.fits", "FREQ2"), ("unknown.fits", "MOLECULE"), ("time.fits", "TIME"),
+        ("rest.fits", "RESTFRQ"), ("pol.fits", "FREQ2"), ("time.fits", "TIME"),
         ("scale.fits", "TIMESYS"), ("alias_58739554_AVR.fits", "Filename label"),
         ("primary.fits", "HDU 0 OBJECT"), ("duplicate.fits", "Repeated"),
         ("broken.fits", "Unreadable"),

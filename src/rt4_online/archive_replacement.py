@@ -24,7 +24,7 @@ from .archive_write import atomic_bytes, directory
 from .datasets import ViewerError
 from .flags import FITS_NAME
 from .operations import events
-from .transitions import load_registry
+from .transitions import IDENTIFICATION_POLICY, load_registry, require_policy
 
 
 AVAILABLE = "Replacement available"
@@ -150,7 +150,8 @@ def backup(root, versions, staging, row, original):
         if decoded != path:
             decoded.unlink()
         cards = json.loads((staging / row["id"] / "cards.json").read_bytes())
-        return dict(id=row["id"], dataset=row["dataset"], destination=str(dest), incoming=row["path"],
+        return dict(id=row["id"], dataset=row["dataset"], identified_transition=row["identified_transition"],
+                    destination=str(dest), incoming=row["path"],
                     folder=inode(folder), mode=info.st_mode & 0o777, stat=original["stat"], flagged=row["flagged"],
                     backup=backup_name, previous=dict(previous, sha256=checked["sha256"], size_bytes=info.st_size),
                     new=dict(scientific(cards, row), sha256=row["sha256"], size_bytes=row["size_bytes"]))
@@ -227,10 +228,16 @@ def recover(root, index, parent, pending):
     if sha256(raw).hexdigest() != pending["manifest_sha256"]:
         raise ValueError("Replacement history mismatch")
     manifest = json.loads(raw)
+    require_policy(pending)
+    require_policy(manifest)
     if manifest["transaction"] != transaction or manifest["root"] != str(root):
         raise ValueError("Replacement history belongs to another transaction")
     with ZipFile(index) as zipped:
-        committed = metadata(zipped, root)["stats"].get("replacement_transaction") == transaction
+        generation = metadata(zipped, root)
+        require_policy(generation)
+        if generation["transition_digest"] != manifest["transition_digest"]:
+            raise ValueError("Replacement registry differs from the published generation.")
+        committed = generation["stats"].get("replacement_transaction") == transaction
     if not committed:
         if fingerprint(index.stat(follow_symlinks=False)) != pending["index"]:
             raise ValueError("Unexpected index during replacement recovery")
@@ -244,6 +251,8 @@ def recover(root, index, parent, pending):
 
 
 def validate_generation(entries, stats, auxiliary, before, manifest):
+    require_policy(before)
+    require_policy(manifest)
     expected = {(r["dataset"], r["destination"]): r["new"]["sha256"] for r in manifest["observations"]}
     for entry in entries:
         for member in entry["observations"]:
@@ -285,6 +294,7 @@ def publish(archive, inventory, batch, selected, peer):
             records.append(backup(root, versions, batch.path, row, old))
             batch.progress = ("Saving original FITS", len(records))
         manifest = dict(transaction=tx, root=str(root), application_version=version("rt4-online"),
+                        identification_policy=IDENTIFICATION_POLICY,
                         utc=datetime.now(timezone.utc).isoformat(), transition_digest=inventory.registry.digest,
                         observations=records)
         digest = write_record(versions, "manifest.json", manifest)
@@ -292,7 +302,7 @@ def publish(archive, inventory, batch, selected, peer):
                 or fingerprint(index.stat(follow_symlinks=False)) != inventory.version):
             stale()
         pending = dict(operation="replace", transaction=tx, root=str(root), index=inventory.version,
-                       manifest_sha256=digest)
+                       identification_policy=IDENTIFICATION_POLICY, manifest_sha256=digest)
         atomic_bytes(parent, pending_path(index).name, json.dumps(pending).encode())
         events.info("Archive replacement transaction=%s peer=%s selected=%d", tx, peer, len(records))
         try:

@@ -110,9 +110,20 @@ class ArchiveFile:
 
 
 @dataclass(frozen=True)
+class ArchiveTransition:
+    name: str
+    molecule: str
+    rest_frequency_hz: int | float
+    method: str
+    policy: str
+    registry_digest: str
+
+
+@dataclass(frozen=True)
 class ArchiveMember(ArchiveFile):
     mjd_utc: float
     differing_label: str | None = None
+    transition: ArchiveTransition | None = None
 
     def stage(self, target):
         target.write_bytes(self.verified_bytes())
@@ -169,10 +180,14 @@ class ApprovedDataset:
     def filename_mismatches(self):
         return sum(m.differing_label is not None for m in self.members)
 
+    @cached_property
+    def molecule_mismatches(self):
+        return sum(m.transition is not None and m.transition.molecule != m.transition.name for m in self.members)
+
     def filter_summary(self):
         """Bound browser work to aggregate metadata and the latest five records per alias."""
         return dict(count=len(self.members), excluded=self.excluded_count, first=self.members[0].mjd_utc,
-                    filename_mismatches=self.filename_mismatches,
+                    filename_mismatches=self.filename_mismatches, molecule_mismatches=self.molecule_mismatches,
                     dates=[m.mjd_utc for m in reversed(self.members[-5:])], summary=self.summary)
 
     @property
@@ -391,10 +406,22 @@ def validate_entry(entry, *, live=False):
             raise ArchiveConfigError(f"Dataset {key} requires a valid local {FLAG_FILENAME} record.")
 
 
-def approved_dataset(root, entry, approval, *, excluded_count=None):
+def approved_dataset(root, entry, approval, *, excluded_count=None, registry=None):
     def member(row):
         label = row.get("filename_label") if FILENAME_MISMATCH in row.get("warnings", ()) else None
-        return ArchiveMember(root, Path(row["path"]), row["size_bytes"], row["sha256"], row["mjd_utc"], label)
+        transition = None
+        # Older immutable approvals carry no frequency identification. Keep their original checks.
+        if registry is not None or ("identified_transition" in row and "header" in row):
+            header = row["header"]
+            transition = ArchiveTransition(row["identified_transition"], header["MOLECULE"],
+                                           row["rest_frequency_hz"], row["identification_method"],
+                                           row["identification_policy"], row["transition_digest"])
+            if transition.name != entry["transition"] or transition.rest_frequency_hz != header["FREQ"]:
+                raise ArchiveConfigError("Observation disagrees with the archive transition.")
+            if registry is not None:
+                registry.verify_member(row, Path(row["path"]).parts[1])
+        return ArchiveMember(root, Path(row["path"]), row["size_bytes"], row["sha256"], row["mjd_utc"],
+                             label, transition)
 
     members = tuple(member(row) for row in entry["observations"])
     flag = entry.get("flag_file")

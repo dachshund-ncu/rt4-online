@@ -28,6 +28,7 @@ from .datasets import ViewerError
 from .flags import FITS_NAME, MAX_FLAG_BYTES, flag_records
 from .operations import events
 from .resources import MiB
+from .transitions import IDENTIFICATION_POLICY
 
 
 FILE_BYTES = 4 * MiB
@@ -349,7 +350,7 @@ class Imports:
                     raise ViewerError("cancelled", "Import cancelled.", 409)
                 collection[key] = row
             # A progress hint only. The final review uses one generation for the entire batch.
-            valid = not row["reasons"] and (flag or not any(self.archive.registry.issues(row["header"])))
+            valid = not row["reasons"] and (flag or not self.archive.registry.resolve(row["header"]).issues)
             return dict(id=key, validation_seconds=duration, valid=valid)
         finally:
             self.slots.release()
@@ -389,7 +390,7 @@ class Imports:
                 if batch.version != inventory.version:
                     stale()
                 row = batch.entries[key]
-                target = inventory.targets[identity(row)]
+                target = inventory.targets[identity(inventory.registry.classify(row))]
                 with self.resources.begin("load", memory=32 * MiB, temp=target["size_bytes"] + 2 * FILE_BYTES):
                     cards["comparison"] = archive_replacement.compare(
                         self.archive.root, target, batch.path / key, row)
@@ -451,6 +452,7 @@ class Imports:
                         batch.revision, peer, len(rows), json.dumps(Counter(r["status"] for r in rows)), duration)
             public = {key: {k: v for k, v in group.items() if k != "parent"} for key, group in groups.items()}
             return dict(rows=rows, groups=public, flags=self.flag_review(batch, rows, groups),
+                        identification_policy=IDENTIFICATION_POLICY,
                         revision=batch.revision, transition_digest=inventory.registry.digest, lookup_seconds=duration)
 
     def progress(self, owner, identifier):

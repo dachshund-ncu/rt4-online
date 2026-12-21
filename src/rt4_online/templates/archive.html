@@ -94,6 +94,9 @@
                 <div><dt>Catalogue identifiers</dt><dd>{{ summary.catalogue_ids|join(', ') or 'Unavailable' }}</dd></div>
                 <div><dt>Molecule</dt><dd>{{ summary.molecule or 'Unavailable' }}</dd></div>
                 <div><dt>Transition</dt><dd>{{ choice.transition_label }}</dd></div>
+                {% if choice.molecule_mismatches %}
+                <div><dt>Historical MOLECULE declarations differing from transition</dt><dd>{{ "{:,}".format(choice.molecule_mismatches) }}</dd></div>
+                {% endif %}
                 <div><dt>Rest frequencies</dt><dd>
                     {% for hz in summary.frequencies_hz %}<div>{{ hz|int if hz == hz|int else hz }} Hz</div>{% else %}Unavailable{% endfor %}
                 </dd></div>
