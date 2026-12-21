@@ -319,6 +319,29 @@
     font-size: 15px;
   }
   .archive-switches label, #archive-dataset { max-width: 100%; }
+  #object-filter { position: relative; max-width: 100%; }
+  #object-filter summary { display: list-item; padding: 6px 10px; cursor: pointer; }
+  #object-filter > div {
+    position: absolute;
+    z-index: 4;
+    margin-top: 5px;
+    min-width: 100%;
+    width: max-content;
+    max-width: min(320px, 85vw);
+    padding: 10px;
+    border: 1px solid var(--outline);
+    border-radius: 10px;
+    background: var(--surface);
+    box-shadow: 0 4px 16px #0002;
+  }
+  #archive-aliases { max-height: 36dvh; overflow: auto; margin-top: 6px; }
+  #archive-aliases label { display: flex; align-items: center; gap: 8px; padding: 6px; cursor: pointer; }
+  #archive-aliases label:hover { background: var(--panel); }
+  #archive-aliases input { accent-color: var(--accent); }
+  @media (max-width: 760px) {
+    #object-filter { width: 100%; }
+    #object-filter > div { position: static; width: 100%; box-shadow: none; }
+  }
   #archive-bands button { padding: 6px 16px; }
   #archive-directory { font-variant-numeric: tabular-nums; }
   @media (max-width: 760px) {

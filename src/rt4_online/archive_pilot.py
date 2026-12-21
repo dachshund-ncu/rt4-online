@@ -335,6 +335,8 @@ def associate_flags(datasets, sidecars, labels, issues, *, scope=None):
         for entry in candidates:
             basenames = [Path(row["path"]).name for row in entry["observations"]]
             matched = [name for name in basenames if name in names]
+            if scope:
+                entry["excluded_count"] = len(matched)
             if shared and not matched:
                 issues.append({**record, "dataset_id": entry["dataset_id"],
                                "reason": "Shared directory without an exact match for this candidate"})

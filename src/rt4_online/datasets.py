@@ -187,7 +187,7 @@ def original_properties(path):
         primary = fits[0].read_header()
         properties = {key + (f" ({unit})" if unit else ""): str(header[key])
                       for key, unit in fields.items() if key in header}
-        for key in ("SPECSYS", "VELREF", "VELDEF"):
+        for key in ("SPECSYS", "VELREF", "VELDEF", "RADESYS", "RADECSYS", "EQUINOX", "SRC_RA", "SRC_DEC"):
             for hdu, cards in enumerate((primary, header)):
                 if key in cards:
                     properties[f"HDU {hdu} {key}"] = str(cards[key])

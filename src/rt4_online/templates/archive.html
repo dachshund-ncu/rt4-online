@@ -46,6 +46,14 @@
             <strong id="archive-directory"></strong>
             <div role="tablist" aria-label="Band" id="archive-bands"></div>
             <label hidden>Transition <select id="archive-dataset" class="control"></select></label>
+            <details id="object-filter" hidden>
+                <summary class="control"></summary>
+                <div>
+                    <button class="control" type="button" id="alias-all">Select all</button>
+                    <button class="control" type="button" id="alias-clear">Clear selection</button>
+                    <div id="archive-aliases" role="group" aria-label="FITS OBJECT aliases"></div>
+                </div>
+            </details>
         </div>
         <div class="archive-heading">
             <h2 aria-live="polite"></h2>
@@ -59,7 +67,21 @@
         {% if generated %}<p class="muted">Opening uses the latest published index.</p>{% endif %}
         {% if revision %}<p class="muted">Opening this dataset will replace your current workspace.</p>{% endif %}
         <p id="archive-status" role="status"></p>
-        <div id="archive-panel" role="tabpanel" tabindex="0">
+        <div id="archive-panel" role="tabpanel" tabindex="0" data-kind="{{ source }}">
+        <script type="application/json" id="archive-filters">{{ filters|tojson }}</script>
+        <article id="archive-union" hidden aria-live="polite">
+            <dl class="archive-metadata"></dl>
+            <h3>Recorded source coordinates</h3>
+            <p class="archive-warning" hidden>Records differ. All recorded combinations are shown.</p>
+            <div class="archive-positions"></div>
+            <h3 class="archive-count"></h3>
+            <p class="archive-dates"></p>
+            <table>
+                <caption>Most recent {{ source }} observations before flag filtering</caption>
+                <thead><tr><th scope="col">Timestamp (UTC)</th><th scope="col">Filename</th></tr></thead>
+                <tbody></tbody>
+            </table>
+        </article>
         {% for id, choice in archive_choices.items() %}
         {% set summary = choice.summary %}
         <article data-summary="{{ id }}" hidden>
@@ -90,7 +112,9 @@
                 </div>
                 {% endfor %}
             </div>
-            <h3>{{ "{:,}".format(choice.members|length) }} {{ source }} observation{{ 's' if choice.members|length != 1 }} <span class="muted">before flag filtering</span></h3>
+            <h3>{{ "{:,}".format(choice.members|length) }} {{ source }} observation{{ 's' if choice.members|length != 1 }} <span class="muted">before flag filtering
+                {% if choice.excluded_count is not none %} · {{ "{:,}".format(choice.excluded_count) }} excluded{% endif %}
+            </span></h3>
             <p>{{ summary.first_utc }} to {{ summary.recent[0][0] }} UTC</p>
             <table>
                 <caption>Most recent {{ source }} observations before flag filtering</caption>

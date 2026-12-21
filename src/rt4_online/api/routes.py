@@ -9,10 +9,10 @@ from ncu_salsa_rt4.time_series_analysis import MAX_FREQUENCIES
 from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.wsgi import wrap_file
 
-from ..archive import band_label
+from ..archive import ArchiveCollection, SOURCE, band_label
 from ..archive_live import LiveArchive
 from ..archive_pilot import dataset_id as archive_dataset_id
-from ..archive_write import save_flags, writable
+from ..archive_write import flag_scopes, save_flags, writable
 from ..flags import ArchiveFlags
 from ..datasets import ViewerError
 from ..main.routes import check_mutation, current_revision, replace_revision
@@ -23,7 +23,7 @@ from .analysis import (average_estimate, averaged_spectrum, diagnostic_data, dia
 from .binary import ARRAY_MEDIA_TYPE, array_packet
 from .exports import EXPORT_KINDS, export_estimate, scientific_export, validate_selection
 from .periodicity import defaults, fold_data, search_data, search_grid, trace_snapshot
-from .services import (POLARIZATIONS, light_curve_data, matrix_data, native_map_data, observation,
+from .services import (POLARIZATIONS, light_curve_data, matrix_data, native_map_data, observation, physical_series,
                        physical_light_curve, spectrum_data)
 
 bp = Blueprint("api", __name__, url_prefix="/api/datasets/<dataset_id>/revisions/<revision>")
@@ -153,6 +153,7 @@ def flag_summary(flags):
     return dict(count=len(flags.excluded), added=len(flags.excluded - flags.archived),
                 restored=len(flags.archived - flags.excluded), writable=can_write_flags(flags),
                 source=flags.source.source_label if flags.source else None,
+                scopes=len(flag_scopes(flags.source)) if flags.source else 0,
                 band=band_label(parts[1]) if len(parts) >= 3 else None)
 
 
@@ -171,7 +172,8 @@ def apply_flags(dataset_id, revision):
         session["workspace"], active, lambda current: save_flags(archive, current))
     summary = flag_summary(result)
     events.info("operation=archive_flags_published client_ip=%s dataset_id=%s band=%s added=%d restored=%d total=%d",
-                request.remote_addr, archive_dataset_id(flags.source.source_label, flags.source.transition_label),
+                request.remote_addr, ",".join(archive_dataset_id(d.source_label, d.transition_label)
+                                              for d in flags.source.datasets),
                 summary["band"], len(flags.excluded - flags.archived), len(flags.archived - flags.excluded),
                 summary["count"])
     return jsonify(summary)
@@ -195,7 +197,10 @@ def archive_flags(dataset_id, revision, local):
                 edited = flags.edited(flags.excluded | {oid})
             else:
                 edited = flags.edited(request.form.getlist("excluded"))
-            result = replace_revision(revision, edited.active_dataset(), flags=edited, expected_entry=active)
+            dataset = edited.active_dataset()
+            if isinstance(edited.source, ArchiveCollection):
+                physical_series(dataset)
+            result = replace_revision(revision, dataset, flags=edited, expected_entry=active)
         return jsonify(location=url_for("main.index"), revision=result.revision,
                        dataset_url=url_for("api.dataset", dataset_id=dataset_id, revision=result.revision),
                        **flag_summary(edited))
@@ -211,7 +216,10 @@ def archive_flags(dataset_id, revision, local):
 
 @bp.get("")
 def dataset(dataset_id, revision):
-    data = owned_dataset(dataset_id, revision)
+    active = owned_revision(dataset_id, revision)
+    data = active.dataset
+    source = active.flags.source if active.flags else None
+    directory = source.datasets[0].location[0] if source else None
     links = {"dataset_id": dataset_id, "revision": revision}
 
     def manifest():
@@ -221,6 +229,7 @@ def dataset(dataset_id, revision):
             details["spectrum_url"] = url_for("api.spectrum", observation_id=observation_id, **links)
             observations.append(details)
         return dict(observations=observations, **data.noise_provenance(),
+                    archive_source=directory if directory and SOURCE.fullmatch(directory) else None,
                     dynamic_url=url_for("api.dynamic_spectrum", **links),
                     light_curve_url=url_for("api.light_curve", **links),
                     velocity_average_url=url_for("api.average_velocity", **links),

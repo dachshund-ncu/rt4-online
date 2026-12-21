@@ -4,7 +4,7 @@ RT4 Online is an integrated platform for managing, reducing and analyzing spectr
 
 ### Archive
 
-Search the catalogue, browse sources and molecular transitions, inspect metadata and open observations directly in RT4SV++ Online. The live index refreshes incrementally. Operators can enable [controlled replacement with retained FITS history](docs/archive-replacement-a3-report.md) for trusted uploaders. They can configure [observation ingestion](docs/archive-ingestion.md) and [permanent flag management](docs/rt4-archive-pilot.md) separately.
+Search by source directory, FITS OBJECT or transition. Open [all eligible aliases or a selected subset](docs/archive-unified-source-loading-a3-1.md) for one source, band and verified transition together in RT4SV++ Online. Each observation keeps its original label, native grid and archive flags. The live index refreshes incrementally. Operators can enable [controlled replacement with retained FITS history](docs/archive-replacement-a3-report.md) for trusted uploaders. They can configure [observation ingestion](docs/archive-ingestion.md) and [permanent flag management](docs/rt4-archive-pilot.md) separately.
 
 ### RT4SV++ Online
 

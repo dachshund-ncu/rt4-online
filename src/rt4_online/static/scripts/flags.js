@@ -81,11 +81,12 @@ const observationFlags = (() => {
             box.name = "excluded";
             box.value = item.id;
             box.checked = item.excluded;
-            row.append(box, `${index + 1} · ${item.filename}${item.archived ? " · Archived flag" : ""}`);
+            row.append(box, `${index + 1} · ${item.filename} · ${item.source}${item.archived ? " · Archived flag" : ""}`);
             rows.append(row);
         });
         list.append(rows);
         get("flag-access").textContent = selection.writable ?
+            (selection.scopes > 1 ? `Changes use ${selection.scopes} independent flag lists. ` : "") +
             "Apply flags requires confirmation and saves these exclusions for future archive users." :
             "Session only. Permanent archive changes are unavailable for this dataset or connection.";
         summary();
@@ -137,7 +138,8 @@ const observationFlags = (() => {
     apply.addEventListener("click", () => run(status, async () => {
         const data = submit.disabled ? selection : await update(new URLSearchParams(new FormData(form)));
         dialog.close();
-        get("flag-target").textContent = `${data.source} · ${data.band} band`;
+        get("flag-target").textContent = `${data.source} · ${data.band} band` +
+            (data.scopes > 1 ? ` · ${data.scopes} independent flag lists` : "");
         get("flag-changes").textContent = `${data.added} newly flagged · ${data.restored} restored · ${data.count} total exclusions`;
         confirm.querySelector("[role=status]").textContent = "";
         confirm.showModal();

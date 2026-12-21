@@ -8,9 +8,11 @@ from flask import Blueprint, abort, current_app, jsonify, redirect, render_templ
 from werkzeug.exceptions import RequestEntityTooLarge
 from ncu_salsa_rt4.noise import POOLED_NOISE
 
-from ..archive import ApprovedDataset, ArchiveConfigError, ArchiveMemberError, catalogue_sources
+from ..archive import (ApprovedDataset, ArchiveCollection, ArchiveConfigError, ArchiveMemberError,
+                       catalogue_sources, collection_filters, select_archive)
+from ..api.services import physical_series
 from ..datasets import STORAGE_FULL, ViewerError, load_dataset
-from ..flags import ArchiveFlags, archive_exclusions, filter_uploads, FITS_NAME, MAX_FLAG_BYTES
+from ..flags import ArchiveFlags, filter_uploads, FITS_NAME, MAX_FLAG_BYTES
 from ..operations import events
 from ..uploads import READ_BLOCK, UploadSpool
 
@@ -47,11 +49,9 @@ def replace_revision(expected, dataset, *, flags=None, expected_entry=None):
 
 def admit(expected, sources, noise_estimator=POOLED_NOISE, *, publish_guard=nullcontext):
     with current_app.extensions["resources"].begin("load") as reservation:
-        archive_source = sources if isinstance(sources, ApprovedDataset) else None
-        names = None
-        if isinstance(sources, ApprovedDataset):
-            names = archive_exclusions(sources.flag_file, reservation)
-            sources = sources.members
+        archive_source = sources if isinstance(sources, (ApprovedDataset, ArchiveCollection)) else None
+        if archive_source:
+            sources = archive_source.members
         started = monotonic()
         try:
             dataset = load_dataset(
@@ -63,9 +63,14 @@ def admit(expected, sources, noise_estimator=POOLED_NOISE, *, publish_guard=null
             )
         finally:
             events.info("FITS load elapsed=%.3fs", monotonic() - started)
-        flags = ArchiveFlags.initial(dataset, names, archive_source) if names is not None else None
+        flags = ArchiveFlags.from_archive(dataset, archive_source, reservation) if archive_source else None
         if flags is not None:
             dataset = flags.active_dataset()
+            if isinstance(archive_source, ArchiveCollection):
+                try:
+                    physical_series(dataset)
+                except ViewerError as exc:
+                    raise ViewerError(exc.code, f"{exc} Select compatible aliases in Object filter.", exc.status) from exc
         with publish_guard(dataset):
             return replace_revision(expected, dataset, flags=flags)
 
@@ -208,7 +213,7 @@ def archive_catalogue():
         from ..archive_matching import available
     return render_template(
         "archive.html", uploads=imports and available(imports.archive, archive), brand=BRAND, archive_enabled=True, archive_page=True,
-        archive_choices=archive, sources=catalogue_sources(archive),
+        archive_choices=archive, sources=catalogue_sources(archive), filters=collection_filters(archive),
         generated=generated, csrf=session["csrf"],
         revision=current.revision if current else "",
     )
@@ -224,9 +229,10 @@ def open_archive():
         expected = check_mutation()
         archive, _ = archive_snapshot()
         ids = request.form.getlist("dataset_id")
-        if len(ids) != 1 or ids[0] not in archive:
+        selection = select_archive(archive, ids)
+        if selection is None:
             raise ViewerError("archive_unavailable", "This archive dataset is unavailable.", 404)
-        admit(expected, archive[ids[0]])
+        admit(expected, selection)
     except ArchiveMemberError as exc:
         return jsonify(error={"code": "archive_member", "message": str(exc)}), 409
     except ViewerError as exc:

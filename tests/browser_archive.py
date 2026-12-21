@@ -584,6 +584,14 @@ def all_live_datasets(browser, args, log):
             search.dispatchEvent(new Event('input'));
         """, term)
 
+    def choose_alias(label):
+        browser.click("#object-filter summary")
+        browser.click("#alias-clear")
+        assert browser.js("return document.querySelector('#archive-form button').disabled")
+        browser.click(f'#archive-aliases input[value="{keys[label]}"]')
+        browser.click("#object-filter summary")
+        assert summary()[3:] == [label, keys[label]]
+
     def summary():
         return browser.js("""
             const id = document.querySelector('#archive-form').elements.dataset_id.value;
@@ -637,11 +645,13 @@ def all_live_datasets(browser, args, log):
         assert any(row["path"].startswith("188.946+0.886/x_band/")
                    for row in json.loads(generation.read("review.json"))["files"])
         search("27.365-0.166")
-        assert summary()[3:] == ["g27p36", keys["g27p36"]]
-        browser.click("#archive-dataset option:nth-child(2)")
-        assert summary()[3:] == ["g27p365", keys["g27p365"]]
-        search("g27p36")
-        assert summary()[3:] == ["g27p36", keys["g27p36"]]
+        assert browser.js("return document.querySelector('#archive-dataset').parentNode.hidden")
+        assert browser.js("return !document.querySelector('#archive-union').hidden")
+        choose_alias("g27p36")
+        choose_alias("g27p365")
+        search("G27P36")
+        assert browser.js("return document.querySelectorAll('#archive-aliases :checked').length") == 2
+        assert browser.js("return !document.querySelector('#archive-union').hidden")
         search("XCePa")
         assert summary() == ["109.871+2.114", "MX", "X", "xcepa", keys["xcepa"]]
         browser.click("#band-M")
@@ -656,9 +666,9 @@ def all_live_datasets(browser, args, log):
             before = log.read_text()
             if label == "cepa":
                 browser.click("#band-M")
-            elif label == "g27p365":
-                search("27.365-0.166")
-                browser.click("#archive-dataset option:nth-child(2)")
+            elif label in ("g27p365", "g27p36"):
+                search(label)
+                choose_alias(label)
             else:
                 search(label)
             assert summary()[3:] == [label, keys[label]]
@@ -666,7 +676,7 @@ def all_live_datasets(browser, args, log):
             entry = json.loads(generation.read(f"datasets/{keys[label]}.json"))
             open_selected(browser, entry, log, integrated=True)
             assert browser.js("return document.querySelector('#spectrum-chart').scientificPlot.frame.colors.surface === '#fff'")
-            check_archived_flags(browser, entry, args.root)
+            check_archived_flags(browser, entry, args.live_root or args.root)
             browser.choose_observation(2)
             browser.click("#dynamic-spectrum-chart [data-plot-action=in]")
             zoomed = viewport(browser)
@@ -709,6 +719,7 @@ def main():
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--approvals", type=Path, required=True)
+    parser.add_argument("--live-root", type=Path, help="Separate read-only root for the optional live index")
     parser.add_argument("--live-index", type=Path, help="Also test --archive-enable-all with the full local index")
     parser.add_argument("--raw", type=Path, help="Frequency-switch RAW fixture for SSDDR navigation and standalone tests")
     parser.add_argument("--desktop-filenames", type=Path, help="Ordered Desktop survivors, one basename per line")
@@ -775,7 +786,7 @@ user_pref("network.trr.mode", 5);
                     ("upload", []), ("glob", [pattern]),
                 ]
                 if args.live_index:
-                    cases.insert(0, ("all", ["--archive-root", args.root.absolute(), "--archive-index",
+                    cases.insert(0, ("all", ["--archive-root", (args.live_root or args.root).absolute(), "--archive-index",
                                              args.live_index.absolute(), "--archive-enable-all", "--integrated"]))
                 if args.raw:
                     cases.insert(0, ("reducer", []))

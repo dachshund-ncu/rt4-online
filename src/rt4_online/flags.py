@@ -5,7 +5,7 @@ from io import BytesIO
 import re
 from pathlib import PureWindowsPath
 
-from .archive import ApprovedDataset, FLAG_FILENAME
+from .archive import ApprovedDataset, ArchiveCollection, FLAG_FILENAME
 from .datasets import Dataset, ViewerError
 
 MAX_FLAG_BYTES = 1024 * 1024
@@ -75,7 +75,24 @@ class ArchiveFlags:
     archived: frozenset[str]
     excluded: frozenset[str]
     unmatched: int
-    source: ApprovedDataset | None = None
+    source: ApprovedDataset | ArchiveCollection | None = None
+
+    @classmethod
+    def from_archive(cls, dataset, source, reservation):
+        # A pinned component with no sidecar remains unflagged even when a sibling pins a list.
+        by_list = {}
+        for part in source.datasets:
+            if part.flag_file:
+                by_list.setdefault(part.flag_file, []).extend(part.members)
+        flagged = set()
+        unmatched = 0
+        for sidecar, members in by_list.items():
+            names = archive_exclusions(sidecar, reservation)
+            flagged.update(m.path for m in members if m.filename in names)
+            unmatched += len(names.difference(m.filename for m in members))
+        ids = frozenset(oid for oid, member in zip(dataset.observation_ids, source.members, strict=True)
+                        if member.path in flagged)
+        return cls(dataset, ids, ids, unmatched, source)
 
     @classmethod
     def initial(cls, dataset, names, source=None):

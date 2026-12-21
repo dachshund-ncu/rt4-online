@@ -1311,7 +1311,8 @@ async function startViewer(url, previous = null) {
         observationOptions.append(options);
         chooseObservation.disabled = false;
         const sources = [...new Set(observations.map(item => item.source))];
-        const source = sources.length === 1 ? sources[0] : `${sources.length} FITS source labels`;
+        const source = state.dataset.archive_source ||
+            (sources.length === 1 ? sources[0] : `${sources.length} FITS source labels`);
         const summary = byId("dataset-status");
         const start = observations[0].utc.slice(0, 10);
         const end = observations.at(-1).utc.slice(0, 10);

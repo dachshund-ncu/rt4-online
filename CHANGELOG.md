@@ -2,6 +2,8 @@
 
 ## 0.5.0 — Unreleased
 
+- [Archive collections and OBJECT filtering](docs/archive-unified-source-loading-a3-1.md) open authorized aliases for the same source directory, band and transition in one viewer revision. Added exclusion counts, combined summaries and coordinated publication for independent flag lists. Existing IDs, approvals and replacement evidence are unchanged.
+
 - Added [controlled observation replacement](docs/archive-replacement-a3-report.md) for explicitly authorized live imports, including SSDDR transfers. Review and compare individual or bulk selections. Keep original FITS versions, paths and flags, with recovery tied to index publication. Replacement defaults to disabled.
 
 - Renamed the integrated project to RT4 Online. The distribution stays `rt4-online`. Update Python imports to `rt4_online`. The [migration guide](docs/rt4-online-0-5-0-migration.md) covers existing installations and rollback.

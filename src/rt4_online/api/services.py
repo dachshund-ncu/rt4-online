@@ -66,6 +66,15 @@ def series_warnings(spectra):
     warnings = []
     if len({s.sourcename for s in spectra}) > 1:
         warnings.append("FITS OBJECT labels differ across observations. Physical source identity is unverified.")
+        positions = set()
+        for spectrum in spectra:
+            cards = getattr(spectrum, "viewer_properties", {})
+            for prefix in ("HDU 0 ", "HDU 1 "):
+                values = tuple(cards.get(prefix + key) for key in ("SRC_RA", "SRC_DEC", "RADESYS", "RADECSYS", "EQUINOX"))
+                if any(values):
+                    positions.add(values)
+        if len(positions) > 1:
+            warnings.append("Source coordinates, reference frame or equinox declarations differ. Check Observation Properties.")
     if declared == {None}:
         warnings.append("FITS amplitude units are undeclared for this series.")
     return warnings

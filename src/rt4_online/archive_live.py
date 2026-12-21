@@ -209,6 +209,8 @@ def publish(target, root, cache, entries, review, stats, auxiliary, registry):
                 key = entry["dataset_id"]
                 listing[key] = {k: entry[k] for k in ("object", "transition", "observation_count")}
                 listing[key]["band"] = str(band_folder(Path(entry["observations"][0]["path"])))
+                # Derived live summary only. Keep the original entry and pinned digest format unchanged.
+                listing[key]["excluded_count"] = entry.pop("excluded_count", 0)
                 write(f"datasets/{key}.json", entry)
             write("cache.json", cache)
             write("review.json", review)
@@ -315,6 +317,7 @@ def refresh_locked(root, index, *, parent_fd=None, registry=None, replacement=No
                     raise ArchiveConfigError("Transition registry changed during replacement.")
                 validate_generation(entries, stats, auxiliary, info, replacement)
             changed = (cache != previous or auxiliary != info.get("auxiliary")
+                       or any("excluded_count" not in item for item in info.get("datasets", {}).values())
                        or registry.digest != info.get("transition_digest")
                        or registry.document() != info.get("transitions"))
             target = Path(scratch) / "generation.zip"
@@ -421,7 +424,7 @@ class LiveArchive:
                 if (entry["dataset_id"] != key or dataset_id(entry["object"], entry["transition"]) != key
                         or entry["object"] != summary["object"] or entry["transition"] != summary["transition"]):
                     raise ArchiveConfigError("Live dataset ID mismatch.")
-                choices[key] = approved_dataset(self.root, entry, {})
+                choices[key] = approved_dataset(self.root, entry, {}, excluded_count=summary.get("excluded_count"))
             return (choices, generation["generated_utc"]), fingerprint(os.fstat(fd)), registry
 
 

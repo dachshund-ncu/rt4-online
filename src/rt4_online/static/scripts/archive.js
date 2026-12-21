@@ -77,6 +77,70 @@ function preserveCatalogue(previous, next) {
     const same = entries.filter(node => directory && node.closest("label").querySelector("input").dataset.directory === directory);
     const saved = entries.find(node => node.dataset.id === id) || same.find(node => node.dataset.band === band) || same[0];
     form.elements.dataset_id.value = saved?.dataset.id || "";
+    const boxes = [...previous.querySelectorAll("#archive-aliases input")];
+    if (boxes.some(box => !box.checked) && saved?.dataset.id === id) {
+        form.savedAliases = new Set(boxes.filter(box => box.checked).map(box => box.value));
+    }
+}
+
+// Only bounded, indexed summaries cross the browser boundary during filtering.
+function renderAliasSummary(article, selected, kind) {
+    const node = (tag, text) => {
+        const element = document.createElement(tag);
+        element.textContent = text;
+        return element;
+    };
+    const total = selected.reduce((sum, item) => sum + item.count, 0);
+    const excluded = selected.every(item => item.excluded !== null) ?
+        selected.reduce((sum, item) => sum + item.excluded, 0) : null;
+    const values = field => [...new Set(selected.flatMap(item => item.summary[field]))];
+    const equipment = field => [...new Set(selected.flatMap(item =>
+        item.summary[field].length ? item.summary[field] : ["Unavailable"]))];
+    const fields = [
+        ["Original source labels (OBJECT)", selected.map(item => item.source)],
+        ["Approved aliases", values("aliases")], ["Catalogue identifiers", values("catalogue_ids")],
+        ["Molecule", values("molecule")], ["Transition", [selected[0].transition]],
+        ["Rest frequencies", values("frequencies_hz").sort((a, b) => a - b).map(hz => hz + " Hz")],
+        ["Telescope", equipment("telescopes")], ["Instrument", equipment("instruments")]
+    ];
+    article.querySelector("dl").replaceChildren(...fields.map(([title, list]) => {
+        const div = document.createElement("div");
+        div.append(node("dt", title), node("dd", list.map(v => v ?? "Unavailable").join(", ") || "Unavailable"));
+        return div;
+    }));
+    const positions = new Map();
+    const recent = [];
+    let first = selected[0];
+    for (const item of selected) {
+        if (item.first < first.first) first = item;
+        item.summary.recent.forEach(([utc, name], i) => recent.push({utc, name, mjd: item.dates[i]}));
+        for (const [position, count] of item.summary.coordinates) {
+            const key = JSON.stringify(position);
+            if (!positions.has(key)) positions.set(key, {...position, count: 0});
+            positions.get(key).count += count;
+        }
+    }
+    article.querySelector(".archive-warning").hidden = positions.size < 2;
+    article.querySelector(".archive-positions").replaceChildren(...Array.from(positions.values(), pos => {
+        const div = document.createElement("div");
+        for (const [label, value] of [["RA", pos.ra], ["Dec", pos.dec], ["Frame", pos.frame], ["Equinox", pos.equinox]]) {
+            div.append(node("span", label + " " + (value ?? "Unavailable")));
+        }
+        const count = node("span", pos.count.toLocaleString("en") + (pos.count === 1 ? " observation" : " observations"));
+        count.className = "muted";
+        div.append(count);
+        return div;
+    }));
+    recent.sort((a, b) => b.mjd - a.mjd);
+    article.querySelector(".archive-count").textContent =
+        `${total.toLocaleString("en")} ${kind} observations before flag filtering` +
+        (excluded === null ? "" : ` · ${excluded.toLocaleString("en")} excluded`);
+    article.querySelector(".archive-dates").textContent = first.summary.first_utc + " to " + recent[0].utc + " UTC";
+    article.querySelector("tbody").replaceChildren(...recent.slice(0, 5).map(({utc, name}) => {
+        const row = document.createElement("tr");
+        row.append(node("td", utc), node("td", name));
+        return row;
+    }));
 }
 
 function bindCatalogue(page) {
@@ -91,32 +155,93 @@ function bindCatalogue(page) {
     const bands = page.querySelector("#archive-bands");
     const selector = page.querySelector("#archive-dataset");
     const panel = page.querySelector("#archive-panel");
-    const summaries = new Map([...panel.querySelectorAll("article")].map(node => [node.dataset.summary, node]));
-    const rows = [...choices.querySelectorAll("input")].map(radio => ({
-        radio,
-        directory: radio.dataset.directory,
-        entries: [...radio.parentNode.querySelectorAll("[data-id]")].map(node => {
+    const summaries = new Map([...panel.querySelectorAll("article[data-summary]")].map(node => [node.dataset.summary, node]));
+    const union = page.querySelector("#archive-union");
+    const filters = new Map(Object.entries(JSON.parse(page.querySelector("#archive-filters").textContent)));
+    const popup = page.querySelector("#object-filter");
+    const aliases = page.querySelector("#archive-aliases");
+    const rows = [...choices.querySelectorAll("input")].map(radio => {
+        const groups = new Map();
+        const entries = [...radio.parentNode.querySelectorAll("[data-id]")].map(node => {
             const {id, band, terms} = node.dataset;
             const names = JSON.parse(terms);
             const [source, display, transition] = names;
-            const label = display && display !== source ? display + " · " + source : source;
-            return {id, band, title: display || source, option: label + " · " + transition,
-                    terms: names.map(term => term.toLowerCase())};
-        }),
-    }));
+            const item = {id, band, source, title: display || source, transition, ...filters.get(id),
+                          terms: names.map(term => term.toLowerCase())};
+            const key = filters.has(id) ? JSON.stringify([band, transition]) : id;
+            if (!groups.has(key)) groups.set(key, []);
+            item.group = groups.get(key);
+            item.group.push(item);
+            return item;
+        });
+        return {radio, directory: radio.dataset.directory, entries};
+    });
+    let selectedIds = [];
     let active;
+    let group;
+
+    function updateAliases() {
+        const selected = group.length === 1 ? group : group.filter((item, i) => aliases.children[i].firstChild.checked);
+        selectedIds = selected.map(item => item.id);
+        form.elements.dataset_id.value = selectedIds[0] || "";
+        submit.disabled = !selected.length;
+        status.textContent = selected.length ? "" : "Select at least one OBJECT alias to open observations.";
+        if (!popup.hidden) {
+            const count = selected.reduce((sum, item) => sum + item.count, 0);
+            const scope = selected.length === group.length ? "All aliases" :
+                selected.length === 1 ? selected[0].source : selected.length + " aliases";
+            popup.querySelector("summary").textContent = `Object filter: ${scope} (${count.toLocaleString("en")})`;
+        }
+        if (active) active.hidden = true;
+        if (group.length > 1) detail.querySelector("h2").textContent =
+            selected.length === 1 ? selected[0].title : group[0].transition;
+        if (!selected.length) return;
+        active = selected.length === 1 ? summaries.get(selected[0].id) : union;
+        if (active === union) renderAliasSummary(union, selected, panel.dataset.kind);
+        active.hidden = false;
+    }
+
+    aliases.addEventListener("change", updateAliases);
+    for (const action of ["all", "clear"]) {
+        page.querySelector("#alias-" + action).onclick = () => {
+            for (const input of aliases.querySelectorAll("input")) input.checked = action === "all";
+            updateAliases();
+        };
+    }
+    popup.addEventListener("keydown", event => {
+        if (event.key === "Escape") {
+            popup.open = false;
+            popup.querySelector("summary").focus();
+        }
+    });
+    page.addEventListener("click", event => {
+        if (!popup.contains(event.target)) popup.open = false;
+    });
 
     function select(row, entry) {
         status.textContent = "";
         detail.hidden = submit.disabled = !entry;
         empty.hidden = !!entry;
-        if (active) active.hidden = true;
-        form.elements.dataset_id.value = entry?.id || "";
+        popup.open = false;
+        form.elements.dataset_id.value = "";
         if (!entry) return;
         row.radio.checked = true;
-        active = summaries.get(entry.id);
-        active.hidden = false;
-        detail.querySelector("h2").textContent = entry.title;
+        group = entry.group;
+        popup.hidden = group.length === 1;
+        aliases.replaceChildren();
+        if (!popup.hidden) {
+            for (const item of group) {
+                const label = document.createElement("label");
+                const input = document.createElement("input");
+                input.type = "checkbox";
+                input.value = item.id;
+                input.checked = true;
+                label.append(input, `${item.source} (${item.count.toLocaleString("en")})`);
+                aliases.append(label);
+            }
+        }
+        if (group.length === 1) detail.querySelector("h2").textContent = entry.title;
+        updateAliases();
         detail.querySelector("#archive-directory").textContent = row.directory || "Source directory unavailable";
         for (const tab of bands.children) {
             const selected = tab.dataset.band === entry.band;
@@ -124,10 +249,10 @@ function bindCatalogue(page) {
             tab.tabIndex = selected ? 0 : -1;
             if (selected) panel.setAttribute("aria-labelledby", tab.id);
         }
-        const options = row.entries.filter(item => item.band === entry.band);
+        const options = row.entries.filter(item => item.band === entry.band && item === item.group[0]);
         selector.parentNode.hidden = options.length === 1;
-        selector.replaceChildren(...options.map(item => new Option(item.option, item.id)));
-        selector.value = entry.id;
+        selector.replaceChildren(...options.map(item => new Option(item.transition, item.id)));
+        selector.value = group[0].id;
         selector.onchange = () => select(row, options.find(item => item.id === selector.value));
     }
 
@@ -197,11 +322,16 @@ function bindCatalogue(page) {
         show(row, row.match);
     });
     filter(form.elements.dataset_id.value);
+    if (form.savedAliases && group?.length > 1) {
+        for (const box of aliases.querySelectorAll("input")) box.checked = form.savedAliases.has(box.value);
+        updateAliases();
+    }
     form.addEventListener("submit", async event => {
         event.preventDefault();
         if (submit.disabled) return;
         const body = new URLSearchParams(new FormData(form));
-        bands.inert = selector.disabled = choices.disabled = search.disabled = submit.disabled = true;
+        for (const id of selectedIds.slice(1)) body.append("dataset_id", id);
+        popup.inert = bands.inert = selector.disabled = choices.disabled = search.disabled = submit.disabled = true;
         status.textContent = "Verifying and opening archive observations…";
         try {
             const response = await fetch(form.action, {method: "POST", body, headers: {Accept: "application/json"}});
@@ -216,6 +346,6 @@ function bindCatalogue(page) {
         } catch {
             status.textContent = "Could not confirm the archive load. Reload the page to check your workspace.";
         }
-        bands.inert = selector.disabled = choices.disabled = search.disabled = submit.disabled = false;
+        popup.inert = bands.inert = selector.disabled = choices.disabled = search.disabled = submit.disabled = false;
     });
 }

@@ -94,9 +94,15 @@ Only this example excludes intermediate settings and limits the higher value to 
 
 No code edit or process restart is necessary for a rule change. The archive checks RT4 `FREQ` in Hz against the policy. `FRQ_BEG`, `FRQ_MID`, `FRQ_END` and bandwidth cannot substitute for it. Supplied rest cards in either HDU must agree with the extension setting within SALSA's existing 10⁻⁵ Hz comparison. The extension requires a complete `FREQ1` and `FREQ2` pair when either appears. The independent SALSA, FITS structure, grid, time, unit and source checks still apply. The registry does not identify lines, calibrate samples or infer frames. Review preserves K and Jy declarations.
 
+## Source collections
+
+[Unified source loading](archive-unified-source-loading-a3-1.md) needs no new setting. Keep existing dataset IDs, approval digests, archive paths and write permissions. Enable-all and explicit allowlists still operate on the original entries. The browser combines only accessible aliases from one directory, band and verified transition. It searches all their labels without changing the default scientific selection.
+
+Existing live ZIPs remain readable. The next ordinary refresh adds indexed exclusion counts, reusing cached scientific validation where possible. Older summaries with a sidecar can omit the count until then. No manifest regeneration or reimport is needed. Finish any pending flag transaction under the version that created it before downgrading.
+
 ## Sharing a band
 
-Different transitions may use the same `sub_cat`. Observations stay at `<source>/<sub_cat>/<filename>`. The dataset ID still hashes the exact OBJECT and MOLECULE pair. A band has a **Transition** selector when it contains multiple choices. Each opens its own membership, native grid and exports. The catalogue shows actual rest settings from the observations.
+Different transitions may use the same `sub_cat`. Observations stay at `<source>/<sub_cat>/<filename>`. The dataset ID still hashes the exact OBJECT and MOLECULE pair. A band has a **Transition** selector when it contains multiple verified transitions. **Object filter** selects one or more original labels within that transition. Each opens its own membership, native grid and exports. The catalogue shows actual rest settings from the observations.
 
 A band-level `flagged_obs.dat` is shared across transitions, including those with no current matches. Exact, case-sensitive basenames determine exclusions. A new band can receive one reviewed original list. Existing lists remain in place. Read [ingestion and recovery](archive-ingestion.md) before publishing.
 

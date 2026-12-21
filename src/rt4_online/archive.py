@@ -1,9 +1,10 @@
 """Validate server-approved snapshots from an RT4 dry-run manifest."""
 
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from decimal import Decimal
+from functools import cached_property
 from hashlib import sha256
 import json
 from math import isfinite
@@ -33,20 +34,15 @@ def band_label(folder):
 
 
 def catalogue_sources(archive):
-    """Group only the current authorized choices, using recorded paths as navigation hints."""
+    """Order authorized choices by directory and band without inferring any transitions."""
     directories = {}
-    unresolved = []
+    unresolved = {}
     for key, choice in archive.items():
-        folders, bands = set(), set()
-        for member in choice.members:
-            parts = member.path.parts
-            folders.add(parts[0] if len(parts) >= 2 else None)
-            bands.add(band_label(parts[1]) if len(parts) >= 3 else None)
-        band = next(iter(bands)) if len(bands) == 1 else None
-        folder = next(iter(folders)) if len(folders) == 1 else None
+        folder, sub_cat = choice.location
+        band = band_label(sub_cat) if sub_cat else None
         match = folder and SOURCE.fullmatch(folder)
         if not match:
-            unresolved.append((None, [(band, key)]))
+            unresolved.setdefault(folder or (key,), []).append((band, key))
             continue
         position = Decimal(match[1]), Decimal(match[2]), folder
         directories.setdefault(position, []).append((band, key))
@@ -60,7 +56,7 @@ def catalogue_sources(archive):
                 frequencies[band] = min(frequencies.get(band, settings[0]), settings[0])
         items.sort(key=lambda item: (item[0] is None, frequencies.get(item[0], float("inf")), item[0]))
         rows.append((folder, items))
-    return rows + unresolved
+    return rows + [(None, items) for items in unresolved.values()]
 
 
 class ArchiveConfigError(ValueError):
@@ -149,6 +145,69 @@ class ApprovedDataset:
     members: tuple[ArchiveMember, ...]
     flag_file: ArchiveFile | None
     summary: ArchiveSummary
+    excluded_count: int | None = None
+
+    @cached_property
+    def location(self):
+        folders, bands = set(), set()
+        for member in self.members:
+            parts = member.path.parts
+            folders.add(parts[0] if len(parts) >= 2 else None)
+            bands.add(parts[1] if len(parts) >= 3 else None)
+        return (next(iter(folders)) if len(folders) == 1 else None,
+                next(iter(bands)) if len(bands) == 1 else None)
+
+    @property
+    def collection_key(self):
+        folder, band = self.location
+        if folder and band:
+            return folder, band, self.transition_label
+
+    def filter_summary(self):
+        """Bound browser work to aggregate metadata and the latest five records per alias."""
+        return dict(count=len(self.members), excluded=self.excluded_count, first=self.members[0].mjd_utc,
+                    dates=[m.mjd_utc for m in reversed(self.members[-5:])], summary=self.summary)
+
+    @property
+    def datasets(self):
+        return (self,)
+
+
+@dataclass(frozen=True)
+class ArchiveCollection:
+    """One selected union. Keep the approved components for flags and revalidation."""
+
+    source_label: str
+    transition_label: str
+    datasets: tuple[ApprovedDataset, ...]
+    members: tuple[ArchiveMember, ...]
+
+
+def collection_filters(choices):
+    """Single-OBJECT summaries already have their complete rendered article."""
+    groups = defaultdict(list)
+    for key, choice in choices.items():
+        if identity := choice.collection_key:
+            groups[identity].append(key)
+    return {key: choices[key].filter_summary() for ids in groups.values() if len(ids) > 1 for key in ids}
+
+
+def select_archive(choices, ids):
+    """Resolve all references from the same authorized generation, never from paths supplied by a client."""
+    if not ids or len(ids) != len(set(ids)) or any(key not in choices for key in ids):
+        return None
+    if len(ids) == 1:
+        return choices[ids[0]]
+    datasets = tuple(choices[key] for key in ids)
+    identity = datasets[0].collection_key
+    if not identity or any(d.collection_key != identity for d in datasets):
+        return None
+    folder, _, transition = identity
+    members = [member for d in datasets for member in d.members]
+    if len({member.path for member in members}) != len(members):
+        raise ArchiveMemberError("Overlapping archive references. Open a single alias and check the approvals.")
+    members.sort(key=lambda member: (member.mjd_utc, member.path.as_posix()))
+    return ArchiveCollection(folder, transition, datasets, tuple(members))
 
 
 def entry_sha256(entry):
@@ -325,13 +384,13 @@ def validate_entry(entry, *, live=False):
             raise ArchiveConfigError(f"Dataset {key} requires a valid local {FLAG_FILENAME} record.")
 
 
-def approved_dataset(root, entry, approval):
+def approved_dataset(root, entry, approval, *, excluded_count=None):
     members = tuple(ArchiveMember(root, Path(row["path"]), row["size_bytes"], row["sha256"],
                                   row["mjd_utc"]) for row in entry["observations"])
     flag = entry.get("flag_file")
     sidecar = ArchiveFile(root, Path(flag["path"]), flag["size_bytes"], flag["sha256"]) if flag else None
     return ApprovedDataset(entry["object"], entry["transition"], approval.get("display_label"),
-                           members, sidecar, archive_summary(entry, approval))
+                           members, sidecar, archive_summary(entry, approval), excluded_count if sidecar else 0)
 
 
 def configured_archive(config):
