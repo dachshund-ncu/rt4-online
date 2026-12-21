@@ -33,6 +33,9 @@ RT4_ARCHIVE_ALLOW_FLAG_WRITES=0
 # live archive. Includes the initial flagged_obs.dat in each new band.
 # Later edits require flag-write permission. See docs/archive-ingestion.md.
 RT4_ARCHIVE_ALLOW_UPLOADS=0
+# Also allow explicit observation replacement by every admitted uploader.
+# Requires uploads. Retained originals consume private state storage indefinitely.
+RT4_ARCHIVE_ALLOW_REPLACEMENTS=0
 # Maximum reduced FITS observations per archive import (1 to 10000).
 # Up to 32 optional flag lists (1 MiB each) share the 256 MiB byte budget.
 RT4_ARCHIVE_MAX_UPLOAD_FILES=3000

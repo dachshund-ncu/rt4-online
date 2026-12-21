@@ -201,6 +201,10 @@ def recover_import(root, index, parent):
     if pending["root"] != str(root):
         raise ValueError("Import journal root mismatch")
     transaction = pending["transaction"]
+    if pending.get("operation") == "replace":
+        from .archive_replacement import recover
+        recover(root, index, parent, pending)
+        return
     events.warning("Import recovery started transaction=%s", transaction)
     committed = []
     for record in pending["entries"]:

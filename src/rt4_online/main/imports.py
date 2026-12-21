@@ -97,9 +97,20 @@ def check_names(batch):
     return imports().review(session["workspace"], batch, request.remote_addr, names)
 
 
+@bp.get("/<batch>/progress")
+def progress(batch):
+    return imports().progress(session["workspace"], batch)
+
+
 @bp.post("/<batch>/confirm")
 def confirm(batch):
     data = request.get_json(silent=True) if request.content_length else None
+    if isinstance(data, dict) and data.get("confirm") == "replace":
+        if not (current_app.config["ARCHIVE_ALLOW_UPLOADS"] and current_app.config["ARCHIVE_ALLOW_REPLACEMENTS"]):
+            raise ViewerError("read_only", "Observation replacement is disabled.", 403)
+        if set(data) != {"revision", "selected", "confirm"}:
+            raise ViewerError("confirmation", "Confirm replacements separately from additions and lists.", 400)
+        return imports().replace(session["workspace"], batch, request.remote_addr, data["revision"], data["selected"])
     if (not isinstance(data, dict) or set(data) - {"sources", "flags"} != {"revision", "selected", "confirm"}
             or data["confirm"] != "import"):
         raise ViewerError("confirmation", "Confirm the reviewed selection before importing.", 400)

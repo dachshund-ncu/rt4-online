@@ -17,6 +17,9 @@
     const bytes = size => size.toLocaleString("en-US") + " B";
     let batch, revision, rows, selected, busy, transfers, pending, page;
 
+    const replaceable = row => row.status === "Replacement available";
+    let replacing = false;
+
     const flagName = "flagged_obs.dat";
     let groups, approved, pendingSources, flags, pendingFlags;
 
@@ -200,8 +203,14 @@
     function summary() {
         const ready = rows.filter(selectable).length;
         const duplicates = rows.filter(r => r.status === "Duplicate").length;
-        get("count").textContent = rows.length + " files · " + ready + " ready · " +
-            duplicates + " duplicates · " + (rows.length - ready - duplicates) + " other";
+        const additions = rows.filter(r => r.status === "Ready" ||
+            (["New source", "New band"].includes(r.status) && !groups[r.group]?.blocked)).length;
+        const replacements = rows.filter(replaceable).length;
+        const conflicts = rows.filter(r => ["Filename conflict", "Ambiguous"].includes(r.status)).length;
+        const unresolved = rows.length - additions - replacements - duplicates - conflicts;
+        get("count").textContent = rows.length + " files · " + additions + " new (" + ready + " ready) · " +
+            replacements + " replaceable · " + duplicates + " duplicates · " + conflicts + " conflicts · " +
+            unresolved + " invalid or unresolved";
         if (flags.length) get("count").textContent += " · Flag lists " + flags.length;
         const files = [...rows, ...flags];
         get("transfer").textContent = files.length ? bytes(files.reduce((n, r) => n + (r.size_bytes || 0), 0)) +
@@ -220,10 +229,19 @@
 
     function controls() {
         const ready = rows.filter(selectable).length;
-        get("selected").textContent = selected.size + " selected";
+        const chosen = rows.filter(row => selected.has(row.id));
+        const replacements = chosen.filter(replaceable).length;
+        get("selected").textContent = selected.size + " selected" +
+            (replacements ? " · " + replacements + " for replacement" : "");
+        if (get("replacements")) {
+            get("replacements").hidden = !rows.some(replaceable);
+            get("replace-all").disabled = get("select-replace").disabled = busy || !revision;
+            get("replace-selected").disabled = busy || !revision || !replacements;
+        }
 
         get("all").disabled = get("select").disabled = busy || !revision || !ready;
-        get("chosen").disabled = get("clear").disabled = busy || !revision || !selected.size;
+        get("clear").disabled = busy || !revision || !selected.size;
+        get("chosen").disabled = busy || !revision || !chosen.some(selectable);
         const permitted = flagControls();
         if (!permitted.all) get("all").disabled = true;
         if (!permitted.chosen) get("chosen").disabled = true;
@@ -242,7 +260,45 @@
         return node;
     }
 
+    function comparison(row, {existing, incoming}) {
+        const panel = get("comparison");
+        const tbody = panel.querySelector("tbody");
+        tbody.replaceChildren();
+        const samples = existing.samples_sha256 === incoming.samples_sha256;
+        panel.querySelector("p").textContent = (samples ?
+            (row.spectral_match ? "Matching spectra. Only metadata or file encoding differs." :
+                "Stored samples match. Check grid and units.") : "Stored polarization samples differ.") +
+            (row.flagged ? " Archived exclusion retained." : " Observation stays unflagged.");
+        const fields = [
+            ["Filename", r => r.filename],
+            ["Source / transition", "OBJECT MOLECULE"],
+            ["UTC", "DATE-OBS"],
+            ["MJD (UTC)", r => r.mjd_utc],
+            ["BBC selection", "BBC1 BBC2 BBCID1 BBCID2"],
+            ["REST (Hz)", "FREQ FREQ1 FREQ2 RESTFRQ RESTFREQ"],
+            ["REST provenance", "RESTPOL RDECL1 RDECL2 RCORR1 RCORR2 TRNID1 TRNID2 TRNVER TRNSHA"],
+            ["Calibration", "CALMETH1 CALMETH2 CALCOEF1 CALCOEF2 CALIB"],
+            ["Intensity units", "TUNIT1 TUNIT2 BUNIT"],
+            ["Channels", "NAXIS2"],
+            ["Producer", "ORIGIN AUTHOR SOFTWARE CREATOR VERSION"],
+            ["FITS SHA-256", r => r.sha256],
+            ["Spectral SHA-256", r => r.spectral_sha256]
+        ];
+        for (const [label, field] of fields) {
+            const tr = tbody.insertRow();
+            tr.insertCell().textContent = label;
+            for (const record of [existing, incoming]) {
+                const cards = {...record.primary, ...record.header};
+                const value = typeof field === "function" ? field(record) :
+                    field.split(" ").filter(key => key in cards).map(key => key + " " + cards[key]).join(" · ");
+                tr.insertCell().textContent = value || "Unavailable";
+            }
+        }
+        panel.hidden = false;
+    }
+
     async function inspect(row) {
+        get("comparison").hidden = true;
         detail.querySelector("h2").textContent = row.path + " · " + row.status;
         const {id, reasons, blockers, warnings, status, ...metadata} = row;
         get("blockers").textContent = (blockers || reasons).join(" ") || "None";
@@ -259,7 +315,10 @@
         if (!id) return;
         try {
             const cards = await request(batch + "/files/" + id);
-            if (detail.dataset.key === id) pre.textContent = JSON.stringify({...metadata, ...cards}, null, 2);
+            if (detail.dataset.key !== id) return;
+            if (cards.comparison) comparison(row, cards.comparison);
+            delete cards.comparison;
+            pre.textContent = JSON.stringify({...metadata, ...cards}, null, 2);
         } catch (e) {
             if (detail.dataset.key === id) pre.textContent = e.message;
         }
@@ -285,14 +344,19 @@
             const check = document.createElement("input");
             check.type = "checkbox";
             check.setAttribute("aria-label", "Include " + row.path);
-            check.disabled = !selectable(row);
+            check.disabled = !selectable(row) && !replaceable(row);
             check.checked = selected.has(row.id);
             check.onchange = () => {
                 if (check.checked) selected.add(row.id);
                 else selected.delete(row.id);
                 controls();
             };
-            tr.insertCell().append(check);
+            const action = tr.insertCell();
+            action.append(check);
+            if (get("replacements")) {
+                action.append(document.createElement("br"), replaceable(row) ? "Replace" :
+                    selectable(row) ? "Add" : row.group && !groups[row.group]?.blocked ? "Review" : "Skip");
+            }
             const header = row.header || {};
             for (const value of [row.path, header.OBJECT, header["DATE-OBS"], header.MOLECULE, row.destination]) {
                 tr.insertCell().textContent = value || "—";
@@ -314,7 +378,16 @@
                 status.append(why);
             }
             const actions = tr.insertCell();
-            actions.append(button("Inspect", () => inspect(row)), button("Remove", () => remove(row)));
+            actions.append(button("Inspect", () => inspect(row)));
+            if (replaceable(row)) {
+                const note = document.createElement("div");
+                note.textContent = (row.flagged ? "Flagged" : "Unflagged") +
+                    (row.renamed ? " · Name differs" : "") + (row.spectral_match === undefined ?
+                        " · Inspect samples" : row.spectral_match ? " · Matching spectra" : " · Spectral hash differs");
+                status.append(note);
+                actions.append(button("Replace existing", () => confirm([row], true)));
+            }
+            actions.append(button("Remove", () => remove(row)));
         }
         get("empty").hidden = !!rows.length;
         get("progress").max = rows.length || 1;
@@ -504,16 +577,30 @@
         await review();
     }
 
-    function confirm(rowsToAdd) {
+    function confirm(rowsToAdd, replace = false) {
+        replacing = replace;
+        document.getElementById("confirm-title").textContent = replace ?
+            "Replace archived observations?" : "Import observations permanently?";
+        get("commit").textContent = replace ? "Confirm replacement" : "Confirm import";
+        get("notice").textContent = (replace ?
+            "The archive will retain each previous FITS version privately. Filenames and flags will stay unchanged. " +
+            "Check the identity of every renamed observation. Staged flag lists will not be applied. " :
+            "This adds original files to the live archive. ") +
+            (replace || rows.some(replaceable) ? "Other files stay staged. " : "Unselected files will be discarded. ") +
+            "Open datasets will stay unchanged.";
         pending = rowsToAdd.map(r => r.id);
         pendingSources = {};
         for (const row of rowsToAdd) {
             if (row.group) pendingSources[row.group] = groups[row.group].name;
         }
         const sources = [...new Set(rowsToAdd.map(r => r.header.OBJECT + " · " + r.destination.split("/").slice(0, 2).join("/")))];
-        confirmation.querySelector("p").textContent = "Observations to import: " + pending.length +
-            " · Affected sources: " + sources.length;
-        confirmation.querySelector("ul").replaceChildren(...sources.map(source => {
+        confirmation.querySelector("p").textContent = (replace ? "Observations to replace " : "Observations to import ") +
+            pending.length + " · Affected sources " + sources.length + (replace ?
+                " · Flagged " + rowsToAdd.filter(r => r.flagged).length +
+                " · Different filenames " + rowsToAdd.filter(r => r.renamed).length : "");
+        const affected = replace ? rowsToAdd.map(row => row.header["DATE-OBS"] + " · " +
+            row.path + " → " + row.destination) : sources;
+        confirmation.querySelector("ul").replaceChildren(...affected.map(source => {
             const li = document.createElement("li");
             li.textContent = source;
             return li;
@@ -521,7 +608,7 @@
         pendingFlags = {};
         const summaries = get("flag-summary");
         summaries.replaceChildren();
-        for (const flag of flags) {
+        for (const flag of replace ? [] : flags) {
             const members = rowsToAdd.filter(row => scope(row.group) === scope(flag.group));
             pendingFlags[flag.id] = members[0].group;
             const paragraph = document.createElement("p");
@@ -541,6 +628,17 @@
         confirmation.showModal();
     }
 
+    async function updateProgress(current) {
+        if (!busy || current !== batch) return;
+        try {
+            const progress = await request(current + "/progress");
+            if (busy && current === batch) {
+                get("progress").value = progress.completed;
+                message.textContent = progress.stage + " · " + progress.completed + " / " + pending.length;
+            }
+        } catch { /* The confirmation response reports the final outcome. */ }
+    }
+
     get("commit").onclick = async () => {
         confirmation.close();
         busy = true;
@@ -548,8 +646,26 @@
         get("cancel").disabled = true;
         error.textContent = "";
         message.textContent = "Verifying the archive and publishing observations…";
+        let timer;
+        if (replacing) {
+            get("progress").max = pending.length;
+            get("progress").value = 0;
+            timer = setInterval(updateProgress, 1000, batch);
+        }
         try {
-            const result = await request(batch + "/confirm", "POST", {revision, selected: pending, sources: pendingSources, flags: pendingFlags, confirm: "import"});
+            const data = replacing ? {revision, selected: pending, confirm: "replace"} :
+                {revision, selected: pending, sources: pendingSources, flags: pendingFlags, confirm: "import"};
+            const result = await request(batch + "/confirm", "POST", data);
+            clearInterval(timer);
+            if (result.remaining) {
+                document.dispatchEvent(new Event("archive-imported"));
+                selected.clear();
+                await review();
+                if (revision) message.textContent = (replacing ? "Replaced " : "Imported ") +
+                    result.committed.length + (result.committed.length === 1 ? " observation." : " observations.") +
+                    " Review the remaining files. Reopen to see changes.";
+                return;
+            }
             batch = null;
             get("work").hidden = true;
             get("cancel").textContent = "Close";
@@ -565,7 +681,7 @@
                 const conflicts = rows.filter(r => ["Filename conflict", "Possible re-reduction", "Ambiguous"]
                     .includes(r.status)).length;
                 const skipped = rows.length - count - duplicates - conflicts;
-                message.textContent = "Imported " + count + (count === 1 ? " observation. " : " observations. ") +
+                message.textContent = (replacing ? "Replaced " : "Imported ") + count + (count === 1 ? " observation. " : " observations. ") +
                     "Duplicates " + duplicates + " · Conflicts " + conflicts + " · Skipped " + skipped + ". " +
                     (result.flag_lists ? "Flag lists imported " + result.flag_lists + ". " : "") +
                     "Reopen the dataset to use the updated archive.";
@@ -577,6 +693,7 @@
             message.textContent = "Check Archive and refresh the review before retrying.";
         } finally {
             busy = false;
+            clearInterval(timer);
             get("cancel").disabled = false;
             controls();
         }
@@ -651,7 +768,15 @@
     get("next").onclick = () => showPage(page + 1);
     get("select").onclick = () => { selected = new Set(rows.filter(selectable).map(r => r.id)); draw(); };
     get("clear").onclick = () => { selected.clear(); draw(); };
-    get("chosen").onclick = () => confirm(rows.filter(r => selected.has(r.id)));
+    get("chosen").onclick = () => confirm(rows.filter(r => selectable(r) && selected.has(r.id)));
+    if (get("replacements")) {
+        get("select-replace").onclick = () => {
+            selected = new Set(rows.filter(replaceable).map(row => row.id));
+            draw();
+        };
+        get("replace-selected").onclick = () => confirm(rows.filter(r => replaceable(r) && selected.has(r.id)), true);
+        get("replace-all").onclick = () => confirm(rows.filter(replaceable), true);
+    }
     get("all").onclick = () => confirm(rows.filter(selectable));
     get("back").onclick = () => confirmation.close();
     detail.querySelector("button").onclick = () => detail.close();

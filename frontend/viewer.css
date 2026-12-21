@@ -471,5 +471,11 @@
   #import-empty, #import-confirm ul { padding: 12px; }
   #import-detail pre, #import-confirm ul, #import-message { white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; max-height: 45dvh; margin-block: 10px; }
   #import-detail h2, #import-list td, #import-error { overflow-wrap: anywhere; }
+  #import-comparison table { width: 100%; table-layout: fixed; font-size: 13px; text-align: left; }
+  #import-comparison th, #import-comparison td { padding: 6px; border-bottom: 1px solid var(--outline); overflow-wrap: anywhere; }
+  #import-comparison th:first-child { width: 23%; }
+  #import-comparison p { margin-block: 8px; color: var(--warning); }
+  #import-list [data-status="Replacement available"] { color: var(--accent); }
+  #import-list tr:has([data-status="Replacement available"]) td:last-child { white-space: normal; }
   #import-detail pre { font-size: 13px; background: var(--surface); padding: 10px; border-radius: 8px; }
 }

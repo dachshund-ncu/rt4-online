@@ -280,7 +280,7 @@ def verify_inputs(directory, cache, flag_stats):
         raise ArchiveConfigError("Archive membership changed during refresh.")
 
 
-def refresh_locked(root, index, *, parent_fd=None, registry=None):
+def refresh_locked(root, index, *, parent_fd=None, registry=None, replacement=None):
     """Run under the scan lease or an exclusive import publication/recovery lock."""
     def guard():
         return publication_lock(root, index) if parent_fd is None else nullcontext(parent_fd)
@@ -309,6 +309,11 @@ def refresh_locked(root, index, *, parent_fd=None, registry=None):
             stats.update(changes({k: v["stat"] for k, v in cache.items()},
                                  {k: v["stat"] for k, v in previous.items()}))
             stats["flag_changes"] = changes(auxiliary["flags"], info.get("auxiliary", {}).get("flags", {}))
+            if replacement is not None:
+                from .archive_replacement import validate_generation
+                if registry.digest != replacement["transition_digest"]:
+                    raise ArchiveConfigError("Transition registry changed during replacement.")
+                validate_generation(entries, stats, auxiliary, info, replacement)
             changed = (cache != previous or auxiliary != info.get("auxiliary")
                        or registry.digest != info.get("transition_digest")
                        or registry.document() != info.get("transitions"))

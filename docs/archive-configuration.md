@@ -26,7 +26,13 @@ The launcher resolves paths relative to its own checkout. Explicit environment v
 2. `archive.conf` beside `start_archive.sh`
 3. `~/.config/rt4-pilot/archive.conf`
 
-Portable defaults fill unset values. There is no default archive root. Files never merge. An empty file suppresses lower-priority files. A broken, unreadable or invalid selected file stops startup. Both checkout paths are ignored by Git. No file owner or special mode is required for these readable regular files. Keep runtime state private and outside the archive. Permanent flag changes and ingestion remain disabled by default.
+Portable defaults fill unset values. There is no default archive root. Files never merge. An empty file suppresses lower-priority files. A broken, unreadable or invalid selected file stops startup. Both checkout paths are ignored by Git. No file owner or special mode is required for these readable regular files. Keep runtime state private and outside the archive. Permanent flag changes, ingestion and replacement remain disabled by default.
+
+### Controlled replacement
+
+`RT4_ARCHIVE_ALLOW_REPLACEMENTS` accepts `0` (default) or `1`. Enabling it requires `RT4_ARCHIVE_ALLOW_UPLOADS=1` on an integrated live archive. Both settings follow the file and environment precedence above. Disable replacement when disabling uploads. The flag-write switch is independent. A direct launch requires both `--allow-uploads` and `--allow-replacements`. The app factory takes the boolean settings `ARCHIVE_ALLOW_UPLOADS` and `ARCHIVE_ALLOW_REPLACEMENTS`.
+
+Before enabling, check free space and backup policy for the private state directory. Keep `index.zip.versions/`, `index.zip` and any `index.zip.import-pending` together during recovery. No new archive layout, index initialization or transition change is required. See the [A.3 operator procedure](archive-replacement-a3-report.md#operator-procedure).
 
 ## Transition registry
 

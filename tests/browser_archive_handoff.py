@@ -61,7 +61,7 @@ def downloads(browser, url, directory):
     return files
 
 
-def exercise(browser, url, root, state, *, g111_mode):
+def exercise(browser, url, root, state, *, g111_mode, replacements=False):
     prepare(browser, url)
     def viewer_snapshot():
         current = browser.js(SNAPSHOT)
@@ -188,6 +188,34 @@ def exercise(browser, url, root, state, *, g111_mode):
     browser.click("#archive-product")
     staged(["Duplicate"])
     browser.click("#import-cancel")
+    if replacements:
+        # Stage a changed primary card through the picker, then restore the
+        # exact reducer product through the normal direct handoff.
+        variant = root.parent / "variant.fits"
+        with fits.open(manual) as hdus:
+            hdus[0].header["VERSION"] = "test-only variant"
+            hdus.writeto(variant)
+        browser.click("#add-observations")
+        browser.until("return !document.querySelector('#import-picker').disabled", "Picker unavailable")
+        browser.command("WebDriver:ElementSendKeys", id=browser.element("#import-picker"), text=str(variant))
+        target = root / G30 / manual.name
+        for expected in (variant, manual):
+            if expected == manual:
+                reducer()
+                monitor()
+                browser.click("#archive-product")
+                staged(["Replacement available"])
+            browser.until("return !document.querySelector('#import-replace-all').disabled", "No replacement")
+            browser.click("#import-replace-all")
+            browser.click("#import-commit")
+            browser.until("return document.querySelector('#import-message').textContent.includes('Replaced 1')",
+                          "No replacement publication")
+            assert target.read_bytes() == expected.read_bytes()
+            browser.click("#import-cancel")
+            browser.until("return !document.querySelector('#archive').inert", "No catalogue")
+        saved = sorted(p.read_bytes() for p in (state / "index.zip.versions").glob("*/*.fits"))
+        assert saved == sorted([manual.read_bytes(), variant.read_bytes()])
+        print("Direct SSDDR replacement retained both originals", flush=True)
     reducer()
     browser.click("#back-workspace")
     more = [RAW.with_name("g12p89_20160517.tar.bz2"), RAW_K]
@@ -398,6 +426,7 @@ def ordinary(browser, url, root, state):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archive", required=True, type=Path)
+    parser.add_argument("--replacements", action="store_true")
     parser.add_argument("--g111-mode", choices=("on-off", "frequency-switch"), default="on-off",
                         help="Explicit test reduction profile. This does not establish the acquisition mode.")
     args = parser.parse_args()
@@ -410,8 +439,8 @@ if __name__ == "__main__":
                 copyfile(path, root / band / path.name)
         CalibrationCache(tmp / "cache/ssddr-online/calibration")._publish(CachedPair(time(),
             TableFiles("CALTAB_M", b"7000 2\n7200 4\n", b"7000 3\n7200 5\n")))
-        run(tmp, root, tmp / "state", check=partial(exercise, g111_mode=args.g111_mode),
-            interval=3600, settings="RT4_ARCHIVE_ALLOW_UPLOADS=1\n")
+        run(tmp, root, tmp / "state", check=partial(exercise, g111_mode=args.g111_mode, replacements=args.replacements),
+            interval=3600, settings=f"RT4_ARCHIVE_ALLOW_UPLOADS=1\nRT4_ARCHIVE_ALLOW_REPLACEMENTS={int(args.replacements)}\n")
         second = tmp / "picker"
         band = G111.parent / "m_band"
         (second / "copy" / band).mkdir(parents=True)

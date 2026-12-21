@@ -23,8 +23,19 @@ Use one serving process and one shared private index per root. The operator must
 1. Open **Archive → Add observations…**. Select up to 3,000 observations at once with the default settings or drop them into the dialog, subject to browser and operating system picker limits. Include the original `flagged_obs.dat` files for new bands in the same picker selection or drop. The queue handles groups of 50 automatically and reports completed files, uploaded files, bytes transferred and validation progress against the total. Interim exact duplicate counts update between groups. Final review checks the complete selection. After validation, add more files in the same way. Use **Remove** to resolve a batch conflict. **Cancel** clears staging without publishing.
 2. Filter by status and choose **Inspect** for original header values, the digest, destination and comparison evidence. Summary counts include the whole batch. The table displays 50 entries per page. Selection persists across filters and pages. **Select all ready** and **Import all ready** include Ready entries on every page, including entries hidden by the current filter.
 3. For each **New source** or **New band** group, verify the label, transition, proposed directory and warnings. Edit the source name if necessary and choose **Check directory names**. Confirm the group once to select its eligible files. You can deselect individual rows. **Select all ready** cannot approve a group. Editing a name or refreshing review clears group approvals.
-4. Choose **Import selected** or **Import all ready**. Check the count, source list and [flag assignments](#importing-flagged_obsdat). **Back to review** returns without writing. Only **Confirm import** starts permanent publication. Publication cannot be cancelled. Completion discards unselected staging files.
+4. Choose **Import selected** or **Import all ready**. Check the count, source list and [flag assignments](#importing-flagged_obsdat). **Back to review** returns without writing. **Confirm import** publishes additions only. Publication cannot be cancelled. If there are eligible replacements, the remaining files stay staged for a fresh review. Otherwise completion discards unselected staging files.
 5. The catalogue reloads while retaining search, source and band when available. Counts include archived exclusions. Reopen explicitly to load the updated membership. The previous viewer revision, local flags, collected traces and analyses and the separate reducer session stay mounted. Reopening replaces the viewer revision.
+
+## Replace existing observations
+
+The separate [replacement permission](archive-configuration.md#controlled-replacement) defaults to off. When enabled for trusted uploaders, use the same picker, drop target or SSDDR handoff. No filenames or paths are supplied at confirmation. A change to staging or the live generation invalidates the review.
+
+1. Filter **Replacement available**. **Inspect** compares the archived and incoming observations on demand. Check the original UTC timestamp, label, transition, BBC and REST declarations, calibration, units, channels, producer and hashes. An equal spectral digest includes the grid and units. The sample comparison checks both stored hands independently. A matching timestamp alone says nothing about sample equality.
+2. Choose **Replace existing** for one row, **Select all replaceable** and **Replace selected** for a subset, or **Replace all matching** for the whole review across pages and filters. Check the mappings carefully, especially different incoming names. **Back to review** writes nothing.
+3. **Confirm replacement** authorizes just those replacements. The server keeps each archive basename and stores incoming FITS bytes unchanged. Archived exclusions remain effective without modifying any list. Uploaded flag lists stay staged and can be assigned only to new bands through ordinary import.
+4. Additions and replacements have independent confirmations and recovery rules. You can perform either first in a mixed review. Check remaining rows again after publication. A skipped duplicate of a superseded original stays a duplicate for this upload. Reopen datasets explicitly to see new reductions.
+
+The pilot keeps exact previous versions under `index.zip.versions/` beside the live index. For backup requirements, failure recovery and safe restoration see the [A.3 report](archive-replacement-a3-report.md). Only the operator can restore a version outside this review workflow.
 
 ## Direct SSDDR staging
 
@@ -32,7 +43,7 @@ The [SSDDR actions](ssddr-online.md#add-reductions-to-archive) stage the current
 
 A pending batch requires an explicit append, discard or cancel choice. The choice is bound to the exact staged file IDs. A changed batch requires a new decision. An expired or changed product, insufficient space, upload limit or validation service failure leaves previous staging intact. Successfully copied candidates receive normal A.1 classifications, including duplicate, conflict, invalid and review statuses. Appending or replacing invalidates the previous confirmation. Replacement requires temporary space for both batches. **Keep for later** retains staging and **Cancel** removes it. Reopening review requires approving new groups and any ambiguous flag assignments again.
 
-Review shows calibration state where available, SALSA intensity unit declarations and warnings for uncalibrated data, uncertain units, mixed calibration and SSDDR table coverage. Check **Inspect** for details and recheck the selected subset at confirmation. No conversion or recalibration occurs. The same registry rules apply to both transfer paths. The verified `H2O 22235` setting maps to `k_band`. Only **Confirm import** publishes. The result separates imported observations, exact duplicates, conflicts and other skipped rows. See [verification and performance](archive-handoff-verification.md).
+Review shows calibration state where available, SALSA intensity unit declarations and warnings for uncalibrated data, uncertain units, mixed calibration and SSDDR table coverage. Check **Inspect** for details and recheck the selected subset at confirmation. No conversion or recalibration occurs. The same registry rules apply to both transfer paths. The verified `H2O 22235` setting maps to `k_band`. Additions use **Confirm import** and eligible replacements use **Confirm replacement**. The result separates imported observations, exact duplicates, conflicts and other skipped rows. See [verification and performance](archive-handoff-verification.md).
 
 ## Staging and resource limits
 
@@ -93,16 +104,17 @@ For a new source or a verified missing band, choose or drop the original `flagge
 
 ## Duplicate and conflict policy
 
-[Matching](../src/rt4_online/archive_matching.py) builds hash maps once per live generation from the full cached FITS inventory, including excluded members and review rows where the relevant fields are available. It retains a representative match per key. Non-enabled entries can block an import without exposing private paths. A separate set of counts covers the complete batch. Both copies of an internal collision are blocked until the user removes the unwanted one. Lookup work is linear in inventory size at generation change and linear in batch size thereafter, plus targeted directory and sidecar checks. A review does not decode existing FITS.
+[Matching](../src/rt4_online/archive_matching.py) builds hash maps once per live generation from the full cached FITS inventory, including excluded members and review rows where the relevant fields are available. It retains a representative match per key. Non-enabled entries can block an import without exposing private paths. A separate set of counts covers the complete batch. Both copies of an internal collision are blocked until the user removes the unwanted one. Lookup work is linear in inventory size at generation change and linear in batch size thereafter, plus targeted directory and sidecar checks. Bulk classification uses the index. Inspect reads just the requested pair.
 
 | Status | Meaning |
 | --- | --- |
 | Duplicate | Exact SHA-256 of original bytes, regardless of name. Takes precedence even when that name is already in use. |
-| Filename conflict | Destination already occupied, including unsafe entries, or two different uploads proposed for the same path. No overwrite or automatic rename. |
-| Possible re-reduction | Different bytes with the same exact OBJECT, transition and SALSA UTC MJD. A filename collision takes precedence. |
+| Replacement available | A unique enabled member, verified destination, exact OBJECT, transition, DATE-OBS and SALSA UTC MJD and different file digest. Requires separate authorization and confirmation. |
+| Filename conflict | Incompatible destination already occupied, including unsafe entries, or two different uploads proposed for the same path. No overwrite or automatic rename. |
+| Possible re-reduction | Different bytes with the same exact OBJECT, transition and SALSA UTC MJD. A filename collision takes precedence unless the full replacement checks pass. |
 | New source | Verified observation for an unknown source. Check or supply the name and explicitly approve its group. |
 | New band | Existing source and missing verified band. Confirm creation once for the group. |
-| Ambiguous | Conflicting source locations or no unique verified band. |
+| Ambiguous | Conflicting source locations, tied identities, competing incoming candidates or no unique verified band. |
 | Invalid | Malformed, incomplete, contradictory or unsupported input structure. |
 | Requires review | Unsupported transition, unresolved or inconsistent label, withheld dataset, unsafe flag scope, read-only folder or a basename that would be excluded. |
 | Ready | Validated, eligible destination and no blocking evidence. Eligible without additional source approval. |
@@ -114,6 +126,8 @@ A separate spectral SHA-256 covers both stored Pol 1 and Pol 2 arrays in SALSA c
 Flag comparisons use the existing exact, case-sensitive Desktop basename parser. Even an unmatched line or a line associated with another label in a shared band can exclude a new file. Such a match blocks import. The importer never edits a sidecar.
 
 ## Publication and recovery
+
+The following describes **additions**. For replacements, the [ZIP commit and rollback protocol](archive-replacement-a3-report.md#publication-and-recovery) applies.
 
 [Publication](../src/rt4_online/archive_import.py) holds the same scan lease as manual and automatic refresh and the same publication lock as permanent flags. Contention or a stale review can return HTTP 409. Refresh review and confirm the revised selection. A confirmation checks the index fingerprint and the validated transition digest, reclassifies the whole batch and checks destination safety again. After a registry edit, refresh the archive first. Choose **Refresh review**, verify the destinations and approve again. The journal pins the reviewed registry so recovery can finish a partially linked batch even after a later policy change. For selections larger than one group it checks every staged digest before any linking. One incremental preflight checks the archive for external changes. If that pass publishes a changed inventory the selection must be reviewed again.
 
@@ -129,4 +143,4 @@ If a write fails, the operation returns an error. After linking begins the repor
 * Restore the correct mount, permissions and free space. Retain the index and pending journal together. Run `./start_archive.sh refresh` or restart the same pilot. Investigate unresolved directory or content changes before further transfers. Never delete existing FITS to undo a partial import.
 * External writers do not take these locks. Coordinate transfers with the operator. Atomic no-replace prevents overwriting a late arrival. Changes after the final check, including a simultaneous external copy under a different name, cannot be ruled out. Existing integrity checks still run on open.
 
-Only the operator can register transitions through YAML. Arbitrary path assignment, replacement, reduction versioning and individual accounts remain deferred. See [local verification](archive-ingestion-verification.md).
+Only the operator can register transitions through YAML. Arbitrary path assignment and individual accounts remain deferred. See [local verification](archive-ingestion-verification.md).

@@ -37,6 +37,7 @@ DEFAULTS = {
     "RT4_ARCHIVE_ALLOW_NETWORK": "0",
     "RT4_ARCHIVE_ALLOWED_CIDRS": None,
     "RT4_ARCHIVE_ALLOW_UPLOADS": "0",
+    "RT4_ARCHIVE_ALLOW_REPLACEMENTS": "0",
     "RT4_ARCHIVE_MAX_UPLOAD_FILES": str(DEFAULT_UPLOAD_FILES),
     "RT4_ARCHIVE_ALLOW_FLAG_WRITES": "0",
     "RT4_ARCHIVE_FLAG_WRITE_CIDRS": None,
@@ -209,6 +210,11 @@ def update(root, state, trigger="manual", *, interval=None):
 def listener_for(values):
     if values["RT4_ARCHIVE_ALLOW_UPLOADS"] not in ("0", "1"):
         raise ValueError("RT4_ARCHIVE_ALLOW_UPLOADS must be 0 or 1.")
+    replacements = values["RT4_ARCHIVE_ALLOW_REPLACEMENTS"]
+    if replacements not in ("0", "1"):
+        raise ValueError("RT4_ARCHIVE_ALLOW_REPLACEMENTS must be 0 or 1.")
+    if replacements == "1" and values["RT4_ARCHIVE_ALLOW_UPLOADS"] != "1":
+        raise ValueError("RT4_ARCHIVE_ALLOW_REPLACEMENTS requires RT4_ARCHIVE_ALLOW_UPLOADS=1.")
     writes = values["RT4_ARCHIVE_ALLOW_FLAG_WRITES"]
     if writes not in ("0", "1"):
         raise ValueError("RT4_ARCHIVE_ALLOW_FLAG_WRITES must be 0 or 1.")
@@ -361,6 +367,8 @@ def start(values, root, state, *, previous=None):
         args.append("--allow-network")
     if values["RT4_ARCHIVE_ALLOW_UPLOADS"] == "1":
         args.extend(["--allow-uploads", "--archive-max-upload-files", values["RT4_ARCHIVE_MAX_UPLOAD_FILES"]])
+    if values["RT4_ARCHIVE_ALLOW_REPLACEMENTS"] == "1":
+        args.append("--allow-replacements")
     if values["RT4_ARCHIVE_ALLOW_FLAG_WRITES"] == "1":
         args.append("--allow-flag-writes")
         if values["RT4_ARCHIVE_FLAG_WRITE_CIDRS"] is not None:

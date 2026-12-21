@@ -5,6 +5,7 @@ from hashlib import sha256
 from io import BytesIO
 import json
 import os
+import stat
 from pathlib import Path
 from threading import Lock
 from zipfile import ZipFile
@@ -36,6 +37,14 @@ def destination(source):
 
 def writable(fd):
     return bool(os.fstat(fd).st_mode & 0o222 and os.access(".", os.W_OK | os.X_OK, dir_fd=fd))
+
+
+def replaceable_file(folder, name):
+    info = os.stat(name, dir_fd=folder, follow_symlinks=False)
+    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not writable(folder)
+            or not info.st_mode & 0o222 or not os.access(name, os.R_OK | os.W_OK, dir_fd=folder, follow_symlinks=False)):
+        stale()
+    return info
 
 
 def available(archive, choices):
@@ -70,8 +79,14 @@ def evidence(row):
 class Inventory:
     """One representative per key, including flagged members and rejected rows."""
 
-    def __init__(self, archive, choices, version, zipped):
+    def __init__(self, archive, choices, version, zipped, replacements=False):
         self.version = version
+        self.replacements = replacements
+        self.occurrences = Counter()
+        self.targets = {}
+        # A label can also occur in rejected rows. Only an enabled member is a target.
+        members = {str(m.path): m for source in choices.values() for m in source.members} if replacements else {}
+
         self.folders = {key: destination(source) for key, source in choices.items()}
         self.ambiguous = set()
         self.withheld = {}
@@ -101,6 +116,14 @@ class Inventory:
                     self.ambiguous.add(label)
             key = identity(row)
             enabled = key and key[:2] in enabled_pairs
+            if replacements and key:
+                self.occurrences[key] += 1
+                member = members.get(name)
+                if member and member.sha256 == row["sha256"] and member.mjd_utc == key[2]:
+                    self.targets[key] = dict(destination=name, sha256=member.sha256, size_bytes=member.size_bytes,
+                                             mjd_utc=member.mjd_utc,
+                                             spectral_sha256=row.get("spectral_sha256"), stat=item["stat"],
+                                             utc=row["header"].get("DATE-OBS"))
             if key and not enabled:
                 issues = list(self.registry.issues(row["header"], name.split("/", 2)[1]))
                 self.withheld.setdefault(key[:2], issues or row["reasons"])
@@ -188,10 +211,57 @@ class Inventory:
             return "Requires review"
         return "Ready"
 
+    def replacement(self, row, scopes, requested, counts, incoming):
+        """Narrow a time hit to one reviewed, eligible occurrence, including exclusions."""
+        key = identity(row)
+        if (row["status"] not in ("Ready", "Filename conflict") or key not in self.targets
+                or row.get("group") or not row.get("destination")):
+            return False
+        target = self.targets[key]
+        path = Path(target["destination"])
+        proposed = row["destination"]
+        if counts["destination", proposed] > 1:
+            return False
+        if self.occurrences[key] != 1 or incoming[key] != 1:
+            row["status"] = "Ambiguous"
+            row["reasons"].append("Multiple indexed or incoming observations share this identity.")
+            return True
+        if row["status"] == "Filename conflict" and proposed != str(path):
+            return False
+        if not target["utc"] or row["header"].get("DATE-OBS") != target["utc"]:
+            return False
+        try:
+            if path.parent not in scopes:
+                scopes[path.parent] = self.inspect_folder(path.parent, requested)
+            with directory(self.root, path.parent) as fd:
+                if fingerprint(replaceable_file(fd, path.name)) != target["stat"]:
+                    raise ValueError("Unsafe target")
+        except (ValueError, OSError):
+            row["status"] = "Requires review"
+            row["reasons"].append("The indexed original or its directory changed or is unsafe. Refresh the archive.")
+            return True
+        row.update(status="Replacement available", destination=str(path), reasons=[],
+                   previous_sha256=target["sha256"], flagged=path.name in scopes[path.parent],
+                   renamed=row["path"] != path.name)
+        if row["renamed"]:
+            row["warnings"].append("Different filename. Verify the observation before keeping the archive basename.")
+        row["warnings"].append("Exact OBJECT, transition, DATE-OBS and UTC MJD. Check the reduction provenance.")
+        if target["spectral_sha256"]:
+            row["spectral_match"] = target["spectral_sha256"] == row["spectral_sha256"]
+        return True
+
     def classify(self, entries, names):
         candidates = defaultdict(list)
         counts, scopes = Counter(), {}
         requested = {row["path"] for row in entries.values()}
+        incoming = Counter()
+        if self.replacements:
+            for entry in entries.values():
+                key = identity(entry)
+                if key in self.targets:
+                    requested.add(Path(self.targets[key]["destination"]).name)
+                    if not entry.get("previous_duplicate") and ("file", entry.get("sha256")) not in self.matches:
+                        incoming[key] += 1
         rows = []
         for identifier, original in entries.items():
             row = dict(original, id=identifier, reasons=original["reasons"].copy(), warnings=[])
@@ -230,9 +300,14 @@ class Inventory:
 
         for row in rows:
             duplicate, collision, same_time, samples = map(match, evidence(row))
-            if duplicate:
+            if row.get("previous_duplicate"):
+                row["status"] = "Duplicate"
+                row["reasons"].append("Identical to a previous version retained during this batch.")
+            elif duplicate:
                 row["status"] = "Duplicate"
                 row["reasons"].append("Identical original SHA-256 matches " + duplicate + ".")
+            elif self.replacements and self.replacement(row, scopes, requested, counts, incoming):
+                pass
             elif row["status"] != "Invalid":
                 if collision:
                     row["status"] = "Filename conflict"
@@ -263,7 +338,8 @@ class Inventory:
 
 
 class Catalogue:
-    def __init__(self, archive, resources):
+    def __init__(self, archive, resources, replacements=False):
+        self.replacements = replacements
         self.archive = archive
         self.resources = resources
         self.lock = Lock()
@@ -279,7 +355,7 @@ class Catalogue:
                         stale()
                     estimate = zipped.getinfo("cache.json").file_size * 8
                     with self.resources.begin("load", memory=estimate):
-                        self.current = Inventory(self.archive, choices, version, zipped)
+                        self.current = Inventory(self.archive, choices, version, zipped, self.replacements)
             return self.current
 
     def review(self, entries, names):

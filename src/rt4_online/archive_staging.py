@@ -16,11 +16,13 @@ from tempfile import TemporaryDirectory
 from threading import BoundedSemaphore, Lock, Timer
 from time import monotonic
 from uuid import uuid4
+from zipfile import BadZipFile
 
 from .archive import ArchiveConfigError, DEFAULT_UPLOAD_FILES, FLAG_FILENAME, upload_file_limit
 from .archive_import import publish, verify_staged
-from .archive_matching import Catalogue, available, stale
+from .archive_matching import Catalogue, available, identity, stale
 from .archive_pilot import read_observation
+from . import archive_replacement
 from .archive_sources import source_coordinates
 from .datasets import ViewerError
 from .flags import FITS_NAME, MAX_FLAG_BYTES, flag_records
@@ -112,6 +114,8 @@ class Batch:
     revision: str | None = None
     version: list | None = None
     datasets: dict = field(default_factory=dict)
+    targets: dict = field(default_factory=dict)
+    progress: tuple = ("Checking archive", 0)
     groups: dict = field(default_factory=dict)
     names: dict = field(default_factory=dict)
 
@@ -125,9 +129,10 @@ class Batch:
 
 
 class Imports:
-    def __init__(self, archive, resources, max_files=DEFAULT_UPLOAD_FILES):
+    def __init__(self, archive, resources, max_files=DEFAULT_UPLOAD_FILES, *, replacements=False):
+        self.replacements = replacements
         self.max_files = upload_file_limit(max_files)
-        self.catalogue = Catalogue(archive, resources)
+        self.catalogue = Catalogue(archive, resources, replacements)
         self.archive = archive
         self.resources = resources
         self.root = archive.index.with_name(archive.index.name + ".imports")
@@ -375,11 +380,20 @@ class Imports:
                     self._discard(owner)
 
     def detail(self, owner, identifier, key):
-        with self.lock:
-            batch = self._get(owner, identifier)
+        with self.exclusive(owner, identifier, "review") as batch:
             if key not in batch.entries:
                 raise ViewerError("import_missing", "File unavailable. Refresh review.", 404)
-            return json.loads((batch.path / key / "cards.json").read_text(encoding="utf-8"))
+            cards = json.loads((batch.path / key / "cards.json").read_text(encoding="utf-8"))
+            if batch.revision and key in batch.targets:
+                inventory = self.catalogue.inventory()
+                if batch.version != inventory.version:
+                    stale()
+                row = batch.entries[key]
+                target = inventory.targets[identity(row)]
+                with self.resources.begin("load", memory=32 * MiB, temp=target["size_bytes"] + 2 * FILE_BYTES):
+                    cards["comparison"] = archive_replacement.compare(
+                        self.archive.root, target, batch.path / key, row)
+            return cards
 
     def duplicates(self, owner, identifier):
         """Preview exact duplicates between upload groups without issuing a review revision."""
@@ -428,6 +442,8 @@ class Imports:
             batch.names = names
             batch.revision = uuid4().hex
             batch.version = inventory.version
+            batch.targets = {r["id"]: (r["destination"], r["previous_sha256"]) for r in rows
+                             if r["status"] == archive_replacement.AVAILABLE}
             batch.datasets = {row["id"]: row["dataset"] for row in rows if row["status"] == "Ready"
                               or row["status"] in ("New source", "New band") and not groups[row["group"]]["blocked"]}
             duration = monotonic() - started
@@ -436,6 +452,62 @@ class Imports:
             public = {key: {k: v for k, v in group.items() if k != "parent"} for key, group in groups.items()}
             return dict(rows=rows, groups=public, flags=self.flag_review(batch, rows, groups),
                         revision=batch.revision, transition_digest=inventory.registry.digest, lookup_seconds=duration)
+
+    def progress(self, owner, identifier):
+        with self.lock:
+            batch = self.batches.get(owner)
+            if not batch or batch.path.name != identifier or batch.operation != "publish":
+                raise ViewerError("import_missing", "No active publication.", 404)
+            stage, count = batch.progress
+            return dict(stage=stage, completed=count)
+
+    def finish_selection(self, batch, selected, result, *, keep):
+        # A mixed review can complete the other operation without a second upload.
+        batch.revision = None
+        if not keep or len(selected) == len(batch.entries) and not batch.flags:
+            batch.cancelled = True
+            return
+        with self.lock:
+            for key in selected:
+                del batch.entries[key]
+                batch.reserved -= batch.sizes.pop(key)
+                rmtree(batch.path / key, ignore_errors=True)
+        result["remaining"] = True
+
+    def replace(self, owner, identifier, peer, revision, selected):
+        if not self.replacements:
+            raise ViewerError("read_only", "Observation replacement is disabled.", 403)
+        with self.exclusive(owner, identifier, "publish") as batch:
+            if not batch.revision or revision != batch.revision:
+                stale()
+            if (not isinstance(selected, list) or not selected or not all(isinstance(k, str) for k in selected)
+                    or len(set(selected)) != len(selected) or not set(selected) <= batch.targets.keys()):
+                raise ViewerError("import_selection", "Select only distinct reviewed replacements.")
+            inventory = self.catalogue.current
+            if (inventory is None or batch.version != inventory.version or not self.available()):
+                stale()
+            batch.progress = ("Checking archive", 0)
+            try:
+                with self.resources.begin("load", memory=512 * MiB):
+                    result = archive_replacement.publish(self.archive, inventory, batch, selected, peer)
+            except ViewerError:
+                raise
+            except BlockingIOError:
+                raise ViewerError("archive_busy", "Archive publication busy. Refresh review and retry.", 409) from None
+            except (OSError, ValueError, BadZipFile) as exc:
+                events.warning("Replacement failed transaction=%s error=%s", revision, type(exc).__name__)
+                raise ViewerError("replacement_failed", "Replacement could not finish. Check storage, permissions "
+                                  "and recovery status with the operator before retrying.", 503) from None
+            finally:
+                batch.revision = None
+            # A skipped copy of a superseded original must never become an
+            # accidental rollback candidate in the rest of this upload.
+            previous = {batch.targets[key][1] for key in selected}
+            for entry in batch.entries.values():
+                if entry.get("sha256") in previous:
+                    entry["previous_duplicate"] = True
+            self.finish_selection(batch, selected, result, keep=True)
+            return result
 
     def confirm(self, owner, identifier, peer, revision, selected, sources=None, flags=None):
         with self.exclusive(owner, identifier, "publish") as batch:
@@ -476,5 +548,12 @@ class Imports:
                                  batch.names, approved, sidecars)
             events.info("Import transaction=%s peer=%s received=%d imported=%d elapsed=%.3fs",
                         revision, peer, len(batch.entries), len(result["committed"]), result["seconds"])
-            batch.cancelled = True
+            if batch.targets and "error" not in result:
+                with self.lock:
+                    for key in batch.flags:
+                        batch.reserved -= batch.sizes.pop(key)
+                        rmtree(batch.path / key, ignore_errors=True)
+                    batch.flags.clear()
+                    batch.flag_slots = 0
+            self.finish_selection(batch, selected, result, keep=bool(batch.targets) and "error" not in result)
             return result

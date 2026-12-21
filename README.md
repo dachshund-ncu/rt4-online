@@ -4,7 +4,7 @@ RT4 Online is an integrated platform for managing, reducing and analyzing spectr
 
 ### Archive
 
-Search the catalogue, browse sources and molecular transitions, inspect metadata and open observations directly in RT4SV++ Online. The live index refreshes incrementally. Operators can enable [observation ingestion](docs/archive-ingestion.md) and [permanent flag management](docs/rt4-archive-pilot.md) separately.
+Search the catalogue, browse sources and molecular transitions, inspect metadata and open observations directly in RT4SV++ Online. The live index refreshes incrementally. Operators can enable [controlled replacement with retained FITS history](docs/archive-replacement-a3-report.md) for trusted uploaders. They can configure [observation ingestion](docs/archive-ingestion.md) and [permanent flag management](docs/rt4-archive-pilot.md) separately.
 
 ### RT4SV++ Online
 
@@ -36,7 +36,7 @@ nano configs/archive.conf
 uv run --locked rt4-online start
 ```
 
-Wait for **Archive ready** and open <http://127.0.0.1:8090/>. Startup prepares astronomy resources and refreshes the index. The pilot runs in the background with an hourly refresh by default. It binds to loopback and leaves ingestion and permanent flag writes disabled by default. There is no public authentication or built-in TLS. Restrict access to trusted users and networks.
+Wait for **Archive ready** and open <http://127.0.0.1:8090/>. Startup prepares astronomy resources and refreshes the index. The pilot runs in the background with an hourly refresh by default. It binds to loopback and leaves ingestion, replacement and permanent flag writes disabled by default. There is no public authentication or built-in TLS. Restrict access to trusted users and networks.
 
 From the checkout, `uv run --locked python -m rt4_online` and `./start_archive.sh` use the same pilot. The script resolves its own directory from any working directory. With no action all three start the pilot. Use `status`, `logs`, `refresh`, `restart`, `stop`, `check-astronomy` or `setup-astronomy` as needed.
 

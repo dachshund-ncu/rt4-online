@@ -15,6 +15,14 @@
             <label>Status <select class="control" id="import-filter"></select></label>
             <button class="control" id="import-refresh">Refresh review</button>
         </div>
+        {% if config.ARCHIVE_ALLOW_REPLACEMENTS %}
+        <div class="import-tools" id="import-replacements" hidden>
+            <button class="control" id="import-select-replace">Select all replaceable</button>
+            <button class="control" id="import-replace-selected">Replace selected</button>
+            <button class="control" id="import-replace-all">Replace all matching</button>
+            <span class="muted">Replacements keep existing filenames and flags.</span>
+        </div>
+        {% endif %}
         <p id="import-transfer" class="muted"></p>
         <p id="import-calibration" role="status" hidden></p>
         <section id="import-sources" hidden aria-label="New source and band review">
@@ -59,6 +67,14 @@
     <p id="import-blockers"></p>
     <h3>Warnings</h3>
     <p id="import-warnings"></p>
+    <section id="import-comparison" hidden>
+        <h3>Reduction comparison</h3>
+        <p></p>
+        <table aria-label="Existing and incoming FITS">
+            <thead><tr><th>Property</th><th>Existing</th><th>Incoming</th></tr></thead>
+            <tbody></tbody>
+        </table>
+    </section>
     <h3>Observation metadata</h3>
     <pre></pre>
     <button class="control">Back to review</button>
@@ -68,8 +84,7 @@
     <p></p><ul></ul>
     <p id="import-calibration-summary" role="status" hidden></p>
     <div id="import-flag-summary"></div>
-    <p class="muted">This adds original files to the live archive. Unselected files will be discarded from staging.
-        Open datasets will stay unchanged.</p>
+    <p class="muted" id="import-notice"></p>
     <div class="import-tools">
         <button class="control" id="import-back" autofocus>Back to review</button>
         <button class="control primary" id="import-commit">Confirm import</button>

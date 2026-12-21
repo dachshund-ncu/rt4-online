@@ -39,6 +39,7 @@ def create_app(initial_fits=None, config=None) -> Flask:
         WORKSPACE_CAPACITY=None,
         ARCHIVE_ENABLE_ALL=False,
         ARCHIVE_ALLOW_UPLOADS=False,
+        ARCHIVE_ALLOW_REPLACEMENTS=False,
         ARCHIVE_MAX_UPLOAD_FILES=DEFAULT_UPLOAD_FILES,
         ARCHIVE_ALLOW_FLAG_WRITES=False,
         ARCHIVE_FLAG_WRITE_CIDRS=None,
@@ -55,6 +56,9 @@ def create_app(initial_fits=None, config=None) -> Flask:
         raise ArchiveConfigError("ARCHIVE_ALLOW_UPLOADS must be a boolean.")
     if uploads and (not app.config["INTEGRATED"] or not isinstance(archive, LiveArchive)):
         raise ArchiveConfigError("Archive uploads require an integrated live archive.")
+    replacements = app.config["ARCHIVE_ALLOW_REPLACEMENTS"]
+    if not isinstance(replacements, bool) or (replacements and not uploads):
+        raise ArchiveConfigError("ARCHIVE_ALLOW_REPLACEMENTS must be a boolean and requires archive uploads.")
     writes = app.config["ARCHIVE_ALLOW_FLAG_WRITES"]
     if not isinstance(writes, bool):
         raise ArchiveConfigError("ARCHIVE_ALLOW_FLAG_WRITES must be a boolean.")
@@ -101,7 +105,9 @@ def create_app(initial_fits=None, config=None) -> Flask:
         if uploads:
             from .archive_staging import Imports
             from .main.imports import bp as imports_bp
-            app.extensions["imports"] = Imports(archive, app.extensions["resources"], app.config["ARCHIVE_MAX_UPLOAD_FILES"])
+            app.extensions["imports"] = Imports(
+                archive, app.extensions["resources"], app.config["ARCHIVE_MAX_UPLOAD_FILES"],
+                replacements=replacements)
             app.register_blueprint(imports_bp)
         app.add_url_rule("/", "main.archive_catalogue", archive_catalogue)
         observe(app)

@@ -132,6 +132,7 @@ The first file found supplies all file settings. Even an empty file suppresses l
 | `RT4_ARCHIVE_ALLOWED_CIDRS` | unset | Optional comma-separated direct client networks. Requires network opt-in |
 | `RT4_ARCHIVE_MAX_UPLOAD_FILES` | `3000` | Maximum files per archive import, an integer from 1 through 10000. The byte limits still apply. |
 | `RT4_ARCHIVE_ALLOW_UPLOADS` | `0` | Set to `1` for [confirmed FITS imports](#optional-observation-imports) by every admitted client |
+| `RT4_ARCHIVE_ALLOW_REPLACEMENTS` | `0` | Allow [versioned replacement](#optional-observation-replacement) by all admitted uploaders. Requires uploads. |
 | `RT4_ARCHIVE_ALLOW_FLAG_WRITES` | `0` | Set to `1` for confirmed flag publication on the integrated live archive |
 | `RT4_ARCHIVE_FLAG_WRITE_CIDRS` | unset | Optional additional restriction on writes by direct client IP. Omit to include every admitted client |
 
@@ -184,7 +185,7 @@ Run `./start_archive.sh restart` after changing the list. Invalid names are reje
 
 ## Optional observation imports
 
-**Setting `RT4_ARCHIVE_ALLOW_UPLOADS=1` grants permanent FITS import capability to every client admitted to the pilot.** This includes [finalized products from SSDDR Online](archive-ingestion.md#direct-ssddr-staging). Both entry points require the same final **Confirm import** action. There is no separate upload allowlist. Uploads include the initial `flagged_obs.dat` for newly created bands. The flag-write switch and its optional CIDRs govern later flag edits. Leave uploads disabled on a read-only installation.
+**Setting `RT4_ARCHIVE_ALLOW_UPLOADS=1` grants permanent FITS import capability to every client admitted to the pilot.** This includes [finalized products from SSDDR Online](archive-ingestion.md#direct-ssddr-staging). Both entry points require **Confirm import** for additions. Replacements have a separate permission and confirmation. There is no separate upload allowlist. Uploads include the initial `flagged_obs.dat` for newly created bands. The flag-write switch and its optional CIDRs govern later flag edits. Leave uploads disabled on a read-only installation.
 
 For an existing writable live pilot, add the upload switch to `archive.conf` or the launch environment. A minimal loopback configuration is
 
@@ -197,6 +198,17 @@ RT4_ARCHIVE_MAX_UPLOAD_FILES=3000
 The file count is optional. Its default allows one selection of 3,000 normal RT4 observations. The importer queues the work automatically and presents a single review. Each original and expanded FITS must fit within 4 MiB. Up to 32 optional Desktop lists of at most 1 MiB each count towards the 256 MiB aggregate budget and have their own slots. These settings apply only to archive FITS imports.
 
 Substitute the real absolute root. Use `./start_archive.sh restart` for a running pilot or `./start_archive.sh` if stopped. Review [filesystem requirements, limits and recovery](archive-ingestion.md) first. **Archive → Add observations…** stages reduced observations privately. Existing unambiguous datasets still use Ready. A new source or missing verified band requires one additional confirmation per OBJECT and transition. Check directory names and [assign each original flag list](archive-ingestion.md#importing-flagged_obsdat) before publishing. Existing lists cannot be replaced by import. See [source review and optional historical evidence](archive-ingestion.md#new-sources-and-missing-bands). An import immediately updates the catalogue. Explicitly reopen to replace an active dataset.
+
+## Optional observation replacement
+
+**Every admitted uploader can supersede existing observations when enabled.** Check the trusted network boundary, save active work, and budget for permanent history under `$RT4_ARCHIVE_STATE/index.zip.versions/`. Keep the same operator, archive, state and index. In the active configuration set
+
+```ini
+RT4_ARCHIVE_ALLOW_UPLOADS=1
+RT4_ARCHIVE_ALLOW_REPLACEMENTS=1
+```
+
+Check environment overrides. Run `./start_archive.sh restart` and `./start_archive.sh status`. Choose **Add observations → Inspect** to compare eligible reductions. **Import all ready** never replaces anything. A separate **Confirm replacement** saves every previous FITS before publication. Set the replacement switch back to `0` and restart to disable it. History stays private and is never purged automatically. See [failure handling and restoration](archive-replacement-a3-report.md#recovery-and-restoration).
 
 ## Optional operator flag writes
 

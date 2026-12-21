@@ -20,10 +20,10 @@ URL = "/ssddr/review/archive"
 
 
 @pytest.fixture
-def pair(tree, tmp_path, monkeypatch):
+def pair(tree, tmp_path, monkeypatch, request):
     reviews = review_routes.Reviews(tmp_path)
     monkeypatch.setattr(review_routes, "Reviews", lambda *args, **kwargs: reviews)
-    app = pilot_app(tree, ARCHIVE_ALLOW_UPLOADS=True)
+    app = pilot_app(tree, ARCHIVE_ALLOW_UPLOADS=True, ARCHIVE_ALLOW_REPLACEMENTS=getattr(request, "param", False))
     client = app.test_client()
     csrf, headers = credentials(client)
     owner = headers["X-CSRF-Token"]
@@ -223,3 +223,21 @@ def test_failed_copy_preserves_pending_revision(pair, monkeypatch):
     assert transfer(p, action="replace", generation=previous).status_code == 503
     assert original.confirm(row["id"]).status_code == 200
     assert p.entry.downloadable(p.entry.download)
+
+
+@pytest.mark.parametrize("pair", [True], indirect=True)
+def test_handoff_replacement(pair, tree):
+    original = tree[2] / "a.fits"
+    revised = another_product(pair, CALIB=47)
+    # Both synthetic products deliberately have the same download basename.
+    result = transfer(pair, selection=[item for item in selection(pair)["selection"]
+                                       if item.startswith(revised.identifier + ":")])
+    assert result.status_code == 200
+    user = review(pair, result.json["batch"])
+    rows = user.review()
+    row, = [r for r in rows if r["status"] == "Replacement available"]
+    assert row["flagged"] and row["renamed"]
+    assert user.confirm(row["id"], confirm="replace").status_code == 200
+    assert sha256(original.read_bytes()).hexdigest() == row["sha256"]
+    saved, = tree[1].parent.glob("index.zip.versions/*/*.fits")
+    assert saved.read_bytes() == SAMPLES[0].read_bytes()

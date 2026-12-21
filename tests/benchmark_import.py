@@ -26,12 +26,12 @@ BAND = Path("107.29+5.64/m_band")
 MIB = 1024 ** 2
 
 
-def server(root, index, pipe, max_files=3000):
+def server(root, index, pipe, max_files=3000, replacements=False):
     soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
     resource.setrlimit(resource.RLIMIT_NOFILE, (min(soft, 256), hard))
     app = create_app(config=dict(
         INTEGRATED=True, ARCHIVE_ROOT=root, ARCHIVE_INDEX=index, ARCHIVE_ENABLE_ALL=True,
-        ARCHIVE_ALLOW_UPLOADS=True, ARCHIVE_MAX_UPLOAD_FILES=max_files, SSDDR_CALIBRATION_REFRESH=False,
+        ARCHIVE_ALLOW_UPLOADS=True, ARCHIVE_ALLOW_REPLACEMENTS=replacements, ARCHIVE_MAX_UPLOAD_FILES=max_files, SSDDR_CALIBRATION_REFRESH=False,
         SSDDR_WORKSPACE_DIR=index.parent / "work", SSDDR_CALIBRATION_CACHE_DIR=index.parent / "cache"))
     staging = app.extensions["imports"]
     http = create_server(app, host="127.0.0.1", port=0, threads=6)
