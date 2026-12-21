@@ -20,7 +20,7 @@ from zipfile import ZipFile
 from astropy.io import fits
 from waitress import create_server
 
-from rt4_simple_fits_viewer import archive_import, archive_live, archive_staging, create_app
+from rt4_online import archive_import, archive_live, archive_staging, create_app
 
 BAND = Path("107.29+5.64/m_band")
 MIB = 1024 ** 2

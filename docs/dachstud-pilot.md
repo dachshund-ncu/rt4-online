@@ -5,9 +5,9 @@
 Use a regular Linux account with Git, uv and read access to an existing FITS archive. In a new installation run
 
 ```sh
-git clone https://github.com/dachshund-ncu/rt4-simple-fits-viewer.git
-cd rt4-simple-fits-viewer
-uv sync --locked
+git clone https://github.com/dachshund-ncu/rt4-online.git
+cd rt4-online
+uv sync --locked --python 3.13
 cp -n configs/archive.conf.example configs/archive.conf
 nano configs/archive.conf
 ```
@@ -47,12 +47,15 @@ There is no default archive directory. If you have a configuration file, add `RT
 
 ### Update an existing pilot
 
+For 0.5.0 use the [Dachstud upgrade and rollback instructions](rt4-online-0-5-0-migration.md#dachstud-upgrade). You can keep the original checkout name.
+
 After the changes reach the deployment branch, save active products and run the following in the checkout as the serving account. Complete the one-time configuration steps above before restarting. Keep any environment overrides in effect.
 
 ```sh
+./start_archive.sh stop
 git pull --ff-only
 uv sync --locked --python 3.13
-./start_archive.sh restart
+./start_archive.sh start
 ./start_archive.sh status
 ```
 
@@ -75,7 +78,7 @@ For a Python migration, stop any existing service using its own launcher before 
 
 ### SSDDR astronomy and calibration
 
-Every managed start and restart checks the port and ownership, then runs [astronomy setup](../src/rt4_simple_fits_viewer/astronomy.py) before publishing the archive index and starting Waitress. The launcher uses the serving account, the checkout's Python 3.13 environment and the same Astropy configuration as the SSDDR preparation worker. A separate process keeps the astronomy tables out of the web server and archive scanner.
+Every managed start and restart checks the port and ownership, then runs [astronomy setup](../src/rt4_online/astronomy.py) before publishing the archive index and starting Waitress. The launcher uses the serving account, the checkout's Python 3.13 environment and the same Astropy configuration as the SSDDR preparation worker. A separate process keeps the astronomy tables out of the web server and archive scanner.
 
 On a cold start, allow outbound HTTPS to the configured IERS sources (normally `datacenter.iers.org` and `hpiers.obspm.fr`) and `naif.jpl.nasa.gov`. The console names the resource, attempt and received byte count. Astropy uses a 20-second socket timeout and up to two attempts, with a one-second pause. Each attempt has a wall-clock deadline of 90 seconds for a table and 600 seconds for DE430. A setting that disables Astropy internet access remains in force. No curl or wget is needed.
 
@@ -172,7 +175,7 @@ Run `./start_archive.sh restart` after changing the list. Invalid names are reje
 
 ### Request boundary and remaining risks
 
-* One Waitress listener serves the integrated shell, viewer, reducer, downloads, handoffs and static assets. [The shared middleware](../src/rt4_simple_fits_viewer/network.py) checks the direct socket peer before dispatch to either Flask app. Forwarded addresses confer no permission. A disallowed peer gets HTTP 403.
+* One Waitress listener serves the integrated shell, viewer, reducer, downloads, handoffs and static assets. [The shared middleware](../src/rt4_online/network.py) checks the direct socket peer before dispatch to either Flask app. Forwarded addresses confer no permission. A disallowed peer gets HTTP 403.
 * Host must match an accepted IP or explicit name and the listening port. Wildcard binds admit concrete local IPv4 addresses enumerated at startup. Remote peers cannot use loopback Host values. Restart after interface changes. Forwarded Host headers are ignored. Origin and Referer must agree with the actual request authority when present. Cross-origin Fetch Metadata signals are rejected, framing is same-origin only and the application grants no CORS access. A link from another site may therefore fail.
 * Header checks supplement the existing CSRF checks. Separate signed, HttpOnly, SameSite Strict cookies scope viewer and reducer workspaces. FITS downloads require an owned, current reference. Single and bulk handoffs check both sessions, CSRF values, revisions and product currency before publishing. Cookies are shared across ports on the same host. Avoid unrelated, untrusted applications on that host.
 * Network launches reject positional FITS paths and globs. HTTP clients can upload contents or select an eligible dataset ID. The server controls destinations, index publication and approvals. Opening uses existing integrity, resource and archived flag checks. Session exclusions are private. Existing FITS bytes remain immutable. Appending observations and publishing flag changes have separate opt-ins below.
@@ -266,7 +269,7 @@ The launcher serializes lifecycle operations with `operation.lock`. The child re
 
 Startup tests a bind before scanning. After spawning, it retries for 60 seconds with individually bounded Python HTTP probes. Readiness requires HTTP 200, the active live Archive and both embedded modules, plus a listening socket on the requested address and port owned by the child. Failed readiness stops the new child. No curl, tmux or screen is required.
 
-Startup and refresh call the same [live index publisher](../src/rt4_simple_fits_viewer/archive_live.py) as `rt4-archive-refresh`. It reuses unchanged observations and atomically replaces `index.zip` only after a complete scan. A failed scan retains the last good generation and fails the command. Startup never falls back to serving an older generation. A running server continues serving its last good index after a failed refresh.
+Startup and refresh call the same [live index publisher](../src/rt4_online/archive_live.py) as `rt4-archive-refresh`. It reuses unchanged observations and atomically replaces `index.zip` only after a complete scan. A failed scan retains the last good generation and fails the command. Startup never falls back to serving an older generation. A running server continues serving its last good index after a failed refresh.
 
 Return to Archive or click its active tab to fetch the latest catalogue. The search, source and band stay selected when available. Review occurrences and withheld datasets remain excluded. The viewer keeps its decoded observations, selection, zoom, analyses and pending flags. SSDDR uploads, decisions, queue and products stay in the same sessions. Opening a dataset explicitly uses the latest published membership and replaces the current viewer workspace. Reconcile local flags before reopening. See [live index grouping and flags](rt4-archive-pilot.md#live-observational-archive).
 

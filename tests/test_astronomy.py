@@ -9,8 +9,8 @@ from astropy.utils import data, iers
 from ncu_salsa_rt4 import AstronomyInitializationError
 import pytest
 
-from rt4_simple_fits_viewer import astronomy
-from rt4_simple_fits_viewer.ssddr import worker
+from rt4_online import astronomy
+from rt4_online.ssddr import worker
 
 
 @pytest.fixture

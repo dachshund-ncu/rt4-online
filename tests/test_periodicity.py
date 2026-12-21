@@ -5,10 +5,10 @@ from math import hypot
 import numpy as np
 import pytest
 
-from rt4_simple_fits_viewer import create_app
-from rt4_simple_fits_viewer.api import routes
-from rt4_simple_fits_viewer.api.periodicity import PeriodicityWorkspace
-from rt4_simple_fits_viewer.datasets import Dataset, ViewerError
+from rt4_online import create_app
+from rt4_online.api import routes
+from rt4_online.api.periodicity import PeriodicityWorkspace
+from rt4_online.datasets import Dataset, ViewerError
 from science_response import decode
 from test_analysis import manifest
 from test_viewer import amended

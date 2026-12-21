@@ -6,7 +6,7 @@ const {resolve} = require("node:path");
 const {test} = require("node:test");
 const {runInThisContext} = require("node:vm");
 
-const source = resolve(__dirname, "../src/rt4_simple_fits_viewer/static/scripts/plot_geometry.js");
+const source = resolve(__dirname, "../src/rt4_online/static/scripts/plot_geometry.js");
 const geometry = runInThisContext(readFileSync(source, "utf8") + "\nplotGeometry");
 
 test("projects zoomed UTC MJD and reversed screen velocity in double precision", () => {

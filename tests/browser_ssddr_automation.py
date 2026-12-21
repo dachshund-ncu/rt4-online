@@ -17,7 +17,7 @@ from browser_ssddr_followups import ReviewBrowser, instrument
 LAUNCHER = OBSERVE.replace("    return factory(config=", """
     import os
     from time import time
-    from rt4_simple_fits_viewer.ssddr.calibration_tables import CalibrationCache, CachedPair, TableFiles
+    from rt4_online.ssddr.calibration_tables import CalibrationCache, CachedPair, TableFiles
     kwargs["astronomy_dir"] = os.environ["SSDDR_TEST_ASTRONOMY"]
     CalibrationCache(scratch / "tables")._publish(CachedPair(time(),
         TableFiles("CALTAB_M", b"7000 2\\n7200 4\\n", b"7000 3\\n7200 5\\n")))

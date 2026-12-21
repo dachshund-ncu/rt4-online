@@ -3,6 +3,7 @@
 import argparse
 from contextlib import contextmanager, ExitStack
 from hashlib import sha256
+from importlib.metadata import version
 import json
 import os
 from pathlib import Path
@@ -124,8 +125,8 @@ def compare_fits(actual, expected):
 
 
 def live_client(root, astronomy, left, right):
-    from rt4_simple_fits_viewer.ssddr import create_app
-    from rt4_simple_fits_viewer.ssddr.calibration_tables import CachedPair, CalibrationCache, TableFiles
+    from rt4_online.ssddr import create_app
+    from rt4_online.ssddr.calibration_tables import CachedPair, CalibrationCache, TableFiles
 
     cache = root / "cache"
     CalibrationCache(cache)._publish(CachedPair(time(), TableFiles("CALTAB_M", left, right)))
@@ -159,8 +160,8 @@ def verify_published(client, archive, mode, limit, endpoint, direct):
 
 
 def compare(directory, archive, on_off=False, limit=0, endpoint=False, client=None):
-    from rt4_simple_fits_viewer.ssddr import automation, review, segmentation, workspace
-    from rt4_simple_fits_viewer.ssddr.calibration_tables import TableFiles
+    from rt4_online.ssddr import automation, review, segmentation, workspace
+    from rt4_online.ssddr.calibration_tables import TableFiles
 
     directory.mkdir()
     tables = None
@@ -221,7 +222,7 @@ def compare(directory, archive, on_off=False, limit=0, endpoint=False, client=No
                 entry.session.getFinalPols(), strict=True):
             exact("working " + label, actual, reference)
     dest = directory / "online.fits"
-    review.write_product(product, dest, "Online 0.2.0")
+    review.write_product(product, dest, f"Online {version('rt4-online')}")
     compare_fits(dest, entry.fits_path)
     if client is None:
         client = live_client(directory, directory.parent / "astronomy", left, right)

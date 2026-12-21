@@ -4,13 +4,13 @@ from ncu_salsa_rt4.noise import POOLED_NOISE
 import numpy as np
 import pytest
 
-from rt4_simple_fits_viewer import create_app
-from rt4_simple_fits_viewer.api.binary import ARRAY_MEDIA_TYPE
-from rt4_simple_fits_viewer.resources import MiB
+from rt4_online import create_app
+from rt4_online.api.binary import ARRAY_MEDIA_TYPE
+from rt4_online.resources import MiB
 
 from science_response import decode, read_science
-from rt4_simple_fits_viewer.api.desktop import spectral_rms
-from rt4_simple_fits_viewer.api.services import SAMPLE_ARRAYS
+from rt4_online.api.desktop import spectral_rms
+from rt4_online.api.services import SAMPLE_ARRAYS
 
 from test_viewer import SAMPLES, amended, dataset_url, mutation, upload
 
@@ -225,7 +225,7 @@ def check_layouts(paths, native_error, matrix_error):
 
 
 def test_rest_properties_are_recorded_not_inferred(tmp_path):
-    from rt4_simple_fits_viewer.datasets import original_properties
+    from rt4_online.datasets import original_properties
 
     old = original_properties(SAMPLES[0])
     assert old["Rest frequency handling"] == "Unknown"

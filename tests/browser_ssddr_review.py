@@ -14,9 +14,9 @@ from browser_smoke import wait_for
 
 def frozen_regression(root, astronomy, archive, capture, reference, compare):
     from ncu_salsa_rt4 import initialize_astronomy
-    from rt4_simple_fits_viewer.ssddr.archive import prepare_archive
-    from rt4_simple_fits_viewer.ssddr.review import PolarizationCache, pairs_metadata, worker_output
-    from rt4_simple_fits_viewer.ssddr.workspace import Fit, PairDecision, Workspace
+    from rt4_online.ssddr.archive import prepare_archive
+    from rt4_online.ssddr.review import PolarizationCache, pairs_metadata, worker_output
+    from rt4_online.ssddr.workspace import Fit, PairDecision, Workspace
 
     initialize_astronomy(iers_a=astronomy / "finals2000A.all", iers_b=astronomy / "eopc04.1962-now",
                          ut1_iers_b=astronomy / "bundled-eopc04.1962-now", leap_seconds=astronomy / "Leap_Second.dat",

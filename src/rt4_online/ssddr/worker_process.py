@@ -54,7 +54,7 @@ class ViewWorker:
         if self.process is None or self.process.poll() is not None:
             self.close()
             self.process = subprocess.Popen(
-                [sys.executable, "-m", "rt4_simple_fits_viewer.ssddr.worker", "serve"],
+                [sys.executable, "-m", "rt4_online.ssddr.worker", "serve"],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8",
             )
             self.cleanup = finalize(self, stop, self.process)

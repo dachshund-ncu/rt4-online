@@ -1,6 +1,6 @@
 @import "tailwindcss" source(none);
-@source "../src/rt4_simple_fits_viewer/templates";
-@source "../src/rt4_simple_fits_viewer/static/scripts";
+@source "../src/rt4_online/templates";
+@source "../src/rt4_online/static/scripts";
 
 @layer base {
   :root {

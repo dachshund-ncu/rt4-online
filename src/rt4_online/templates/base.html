@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>{% if archive_page %}Archive · {% endif %}{{ brand.name }}</title>
+    <title>{{ "Archive" if archive_page else brand.name }} · RT4 Online</title>
     <script src="{{ url_for('topbar.static', filename='theme.js') }}"></script>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/viewer.css') }}">
     <link rel="stylesheet" href="{{ url_for('topbar.static', filename='topbar.css') }}">

@@ -14,7 +14,7 @@ from browser_smoke import PLOTS_READY, wait_for
 from browser_ssddr_automation import LAUNCHER
 from browser_ssddr_controls import main
 from browser_ssddr_followups import ReviewBrowser, instrument
-from compare_rest import G32, POLICIES
+from compare_rest import G32, POLICIES, PRODUCER
 
 
 # Enable imports only on the harness's temporary live archive. Record what
@@ -76,6 +76,7 @@ def exercise(browser, home, downloads, integrated):
 
     def check_file(path, expected):
         header = fits.getheader(path, 1)
+        assert fits.getval(path, "VERSION", ext=0) == PRODUCER
         assert header["RESTPOL"] == expected and header["MOLECULE"] == "CH3OH 6668"
         assert header["FREQ"] == (6668519000 if expected == "native" else 6668518000)
         for n in (1, 2):

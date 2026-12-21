@@ -8,8 +8,8 @@ from time import perf_counter
 
 from ncu_salsa_rt4 import initialize_astronomy
 
-from rt4_simple_fits_viewer.ssddr.review import prepare_review, process_view
-from rt4_simple_fits_viewer.ssddr.workspace import Workspace
+from rt4_online.ssddr.review import prepare_review, process_view
+from rt4_online.ssddr.workspace import Workspace
 from test_archive_import import Client, SAMPLES, app, refresh, tree
 
 

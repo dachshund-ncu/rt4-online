@@ -23,7 +23,7 @@ import requests
 
 def serve(args):
     from waitress import create_server
-    from rt4_simple_fits_viewer.ssddr import create_app
+    from rt4_online.ssddr import create_app
 
     app = create_app(astronomy_dir=args.astronomy, config={
         "SSDDR_CALIBRATION_REFRESH": False, "SSDDR_WORKSPACE_DIR": args.root,

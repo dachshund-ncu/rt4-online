@@ -16,10 +16,10 @@ from benchmark_import_capacity import OBSERVE, submit
 from browser_archive import switch_frame
 from browser_refresh import browser_session
 from browser_smoke import wait_for
-from rt4_simple_fits_viewer import create_app
-from rt4_simple_fits_viewer.archive_live import refresh
-from rt4_simple_fits_viewer.flags import flag_records
-from rt4_simple_fits_viewer.archive_pilot import dataset_id
+from rt4_online import create_app
+from rt4_online.archive_live import refresh
+from rt4_online.flags import flag_records
+from rt4_online.archive_pilot import dataset_id
 from test_archive_write import Session
 
 

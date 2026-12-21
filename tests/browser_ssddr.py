@@ -185,7 +185,7 @@ user_pref("browser.helperApps.neverAsk.saveToDisk", "application/fits");
 
         # The existing workflows exercise a cold dialog or deliberate manual imports.
         manual_launcher = """
-from rt4_simple_fits_viewer.ssddr import cli
+from rt4_online.ssddr import cli
 create_app = cli.create_app
 cli.create_app = lambda *, astronomy_dir, config: create_app(
     astronomy_dir=astronomy_dir, config={**config, "SSDDR_CALIBRATION_REFRESH": False})

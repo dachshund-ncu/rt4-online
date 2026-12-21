@@ -14,12 +14,12 @@ from ncu_salsa_rt4 import FitsSpectrum
 import numpy as np
 from astropy.io import fits
 
-from rt4_simple_fits_viewer.archive_live import refresh
+from rt4_online.archive_live import refresh
 
 from browser_archive import compare_session, switch_frame
 from browser_refresh import BAND, RAW, SNAPSHOT, prepare, run
 from browser_smoke import PLOTS_READY, wait_for
-from rt4_simple_fits_viewer.ssddr.calibration_tables import CalibrationCache, CachedPair, TableFiles
+from rt4_online.ssddr.calibration_tables import CalibrationCache, CachedPair, TableFiles
 
 RAW_K = RAW.parents[4] / "simpleSingleDishDataReductor/tests/sample_data_k/g111p25_20170318.tar.bz2"
 G30 = Path("30.400-0.296/m_band")

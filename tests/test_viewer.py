@@ -13,8 +13,8 @@ from ncu_salsa_rt4 import FitsSpectrum
 from ncu_salsa_rt4.noise import LEGACY_DESKTOP_RMS, POOLED_NOISE
 import pytest
 
-from rt4_simple_fits_viewer import create_app
-from rt4_simple_fits_viewer import workspaces
+from rt4_online import create_app
+from rt4_online import workspaces
 from science_response import read_science
 
 
@@ -487,8 +487,8 @@ def test_unselected_auxiliary_is_ignored(app):
 
 
 def test_flag_list_compatibility_and_limits(app):
-    from rt4_simple_fits_viewer.flags import exclusions, MAX_FLAG_BYTES
-    from rt4_simple_fits_viewer.datasets import ViewerError
+    from rt4_online.flags import exclusions, MAX_FLAG_BYTES
+    from rt4_online.datasets import ViewerError
 
     assert exclusions(BytesIO(b"\r\nfolder/a.fits\r\na.fits\n b.fits \n\t\n")) == {
         "a.fits", " b.fits ", "\t"

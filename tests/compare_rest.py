@@ -1,5 +1,6 @@
 """Offline RAW acceptance against a fresh tagged SALSA reduction of each saved decision set."""
 
+from importlib.metadata import version
 from io import BytesIO
 import json
 from pathlib import Path
@@ -15,16 +16,17 @@ from ncu_salsa_rt4.calibration import no_calibration
 from ncu_salsa_rt4.reduced_fits import write_reduced_fits
 
 from browser_ssddr import setup_astronomy
-from rt4_simple_fits_viewer.archive_live import refresh
-from rt4_simple_fits_viewer.datasets import original_properties
-from rt4_simple_fits_viewer.ssddr import automation, review
-from rt4_simple_fits_viewer.ssddr.calibration_tables import CalibrationCache
-from rt4_simple_fits_viewer.ssddr.workspace import Workspace
+from rt4_online.archive_live import refresh
+from rt4_online.datasets import original_properties
+from rt4_online.ssddr import automation, review
+from rt4_online.ssddr.calibration_tables import CalibrationCache
+from rt4_online.ssddr.workspace import Workspace
 
 ROOT = Path(__file__).resolve().parents[2]
 SALSA = ROOT / "ncu-salsa-rt4"
 G32 = SALSA / "tests/data/archives/g32p74_20260226.tar.bz2"
 G111 = ROOT / "simpleSingleDishDataReductor/tests/sample_data_k/g111p25_20170318.tar.bz2"
+PRODUCER = f"Online {version('rt4-online')}"
 POLICIES = ("legacy_bounded", "native", "legacy_exact")
 
 
@@ -49,7 +51,7 @@ def synthetic_x(home):
         row.order = [0]
     product = review.combined_product(prepared, workspace, {pol: review.PolarizationCache() for pol in ("LHC", "RHC")})
     path = directory / "synthetic.fits"
-    review.write_product(product, path, "Online 0.4.1")
+    review.write_product(product, path, PRODUCER)
     header = fits.getheader(path, 1)
     assert header["MOLECULE"] == "CH3OH 12178" and header["FREQ"] == 12178595000
     assert header["TRNID1"] == header["TRNID2"] == "ch3oh_12178"
@@ -128,8 +130,8 @@ def compare(directory, archive, policy, tables):
             np.testing.assert_array_equal(candidate.stokes.i, reference.stokes.i)
             np.testing.assert_array_equal(candidate.stokes.v, reference.stokes.v)
         path, target = directory / (workflow + ".fits"), directory / (workflow + "-reference.fits")
-        review.write_product(product, path, "Online 0.4.1")
-        write_reduced_fits(reference, target, producer_release="Online 0.4.1")
+        review.write_product(product, path, PRODUCER)
+        write_reduced_fits(reference, target, producer_release=PRODUCER)
         assert path.read_bytes() == target.read_bytes()
         header = fits.getheader(path, 1)
         assert header["RESTPOL"] == policy and header["TRNSHA"] == prepared.registry.digest

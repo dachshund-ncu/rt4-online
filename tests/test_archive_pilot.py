@@ -8,7 +8,7 @@ from astropy.io import fits
 from ncu_salsa_rt4 import FitsSpectrum
 import pytest
 
-from rt4_simple_fits_viewer.archive_pilot import main, run
+from rt4_online.archive_pilot import main, run
 from test_viewer import SAMPLES, amended
 
 

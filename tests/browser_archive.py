@@ -15,7 +15,7 @@ from zipfile import ZipFile
 import numpy as np
 from werkzeug.wrappers import Response
 
-from rt4_simple_fits_viewer.datasets import load_dataset
+from rt4_online.datasets import load_dataset
 from browser_smoke import Browser, PLOTS_READY, SAMPLES, free_port, process, wait_for
 from browser_ssddr_review import observe_review_plots
 from science_response import decode
@@ -67,9 +67,9 @@ def viewport(browser):
 OBSERVE = """
 import runpy
 import sys
-from rt4_simple_fits_viewer import ssddr
-from rt4_simple_fits_viewer.workspaces import Workspaces
-from rt4_simple_fits_viewer.main import routes
+from rt4_online import ssddr
+from rt4_online.workspaces import Workspaces
+from rt4_online.main import routes
 
 # Exercise the real reducer offline, with its own disposable state.
 from pathlib import Path

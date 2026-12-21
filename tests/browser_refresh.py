@@ -21,7 +21,7 @@ from browser_flags import PLOT, changed, context
 from browser_periodicity import select_trace, wait_fold
 from browser_smoke import Browser, PLOTS_READY, free_port, process, wait_for
 from browser_ssddr_review import dismiss_calibration_download
-from rt4_simple_fits_viewer import pilot
+from rt4_online import pilot
 
 REPO = Path(__file__).resolve().parents[1]
 INTERVAL = 8
@@ -132,7 +132,7 @@ def exercise(browser, url, root, state):
     def worker():
         for child in server.children():
             try:
-                if "rt4_simple_fits_viewer.pilot_refresh" in child.cmdline():
+                if "rt4_online.pilot_refresh" in child.cmdline():
                     return child
             except psutil.NoSuchProcess:
                 continue

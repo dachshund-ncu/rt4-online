@@ -19,8 +19,8 @@ from browser_archive import switch_frame
 from browser_archive_handoff import G30
 from browser_refresh import RAW, browser_session
 from browser_smoke import wait_for
-from rt4_simple_fits_viewer import archive_import, archive_live, archive_pilot, create_app
-from rt4_simple_fits_viewer.ssddr import create_app as reducer, review_routes
+from rt4_online import archive_import, archive_live, archive_pilot, create_app
+from rt4_online.ssddr import create_app as reducer, review_routes
 
 
 def finalize(tmp, astronomy):

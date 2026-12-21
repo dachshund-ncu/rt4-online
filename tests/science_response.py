@@ -5,7 +5,7 @@ from struct import unpack_from
 
 import numpy as np
 
-from rt4_simple_fits_viewer.api.binary import ARRAY_MEDIA_TYPE
+from rt4_online.api.binary import ARRAY_MEDIA_TYPE
 
 
 def decode(response):

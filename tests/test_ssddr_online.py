@@ -13,8 +13,8 @@ import pytest
 from ncu_salsa_rt4.calibration import InvalidCalibrationError
 from ncu_salsa_rt4.reduction import BaselineSupportError
 
-from rt4_simple_fits_viewer import ssddr
-from rt4_simple_fits_viewer.ssddr import calibration_tables, review_routes, worker
+from rt4_online import ssddr
+from rt4_online.ssddr import calibration_tables, review_routes, worker
 
 
 REST = dict(policy="legacy_bounded", digest="mock", version="2.0", observation="prepared")

@@ -3,9 +3,9 @@ from time import monotonic, sleep
 import numpy as np
 from ncu_salsa_rt4 import reduction
 
-from rt4_simple_fits_viewer.ssddr import review_routes
-from rt4_simple_fits_viewer.ssddr.review import finish_trace
-from rt4_simple_fits_viewer.ssddr.workspace import Fit, Workspace, transition
+from rt4_online.ssddr import review_routes
+from rt4_online.ssddr.review import finish_trace
+from rt4_online.ssddr.workspace import Fit, Workspace, transition
 
 
 def test_expired_review_is_removed_without_another_request(tmp_path):
@@ -85,8 +85,8 @@ def test_snapshot_identity_and_cache_invalidation(tmp_path, monkeypatch):
     from types import SimpleNamespace
     import pickle
     import pytest
-    from rt4_simple_fits_viewer.ssddr import rest, review
-    from rt4_simple_fits_viewer.ssddr.workspace import ReviewError
+    from rt4_online.ssddr import rest, review
+    from rt4_online.ssddr.workspace import ReviewError
 
     prepared = SimpleNamespace(identity=SimpleNamespace(observation_id="a"),
                                registry=SimpleNamespace(registry_version="2", digest="original"),
@@ -116,7 +116,7 @@ def test_tuning_feedback_filters_possible_switch_phases():
     from types import SimpleNamespace
     from ncu_salsa_rt4 import load_transition_registry
     from ncu_salsa_rt4.programmatic import TuningDifference
-    from rt4_simple_fits_viewer.ssddr.rest import bbc_details
+    from rt4_online.ssddr.rest import bbc_details
 
     registry = load_transition_registry()
     record = SimpleNamespace(identification=registry.identify(6668519000), declared_mhz=6668.519,

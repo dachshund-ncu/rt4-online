@@ -8,7 +8,7 @@ from browser_smoke import PLOTS_READY
 from browser_ssddr_controls import main
 from browser_ssddr_followups import ReviewBrowser, instrument
 from browser_ssddr_review import dismiss_calibration_download
-from rt4_simple_fits_viewer.datasets import load_dataset
+from rt4_online.datasets import load_dataset
 
 
 def exercise(browser, home, downloads, integrated):

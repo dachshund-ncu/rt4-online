@@ -17,10 +17,13 @@ MEASURE = """
 from pathlib import Path
 import json, resource, sys, time
 sys.path.insert(0, sys.argv[1])
-from rt4_simple_fits_viewer.archive_live import refresh
 load_ms = None
-if sys.argv[2] != "baseline":
-    from rt4_simple_fits_viewer.transitions import load_registry
+# The comparison checks out the original, pre-registry revision.
+if sys.argv[2] == "baseline":
+    from rt4_simple_fits_viewer.archive_live import refresh
+else:
+    from rt4_online.archive_live import refresh
+    from rt4_online.transitions import load_registry
     start = time.perf_counter()
     registry = load_registry()
     load_ms = (time.perf_counter() - start) * 1000

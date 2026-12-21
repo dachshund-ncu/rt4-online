@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 from ncu_salsa_rt4.time_series_analysis import FrequencyGrid, TimeSeries, TimeSeriesSelection, prepare_time_series
 
-from rt4_simple_fits_viewer.api.periodicity import TraceSnapshot, fold_data, search_data
+from rt4_online.api.periodicity import TraceSnapshot, fold_data, search_data
 
 
 def main():

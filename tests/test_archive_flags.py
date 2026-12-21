@@ -6,8 +6,8 @@ from shutil import copyfile
 
 import pytest
 
-from rt4_simple_fits_viewer import archive, create_app
-from rt4_simple_fits_viewer.archive_pilot import run
+from rt4_online import archive, create_app
+from rt4_online.archive_pilot import run
 from science_response import read_science
 from test_archive import digest, entries, open_request
 from test_viewer import SAMPLES, dataset_url, mutation

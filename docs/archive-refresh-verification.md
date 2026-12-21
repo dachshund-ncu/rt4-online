@@ -71,7 +71,7 @@ import resource
 import sys
 from pathlib import Path
 from time import perf_counter
-from rt4_simple_fits_viewer import archive_live
+from rt4_online import archive_live
 
 writer = archive_live.publish
 started = None

@@ -9,10 +9,10 @@ from math import ceil
 from pathlib import Path
 import webbrowser
 from threading import Timer
-from rt4_simple_fits_viewer import create_app
-from rt4_simple_fits_viewer.archive import DEFAULT_UPLOAD_FILES
-from rt4_simple_fits_viewer.network import Listener
-from rt4_simple_fits_viewer.operations import PilotFormatter, capture_diagnostics, configure_log, events
+from rt4_online import create_app
+from rt4_online.archive import DEFAULT_UPLOAD_FILES
+from rt4_online.network import Listener
+from rt4_online.operations import PilotFormatter, capture_diagnostics, configure_log, events
 from waitress import serve
 import glob
 
@@ -59,7 +59,7 @@ def main():
 
 def launch(*, interval=0):
     parser = argparse.ArgumentParser(
-        description="RT4 Simple FITS Viewer - NCU RT4 radio telescope spectra browser"
+        description="RT4SV++ Online — RT4 spectral viewer and optional integrated RT4 Online server"
     )
     parser.add_argument(
         "fits_files",
@@ -155,7 +155,7 @@ def launch(*, interval=0):
     if not args.no_browser:
         Timer(1.0, lambda: webbrowser.open(url)).start()
 
-    print(f"Launching RT4 FITS Viewer under {url} ...")
+    print(f"Launching {'RT4 Online' if args.integrated else 'RT4SV++ Online'} at {url} ...")
     if fits_paths:
         print(f"Loaded {len(fits_paths)} fits files")
 

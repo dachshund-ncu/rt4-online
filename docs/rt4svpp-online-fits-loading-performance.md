@@ -13,9 +13,9 @@ On 16 December 2026 the viewer was on clean `main` at `9ae04ecf2de224925bd8d5da9
 
 ### Start and finish
 
-**A, launcher glob.** Start the clock immediately before spawning the locked environment's `rt4fv` entry point. Pass one literal wildcard argument and `--no-browser`. On the first successful loopback TCP probe, navigate a fresh Firefox profile waiting at `about:blank` to `/`. This includes process startup and glob discovery, excluding the driver, Firefox startup and the launcher's optional one-second auto-open timer. The [launcher](../src/rt4_simple_fits_viewer/cli.py) resolves and sorts paths. The [first session GET](../src/rt4_simple_fits_viewer/main/routes.py) performs admission and FITS reading before returning the viewer HTML.
+**A, launcher glob.** Start the clock immediately before spawning the locked environment's `rt4fv` entry point. Pass one literal wildcard argument and `--no-browser`. On the first successful loopback TCP probe, navigate a fresh Firefox profile waiting at `about:blank` to `/`. This includes process startup and glob discovery, excluding the driver, Firefox startup and the launcher's optional one-second auto-open timer. The [launcher](../src/rt4_online/cli.py) resolves and sorts paths. The [first session GET](../src/rt4_online/main/routes.py) performs admission and FITS reading before returning the viewer HTML.
 
-**B, browser drop.** Start a fresh empty viewer and wait for its welcome page. WebDriver supplied the real files to a temporary multiple-file input. The driver populated a Firefox `DataTransfer` with those disk-backed File objects, removed that input, dispatched `dragover` and `drop` on the viewer's drop zone, then immediately clicked the enabled submit control. The clock starts in the capture phase of `drop`. This exercised [the viewer's drop handler](../src/rt4_simple_fits_viewer/static/scripts/loading.js), file list, form, multipart XHR, validation and navigation. The DOM drop was automated (`isTrusted=false`). Desktop file-manager gestures, preparing the drag, empty startup and human dwell before submit are outside the measurement.
+**B, browser drop.** Start a fresh empty viewer and wait for its welcome page. WebDriver supplied the real files to a temporary multiple-file input. The driver populated a Firefox `DataTransfer` with those disk-backed File objects, removed that input, dispatched `dragover` and `drop` on the viewer's drop zone, then immediately clicked the enabled submit control. The clock starts in the capture phase of `drop`. This exercised [the viewer's drop handler](../src/rt4_online/static/scripts/loading.js), file list, form, multipart XHR, validation and navigation. The DOM drop was automated (`isTrusted=false`). Desktop file-manager gestures, preparing the drag, empty startup and human dwell before submit are outside the measurement.
 
 **Finish for both.** Mark the return of the first real map `putImageData`. The submitted image had 383 nontransparent samples when checking every 683rd pixel. Follow the first subsequent WebRender texture upload containing at least the three full-size Canvas layers (4,726,272 bytes) to the end of its renderer `Composite #1`. The first batches were 7,233,996 bytes on A and 7,232,012 on B. In separate screenshot runs, the preceding map interior was blank and the first map appeared inside those same composite intervals on both routes. A 137 × 100 interior crop went from zero to 13,396 pixels with blue exceeding red by more than 45. The subsequent three-layer repaint was excluded. This measures Firefox composite completion, with no estimate of display scanout.
 
@@ -63,11 +63,11 @@ The reader alone occupied 33.9% of A and 29.0% of B end to end. Counting the rea
 - **A before navigation.** In the outer profiles, process creation, imports and argument handling before path resolution took 465 ms. Resolving, checking, deduplicating and sorting the glob took 16 ms. App setup through the listening probe took a further 63 ms. The session GET then occupied 11,513 ms in WSGI.
 - **B before admission.** The ordinary multipart bodies were 94,303,465–94,307,081 bytes including framing. In the outer profiles, 266 ms elapsed from `send` to Waitress's first parser call and 217 ms from there through receipt and buffering of the body. The complete request reached Waitress 483 ms after `send`, **544 ms from drop**. This includes browser preparation, local file access, loopback and buffering, which can overlap. WSGI started about 0.1 ms later. Multipart parsing, spooling and session checks took 530 ms, filtering 8 ms. The entire POST handler took 13,103 ms, including admission. The subsequent workspace GET took 1.6 ms.
 
-[Dataset admission](../src/rt4_simple_fits_viewer/datasets.py) took **11,493 ms on A** and **12,557 ms on B**, respectively 90.3% and 87.8% of profiled end-to-end latency. The stages below are inside those totals.
+[Dataset admission](../src/rt4_online/datasets.py) took **11,493 ms on A** and **12,557 ms on B**, respectively 90.3% and 87.8% of profiled end-to-end latency. The stages below are inside those totals.
 
 | Admission stage | A | B |
 | --- | ---: | ---: |
-| [Reservation resizing](../src/rt4_simple_fits_viewer/resources.py) including capacity checks | 3,990 | 4,868 |
+| [Reservation resizing](../src/rt4_online/resources.py) including capacity checks | 3,990 | 4,868 |
 | Open, inspect magic bytes and stage input, excluding nested reservations | 72 | 338 |
 | Viewer FITS table dimension and decoded type preflight | 647 | 670 |
 | Pinned SALSA reader | 4,318 | 4,169 |
@@ -97,9 +97,9 @@ The numerical row includes 14,448 `fits_noise` calls (499 / 475 ms) and 3,612 ve
 
 In the outer profiles, the 1,101,689-byte manifest took 43 / 47 ms in WSGI, including 7 / 9 ms for the JSON body. Then the spectrum and map requests started less than 1 ms apart. The light curve followed the spectrum. The server spent 7 / 7 ms on the spectrum and 69 / 85 ms on the light curve, with **70 / 86 ms of overlapping request time** across the three requests. The light curve finished while the map was still being prepared. The browser finished drawing the two previews 363 / 368 ms before the first map composite in ordinary runs.
 
-The map request took 216 / 274 ms in WSGI, including 213 / 271 ms for [native map assembly](../src/rt4_simple_fits_viewer/api/services.py). That assembly includes compatibility checks, row metadata, concatenation of the velocity and amplitude arrays and the color RMS. SALSA accounted for 97 / 118 ms inside the map, including 3,612 `desktop_noise` calls (76 / 90 ms) and 3,612 `get_header_data` calls (21 / 22 ms). The light curve used another 3,612 metadata calls (19 / 22 ms) and the spectrum one (under 0.1 ms).
+The map request took 216 / 274 ms in WSGI, including 213 / 271 ms for [native map assembly](../src/rt4_online/api/services.py). That assembly includes compatibility checks, row metadata, concatenation of the velocity and amplitude arrays and the color RMS. SALSA accounted for 97 / 118 ms inside the map, including 3,612 `desktop_noise` calls (76 / 90 ms) and 3,612 `get_header_data` calls (21 / 22 ms). The light curve used another 3,612 metadata calls (19 / 22 ms) and the spectrum one (under 0.1 ms).
 
-[RT4B packing](../src/rt4_simple_fits_viewer/api/binary.py) took 0.64 / 0.65 ms for the map and 1.23 / 1.35 ms across all three responses. It constructs a directory and memory views. The subsequent streaming copies fall in the transfer interval. The map was **88,971,936 bytes**, the spectrum 51,104 and the light curve 445,936.
+[RT4B packing](../src/rt4_online/api/binary.py) took 0.64 / 0.65 ms for the map and 1.23 / 1.35 ms across all three responses. It constructs a directory and memory views. The subsequent streaming copies fall in the transfer interval. The map was **88,971,936 bytes**, the spectrum 51,104 and the light curve 445,936.
 
 | Ordinary browser timing, seven trials per route | A | B |
 | --- | ---: | ---: |
@@ -123,7 +123,7 @@ Firefox Resource Timing measured 101 / 95 ms from response start to response end
 Run from the viewer root with the locked editable environment, foreground desktop Firefox, Node 22, `fincore` and system Python with Pillow. The two normal launcher commands below show the arguments for manual reproduction, one process at a time. Open `http://127.0.0.1:5000/` once the socket listens. For B drop all the FITS files together on the welcome screen and submit immediately.
 
 ```sh
-cd /home/michu/git/rt4-simple-fits-viewer
+cd "$(git rev-parse --show-toplevel)"
 git rev-parse HEAD
 git status --short --branch
 cat .venv/lib/python*/site-packages/ncu_salsa_rt4*.dist-info/direct_url.json
@@ -137,7 +137,7 @@ fincore -nbro PAGES,SIZE "$data"/*.fits | awk '{n++; p+=$1; b+=$2; q+=int(($2+40
 The timing driver, expected `inventory.json` and raw records are local to this desktop in ignored `build/loading-audit/`. The driver imports the earlier audit's browser and marker helpers from `build/rendering-audit/{audit,summarize}.py`. These files are outside Git. The driver starts the same entry point on free loopback ports. Repeating the commands replaces the matching local captures. Run sequentially.
 
 ```sh
-cd /home/michu/git/rt4-simple-fits-viewer
+cd "$(git rev-parse --show-toplevel)"
 runs=build/loading-audit
 mkdir -p "$runs/tmp"
 export TMPDIR="$PWD/$runs/tmp" UV_CACHE_DIR="$PWD/$runs/uv-cache"
@@ -166,7 +166,7 @@ SALSA contributed substantial serial work on both routes. Its measured share was
 
 ## Capacity sampling during FITS admission
 
-The repeat compared clean `24dc76837d718cd003325b38ce0c0cd0c83ad964` with the uncommitted patch on that revision. Only [resources.py](../src/rt4_simple_fits_viewer/resources.py) differed between the two runtime trees. The respective Git blob IDs were `b2ebeae0ede5ee1f3cb2d9d0c8b62a9b79a3a96a` and `56cb1e130a5886e79382e6c853302f689071d0cf`. Both ran the same pinned SALSA, locked Python environment and `rt4fv` entry point as above.
+The repeat compared clean `24dc76837d718cd003325b38ce0c0cd0c83ad964` with the uncommitted patch on that revision. Only [resources.py](../src/rt4_online/resources.py) differed between the two runtime trees. The respective Git blob IDs were `b2ebeae0ede5ee1f3cb2d9d0c8b62a9b79a3a96a` and `56cb1e130a5886e79382e6c853302f689071d0cf`. Both ran the same pinned SALSA, locked Python environment and `rt4fv` entry point as above.
 
 ### What gets reused
 
@@ -227,7 +227,7 @@ All **96 application tests** passed, including [fake-clock and controlled-capaci
 The local driver, temporary hooks and raw captures remain in ignored `build/capacity-patch/` on the audit machine. It uses the original audit's browser and marker helpers. Run the following sequentially from the repository root with the measured patch present. This reconstructs the isolated runtime trees and replaces matching local captures. The driver sets each server's `PYTHONPATH` to its own source tree. Only `probe` adds `hooks/sitecustomize.py`. The two trees use separate per-process scratch directories on the same filesystem. The local packaging check uses Hatchling and build requirements already present in the desktop uv cache.
 
 ```sh
-cd /home/michu/git/rt4-simple-fits-viewer
+cd "$(git rev-parse --show-toplevel)"
 rev=24dc76837d718cd003325b38ce0c0cd0c83ad964
 runs=build/capacity-patch
 mkdir -p "$runs/tmp" "$runs/baseline" "$runs/patch"

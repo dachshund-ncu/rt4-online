@@ -7,9 +7,9 @@ from astropy.io import fits
 from ncu_salsa_rt4 import FitsCube, FitsSpectrum
 import numpy as np
 
-from rt4_simple_fits_viewer import create_app
-from rt4_simple_fits_viewer.api.desktop import spectral_rms
-from rt4_simple_fits_viewer.api.services import SAMPLE_ARRAYS
+from rt4_online import create_app
+from rt4_online.api.desktop import spectral_rms
+from rt4_online.api.services import SAMPLE_ARRAYS
 from science_response import decode
 from test_viewer import SAMPLES, amended, dataset_url, upload
 

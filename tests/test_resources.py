@@ -7,11 +7,11 @@ from unittest.mock import Mock
 
 import pytest
 
-from rt4_simple_fits_viewer import create_app
-from rt4_simple_fits_viewer.api import routes as api
-from rt4_simple_fits_viewer.main import routes
-from rt4_simple_fits_viewer import datasets, resources, uploads
-from rt4_simple_fits_viewer.resources import Hardware, MiB, ResourceError, cgroup_dirs, group_resources
+from rt4_online import create_app
+from rt4_online.api import routes as api
+from rt4_online.main import routes
+from rt4_online import datasets, resources, uploads
+from rt4_online.resources import Hardware, MiB, ResourceError, cgroup_dirs, group_resources
 from test_viewer import SAMPLES, dataset_url, mutation, upload
 
 

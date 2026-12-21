@@ -24,8 +24,8 @@ from pathlib import Path
 from sys import argv
 from time import sleep
 from waitress import serve
-from rt4_simple_fits_viewer import create_app
-from rt4_simple_fits_viewer.main import routes
+from rt4_online import create_app
+from rt4_online.main import routes
 
 constrained = argv[2:3] == ["--constrained"]
 config = {"RESOURCE_MEMORY_BUDGET": 1750 * 1024, "RESOURCE_TEMP_BUDGET": 1024 * 1024} if constrained else {}

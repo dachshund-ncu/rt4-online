@@ -7,8 +7,8 @@ from shutil import copyfile
 from astropy.io import fits
 import pytest
 
-from rt4_simple_fits_viewer import archive, create_app
-from rt4_simple_fits_viewer.archive_pilot import run
+from rt4_online import archive, create_app
+from rt4_online.archive_pilot import run
 from test_viewer import SAMPLES, dataset_url, upload
 
 

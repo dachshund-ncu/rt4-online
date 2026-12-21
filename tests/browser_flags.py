@@ -13,7 +13,7 @@ from zipfile import ZipFile
 
 from browser_archive import OBSERVE, switch_frame
 from browser_smoke import Browser, PLOTS_READY, SAMPLES, free_port, process, wait_for
-from rt4_simple_fits_viewer.archive_live import refresh
+from rt4_online.archive_live import refresh
 
 
 def hashes(root):

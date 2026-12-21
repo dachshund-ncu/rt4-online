@@ -16,8 +16,8 @@ from urllib.request import build_opener, ProxyHandler, Request
 
 import pytest
 
-from rt4_simple_fits_viewer import cli, create_app, operations, pilot as manager
-from rt4_simple_fits_viewer.network import Listener
+from rt4_online import cli, create_app, operations, pilot as manager
+from rt4_online.network import Listener
 from test_archive import entries, pilot as pilot
 from test_viewer import SAMPLES, amended
 
@@ -349,6 +349,24 @@ def test_missing_environment(tmp_path):
     script = shutil.copy(SCRIPT, tmp_path)
     result = subprocess.run([script], capture_output=True, text=True)
     assert result.returncode and "uv sync --locked --python 3.13" in result.stderr
+
+
+@pytest.mark.parametrize("command", [("rt4-online",), ("python", "-m", "rt4_online")])
+def test_integrated_entry_points(command, launcher, settings_files, tmp_path):
+    checkout = settings_files[0].parent
+    config = checkout / "configs"
+    config.mkdir()
+    # A wheel can use a local operator file and its own packaged registry.
+    root = tmp_path / "input"
+    root.mkdir()
+    state = tmp_path / "pilot"
+    (config / "archive.conf").write_text(f"RT4_ARCHIVE_ROOT={root}\nRT4_ARCHIVE_STATE={state}\n")
+    tool, *args = command
+    result = subprocess.run([Path(sys.prefix) / "bin" / tool, *args, "refresh"], cwd=checkout,
+                            capture_output=True, text=True, timeout=40, check=True)
+    assert str(config / "archive.conf") in result.stdout
+    assert '"scanned": 0' in result.stdout and (state / "index.zip").exists()
+    assert not (state / "rt4fv.pid").exists()
 
 
 @pytest.fixture

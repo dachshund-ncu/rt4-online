@@ -7,8 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from rt4_simple_fits_viewer import archive_staging
-from rt4_simple_fits_viewer.ssddr import review_routes
+from rt4_online import archive_staging
+from rt4_online.ssddr import review_routes
 from test_archive_import import Client
 from test_archive_live import tree
 from test_archive_write import pilot_app

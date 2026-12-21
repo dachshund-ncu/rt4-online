@@ -9,8 +9,8 @@ import yaml
 from browser_archive import compare_session, switch_frame
 from browser_refresh import run
 from browser_smoke import PLOTS_READY, wait_for
-from rt4_simple_fits_viewer.archive_pilot import dataset_id
-from rt4_simple_fits_viewer.transitions import load_registry
+from rt4_online.archive_pilot import dataset_id
+from rt4_online.transitions import load_registry
 from test_archive_live import document
 from test_viewer import SAMPLES, amended
 from test_transitions import X, X_CARDS, X_KEY

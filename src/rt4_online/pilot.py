@@ -14,6 +14,7 @@ import socket
 import stat
 import subprocess
 import sys
+import tarfile
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from time import monotonic, sleep
 
@@ -314,7 +315,7 @@ def report(record, state):
 
 
 def astronomy(record=None, *, repair_root=None, state=None):
-    command = [sys.executable, "-I", "-B", "-m", "rt4_simple_fits_viewer.astronomy"]
+    command = [sys.executable, "-I", "-B", "-m", "rt4_online.astronomy"]
     environment = os.environ.copy()
     if record and "astronomy_env" in record:
         for key in ASTROPY_ENV:
@@ -404,13 +405,14 @@ def start(values, root, state, *, previous=None):
             raise
 
 
-def main():
-    parser = argparse.ArgumentParser(prog="./start_archive.sh")
-    parser.add_argument("action", nargs="?", default="start",
-                        choices=["start", "stop", "restart", "refresh", "status", "logs",
-                                 "setup-astronomy", "check-astronomy"])
-    action = parser.parse_args().action
+def run(action):
     os.umask(0o077)
+    if sys.version_info[:2] != (3, 13) or not callable(getattr(tarfile.TarInfo, "replace", None)):
+        raise ValueError("The pilot requires Python 3.13 with TarInfo.replace. Run uv sync --locked --python 3.13.")
+    # Keep worker imports isolated when invoked without start_archive.sh.
+    os.environ.pop("PYTHONHOME", None)
+    os.environ.pop("PYTHONPATH", None)
+    os.environ["PYTHONSAFEPATH"] = "1"
     values = configuration()
     root = Path(values["RT4_ARCHIVE_ROOT"]).expanduser() if values["RT4_ARCHIVE_ROOT"] else None
     state_path = Path(values["RT4_ARCHIVE_STATE"]).expanduser()
@@ -456,8 +458,16 @@ def main():
             start(values, root, state, previous=record)
 
 
-if __name__ == "__main__":
+def main(*, prog=None):
+    parser = argparse.ArgumentParser(prog=prog, description="Manage the integrated RT4 Online pilot on Linux")
+    parser.add_argument("action", nargs="?", default="start",
+                        choices=["start", "stop", "restart", "refresh", "status", "logs",
+                                 "setup-astronomy", "check-astronomy"])
     try:
-        main()
+        run(parser.parse_args().action)
     except (ValueError, OSError, subprocess.SubprocessError, psutil.Error) as exc:
         sys.exit(f"Pilot error: {exc}")
+
+
+if __name__ == "__main__":
+    main(prog="./start_archive.sh")

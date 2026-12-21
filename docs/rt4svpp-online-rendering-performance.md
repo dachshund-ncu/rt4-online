@@ -61,7 +61,7 @@ The color timer starts normalization about **85 ms** after the last input, then 
 
 ## Smallest supported follow-up
 
-Start with the Canvas 2D y mapping in [`drawBitmap`](../src/rt4_simple_fits_viewer/static/scripts/dynamic_plot.js#L266). Compute the screen y sample velocities once for each viewport. For each visible time run, use one initial channel search and then walk that observation's monotonic channel edges as the screen y coordinate advances. Match the current bin-boundary rules, clipping, and gap-mask behavior exactly. Compare map pixels and repeat this audit before considering larger renderer changes. The measured trailing percentile cost is a separate target if the final wide-step delay remains problematic.
+Start with the Canvas 2D y mapping in [`drawBitmap`](../src/rt4_online/static/scripts/dynamic_plot.js#L266). Compute the screen y sample velocities once for each viewport. For each visible time run, use one initial channel search and then walk that observation's monotonic channel edges as the screen y coordinate advances. Match the current bin-boundary rules, clipping, and gap-mask behavior exactly. Compare map pixels and repeat this audit before considering larger renderer changes. The measured trailing percentile cost is a separate target if the final wide-step delay remains problematic.
 
 ## Reproduction
 
@@ -162,7 +162,7 @@ runs=build/rendering-patch
 mkdir -p "$runs/tmp"
 export TMPDIR="$PWD/$runs/tmp" UV_CACHE_DIR="$PWD/$runs/uv-cache"
 export XDG_CACHE_HOME="$PWD/$runs/desktop-cache" PYTHONDONTWRITEBYTECODE=1
-scripts=src/rt4_simple_fits_viewer/static/scripts
+scripts=src/rt4_online/static/scripts
 git hash-object "$scripts/dynamic_plot.js" "$scripts/plot_frame.js" "$scripts/viewer.js"
 git show b052a326ba46355abd23a31a31ffc2d04edb943b:src/rt4_simple_fits_viewer/static/scripts/dynamic_plot.js > "$runs/baseline.js"
 uv run --locked --offline --no-sync python "$runs/pixels.py"

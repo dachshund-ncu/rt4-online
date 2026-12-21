@@ -6,7 +6,7 @@ const {resolve} = require("node:path");
 const {test} = require("node:test");
 const {runInThisContext} = require("node:vm");
 
-const source = resolve(__dirname, "../src/rt4_simple_fits_viewer/static/scripts/science_arrays.js");
+const source = resolve(__dirname, "../src/rt4_online/static/scripts/science_arrays.js");
 const {decode} = runInThisContext(readFileSync(source, "utf8") + "\nscienceArrays");
 const expected = {kind: "dynamic", datasetId: "dataset", revision: "revision", polarization: "V",
     observationIds: ["a", "b"]};

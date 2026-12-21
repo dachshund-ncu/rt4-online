@@ -71,7 +71,7 @@ def report(state, record):
 
 
 def run_worker(stop, root, state, interval):
-    command = [sys.executable, "-I", "-B", "-m", "rt4_simple_fits_viewer.pilot_refresh",
+    command = [sys.executable, "-I", "-B", "-m", "rt4_online.pilot_refresh",
                str(os.getpid()), str(root), str(state), str(interval)]
     with subprocess.Popen(command, close_fds=True, stdin=subprocess.DEVNULL,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as worker:

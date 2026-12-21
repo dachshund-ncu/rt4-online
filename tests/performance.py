@@ -63,10 +63,10 @@ def fixtures(count, folder):
 
 def configure_server(port, trace_path, budget):
     started = CLOCK()
-    from rt4_simple_fits_viewer import create_app
-    from rt4_simple_fits_viewer.api import routes as api
-    from rt4_simple_fits_viewer import datasets
-    from rt4_simple_fits_viewer.main import routes
+    from rt4_online import create_app
+    from rt4_online.api import routes as api
+    from rt4_online import datasets
+    from rt4_online.main import routes
     from flask import request, g
     from waitress import serve
     from waitress.buffers import ReadOnlyFileBasedBuffer
@@ -761,8 +761,8 @@ def ready(port):
 
 
 def environment(args):
-    from rt4_simple_fits_viewer import create_app
-    from rt4_simple_fits_viewer.resources import hardware_detector
+    from rt4_online import create_app
+    from rt4_online.resources import hardware_detector
     cpu = platform.processor()
     try:
         cpu = re.search(r"^model name\s*:\s*(.+)", Path("/proc/cpuinfo").read_text(), re.M)[1]

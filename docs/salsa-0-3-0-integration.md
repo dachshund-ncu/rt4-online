@@ -45,7 +45,7 @@ Each current reduction has one stored FITS. Single download, ZIP, viewer admissi
 
 ## Joint analysis audit
 
-[services.py](../src/rt4_simple_fits_viewer/api/services.py) retains both checks. Native operations use physical_series and can work on different ordered axes and channel counts. Examples include the native map, covered-bin light curves, velocity averages and physical velocity integration. Shared matrices and channel means rely on SALSA's compatible channel counts and velocity centers within 10⁻⁶ km/s. Individual spectra remain accessible even when a joint request fails.
+[services.py](../src/rt4_online/api/services.py) retains both checks. Native operations use physical_series and can work on different ordered axes and channel counts. Examples include the native map, covered-bin light curves, velocity averages and physical velocity integration. Shared matrices and channel means rely on SALSA's compatible channel counts and velocity centers within 10⁻⁶ km/s. Individual spectra remain accessible even when a joint request fails.
 
 | Disposable two-observation case | Native map | Shared matrix |
 | --- | --- | --- |

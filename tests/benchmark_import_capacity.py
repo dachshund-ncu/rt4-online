@@ -14,7 +14,7 @@ from astropy.io import fits
 from benchmark_import import BAND, MIB, server
 from browser_refresh import browser_session
 from browser_smoke import wait_for
-from rt4_simple_fits_viewer.archive_live import refresh
+from rt4_online.archive_live import refresh
 
 
 # Observe the real UI. Only timings and aggregate counts cross the Marionette socket.

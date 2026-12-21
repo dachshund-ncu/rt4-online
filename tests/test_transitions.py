@@ -7,10 +7,10 @@ from zipfile import ZipFile
 import pytest
 import yaml
 
-from rt4_simple_fits_viewer import archive, archive_import, archive_live, create_app
-from rt4_simple_fits_viewer.archive_live import refresh
-from rt4_simple_fits_viewer.archive_pilot import dataset_id
-from rt4_simple_fits_viewer.transitions import RegistryError, load_registry, published_registry, registry_path
+from rt4_online import archive, archive_import, archive_live, create_app
+from rt4_online.archive_live import refresh
+from rt4_online.archive_pilot import dataset_id
+from rt4_online.transitions import RegistryError, load_registry, published_registry, registry_path
 from test_archive import open_request
 from test_archive_import import Client, app, groups
 from test_archive_live import KEY, document, tree

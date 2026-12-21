@@ -10,12 +10,12 @@ import time
 
 import pytest
 
-from rt4_simple_fits_viewer import archive_live, archive_write, create_app
-from rt4_simple_fits_viewer.archive_live import refresh
-from rt4_simple_fits_viewer.datasets import ViewerError
-from rt4_simple_fits_viewer.archive_pilot import dataset_id
-from rt4_simple_fits_viewer.network import Listener
-from rt4_simple_fits_viewer.operations import PilotFormatter, events
+from rt4_online import archive_live, archive_write, create_app
+from rt4_online.archive_live import refresh
+from rt4_online.datasets import ViewerError
+from rt4_online.archive_pilot import dataset_id
+from rt4_online.network import Listener
+from rt4_online.operations import PilotFormatter, events
 from test_archive import open_request
 from test_archive_live import KEY, document, tree
 from test_viewer import SAMPLES, amended, dataset_url, mutation, upload

@@ -9,9 +9,9 @@ from zipfile import ZipFile
 
 import pytest
 
-from rt4_simple_fits_viewer import archive, archive_live, archive_pilot, cli, create_app
-from rt4_simple_fits_viewer.archive_live import refresh
-from rt4_simple_fits_viewer.archive_pilot import dataset_id
+from rt4_online import archive, archive_live, archive_pilot, cli, create_app
+from rt4_online.archive_live import refresh
+from rt4_online.archive_pilot import dataset_id
 from test_archive import open_request
 from test_viewer import SAMPLES, amended, dataset_url, mutation
 

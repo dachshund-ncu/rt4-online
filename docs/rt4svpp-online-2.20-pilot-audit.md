@@ -156,8 +156,8 @@ PYTHONDONTWRITEBYTECODE=1 .venv/bin/python - <<'PY'
 from pathlib import Path
 import os
 import numpy as np
-from rt4_simple_fits_viewer.datasets import load_dataset
-from rt4_simple_fits_viewer.api.analysis import diagnostic_data, integrated_light_curve
+from rt4_online.datasets import load_dataset
+from rt4_online.api.analysis import diagnostic_data, integrated_light_curve
 
 data = load_dataset(sorted(Path("sample_data").glob("cepa*.fits")))
 d = diagnostic_data(data, 0, len(data.observation_ids))
@@ -211,20 +211,20 @@ PY
 [noise]: https://github.com/dachshund-ncu/ncu-salsa-rt4/blob/f4bac30279d120b29acb9d840cd32f215eccd5a5/ncu_salsa_rt4/noise.py
 [declarations]: https://github.com/dachshund-ncu/ncu-salsa-rt4/blob/f4bac30279d120b29acb9d840cd32f215eccd5a5/ncu_salsa_rt4/observation.py
 [ssddrCase]: https://github.com/dachshund-ncu/ncu-salsa-rt4/blob/f4bac30279d120b29acb9d840cd32f215eccd5a5/tests/reference/ssddr/cases.json
-[admission]: ../src/rt4_simple_fits_viewer/main/routes.py#L24
-[store]: ../src/rt4_simple_fits_viewer/workspaces.py
-[manifest]: ../src/rt4_simple_fits_viewer/api/routes.py#L109
-[routes]: ../src/rt4_simple_fits_viewer/api/routes.py
-[services]: ../src/rt4_simple_fits_viewer/api/services.py
-[datasets]: ../src/rt4_simple_fits_viewer/datasets.py
-[flags]: ../src/rt4_simple_fits_viewer/flags.py
-[analysis]: ../src/rt4_simple_fits_viewer/api/analysis.py
-[exports]: ../src/rt4_simple_fits_viewer/api/exports.py
-[resources]: ../src/rt4_simple_fits_viewer/resources.py
-[viewer]: ../src/rt4_simple_fits_viewer/static/scripts/viewer.js
-[dynamic]: ../src/rt4_simple_fits_viewer/static/scripts/dynamic_plot.js
-[linePlot]: ../src/rt4_simple_fits_viewer/static/scripts/line_plot.js
-[template]: ../src/rt4_simple_fits_viewer/templates/index.html
+[admission]: ../src/rt4_online/main/routes.py#L24
+[store]: ../src/rt4_online/workspaces.py
+[manifest]: ../src/rt4_online/api/routes.py#L109
+[routes]: ../src/rt4_online/api/routes.py
+[services]: ../src/rt4_online/api/services.py
+[datasets]: ../src/rt4_online/datasets.py
+[flags]: ../src/rt4_online/flags.py
+[analysis]: ../src/rt4_online/api/analysis.py
+[exports]: ../src/rt4_online/api/exports.py
+[resources]: ../src/rt4_online/resources.py
+[viewer]: ../src/rt4_online/static/scripts/viewer.js
+[dynamic]: ../src/rt4_online/static/scripts/dynamic_plot.js
+[linePlot]: ../src/rt4_online/static/scripts/line_plot.js
+[template]: ../src/rt4_online/templates/index.html
 [smoke]: ../tests/browser_smoke.py
 [analysisBrowser]: ../tests/browser_analysis.py
 [webTests]: ../tests/test_viewer.py

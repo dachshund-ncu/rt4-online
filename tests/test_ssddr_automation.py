@@ -12,11 +12,11 @@ from time import monotonic, sleep
 import numpy as np
 import pytest
 
-from rt4_simple_fits_viewer import ssddr
-from rt4_simple_fits_viewer.ssddr import automation, review_routes, segmentation
-from rt4_simple_fits_viewer.ssddr.batch import Batch
-from rt4_simple_fits_viewer.ssddr.calibration_tables import TableFiles
-from rt4_simple_fits_viewer.ssddr.workspace import ReviewError, Workspace, apply_table, transition
+from rt4_online import ssddr
+from rt4_online.ssddr import automation, review_routes, segmentation
+from rt4_online.ssddr.batch import Batch
+from rt4_online.ssddr.calibration_tables import TableFiles
+from rt4_online.ssddr.workspace import ReviewError, Workspace, apply_table, transition
 from test_ssddr_online import META, add, call, open_online
 
 
@@ -299,7 +299,7 @@ def test_scan_and_final_support_fallback_retain_original_proposals(monkeypatch):
 
 def test_batch_protects_idle_owner_and_then_expires(controlled, monkeypatch, tmp_path):
     app, starts, gate = controlled
-    from rt4_simple_fits_viewer.ssddr import workspace_storage
+    from rt4_online.ssddr import workspace_storage
 
     clock = [0.]
     monkeypatch.setattr(workspace_storage, "monotonic", lambda: clock[0])

@@ -36,7 +36,7 @@ def stage(upload, path, limit, label):
 
 
 def run_worker(directory, astronomy_dir, *, operation):
-    command = [sys.executable, "-m", "rt4_simple_fits_viewer.ssddr.worker", operation]
+    command = [sys.executable, "-m", "rt4_online.ssddr.worker", operation]
     if astronomy_dir is not None:
         command.append(str(astronomy_dir))
     environment = dict(os.environ, TMPDIR=str(directory), TMP=str(directory), TEMP=str(directory))

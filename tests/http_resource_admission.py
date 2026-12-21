@@ -9,7 +9,7 @@ import pytest
 from waitress import create_server
 
 from performance import Client
-from rt4_simple_fits_viewer import datasets, uploads
+from rt4_online import datasets, uploads
 from test_resources import make_app
 from test_viewer import SAMPLES
 

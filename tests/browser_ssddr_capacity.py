@@ -484,7 +484,7 @@ async def run(args, scenario, astronomy, cache_records):
                                     command = Path(f"/proc/{pid}/cmdline").read_bytes().decode().rstrip("\0").replace("\0", " ")
                                     if command:
                                         phase_processes[pid] = command
-                                    preparations += "rt4_simple_fits_viewer.ssddr.worker prepare " in command
+                                    preparations += "rt4_online.ssddr.worker prepare " in command
                             preparation_peak = max(preparation_peak, preparations)
                             disk_peak = max(disk_peak, disk_usage(storage, pids))
                             await asyncio.sleep(.1)

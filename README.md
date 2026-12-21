@@ -1,55 +1,64 @@
-# NCU RT4 simple spectrum viewer
+# RT4 Online
 
-A local browser viewer for reduced FITS observations from the Nicolaus Copernicus University 32-meter radio telescope.
+RT4 Online is an integrated platform for managing, reducing and analyzing spectral observations from the Nicolaus Copernicus University 32-m radio telescope. Three independent workspaces share a browser window and theme.
 
-## Start Archive, RT4SV++ Online and SSDDR Online together
+### Archive
 
-On Linux with Git and uv, run these commands for a new installation. The checkout selects Python 3.13.
+Search the catalogue, browse sources and molecular transitions, inspect metadata and open observations directly in RT4SV++ Online. The live index refreshes incrementally. Operators can enable [observation ingestion](docs/archive-ingestion.md) and [permanent flag management](docs/rt4-archive-pilot.md) separately.
+
+### RT4SV++ Online
+
+Explore linked dynamic spectra, single spectra and light curves in physical velocity coordinates. Compare epochs, inspect RMS and system temperature, integrate velocity intervals and run [period analysis](docs/rt4svpp-online-periodicity.md). Scientific exports retain the selected observations and native measurements.
+
+### SSDDR Online
+
+Reduce RAW archives with interactive scan stacking, baseline fitting and calibration. Choose manual review, automatic processing or **Reduce all** for a batch. Select a REST handling policy before preparation. Export FITS products individually or as a ZIP, open them in the viewer or submit them for archive review when ingestion is enabled. See the [reducer guide](docs/ssddr-online.md) and [automatic workflow](docs/ssddr-online-automation.md).
+
+## Install with uv
+
+For a new installation use Git with Git LFS and uv. Python 3.11+ is supported by the package. The managed Linux pilot requires Python 3.13. Existing installations should follow the [0.5.0 migration guide](docs/rt4-online-0-5-0-migration.md).
 
 ```sh
-git clone https://github.com/dachshund-ncu/rt4-simple-fits-viewer.git
-cd rt4-simple-fits-viewer
-uv sync --locked
+git clone https://github.com/dachshund-ncu/rt4-online.git
+cd rt4-online
+uv sync --locked --python 3.13
+```
+
+The lock pins NCU-SALSA v0.3.0 at `c199912732b4abd4a26e991a12bcd5eeaa5b806c`. The initial sync needs the dependencies or a populated cache. Reduced FITS viewing works offline. RAW reduction requires the [astronomy resources](docs/dachstud-pilot.md). The [S.T3 report](docs/salsa-0-3-0-integration.md) covers REST provenance, transition validation and compatibility checks. Individual observations can have different native grids. Operations sharing channels still require compatible grids.
+
+## Start the integrated pilot
+
+In a new checkout create the operator file and set `RT4_ARCHIVE_ROOT` to the absolute path of an existing reduced FITS archive.
+
+```sh
 cp -n configs/archive.conf.example configs/archive.conf
 nano configs/archive.conf
+uv run --locked rt4-online start
 ```
 
-Set **`RT4_ARCHIVE_ROOT`** to the absolute path of your existing FITS archive. This is the only required setting. Start the pilot now and on subsequent visits with
+Wait for **Archive ready** and open <http://127.0.0.1:8090/>. Startup prepares astronomy resources and refreshes the index. The pilot runs in the background with an hourly refresh by default. It binds to loopback and leaves ingestion and permanent flag writes disabled by default. There is no public authentication or built-in TLS. Restrict access to trusted users and networks.
+
+From the checkout, `uv run --locked python -m rt4_online` and `./start_archive.sh` use the same pilot. The script resolves its own directory from any working directory. With no action all three start the pilot. Use `status`, `logs`, `refresh`, `restart`, `stop`, `check-astronomy` or `setup-astronomy` as needed.
+
+The first available file wins in this order — `configs/archive.conf`, `archive.conf`, then `~/.config/rt4-pilot/archive.conf`. Environment settings override individual values. Keep the same state directory and index across upgrades. See [operator setup and trusted LAN access](docs/dachstud-pilot.md) and [transition configuration](docs/archive-configuration.md).
+
+## Standalone and foreground commands
 
 ```sh
-./start_archive.sh
+uv run --locked rt4fv --no-browser
+uv run --locked ssddr-online
 ```
 
-Wait for **Archive ready** and open <http://127.0.0.1:8090/> on the server. First startup builds the index and prepares astronomy resources. Use `./start_archive.sh status` to check readiness and `./start_archive.sh stop` to stop.
+Run each in a separate terminal. The viewer defaults to <http://127.0.0.1:5000/> and opens a browser unless disabled. `python run.py` in the activated environment calls the same viewer. The reducer listens at <http://127.0.0.1:5001/>. For a foreground integrated server use [rt4fv --integrated with explicit archive options](docs/rt4-archive-pilot.md#integrated-rt4-prototype).
 
-Git ignores `configs/archive.conf` and the older root `archive.conf`. The launcher selects the first available file in that order, falling back to `~/.config/rt4-pilot/archive.conf`. Environment variables override individual settings. Files are never merged. Existing installations that relied on a built-in archive path must now set the root explicitly. See the [pilot guide](docs/dachstud-pilot.md) for trusted LAN access, migration, updates and per-user state.
-
-[Molecular transitions](configs/transitions.yaml) determine archive acceptance and the band directory. The supplied rules cover both historical settings for `CH3OH 6668`, `CH3OH 12178` and `H2O 22235`. After editing the registry, run `./start_archive.sh refresh` or wait for the next scheduled scan. Keep the existing index. See the [configuration guide](docs/archive-configuration.md) and [migration measurements](docs/archive-transitions-verification.md).
-
-## Install
-
-For the standalone viewer use Python 3.11 or newer and Git. The scientific dependency and its astronomy dependency are pinned to specific Git revisions. The initial install needs access to those revisions and the Python package artifacts. Once installed, the viewer can load FITS files and display plots offline.
-
-With uv:
-
-```sh
-uv sync --locked
-uv run rt4fv
-```
-
-With pip in a virtual environment:
-
-```sh
-python -m pip install .
-rt4fv
-```
+The [archive utilities](docs/rt4-archive-pilot.md) include `rt4-archive-refresh` for live indexes, `rt4-archive-init` for snapshot inventory and `rt4-archive-inspect` for manifest entries. Use `--help` for their arguments.
 
 ## Load and explore spectra
 
-Start with `rt4fv` and choose one or more reduced RT4 FITS files, or launch with local files already selected:
+Start with `rt4fv` and choose one or more reduced RT4 FITS files, or launch with local files already selected.
 
 ```sh
-rt4fv 'sample_data/*.fits'
+uv run --locked rt4fv 'sample_data/*.fits'
 ```
 
 The server listens on `127.0.0.1:5000` by default. Use `--port` to select another port or `--no-browser` to open the viewer manually.
@@ -60,18 +69,11 @@ Use **Replace Dataset** to load a different series. If any file fails validation
 
 See the [Phase 1A implementation record](docs/architecture_audit.md#phase-1a-implementation) for API routes, scientific policies, limits and verification.
 
-## Integrated RT4 prototype
-
-With a live index or approved snapshots configured, add `--integrated` to `rt4fv` to start on Archive and switch between RT4SV++ Online and SSDDR Online. See the [launch command and catalogue guide](docs/rt4-archive-pilot.md#integrated-rt4-prototype).
-
-## SSDDR Online
-
-Run `uv run --locked ssddr-online` and open `http://127.0.0.1:5001/` for the standalone reducer. Add RAW archives and choose manual review, **Auto reduce selected** or **Reduce all**. You can inspect and edit automatic results before use. Download its confirmed FITS directly or download all completed products as a ZIP. See the [reducer guide](docs/ssddr-online.md) and [Desktop 1.41 automatic workflow](docs/ssddr-online-automation.md).
-
 ## Tests
 
 ```sh
 uv run --locked python -m pytest -q
+node --test tests/*.test.cjs
 ```
 
 ## Noise estimator
@@ -89,13 +91,12 @@ domain. Download responses identify the estimator and domain in
 `RT4-Noise-Window-Reference` headers. These headers preserve existing TXT, CSV
 and ZIP table layouts. Automated clients can persist them with a download.
 
-Use the locked NCU-SALSA v0.3.0 distribution. The [integration report](docs/salsa-0-3-0-integration.md)
-covers the SSDDR rest frequency preference, FITS provenance, archive rules and joint analysis limits.
-See the [changelog](CHANGELOG.md).
+See the [changelog](CHANGELOG.md) for release history.
 
+## SSH tunnel for researchers
 
-## addidtional: ssh tunnel (for researchers)
-type:
-```bash
+For an authorized account on a loopback-only pilot, forward the port from your workstation.
+
+```sh
 ssh -N -L 127.0.0.1:8090:127.0.0.1:8090 username@server
 ```

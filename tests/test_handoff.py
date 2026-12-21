@@ -6,10 +6,10 @@ from types import SimpleNamespace
 from astropy.io import fits
 import pytest
 
-from rt4_simple_fits_viewer import create_app
-from rt4_simple_fits_viewer.main import routes
-from rt4_simple_fits_viewer.ssddr import review_routes
-from rt4_simple_fits_viewer.ssddr.workspace import Workspace, transition
+from rt4_online import create_app
+from rt4_online.main import routes
+from rt4_online.ssddr import review_routes
+from rt4_online.ssddr.workspace import Workspace, transition
 from test_archive import pilot
 from test_ssddr_online import META
 from test_viewer import SAMPLES

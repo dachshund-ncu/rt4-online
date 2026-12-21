@@ -10,10 +10,10 @@ from threading import Event
 from astropy.io import fits
 import pytest
 
-from rt4_simple_fits_viewer import (archive_import, archive_live, archive_staging, create_app, pilot)
-from rt4_simple_fits_viewer.archive import ArchiveConfigError
-from rt4_simple_fits_viewer.archive_live import refresh
-from rt4_simple_fits_viewer.operations import events
+from rt4_online import (archive_import, archive_live, archive_staging, create_app, pilot)
+from rt4_online.archive import ArchiveConfigError
+from rt4_online.archive_live import refresh
+from rt4_online.operations import events
 from test_archive import open_request
 from test_archive_live import KEY, config, document, tree
 from test_archive_write import Session, pilot_app

@@ -15,8 +15,8 @@ from browser_archive import OBSERVE, compare_session, download_result, switch_fr
 from browser_smoke import Browser, PLOTS_READY, SAMPLES, free_port, process, wait_for
 from browser_ssddr_followups import ReviewBrowser, instrument
 from browser_ssddr_review import dismiss_calibration_download
-from rt4_simple_fits_viewer.archive_live import refresh
-from rt4_simple_fits_viewer.datasets import load_dataset
+from rt4_online.archive_live import refresh
+from rt4_online.datasets import load_dataset
 
 
 def revoked(browser, integrated):

@@ -6,7 +6,7 @@ const {resolve} = require("node:path");
 const {test} = require("node:test");
 const {runInThisContext} = require("node:vm");
 
-const scripts = resolve(__dirname, "../src/rt4_simple_fits_viewer/static/scripts");
+const scripts = resolve(__dirname, "../src/rt4_online/static/scripts");
 const source = ["plot_geometry", "line_plot"].map(name => readFileSync(resolve(scripts, name + ".js"), "utf8"));
 const {LinePlot, traceWindow} = runInThisContext(source.join("\n") + "\n({LinePlot, traceWindow})");
 

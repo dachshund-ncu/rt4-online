@@ -2,15 +2,15 @@
 
 ## Upgrading an existing pilot
 
-Keep the active operator file, archive root, state directory and index in place. Save active viewer and SSDDR results before restarting the process for this software upgrade. Once the updated code is in the checkout, run these commands as the serving account.
+For the namespace change, [stop before updating the environment](rt4-online-0-5-0-migration.md#dachstud-upgrade). Keep the active operator file, archive root, state directory and index in place. Save active viewer and SSDDR results before restarting the process for this software upgrade. Once the updated code is in the checkout, run these commands as the serving account.
 
 ```sh
 uv sync --locked --python 3.13
-./start_archive.sh restart
+./start_archive.sh start
 ./start_archive.sh status
 ```
 
-For a stopped pilot, use `./start_archive.sh` in place of `restart`. Check the printed operator file, environment overrides, registry path and digest. Startup refreshes the existing index automatically. It never relocates configuration or observations. See the [operator guide](dachstud-pilot.md) for network and storage controls.
+Check the printed operator file, environment overrides, registry path and digest. Startup refreshes the existing index automatically. It never relocates configuration or observations. See the [operator guide](dachstud-pilot.md) for network and storage controls.
 
 ## New installations and file selection
 
@@ -30,7 +30,7 @@ Portable defaults fill unset values. There is no default archive root. Files nev
 
 ## Transition registry
 
-[configs/transitions.yaml](../configs/transitions.yaml) is the single source for the default registry. A source checkout and an editable installation read it from the checkout. The wheel build includes that file as `rt4_simple_fits_viewer/configs/transitions.yaml`. The initializer, refresh command and direct viewer resolve it independently of the caller's working directory. Standalone viewer and reducer startup do not depend on reading it.
+[configs/transitions.yaml](../configs/transitions.yaml) is the single source for the default registry. A source checkout and an editable installation read it from the checkout. The wheel build includes that file as `rt4_online/configs/transitions.yaml`. The initializer, refresh command and direct viewer resolve it independently of the caller's working directory. Standalone viewer and reducer startup do not depend on reading it.
 
 For a separate deployment copy, such as a wheel installation with local rules, set the optional environment variable `RT4_ARCHIVE_TRANSITIONS_FILE` to its absolute path for **every** launcher and refresh process. This variable is environment-only. No registry setting is needed in `archive.conf`. Use the same path for the lifetime of the process. Changing its contents takes effect on refresh.
 
@@ -81,7 +81,7 @@ Only this example excludes intermediate settings and limits the higher value to 
 3. Validate the entire file with the same environment as the pilot. The command prints the normalized policy digest.
 
    ```sh
-   .venv/bin/python -c 'from rt4_simple_fits_viewer.transitions import load_registry; print(load_registry().digest)'
+   .venv/bin/python -c 'from rt4_online.transitions import load_registry; print(load_registry().digest)'
    ```
 
 4. Run `./start_archive.sh refresh` or wait for the next scheduled scan. Check the counts and `review.json` in the index. Re-enter **Archive** to see the new generation. For a pending import choose **Refresh review**, check the new destination and confirm again.

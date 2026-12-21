@@ -12,7 +12,7 @@ from browser_ssddr_followups import ReviewBrowser, instrument, throttle_uploads
 TRACE_LAUNCHER = """
 from pathlib import Path
 import sys
-from rt4_simple_fits_viewer.ssddr import calibration_tables, cli
+from rt4_online.ssddr import calibration_tables, cli
 
 attempts, fail = Path(sys.argv.pop(1)), sys.argv.pop(1)
 fetch = calibration_tables.fetch_table
