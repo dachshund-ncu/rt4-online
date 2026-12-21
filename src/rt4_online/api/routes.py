@@ -25,6 +25,7 @@ from .exports import EXPORT_KINDS, export_estimate, scientific_export, validate_
 from .periodicity import defaults, fold_data, search_data, search_grid, trace_snapshot
 from .services import (POLARIZATIONS, light_curve_data, matrix_data, native_map_data, observation, physical_series,
                        physical_light_curve, spectrum_data)
+from .units import observation_unit, unit_distribution
 
 bp = Blueprint("api", __name__, url_prefix="/api/datasets/<dataset_id>/revisions/<revision>")
 BASE = 256 * 1024
@@ -207,7 +208,8 @@ def archive_flags(dataset_id, revision, local):
 
     def selection():
         return dict(**flag_summary(flags), unmatched=flags.unmatched, observations=[
-            dict(observation(original, oid), archived=oid in flags.archived, excluded=oid in flags.excluded)
+            dict(observation(original, oid), unit_label=observation_unit(original.spectrum(oid)),
+                 archived=oid in flags.archived, excluded=oid in flags.excluded)
             for oid in original.observation_ids
         ])
 
@@ -229,6 +231,7 @@ def dataset(dataset_id, revision):
             details["spectrum_url"] = url_for("api.spectrum", observation_id=observation_id, **links)
             observations.append(details)
         return dict(observations=observations, **data.noise_provenance(),
+                    unit_distribution=unit_distribution(data._spectra),
                     archive_source=directory if directory and SOURCE.fullmatch(directory) else None,
                     dynamic_url=url_for("api.dynamic_spectrum", **links),
                     light_curve_url=url_for("api.light_curve", **links),

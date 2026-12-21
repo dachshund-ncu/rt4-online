@@ -13,6 +13,7 @@ from .analysis import (average_estimate, averaged_spectrum, diagnostic_data, dia
                        integrated_light_curve, integration_estimate, physical_integration, velocity_average,
                        velocity_average_estimate)
 from .services import POLARIZATIONS, SAMPLE_ARRAYS, native_light_curve, physical_light_curve, series
+from .units import observation_unit, unit_contract, unit_warnings
 
 RULE = "# ----------------------------------------------\n"
 FLUX_FIELDS = tuple(field for pol in POLARIZATIONS for field in (pol, f"{pol}_error"))
@@ -114,6 +115,8 @@ def average_table(dataset, start, stop, extension, separator):
         f"time range (MJD): {first['mjd']:.6g} to {last['mjd']:.6g}",
         f"time range (ISO): {first['utc']} to {last['utc']}",
     )
+    if "status" in result["amplitude_unit"]:
+        comments += tuple(unit_warnings(dataset._spectra[start:stop]))
     rms = [result["rms"][pol][0] for pol in POLARIZATIONS]
     return spectrum_rows(name, comments, result["velocity"], result["amplitude"], rms, extension, separator)
 
@@ -143,6 +146,8 @@ def light_curve_table(dataset, cube, channel, extension, separator, include_iso,
         f"velocity range: {velocity:.6g} to {velocity:.6g} km/s",
         f"central velocity: {velocity:.6g} km/s",
     )
+    if "status" in unit_contract(cube.unit_diagnostics):
+        comments += tuple(unit_warnings(cube.spectra))
     output = StringIO()
     table = time_table(output, extension, separator, include_iso, comments)
     for spectrum, samples, errors in zip(cube.spectra, frame[list(POLARIZATIONS)].itertuples(index=False, name=None), rms):
@@ -160,12 +165,14 @@ def integrated_table(dataset, start, stop, lower, upper, extension, separator, i
     first, last = result["sampled_channels"]
     prefix = filename_label(dataset.export_source_label.replace(" ", ""))
     name = f"{prefix}_integrated_from_{first}_to_{last}{range_suffix(dataset, start, stop)}"
+    status = result["amplitude_unit"].get("status", "undeclared")
+    unit = result["integrated_unit"] or f"{status} amplitude unit × km/s"
     comments = (
         f"integrated from channel {first} to {last}",
         f"velocity range: {result['velocity_start'][0]:.6g} to {result['velocity_end'][0]:.6g} km/s (first epoch)",
         f"SALSA exclusive channel bounds: {lower} to {upper}",
         f"epochs: {start + 1} to {stop}",
-        f"integrated intensity unit: {result['integrated_unit'] or 'undeclared amplitude unit × km/s'}",
+        f"integrated intensity unit: {unit}",
     )
     output = StringIO()
     table = time_table(output, extension, separator, include_iso, comments)
@@ -182,7 +189,6 @@ def physical_table(dataset, start, stop, result, extension, separator, include_i
     averaged = "rms_scope" in result
     labels = ["observation_id", "FITS_filename", "MJD_UTC", "velocity_convention", "selection_rule", "value_unit",
               "noise_estimator", "noise_region_policy", "rms_scope" if averaged else "uncertainty_propagation"]
-    unit = result["integrated_unit"] if integrated else result["amplitude_unit"]["unit"]
     if integrated or averaged:
         labels.extend(("velocity_min_km_s", "velocity_max_km_s", "sampled_min_km_s", "sampled_max_km_s",
                        "native_channel_count"))
@@ -211,7 +217,6 @@ def physical_table(dataset, start, stop, result, extension, separator, include_i
     if include_iso:
         labels.insert(0, "time_in_isoformat")
     convention = "radio_LSRK_SALSA_RT4"
-    unit = unit or ("undeclared_amplitude_unit*km/s" if integrated else "undeclared")
     output = StringIO()
     flux_columns = tuple(field for pol in POLARIZATIONS for field in (pol, f"{pol}_rms")) if averaged else FLUX_FIELDS
     fields = (*labels, *flux_columns)
@@ -229,6 +234,9 @@ def physical_table(dataset, start, stop, result, extension, separator, include_i
 
     for row, (spectrum, native) in enumerate(zip(dataset._spectra[start:stop], details)):
         iso = (spectrum.isotime,) if include_iso else ()
+        unit = observation_unit(spectrum)
+        if integrated:
+            unit = "undeclared_amplitude_unit*km/s" if unit == "undeclared" else f"{unit} km/s"
         values = (value for pol in POLARIZATIONS for value in (result["amplitude"][pol][row], result["rms"][pol][row]))
         table.writerow(map(exact, (*iso, result["observation_ids"][row], spectrum.fits_original_fname, result["mjd"][row],
                                    convention, rule, unit, result["noise_estimator"], result["noise_region_policy"],
@@ -252,8 +260,7 @@ def diagnostic_table(dataset, start, stop, result, kind, extension, separator, i
         headings.append("FITS_amplitude_unit")
         text_headings.append(("FITS amplitude unit ", 24))
         widths.append(24)
-        columns.append(["FITS " + ", ".join(unit["declared"]) if unit["declared"] else "undeclared"
-                        for unit in result["observation_units"]])
+        columns.append([observation_unit(s) for s in dataset._spectra[start:stop]])
     unit = "K" if kind == "tsys" else (result["amplitude_unit"]["unit"] or
                                      ("per observation" if result["mixed_units"] else "undeclared"))
     output = StringIO()

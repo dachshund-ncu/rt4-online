@@ -73,7 +73,7 @@ def test_spectrum_and_light_binary_native_equivalence(client, tmp_path):
 @pytest.mark.parametrize(("cards", "code"), [
     ({"MOLECULE": "another transition"}, "transition_mismatch"),
     ({"FREQ": 6668520000.0}, "transition_mismatch"),
-    ({"TUNIT1": "Jy"}, "unit_mismatch"),
+    ({"TUNIT1": "Jy", "TUNIT2": "K"}, "unit_mismatch"),
     ({"SPECSYS": "BARYCENT"}, "velocity_frame_mismatch"),
     ({"VELREF": 1}, "velocity_frame_mismatch"),
     ({"HIERARCH GRIDMATCH": False}, "incompatible_grid"),

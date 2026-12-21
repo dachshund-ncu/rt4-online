@@ -29,6 +29,7 @@ def exercise(browser, url, root, state):
     browser.until(PLOTS_READY, "Missing combined viewer")
     assert browser.js("return document.querySelector('#observation-options').length") == 4
     assert "109.871+2.114" in browser.js("return document.querySelector('#observation-series').textContent")
+    assert "K (1), undeclared (3)" in browser.js("return document.querySelector('#dynamic-status').textContent")
     before = browser.js("return document.querySelector('#viewer').dataset.datasetUrl")
     browser.command("WebDriver:SwitchToParentFrame")
     browser.click('[href="#archive"]')
@@ -57,6 +58,7 @@ def exercise(browser, url, root, state):
     browser.until(PLOTS_READY, "Missing filtered viewer")
     assert browser.js("return document.querySelector('#viewer').dataset.datasetUrl") != before
     assert browser.js("return document.querySelector('#observation-options').length") == 3
+    assert "K (1), undeclared (2)" in browser.js("return document.querySelector('#dynamic-status').textContent")
     browser.click("#open-archive-flags")
     browser.until("return document.querySelectorAll('#archive-flags label').length === 4", "Wrong flag scope")
     browser.click("#archive-flags input:checked")
@@ -78,6 +80,7 @@ if __name__ == "__main__":
             with fits.open(SAMPLES[i % len(SAMPLES)]) as hdus:
                 hdus[1].header["OBJECT"] = label
                 if i == 5:
+                    hdus[1].header["BUNIT"] = "K"
                     hdus[1].header["SRC_RA"] = "22h56m19s"
                     hdus[1].data = hdus[1].data[:1024].copy()
                 hdus.writeto((band / "night" if i >= 4 else band) / f"{i}.fits")

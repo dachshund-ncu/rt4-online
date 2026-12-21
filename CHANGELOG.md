@@ -2,6 +2,8 @@
 
 ## 0.5.0 — Unreleased
 
+- [Historical FITS amplitude units](docs/archive-amplitude-unit-audit-a3-2.md) can be missing alongside a consistent declared unit. Viewer counts, per-hand Properties and exports show incomplete coverage. Conflicting declarations still block joint analysis. Session flags support selecting a compatible subset.
+
 - [Archive collections and OBJECT filtering](docs/archive-unified-source-loading-a3-1.md) open authorized aliases for the same source directory, band and transition in one viewer revision. Added exclusion counts, combined summaries and coordinated publication for independent flag lists. Existing IDs, approvals and replacement evidence are unchanged.
 
 - Added [controlled observation replacement](docs/archive-replacement-a3-report.md) for explicitly authorized live imports, including SSDDR transfers. Review and compare individual or bulk selections. Keep original FITS versions, paths and flags, with recovery tied to index publication. Replacement defaults to disabled.

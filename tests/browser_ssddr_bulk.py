@@ -129,7 +129,10 @@ def exercise(browser, home, downloads, integrated):
     browser.click("#select-completed")
     browser.until("return !document.querySelector('#open-selected').disabled", "selection not ready")
     browser.click("#open-selected")
-    browser.until("return document.querySelector('#status').textContent.includes('K and Jy')", "mixed units accepted")
+    browser.until("""
+        const message = document.querySelector('#status').textContent;
+        return message.includes('K (') && message.includes('Jy (') && message.includes('Conflicting');
+    """, "mixed units accepted")
     assert browser.js("return frameElement.viewerCredentials().revision") == previous.split("/")[-1]
     review.click("#disable-all")
     assert browser.js(f"""return document.querySelector('{rows[2]} input').disabled &&

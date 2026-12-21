@@ -81,7 +81,7 @@ const observationFlags = (() => {
             box.name = "excluded";
             box.value = item.id;
             box.checked = item.excluded;
-            row.append(box, `${index + 1} · ${item.filename} · ${item.source}${item.archived ? " · Archived flag" : ""}`);
+            row.append(box, `${index + 1} · ${item.filename} · ${item.source} · ${item.unit_label}${item.archived ? " · Archived flag" : ""}`);
             rows.append(row);
         });
         list.append(rows);

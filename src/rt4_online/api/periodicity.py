@@ -12,7 +12,8 @@ from ncu_salsa_rt4.time_series_analysis import (
 )
 
 from ..datasets import ViewerError
-from .services import POLARIZATIONS, unit_contract
+from .services import POLARIZATIONS
+from .units import series_units, unit_contract, unit_warnings
 
 
 def number(value, message):
@@ -60,7 +61,8 @@ def trace_snapshot(dataset, body):
     single = "velocity" in selection
     if not single and selection["velocity_min"] > selection["velocity_max"]:
         raise ViewerError("invalid_periodicity", "Trace velocity bounds must be ordered.", 400)
-    unit = unit_contract(dataset._spectra[0])["unit"]
+    warnings = unit_warnings(dataset._spectra, joint=True)
+    unit = unit_contract(series_units(dataset._spectra))["unit"]
     if body.get("unit") != unit:
         raise ViewerError("invalid_periodicity", "The trace unit differs from this dataset revision.", 400)
     source = TimeSeries.from_arrays(times, scalar_array(body.get("amplitude"), len(ids)),
@@ -68,6 +70,7 @@ def trace_snapshot(dataset, body):
                                     label=label, uncertainty_model="stored_trace_rms")
     return TraceSnapshot(source, ids, {
         "curve_label": label, "polarization": pol, "amplitude_unit": unit,
+        "unit_warnings": warnings,
         "source_type": "single_velocity" if single else "velocity_average", "velocity_selection": selection,
         "velocity_unit": "km/s", "velocity_convention": "radio LSRK", "time_scale": "UTC MJD",
         "uncertainty_model": source.uncertainty_model,

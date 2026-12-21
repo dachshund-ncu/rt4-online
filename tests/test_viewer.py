@@ -360,7 +360,7 @@ def test_capacity_and_lazy_expiration(monkeypatch):
 @pytest.mark.parametrize(("cards", "code"), [
     ({"DOPP_VTO": 2.0}, "incompatible_grid"),
     ({"MOLECULE": "another-transition"}, "transition_mismatch"),
-    ({"BUNIT": "Jy"}, "unit_mismatch"),
+    ({"BUNIT": "Jy", "TUNIT1": "K", "TUNIT2": "K"}, "unit_mismatch"),
 ])
 def test_series_rejection_keeps_individual_spectra(app, tmp_path, cards, code):
     client = app.test_client()

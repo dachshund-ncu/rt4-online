@@ -89,12 +89,7 @@ def admit_products(reviews, owner, selected, export_filename, expected, *, bulk)
         if bulk:
             # The native viewer permits different grids across observations.
             # Use its actual decoded units, transition and frame checks.
-            try:
-                physical_series(dataset)
-            except ViewerError as exc:
-                if exc.code == "unit_mismatch":
-                    raise ViewerError(exc.code, "Select a single FITS amplitude unit. K and Jy cannot be combined.") from exc
-                raise
+            physical_series(dataset)
         with reviews.workspace(owner) as entries:
             for index, source in enumerate(sources):
                 entry, label = checked_product(entries, selected, index, bulk=bulk)

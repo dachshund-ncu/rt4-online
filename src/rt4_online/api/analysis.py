@@ -10,7 +10,8 @@ import numpy as np
 
 from ..datasets import ViewerError
 from .services import (NATIVE_VELOCITY, POLARIZATIONS, SAMPLE_ARRAYS, TIME, VELOCITY, observation, physical_series,
-                       series, unit_contract)
+                       series)
+from .units import series_units, unit_contract, unit_warnings
 
 
 def epoch_slice(dataset, first, last):
@@ -61,7 +62,7 @@ def averaged_spectrum(dataset, start, stop):
         "velocity": frame["Velocity"].to_numpy(),
         "amplitude": {pol: frame[pol].to_numpy() for pol in POLARIZATIONS},
         "rms": errors,
-        "amplitude_unit": unit_contract(cube.spectra[0]),
+        "amplitude_unit": unit_contract(cube.unit_diagnostics),
         "warnings": warnings,
         "axes": {"velocity": VELOCITY},
     }
@@ -105,7 +106,7 @@ def velocity_average(dataset, lower, upper):
     return {
         "operation": "average over velocity",
         "axes": {"time": TIME, "velocity": NATIVE_VELOCITY},
-        "amplitude_unit": unit_contract(spectra[0]),
+        "amplitude_unit": unit_contract(series_units(spectra)),
         "observation_ids": list(dataset.observation_ids),
         "mjd": np.asarray([s.mjd for s in spectra], dtype=np.float64),
         "warnings": warnings,
@@ -130,14 +131,9 @@ def diagnostic_estimate(count):
 def diagnostic_data(dataset, start, stop):
     cube = dataset.cube(start, stop)
     spectra = cube.spectra
-    declarations = [unit_contract(spectrum) for spectrum in spectra]
-    distinct = {tuple(unit["declared"]) for unit in declarations}
-    mixed = len(distinct) > 1 or any(len(group) > 1 for group in distinct)
-    warnings = []
-    if mixed:
-        warnings.append("RMS values use mixed FITS amplitude units. Each observation retains its own units.")
-    elif not declarations[0]["unit"]:
-        warnings.append("FITS amplitude units are undeclared.")
+    amplitude = unit_contract(cube.unit_diagnostics)
+    mixed = "status" in amplitude
+    warnings = unit_warnings(spectra)
     temperature = np.fromiter((spectrum.tsys for spectrum in spectra), dtype=np.float64, count=len(spectra))
     temperature[~np.isfinite(temperature) | (temperature <= 0)] = np.nan
     return {
@@ -149,9 +145,9 @@ def diagnostic_data(dataset, start, stop):
         **dataset.noise_provenance(),
         "tsys": temperature,
         "tsys_method": "SALSA FITS system temperature from TSYS1/TSYS2 or TSYS",
-        "amplitude_unit": declarations[0] if not mixed else {"unit": None, "declared": []},
+        "amplitude_unit": amplitude,
         "mixed_units": mixed,
-        "observation_units": declarations if mixed else None,
+        "observation_units": [unit_contract(s.unit_diagnostics) for s in spectra] if mixed else None,
         "warnings": warnings,
         "axes": {"time": TIME, "tsys": {"unit": "K"}},
     }
@@ -189,7 +185,7 @@ def integrated_light_curve(dataset, start, stop, lower, upper):
         # The two endpoints have one half-width each, interior samples belong to two trapezoids.
         weights[index] = trapezoid_noise_weight(axis)
     axis = cube.get_vel_array()
-    amplitude = unit_contract(cube.spectra[0])
+    amplitude = unit_contract(cube.unit_diagnostics)
     return {
         "operation": "spectral integration",
         "epoch_range": epoch_range(dataset, start, stop),
@@ -232,7 +228,7 @@ def physical_integration(dataset, start, stop, lower, upper):
         if end - first >= 2:
             samples[index] = spectrum.get_integrated_flux_density(first, end + 1)[1:]
             weights[index] = trapezoid_noise_weight(axis[first:end])
-    amplitude = unit_contract(spectra[0])
+    amplitude = unit_contract(series_units(spectra))
     return {
         "operation": "physical velocity integration",
         "epoch_range": epoch_range(dataset, start, stop),

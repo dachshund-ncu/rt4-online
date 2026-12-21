@@ -255,9 +255,9 @@ async function startViewer(url, previous = null) {
     }
 
     function amplitudeLabel(data) {
-        const {unit, declared} = data.amplitude_unit;
+        const {unit, status} = data.amplitude_unit;
         if (unit) return `Amplitude (${unit})`;
-        return declared.length ? "Amplitude (conflicting units)" : "Amplitude (unit undeclared)";
+        return status ? `Amplitude (${status} units)` : "Amplitude (unit undeclared)";
     }
 
     function activeIndex() {
@@ -428,7 +428,7 @@ async function startViewer(url, previous = null) {
         const data = diagnostics.rms.data;
         const connect = connectDiagnostics.checked;
         if (data) {
-            const rmsUnit = data.mixed_units ? "RMS (mixed FITS units)" : amplitudeLabel(data).replace("Amplitude", "RMS");
+            const rmsUnit = amplitudeLabel(data).replace("Amplitude", "RMS");
             const temperature = diagnosticTrace(data, data.tsys, "Tsys", colors.I, "Tsys (K)", connect);
             const noiseLabel = data.noise_estimator === "pooled_within_region_std_v1" ? "Pooled noise" : "Legacy RMS";
             const rms = diagnosticTrace(data, data.rms[pol], `${noiseLabel} · ${pol}`, colors[pol], rmsUnit, connect && !data.mixed_units);
@@ -437,7 +437,7 @@ async function startViewer(url, previous = null) {
         }
         const integrated = diagnostics.integrated.data;
         if (integrated) {
-            const unit = integrated.integrated_unit ?? "amplitude unit undeclared × km/s";
+            const unit = integrated.integrated_unit ?? `${integrated.amplitude_unit.status || "undeclared"} units × km/s`;
             const label = `Integrated intensity (${unit})`;
             const trace = diagnosticTrace(integrated, integrated.amplitude[pol], `Integrated · ${pol}`, colors[pol], label, connect);
             if (integrated.channel_count) trace.sampleDetails = index =>
@@ -693,8 +693,9 @@ async function startViewer(url, previous = null) {
             });
             chart.selectedTrace = workspace.selectedTrace;
             workspace.node.scientificPlot = chart;
-            chart.setTraces(traces, {x: scatter ? canvasCalendarTime : canvasVelocity,
-                y: {title: curves.length ? amplitudeLabel(curves[0].data) : "Amplitude"}}, legend.checked);
+            const labels = new Set(curves.map(curve => amplitudeLabel(curve.data)));
+            const title = labels.size > 1 ? "Amplitude (units vary)" : labels.values().next().value || "Amplitude";
+            chart.setTraces(traces, {x: scatter ? canvasCalendarTime : canvasVelocity, y: {title}}, legend.checked);
             if (!preserveRange) chart.fit();
             if (!curves.length) chart.frame.setRange({x: null, y: null});
             chart.frame.draw();
@@ -1317,7 +1318,8 @@ async function startViewer(url, previous = null) {
         const start = observations[0].utc.slice(0, 10);
         const end = observations.at(-1).utc.slice(0, 10);
         summary.textContent = `${observations.length} observation${observations.length === 1 ? "" : "s"}`;
-        byId("observation-series").textContent = `${source} · ${start === end ? start : `${start} – ${end}`}`;
+        byId("observation-series").textContent = `${source} · ${start === end ? start : `${start} – ${end}`}` +
+            ` · Amplitude units: ${state.dataset.unit_distribution}`;
         on(byId("polarization"), "change", event => {
             state.polarization = event.target.value;
             recolorPreviews();

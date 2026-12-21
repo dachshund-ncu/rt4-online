@@ -10,6 +10,8 @@ Search by source directory, FITS OBJECT or transition. Open [all eligible aliase
 
 Explore linked dynamic spectra, single spectra and light curves in physical velocity coordinates. Compare epochs, inspect RMS and system temperature, integrate velocity intervals and run [period analysis](docs/rt4svpp-online-periodicity.md). Scientific exports retain the selected observations and native measurements.
 
+Historical observations with missing amplitude units can accompany one declared unit. Check **Choose observation** for counts and **Observation Properties** for each hand. The viewer keeps native samples and leaves the common unit unspecified when coverage is incomplete. See the [unit audit and selection rules](docs/archive-amplitude-unit-audit-a3-2.md).
+
 ### SSDDR Online
 
 Reduce RAW archives with interactive scan stacking, baseline fitting and calibration. Choose manual review, automatic processing or **Reduce all** for a batch. Select a REST handling policy before preparation. Export FITS products individually or as a ZIP, open them in the viewer or submit them for archive review when ingestion is enabled. See the [reducer guide](docs/ssddr-online.md) and [automatic workflow](docs/ssddr-online-automation.md).

@@ -38,7 +38,7 @@ def variant(path, label, i=0, *, short=False, **cards):
 
 def test_native_union_and_export(tree, monkeypatch):
     root, index, band = tree
-    other = variant(band / "run/c.fits", "CepA", 1, short=True, DOPP_VTO=2)
+    other = variant(band / "run/c.fits", "CepA", 1, short=True, DOPP_VTO=2, BUNIT="K")
     third = variant(band / "early.fits", "CepA_HW2", 0)
     refresh(root, index)
     app = create_app(config=config(root, index, (OTHER, KEY, THIRD)))
@@ -65,6 +65,7 @@ def test_native_union_and_export(tree, monkeypatch):
         with client.get(manifest["dynamic_url"], query_string={"layout": "native", "pol": pol}) as response:
             data = decode(response)["data"]
         assert list(data["channel_counts"]) == [2048, 2048, 1024]
+        assert "K (1), undeclared (2)" in data["warnings"][0] and data["amplitude_unit"]["unit"] is None
         expected = np.concatenate([getattr(s, field) for s in spectra])
         np.testing.assert_array_equal(data["velocity"], np.concatenate([s.velocity_table for s in spectra]))
         np.testing.assert_array_equal(np.isnan(data["amplitude"]), np.isnan(expected))

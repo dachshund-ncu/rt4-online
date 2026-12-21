@@ -101,6 +101,8 @@ The [refresh command](../src/rt4_online/archive_live.py) enumerates names and co
 
 ### Discovery, grouping and flags
 
+[Amplitude-unit coverage](archive-amplitude-unit-audit-a3-2.md) is calculated from decoded active observations at open time. Missing declarations alone never exclude an observation. Select compatible aliases with **Object filter** if declared units conflict. In the viewer, **Flags** shows each unit and **Use in session** restricts the current selection without writing an archive list.
+
 The scanner descends through a Galactic-coordinate directory (numeric longitude and signed latitude, optional G prefix), then a safe band component, including nested directories. This retains evidence of misplaced files and previously configured bands. It uses directory descriptors and no-follow opens, leaves inputs in place and never traverses symlinks. The first two path components supply the source location and band hints even for deeply nested files.
 
 The [pilot validation rules](#evidence-and-grouping-policy) apply to the original headers. Stable IDs use the same exact OBJECT and verified transition as the pinned inventory. Directory names cannot fill missing molecule, rest frequency or identity information. The registry maps each verified MOLECULE to its required `sub_cat`. Unknown lines and misplaced observations go to review. A change to the mapping never moves files. A label spanning different source directories goes to review across the whole generation. Distinct labels retain separate dataset IDs. Eligible labels in one source, band and transition form a single viewer collection. Equal MJDs remain separate occurrences ordered by relative path.

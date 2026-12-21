@@ -8,6 +8,7 @@ from ncu_salsa_rt4.fits_spectrum import REST_TOLERANCE_HZ
 import numpy as np
 
 from ..datasets import ViewerError
+from .units import series_units, unit_contract, unit_properties, unit_warnings
 
 POLARIZATIONS = ("I", "V", "LHC", "RHC")
 SAMPLE_ARRAYS = dict(zip(POLARIZATIONS, ("i_tab", "v_tab", "lhc_tab", "rhc_tab")))
@@ -25,27 +26,17 @@ def observation(dataset, observation_id):
     }
 
 
-def units(spectrum):
-    # SALSA 0.2.0 exposes parsed amplitude units only on the spectrum object.
-    return spectrum._amplitude_units
-
-
-def unit_contract(spectrum):
-    declared = sorted(units(spectrum))
-    return {"unit": declared[0] if len(declared) == 1 else None, "declared": declared}
-
-
 def spectrum_data(dataset, observation_id):
     spectrum = dataset.spectrum(observation_id)
     return {
         "observation": observation(dataset, observation_id),
         "metadata": {"FILE NAME": spectrum.fits_original_fname, **spectrum.get_header_data(),
-                     **getattr(spectrum, "viewer_properties", {})},
+                     **getattr(spectrum, "viewer_properties", {}), **unit_properties(spectrum)},
         **dataset.noise_provenance(salsa=True),
         "velocity": spectrum.velocity_table,
         "amplitude": {pol: getattr(spectrum, SAMPLE_ARRAYS[pol]) for pol in POLARIZATIONS},
-        "amplitude_unit": unit_contract(spectrum),
-        "warnings": ["FITS amplitude units are undeclared."] if not units(spectrum) else [],
+        "amplitude_unit": unit_contract(spectrum.unit_diagnostics),
+        "warnings": unit_warnings([spectrum]),
         "axes": {"velocity": VELOCITY},
     }
 
@@ -53,9 +44,7 @@ def spectrum_data(dataset, observation_id):
 def series_warnings(spectra):
     if len({s.get_header_data()["Molecule"].strip().casefold() for s in spectra}) != 1:
         raise ViewerError("transition_mismatch", "Select observations from the same spectral transition for joint analysis.")
-    declared = {unit.effective for s in spectra for unit in s._unit_declarations}
-    if len(declared) != 1:
-        raise ViewerError("unit_mismatch", "Joint analysis requires consistent FITS amplitude-unit declarations.")
+    warnings = unit_warnings(spectra, joint=True)
     for spectrum in spectra:
         cards = getattr(spectrum, "viewer_properties", {})
         for hdu in (0, 1):
@@ -63,7 +52,6 @@ def series_warnings(spectra):
                 cards.get(f"HDU {hdu} VELREF", "257").strip() != "257" or
                 cards.get(f"HDU {hdu} VELDEF", "RADIO-LSR").strip().upper() not in ("RADIO-LSR", "RADI-LSR")):
                 raise ViewerError("velocity_frame_mismatch", "Joint analysis supports the RT4 radio velocity convention and LSRK frame.")
-    warnings = []
     if len({s.sourcename for s in spectra}) > 1:
         warnings.append("FITS OBJECT labels differ across observations. Physical source identity is unverified.")
         positions = set()
@@ -75,8 +63,6 @@ def series_warnings(spectra):
                     positions.add(values)
         if len(positions) > 1:
             warnings.append("Source coordinates, reference frame or equinox declarations differ. Check Observation Properties.")
-    if declared == {None}:
-        warnings.append("FITS amplitude units are undeclared for this series.")
     return warnings
 
 
@@ -104,7 +90,7 @@ def physical_series(dataset, start=0, stop=None):
 def shared_result(dataset, cube, warnings, mjd):
     return {
         "axes": {"velocity": VELOCITY, "time": TIME},
-        "amplitude_unit": unit_contract(cube.spectra[0]),
+        "amplitude_unit": unit_contract(cube.unit_diagnostics),
         "observation_ids": list(dataset.observation_ids),
         "mjd": mjd,
         "warnings": warnings,
@@ -172,7 +158,7 @@ def native_map_data(dataset, polarization):
     counts = [len(s.velocity_table) for s in spectra]
     return {
         "axes": {"velocity": NATIVE_VELOCITY, "time": TIME},
-        "amplitude_unit": unit_contract(spectra[0]),
+        "amplitude_unit": unit_contract(series_units(spectra)),
         "observation_ids": list(dataset.observation_ids),
         "mjd": np.asarray([s.mjd for s in spectra], dtype=np.float64),
         "warnings": warnings,
@@ -218,7 +204,7 @@ def physical_light_curve(dataset, velocity):
             rms[pol][index] = getattr(spectrum, noise)
     return {
         "axes": {"velocity": NATIVE_VELOCITY, "time": TIME},
-        "amplitude_unit": unit_contract(spectra[0]),
+        "amplitude_unit": unit_contract(series_units(spectra)),
         "observation_ids": list(dataset.observation_ids),
         "mjd": np.asarray([s.mjd for s in spectra], dtype=np.float64),
         "warnings": warnings,
