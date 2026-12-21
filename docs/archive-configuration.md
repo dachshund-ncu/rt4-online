@@ -100,6 +100,8 @@ No code edit or process restart is necessary for a rule change. The archive chec
 
 Existing live ZIPs remain readable. The next ordinary refresh adds indexed exclusion counts, reusing cached scientific validation where possible. Older summaries with a sidecar can omit the count until then. No manifest regeneration or reimport is needed. Finish any pending flag transaction under the version that created it before downgrading.
 
+[A.3.3 filename compatibility](archive-filename-compatibility-a3-3.md#production-upgrade) also takes effect on startup or refresh. Keep the existing ZIP. For each cached filename discrepancy, the first pass checks both headers for frame declarations missing from the old cache. The refresh log reports this work as `cached_frame_checks`, separately from newly decoded spectra. Check the new per-OBJECT IDs if using an explicit allowlist. The managed launcher enables all eligible entries.
+
 ## Sharing a band
 
 Different transitions may use the same `sub_cat`. Observations stay at `<source>/<sub_cat>/<filename>`. The dataset ID still hashes the exact OBJECT and MOLECULE pair. A band has a **Transition** selector when it contains multiple verified transitions. **Object filter** selects one or more original labels within that transition. Each opens its own membership, native grid and exports. The catalogue shows actual rest settings from the observations.

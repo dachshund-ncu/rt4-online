@@ -35,6 +35,8 @@ The [publisher](../src/rt4_online/archive_write.py) rechecks component eligibili
 
 ## Read-only inventory on 21 December 2026
 
+These counts are the baseline before [A.3.3 filename compatibility](archive-filename-compatibility-a3-3.md). The later audit accounts for every filename discrepancy and reports the resulting live collections.
+
 A fresh baseline scan before implementation took 118.19 seconds. The source was the local monitoring archive. Index state was private. After implementation a refresh of a copy reused all 59,692 validation rows and decoded zero observations. All dataset documents, the validation cache and review report compared byte for byte with the baseline.
 
 | Measure | Result |

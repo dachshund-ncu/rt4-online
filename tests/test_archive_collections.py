@@ -38,7 +38,7 @@ def variant(path, label, i=0, *, short=False, **cards):
 
 def test_native_union_and_export(tree, monkeypatch):
     root, index, band = tree
-    other = variant(band / "run/c.fits", "CepA", 1, short=True, DOPP_VTO=2, BUNIT="K")
+    other = variant(band / "run/old_123456.fits", "CepA", 1, short=True, DOPP_VTO=2, BUNIT="K")
     third = variant(band / "early.fits", "CepA_HW2", 0)
     refresh(root, index)
     app = create_app(config=config(root, index, (OTHER, KEY, THIRD)))
@@ -52,7 +52,7 @@ def test_native_union_and_export(tree, monkeypatch):
     manifest = client.get(url).json
     assert manifest["archive_source"] == band.parent.name
     rows = manifest["observations"]
-    assert [r["filename"] for r in rows] == ["early.fits", "b.fits", "c.fits"]
+    assert [r["filename"] for r in rows] == ["early.fits", "b.fits", other.name]
     assert [r["source"] for r in rows] == ["CepA_HW2", "cepa", "CepA"]
     assert rows[-1]["mjd"] == rows[-2]["mjd"] and len({r["id"] for r in rows}) == 3
     paths = [third, band / "b.fits", other]
@@ -291,12 +291,15 @@ def test_collected_trace_periodicity(tree):
     assert len(result["used_index"]) == len(request["mjd"]) - 1
 
 
-def test_bad_samples_and_filename_disagreements_stay_in_review(tree):
+def test_bad_samples_stay_in_review_while_filename_disagreements_load(tree):
     root, index, band = tree
     path = variant(band / "bad.fits", "CepA")
     with fits.open(path, mode="update") as hdus:
         hdus[1].data["Pol 1"][300] = np.nan
     variant(band / "unexpected_123456.fits", "CepA")
     stats = refresh(root, index)
-    assert stats["review_files"] == 2 and stats["candidate_files"] == 2
-    assert OTHER not in document(index)["datasets"]
+    assert stats["review_files"] == 1 and stats["candidate_files"] == 3
+    rejected, = document(index, "review")["files"]
+    assert rejected["path"].endswith("/bad.fits")
+    recovered, = document(index, "datasets/" + OTHER)["observations"]
+    assert recovered["path"].endswith("/unexpected_123456.fits")

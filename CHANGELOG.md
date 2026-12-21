@@ -2,6 +2,8 @@
 
 ## 0.5.0 — Unreleased
 
+- [Historical filename differences](docs/archive-filename-compatibility-a3-3.md) now appear in the live Archive summary and Observation Properties. An ordinary refresh recovers otherwise valid observations and keeps exact basename flags, independent review reasons, upload checks and pinned memberships intact.
+
 - [Historical FITS amplitude units](docs/archive-amplitude-unit-audit-a3-2.md) can be missing alongside a consistent declared unit. Viewer counts, per-hand Properties and exports show incomplete coverage. Conflicting declarations still block joint analysis. Session flags support selecting a compatible subset.
 
 - [Archive collections and OBJECT filtering](docs/archive-unified-source-loading-a3-1.md) open authorized aliases for the same source directory, band and transition in one viewer revision. Added exclusion counts, combined summaries and coordinated publication for independent flag lists. Existing IDs, approvals and replacement evidence are unchanged.

@@ -596,7 +596,10 @@ def all_live_datasets(browser, args, log):
         return browser.js("""
             const id = document.querySelector('#archive-form').elements.dataset_id.value;
             const [article] = document.querySelectorAll('#archive article:not([hidden])');
-            if (article.dataset.summary !== id) throw new Error('Selection differs from summary');
+            if (article.id === 'archive-union') {
+                const selected = [...document.querySelectorAll('#archive-aliases input:checked')];
+                if (selected.length < 2 || selected[0].value !== id) throw new Error('Invalid combined selection');
+            } else if (article.dataset.summary !== id) throw new Error('Selection differs from summary');
             return [document.querySelector('#archive-directory').textContent,
                     [...document.querySelectorAll('#archive-bands button')].map(b => b.textContent).join(''),
                     document.querySelector('#archive-bands [aria-selected=true]').textContent,
@@ -655,18 +658,26 @@ def all_live_datasets(browser, args, log):
         search("XCePa")
         assert summary() == ["109.871+2.114", "MX", "X", "xcepa", keys["xcepa"]]
         browser.click("#band-M")
-        assert summary()[2:] == ["M", "cepa", keys["cepa"]]
+        if "cepa_l" in keys:
+            assert browser.js("return !document.querySelector('#archive-union').hidden")
+            assert "Filename labels differing from OBJECT" in browser.js(
+                "return document.querySelector('#archive-union').innerText")
+        else:
+            assert summary()[2:] == ["M", "cepa", keys["cepa"]]
         browser.key("Right")
         assert summary()[2] == "X"
         if args.screenshots:
             browser.screenshot(args.screenshots / "integrated.png")
         assert not log.read_text()
         print("Coordinate label, name, transition, multi-dataset selection and band checks passed without reads.", flush=True)
-        for label in ("xcepa", "cepa", "g27p365", "g27p36", "g107p29"):
+        recovered = [label for label in ("cepa_l", "g111p24") if label in keys]
+        for label in ("xcepa", "cepa", *recovered, "g27p365", "g27p36", "g107p29"):
             before = log.read_text()
             if label == "cepa":
                 browser.click("#band-M")
-            elif label in ("g27p365", "g27p36"):
+                if "cepa_l" in keys:
+                    choose_alias("cepa")
+            elif label in ("g27p365", "g27p36", *recovered):
                 search(label)
                 choose_alias(label)
             else:
@@ -677,6 +688,12 @@ def all_live_datasets(browser, args, log):
             open_selected(browser, entry, log, integrated=True)
             assert browser.js("return document.querySelector('#spectrum-chart').scientificPlot.frame.colors.surface === '#fff'")
             check_archived_flags(browser, entry, args.live_root or args.root)
+            if label in recovered:
+                browser.click("#open-properties")
+                text = browser.js("return document.querySelector('#header-table-container').innerText")
+                assert "Filename label disagrees with OBJECT" in text and label in text
+                assert entry["observations"][0]["filename_label"] in text
+                browser.key("Escape")
             browser.choose_observation(2)
             browser.click("#dynamic-spectrum-chart [data-plot-action=in]")
             zoomed = viewport(browser)

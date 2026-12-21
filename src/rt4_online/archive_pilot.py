@@ -22,7 +22,7 @@ from fitsio import FITS
 from ncu_salsa_rt4 import FitsLoadError, FitsSpectrum
 from ncu_salsa_rt4.fits_spectrum import REST_TOLERANCE_HZ
 
-from .archive import FLAG_FILENAME
+from .archive import FILENAME_MISMATCH, FLAG_FILENAME
 from .datasets import ViewerError
 from .transitions import load_registry
 from .flags import FITS_NAME, MAX_FLAG_BYTES, exclusions
@@ -121,12 +121,12 @@ def numeric(value):
     return type(value) in (float, int) and isfinite(value)
 
 
-def read_cards(hdu, index, reasons):
+def read_cards(hdu, index, reasons, keys=CARDS):
     # FITSHDR's dictionary interface silently collapses repeated keywords.
     values = {}
     for card in hdu.read_header_list():
         key = card["name"]
-        if key not in CARDS:
+        if key not in keys:
             continue
         if key in values:
             reasons.append(f"Repeated HDU {index} {key} card")
@@ -138,12 +138,34 @@ def read_cards(hdu, index, reasons):
     return values
 
 
+def with_source_frames(hdus, row):
+    """Supplement a live filename discrepancy without changing the pinned card set."""
+    # Keep frame errors in the same order whether header_issues already ran or not.
+    result = dict(row, reasons=[])
+    for i, field in enumerate(("primary", "header")):
+        cards = read_cards(hdus[i], i, result["reasons"], ("RADESYS", "RADECSYS"))
+        if cards:
+            result[field] = {**row.get(field, {}), **cards}
+    result["reasons"].extend(row["reasons"])
+    return result
+
+
+def cached_source_frames(directory, path, stage, row):
+    """Earlier live indexes omitted both frame keywords. Reuse the validated spectrum."""
+    observed = {}
+    staged = stage_file(directory, path.name, stage, observed)
+    if observed["sha256"] != row["sha256"]:
+        raise ValueError(f"Cached FITS changed during frame verification: {path}")
+    with FITS(str(staged)) as hdus:
+        return with_source_frames(hdus, row)
+
+
 def header_issues(cards, primary, metadata, prefix):
     source, hz = metadata.source_name, metadata.rest_frequency_hz
     if source.strip().upper() in {"UNKNOWN", "UNDEFINED", "N/A", "NONE", "?"}:
         yield "Unresolved OBJECT"
     if prefix and prefix != source:
-        yield "Filename label disagrees with OBJECT"
+        yield FILENAME_MISMATCH
     if ("FREQ1" in cards) != ("FREQ2" in cards):
         yield "Incomplete FREQ1/FREQ2 pair"
     for issue in metadata.polarization_grid_mismatches:
@@ -245,6 +267,8 @@ def read_observation(directory, path, stage, *, strict=False, upload_limit=None)
             record = FitsSpectrum(str(staged)).to_record()
             if strict:
                 row["spectral_sha256"] = spectral_digest(fits[1], record)
+                if not upload_limit and prefix and prefix != record.metadata.source_name:
+                    row = with_source_frames(fits, row)
         if upload_limit:
             units = record.unit_diagnostics
             row["intensity_unit"] = units.label

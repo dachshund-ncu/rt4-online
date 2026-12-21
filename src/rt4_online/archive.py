@@ -17,6 +17,7 @@ import stat
 SOURCE = re.compile(r"[Gg]?([0-9]+(?:\.[0-9]+)?)([+-][0-9]+(?:\.[0-9]+)?)")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 FLAG_FILENAME = "flagged_obs.dat"
+FILENAME_MISMATCH = "Filename label disagrees with OBJECT"
 DEFAULT_UPLOAD_FILES = 3000
 
 
@@ -111,6 +112,7 @@ class ArchiveFile:
 @dataclass(frozen=True)
 class ArchiveMember(ArchiveFile):
     mjd_utc: float
+    differing_label: str | None = None
 
     def stage(self, target):
         target.write_bytes(self.verified_bytes())
@@ -163,9 +165,14 @@ class ApprovedDataset:
         if folder and band:
             return folder, band, self.transition_label
 
+    @cached_property
+    def filename_mismatches(self):
+        return sum(m.differing_label is not None for m in self.members)
+
     def filter_summary(self):
         """Bound browser work to aggregate metadata and the latest five records per alias."""
         return dict(count=len(self.members), excluded=self.excluded_count, first=self.members[0].mjd_utc,
+                    filename_mismatches=self.filename_mismatches,
                     dates=[m.mjd_utc for m in reversed(self.members[-5:])], summary=self.summary)
 
     @property
@@ -385,8 +392,11 @@ def validate_entry(entry, *, live=False):
 
 
 def approved_dataset(root, entry, approval, *, excluded_count=None):
-    members = tuple(ArchiveMember(root, Path(row["path"]), row["size_bytes"], row["sha256"],
-                                  row["mjd_utc"]) for row in entry["observations"])
+    def member(row):
+        label = row.get("filename_label") if FILENAME_MISMATCH in row.get("warnings", ()) else None
+        return ArchiveMember(root, Path(row["path"]), row["size_bytes"], row["sha256"], row["mjd_utc"], label)
+
+    members = tuple(member(row) for row in entry["observations"])
     flag = entry.get("flag_file")
     sidecar = ArchiveFile(root, Path(flag["path"]), flag["size_bytes"], flag["sha256"]) if flag else None
     return ApprovedDataset(entry["object"], entry["transition"], approval.get("display_label"),

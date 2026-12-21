@@ -18,7 +18,7 @@ from ncu_salsa_rt4.noise import (
     SALSA_FITS_POLICY, desktop_noise,
 )
 
-from .archive import ArchiveMember, ArchiveMemberError
+from .archive import ArchiveMember, ArchiveMemberError, FILENAME_MISMATCH
 
 STORAGE_FULL = (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC))
 
@@ -277,6 +277,9 @@ def _decode_dataset(sources, sizes, max_samples, reservation, directory, noise_e
             if exc.errno in STORAGE_FULL:
                 raise ViewerError("temporary_storage", "Temporary storage filled during FITS decoding. Free space and try again.", 503) from None
             raise ViewerError("unreadable_file", f"{name} could not be read. Check the file and try again.") from None
+        if isinstance(source, ArchiveMember) and source.differing_label is not None:
+            spectrum.viewer_properties["Filename label"] = source.differing_label
+            spectrum.viewer_properties["Archive provenance"] = FILENAME_MISMATCH
         spectrum.fits_original_fname = name
         spectrum.fits_input = None
         if max_samples is not None:

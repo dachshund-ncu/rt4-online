@@ -87,6 +87,9 @@
         <article data-summary="{{ id }}" hidden>
             <dl class="archive-metadata">
                 <div><dt>Original source label (OBJECT)</dt><dd>{{ choice.source_label }}</dd></div>
+                {% if choice.filename_mismatches %}
+                <div><dt>Filename labels differing from OBJECT</dt><dd>{{ "{:,}".format(choice.filename_mismatches) }}</dd></div>
+                {% endif %}
                 <div><dt>Aliases</dt><dd>{{ summary.aliases|join(', ') or 'Unavailable' }}</dd></div>
                 <div><dt>Catalogue identifiers</dt><dd>{{ summary.catalogue_ids|join(', ') or 'Unavailable' }}</dd></div>
                 <div><dt>Molecule</dt><dd>{{ summary.molecule or 'Unavailable' }}</dd></div>

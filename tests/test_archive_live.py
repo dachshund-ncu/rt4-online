@@ -125,11 +125,14 @@ def test_discovery_conflicts_and_allowlist(tree, tmp_path):
     (band / "sub").symlink_to(target)
     amended(root, name="outside.fits")
     stats = refresh(root, index)
-    assert stats["candidate_files"] == 4 and stats["review_files"] == 4
+    assert stats["candidate_files"] == 5 and stats["review_files"] == 3
     review = document(index, "review")
     issues = {Path(r["path"]).name: str(r["reasons"]) for r in review["files"]}
     assert "Incorrect archive subdirectory" in issues["wrong.fits"] and "Unknown molecular" in issues["unknown.fits"]
-    assert "Filename label" in issues["wrong_123456.fits"] and "RESTFRQ" in issues["freq.fits"]
+    assert "wrong_123456.fits" not in issues and "RESTFRQ" in issues["freq.fits"]
+    members = document(index, "datasets/" + KEY)["observations"]
+    assert next(r for r in members if r["path"].endswith("wrong_123456.fits"))["warnings"] == [
+        "Filename label disagrees with OBJECT"]
     assert {Path(r["path"]).name for r in review["skipped"]} == {"link.fits", "sub", "outside.fits"}
     assert review["multiple_labels"]
     client = create_app(config=config(root, index)).test_client()

@@ -22,6 +22,12 @@ def exercise(browser, url, root, state):
     assert browser.js("return document.querySelector('#archive-union .archive-count').textContent") == (
         "6 indexed observations before flag filtering · 2 excluded")
     assert browser.js("return document.querySelector('#archive-union .archive-warning').hidden") is False
+    provenance = """
+        return [...document.querySelectorAll('#archive-union dt')]
+            .find(node => node.textContent === 'Filename labels differing from OBJECT')
+            ?.nextElementSibling.textContent ?? null;
+    """
+    assert browser.js(provenance) == "1"
     assert "All aliases (6)" in browser.js("return document.querySelector('#object-filter summary').textContent")
     browser.click("#archive-form button")
     browser.until("return location.hash === '#viewer'", "Union failed")
@@ -49,6 +55,7 @@ def exercise(browser, url, root, state):
     """)
     assert "4 indexed observations before flag filtering · 1 excluded" in browser.js(
         "return document.querySelector('#archive-union').textContent")
+    assert browser.js(provenance) is None
     assert browser.js("return document.querySelector('#viewer-frame').contentDocument.querySelector('#viewer').dataset.datasetUrl") == before
     browser.click("#object-filter summary")
     browser.command("WebDriver:SetWindowRect", width=1440, height=920)
@@ -83,6 +90,7 @@ if __name__ == "__main__":
                     hdus[1].header["BUNIT"] = "K"
                     hdus[1].header["SRC_RA"] = "22h56m19s"
                     hdus[1].data = hdus[1].data[:1024].copy()
-                hdus.writeto((band / "night" if i >= 4 else band) / f"{i}.fits")
+                filename = "legacy_123456.fits" if i == 3 else f"{i}.fits"
+                hdus.writeto((band / "night" if i >= 4 else band) / filename)
         (band / "flagged_obs.dat").write_bytes(b"# keep\r\n0.fits\n2.fits\nlegacy\n")
         run(tmp, root, tmp / "state", check=exercise, interval=0)

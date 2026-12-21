@@ -16,9 +16,9 @@ from time import monotonic
 from zipfile import BadZipFile, ZipFile, ZIP_DEFLATED
 from zlib import error as ZlibError
 
-from .archive import (ArchiveConfigError, FLAG_FILENAME, SOURCE,
+from .archive import (ArchiveConfigError, FILENAME_MISMATCH, FLAG_FILENAME, SOURCE,
                       approved_dataset, has_text, validate_entry)
-from .archive_pilot import (associate_flags, dataset_id, group_observations,
+from .archive_pilot import (associate_flags, cached_source_frames, dataset_id, group_observations,
                             read_observation, read_sidecar, walk)
 from .transitions import load_registry, published_registry, valid_sub_cat
 
@@ -101,10 +101,28 @@ def cached_row(old, before, migrating):
         policy = {"Unrecognized MOLECULE transition", "FREQ outside verified settings for MOLECULE",
                   "Legacy-only FREQ with polarization rest cards", "Band directory disagrees with MOLECULE"}
         independent = [reason for reason in row["reasons"] if reason not in policy]
-        if any(reason != "Filename label disagrees with OBJECT" for reason in independent):
+        if any(reason != FILENAME_MISMATCH for reason in independent):
             return None
         return dict(row, reasons=independent)
     return row
+
+
+def live_validation(row):
+    """Only live discovery treats the shared reader's filename check as provenance."""
+    if FILENAME_MISMATCH not in row["reasons"]:
+        return row
+    # Copy the old cache row so refresh detects and publishes the migration.
+    reasons = [reason for reason in row["reasons"] if reason != FILENAME_MISMATCH]
+    # Check contradictory declarations within this file, never across epochs.
+    # Both original HDUs' position cards are available in the existing cache.
+    primary, header = row.get("primary", {}), row["header"]
+    for key in ("SRC_RA", "SRC_DEC", "EQUINOX"):
+        if key in primary and key in header and primary[key] != header[key]:
+            reasons.append(f"HDU 0 {key} disagrees with HDU 1")
+    frames = {hdu[key] for hdu in (primary, header) for key in ("RADESYS", "RADECSYS") if key in hdu}
+    if len(frames) > 1:
+        reasons.append("Contradictory celestial reference frames.")
+    return dict(row, reasons=reasons, warnings=[*row.get("warnings", ()), FILENAME_MISMATCH])
 
 
 def scan(directory, stage, previous, registry, migrating):
@@ -114,7 +132,7 @@ def scan(directory, stage, previous, registry, migrating):
     skipped, issues = [], []
     sidecars, unsafe = {}, set()
     flag_stats = {}
-    reused = 0
+    reused = frame_checks = 0
 
     for path, kind, value in walk(directory, descend=layout, strict=True):
         name = path.as_posix()
@@ -141,10 +159,14 @@ def scan(directory, stage, previous, registry, migrating):
         row = cached_row(previous.get(name), before, migrating)
         if row is not None:
             reused += 1
+            if FILENAME_MISMATCH in row["reasons"]:
+                row = cached_source_frames(value, path, stage, row)
+                frame_checks += 1
         else:
             row = read_observation(value, path, stage, strict=True)
             if before != fingerprint(os.stat(path.name, dir_fd=value, follow_symlinks=False)):
                 raise ArchiveConfigError(f"File changed during refresh: {name}")
+        row = live_validation(row)
         cache[name] = {"stat": before, "row": row}
         label = row.get("header", {}).get("OBJECT")
         if has_text(label):
@@ -154,7 +176,7 @@ def scan(directory, stage, previous, registry, migrating):
                 labels[band_folder(path).as_posix()][label] += 1
 
     def classified():
-        # No policy decisions in cache.json. Reconsider even previously withheld rows.
+        # Recompute registry and location checks even for previously withheld rows.
         for name, item in cache.items():
             row = item["row"]
             if "mjd_utc" in row:
@@ -175,6 +197,7 @@ def scan(directory, stage, previous, registry, migrating):
     }
     stats = {
         "fits_files": len(cache), "reused": reused, "scanned": len(cache) - reused,
+        "cached_frame_checks": frame_checks,
         "datasets": len(candidates), "candidate_files": sum(d["observation_count"] for d in candidates),
         "withheld_datasets": len(entries) - len(candidates),
         "review_files": len(rejected), "skipped_entries": len(skipped), "flag_review_items": len(issues),

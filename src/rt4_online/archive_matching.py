@@ -10,7 +10,7 @@ from pathlib import Path
 from threading import Lock
 from zipfile import ZipFile
 
-from .archive import FLAG_FILENAME, band_label, has_text
+from .archive import FILENAME_MISMATCH, FLAG_FILENAME, band_label, has_text
 from .archive_live import band_folder, fingerprint, metadata
 from .archive_pilot import dataset_id
 from .archive_sources import History, alias, new_groups
@@ -151,7 +151,7 @@ class Inventory:
 
     def propose(self, row, scopes, requested):
         key_fields = identity(row)
-        reviewable = all(reason in ("Filename label disagrees with OBJECT", "Unresolved OBJECT")
+        reviewable = all(reason in (FILENAME_MISMATCH, "Unresolved OBJECT")
                          for reason in row["reasons"])
         if key_fields:
             issues = list(self.registry.issues(row["header"]))

@@ -6,6 +6,8 @@ RT4 Online is an integrated platform for managing, reducing and analyzing spectr
 
 Search by source directory, FITS OBJECT or transition. Open [all eligible aliases or a selected subset](docs/archive-unified-source-loading-a3-1.md) for one source, band and verified transition together in RT4SV++ Online. Each observation keeps its original label, native grid and archive flags. The live index refreshes incrementally. Operators can enable [controlled replacement with retained FITS history](docs/archive-replacement-a3-report.md) for trusted uploaders. They can configure [observation ingestion](docs/archive-ingestion.md) and [permanent flag management](docs/rt4-archive-pilot.md) separately.
 
+The live Archive counts [historical filenames that differ from FITS OBJECT](docs/archive-filename-compatibility-a3-3.md). Inspect the original label in **Observation Properties**. An ordinary refresh admits otherwise valid observations with these differences. New uploads retain their existing review requirements.
+
 ### RT4SV++ Online
 
 Explore linked dynamic spectra, single spectra and light curves in physical velocity coordinates. Compare epochs, inspect RMS and system temperature, integrate velocity intervals and run [period analysis](docs/rt4svpp-online-periodicity.md). Scientific exports retain the selected observations and native measurements.

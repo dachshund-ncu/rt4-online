@@ -103,6 +103,8 @@ function renderAliasSummary(article, selected, kind) {
         ["Rest frequencies", values("frequencies_hz").sort((a, b) => a - b).map(hz => hz + " Hz")],
         ["Telescope", equipment("telescopes")], ["Instrument", equipment("instruments")]
     ];
+    const mismatches = selected.reduce((sum, item) => sum + item.filename_mismatches, 0);
+    if (mismatches) fields.push(["Filename labels differing from OBJECT", [mismatches.toLocaleString("en")]]);
     article.querySelector("dl").replaceChildren(...fields.map(([title, list]) => {
         const div = document.createElement("div");
         div.append(node("dt", title), node("dd", list.map(v => v ?? "Unavailable").join(", ") || "Unavailable"));
