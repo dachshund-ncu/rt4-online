@@ -13,7 +13,7 @@ dependencies = [
     "onnxruntime>=1.23.2,<2; sys_platform != 'darwin' or platform_machine != 'x86_64'",
     "psutil>=6.0",
     "pyyaml>=6.0",
-    "ncu-salsa-rt4 @ git+https://github.com/dachshund-ncu/ncu-salsa-rt4.git@v0.3.0",
+    "ncu-salsa-rt4 @ git+https://github.com/dachshund-ncu/ncu-salsa-rt4.git@v0.3.1",
     "waitress"
 ]
 
@@ -43,7 +43,7 @@ packages = ["src/rt4_online"]
 allow-direct-references = true
 
 [tool.uv.sources]
-ncu-salsa-rt4 = { git = "https://github.com/dachshund-ncu/ncu-salsa-rt4.git", tag = "v0.3.0", lfs = false }
+ncu-salsa-rt4 = { git = "https://github.com/dachshund-ncu/ncu-salsa-rt4.git", tag = "v0.3.1", lfs = false }
 
 
 [tool.hatch.build.targets.wheel.force-include]
