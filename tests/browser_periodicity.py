@@ -625,7 +625,7 @@ def verify_invalidation(browser):
     assert browser.js("return analysisErrors") == []
 
 
-def verify_integrals(browser, downloads, paths, *, genuine):
+def verify_integrals(browser, downloads, paths, *, genuine, panels=None):
     from browser_smoke import download as export_table
 
     manage = "#light-workspace-tools [popovertarget=trace-manager]"
@@ -737,6 +737,9 @@ def verify_integrals(browser, downloads, paths, *, genuine):
         print(window, len(table), "epochs,", samples.count(None), "missing, export matched plotted values and RMS")
 
     select_trace(browser, 3)
+    if panels:
+        from browser_light_panels import verify_panels
+        verify_panels(browser, downloads, panels)
     browser.click("#analyze-periodicity")
     browser.until("return !document.querySelector('#periodicity-search [type=submit]').disabled", "Integral rejected")
     snapshot = browser.js("return inputSnapshot")
@@ -786,6 +789,17 @@ def verify_integrals(browser, downloads, paths, *, genuine):
         np.testing.assert_allclose([float(row["effective_uncertainty"]) for row in admitted], sigma, rtol=2e-15)
         np.testing.assert_allclose([float(row["weight"]) for row in admitted], weights / weights.sum(), rtol=1e-13)
         np.testing.assert_equal(sorted(folded_plot(browser)["flux"]), sorted(value for _, value, _ in used))
+    if panels:
+        assert browser.js("""
+            const layout = document.getElementById("light-layout"), snapshot = window.inputSnapshot;
+            const requests = panelRequests.length;
+            for (const value of ["grid", "single"]) {
+                layout.value = value;
+                layout.dispatchEvent(new Event("change"));
+            }
+            return snapshot === window.inputSnapshot && panelRequests.length === requests &&
+                document.getElementById("periodicity-dialog").open;
+        """)
     # Exercise batch removal of an active source while the modal keeps ordinary pointer input inert.
     browser.js("""
         document.querySelector('#light-workspace-tools [popovertarget=trace-manager]').click();
@@ -826,6 +840,12 @@ def verify_integrals(browser, downloads, paths, *, genuine):
     assert browser.js("return document.getElementById('viewer').dataset.datasetUrl") != old
     browser.click("#tab-light")
     browser.until(plot + "return p?.traces.length === 0 && !p.selectedTrace", "Stale integrated collection")
+    if panels:
+        assert browser.js("""
+            return !document.querySelector("#light-panels section") &&
+                document.getElementById("light-layout").value === "single" &&
+                document.getElementById("export-figure").disabled;
+        """)
     print("PASS. Integrated group, visibility, batch removal, periodicity cleanup and delayed replacement.")
 
 
@@ -835,7 +855,11 @@ def main():
     parser.add_argument("--firefox", default="firefox")
     parser.add_argument("--observations", type=Path, help="Run integrated workflow on a monitoring directory")
     parser.add_argument("--screenshots", type=Path)
+    parser.add_argument("--panels", type=Path, help="Exercise multi-panel figures and save artifacts here")
+    parser.add_argument("--dpr", type=float)
     args = parser.parse_args()
+    if args.panels:
+        args.panels.mkdir(parents=True, exist_ok=True)
     if args.screenshots:
         args.screenshots.mkdir(parents=True, exist_ok=True)
     http_port, browser_port = free_port(), free_port()
@@ -847,6 +871,7 @@ def main():
         downloads.mkdir()
         (profile / "user.js").write_text(f"""
 user_pref("marionette.port", {browser_port});
+user_pref("layout.css.devPixelsPerPx", "{args.dpr or -1}");
 user_pref("network.proxy.type", 1);
 user_pref("network.proxy.http", "127.0.0.1");
 user_pref("network.proxy.http_port", 1);
@@ -857,9 +882,10 @@ user_pref("network.trr.mode", 5);
 user_pref("browser.download.folderList", 2);
 user_pref("browser.download.dir", {json.dumps(str(downloads))});
 user_pref("browser.download.useDownloadDir", true);
-user_pref("browser.helperApps.neverAsk.saveToDisk", "application/zip");
+user_pref("browser.helperApps.neverAsk.saveToDisk", "application/zip,application/pdf,image/png");
+user_pref("pdfjs.disabled", true);
 """)
-        paths = sorted(args.observations.glob("*.fits")) if args.observations else fixtures(root)
+        paths = sorted(args.observations.resolve().glob("*.fits")) if args.observations else fixtures(root)
         before = hashes([*SAMPLES, *paths])
         with process([str(args.launcher.absolute()), "--no-browser", "--port", str(http_port)], root / "server.log", root):
             with process([args.firefox, "--headless", "--no-remote", "--profile", str(profile),
@@ -882,7 +908,7 @@ user_pref("browser.helperApps.neverAsk.saveToDisk", "application/zip");
                         upload(browser, paths)
                     else:
                         verify(browser, downloads, paths, args.screenshots)
-                    verify_integrals(browser, downloads, paths, genuine=bool(args.observations))
+                    verify_integrals(browser, downloads, paths, genuine=bool(args.observations), panels=args.panels)
                     browser.command("WebDriver:DeleteSession")
         assert hashes(before) == before
 

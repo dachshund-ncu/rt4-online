@@ -77,6 +77,45 @@ Use **Replace Dataset** to load a different series. If any file fails validation
 
 See the [Phase 1A implementation record](docs/architecture_audit.md#phase-1a-implementation) for API routes, scientific policies, limits and verification.
 
+### Compare light curves on a shared MJD axis
+
+In **Light Curve**, choose **Layout → Stacked** to compare single-channel
+and velocity-average flux densities with integrated flux. **Side by side**
+uses one row, and **Grid** expands in two columns. Scroll within the
+figure on smaller screens. **Single** is the default and keeps its own
+zoom. The **Analysis** label identifies the periodicity source selected
+in **Manage traces…**.
+
+Automatic panels separate quantities and different declared units.
+Fully undeclared measurements share a labelled unknown scale within a
+quantity. Incomplete, malformed or conflicting declarations get separate
+axes. No amplitude units are inferred. Online has no centroid, peak
+velocity or FWHM curves.
+
+Collect two integrated curves and choose **Manage panels…**. Select the
+second **Curve** and **Split into new panel**, then **Side by side**.
+Edit titles, change order with **Up** and **Down**, or uncheck **Show
+panel** to hide other groups. You can also create a panel and move
+curves into empty or compatible panels. Removing a panel returns its
+curves to a compatible or newly created group. **Automatic groups**
+restores grouping and fits the figure. These actions preserve individual
+curve visibility and analysis selection.
+
+Wheel zoom, box zoom and pan in any panel. Time is shared and each
+vertical scale is independent. Use **Reset time** for the visible MJD
+union, **Reset Y** to fit one panel including finite errors, or the
+workspace **Reset zoom** for both. The cursor reports nearby finite
+samples within eight CSS pixels of the cursor time. Compare the actual
+MJDs shown for each series. The readout leaves gaps unfilled.
+
+Use **Export figure…** for the entire enabled layout, including panels
+outside the viewport. Choose a high-resolution PNG or a single-page PDF
+and optionally use **White background**. Both replay the Canvas renderer
+at up to three times logical resolution. PDF embeds a lossless raster.
+Very large figures may require fewer enabled panels. The layout belongs
+to the current Light Curve collection. Scientific data exports and
+periodicity plots keep their existing controls.
+
 ## Tests
 
 ```sh

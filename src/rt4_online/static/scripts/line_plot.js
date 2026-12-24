@@ -30,6 +30,7 @@ class LinePlot {
                 if (match) this.options.click?.(match.index);
             },
             change: options.change,
+            middlePan: options.middlePan,
             resetRanges: options.resetRanges,
             error: options.error,
         });

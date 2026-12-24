@@ -1,0 +1,44 @@
+<div id="light-layout-bar" class="toolbar flex flex-wrap items-center gap-2">
+    <label>Layout
+        <select id="light-layout" class="control">
+            <option value="single">Single</option>
+            <option value="stacked">Stacked</option>
+            <option value="side">Side by side</option>
+            <option value="grid">Grid</option>
+        </select>
+    </label>
+    <button id="manage-panels" type="button" class="control" hidden>Manage panels…</button>
+    <button id="reset-panel-time" type="button" class="control" hidden>Reset time</button>
+    <button id="export-figure" type="button" class="control" disabled>Export figure…</button>
+    <span id="light-source" class="muted"></span>
+</div>
+<div id="light-panels" hidden></div>
+<dialog id="panel-dialog" aria-labelledby="panel-heading">
+    <h3 id="panel-heading">Manage panels</h3>
+    <label>Panel<select class="control" id="panel-choice"></select></label>
+    <label>Title<input class="control" id="panel-title" maxlength="64"></label>
+    <label><input id="show-panel" type="checkbox"> Show panel</label>
+    <div class="flex flex-wrap gap-2">
+        <button class="control" id="panel-up" type="button">Up</button>
+        <button class="control" id="panel-down" type="button">Down</button>
+        <button class="control" id="panel-new" type="button">New panel</button>
+        <button class="control" id="panel-remove" type="button" title="Return curves to a compatible panel or a new automatic group">Remove</button>
+    </div>
+    <label>Curve<select class="control" id="panel-curve"></select></label>
+    <label>Move to<select class="control" id="panel-destination"></select></label>
+    <div class="flex flex-wrap gap-2">
+        <button class="control" id="panel-move" type="button">Move curve</button>
+        <button class="control" id="panel-split" type="button">Split into new panel</button>
+        <button class="control" id="panel-auto" type="button">Automatic groups</button>
+    </div>
+    <form method="dialog"><button class="control primary">Done</button></form>
+</dialog>
+<dialog id="figure-dialog" aria-labelledby="figure-heading">
+    <h3 id="figure-heading">Export figure</h3>
+    <label><input id="figure-white" type="checkbox" checked> White background</label>
+    <form method="dialog" class="flex flex-wrap gap-2">
+        <button class="control" value="cancel">Cancel</button>
+        <button class="control" value="pdf">Single-page PDF</button>
+        <button class="control primary" value="png">High-resolution PNG</button>
+    </form>
+</dialog>

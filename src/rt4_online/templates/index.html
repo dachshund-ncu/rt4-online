@@ -139,6 +139,9 @@
                         <button class="control" type="button" data-export="{{ key }}" disabled>Export…</button>
                         <span class="muted" data-count role="status">No curves added</span>
                     </div>
+                    {% if key == 'light' %}
+                    {% include "_light_panels.html" %}
+                    {% endif %}
                     <div id="{{ key }}-workspace-chart" class="scientific-plot"></div>
                 </section>
                 {% endfor %}

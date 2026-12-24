@@ -167,8 +167,8 @@ async function startViewer(url, previous = null) {
         dynamicActive: () => !workspacePanel.hidden && panels.dataset.view === "dynamic" &&
             plots.dynamic.ready && !plots.dynamic.node.hidden,
         blocked: () => !menu.hidden || rangeMenu.open || traceManager.matches(":popover-open"),
-        cancelZoom: () => !workspacePanel.hidden && allPlots.some(({node, chart}) =>
-            node.getClientRects().length && chart?.frame.cancelZoom()),
+        cancelZoom: () => !workspacePanel.hidden && (figure.cancelZoom() || allPlots.some(({node, chart}) =>
+            node.getClientRects().length && chart?.frame.cancelZoom())),
     }, signal);
 
     on(reset, "click", () => {
@@ -177,6 +177,7 @@ async function startViewer(url, previous = null) {
             return;
         }
         const workspace = workspaces[panels.dataset.view];
+        if (workspace === workspaces.light && figure.multi()) return figure.reset();
         for (const plot of workspace ? [workspace] : Object.values(plots)) plot.chart?.frame.reset();
     });
 
@@ -603,6 +604,12 @@ async function startViewer(url, previous = null) {
         return curve.operation === "velocity_integral" ? `Integral (${integralUnit(curve.data)})` : "Amplitude";
     }
 
+    const figure = bindLightPanels(workspaces.light, signal, canvasCalendarTime,
+        (curve, connected) => ({
+            ...canvasTrace(curve.data, curve.polarization, true, curve.color, connected, curve.operation),
+            name: curve.name, id: curve.uid, operation: curve.operation,
+        }), error => { actionStatus.textContent = failureText(error); });
+
     on(lightGroup, "change", () => {
         workspaces.light.group = lightGroup.value;
         workspaces.light.dirty = true;
@@ -706,6 +713,7 @@ async function startViewer(url, previous = null) {
             if (actionStatus.textContent === noVisibleSamples) actionStatus.textContent = "";
         }
         workspace.chart?.frame.schedule();
+        if (workspace === workspaces.light) figure.refresh();
     });
 
     function updatePeriodicityControl() {
@@ -713,6 +721,7 @@ async function startViewer(url, previous = null) {
         const active = curves.find(curve => curve.uid === selectedTrace);
         const disabled = !active;
         analyzePeriodicity.title = active?.name ?? "";
+        byId("light-source").textContent = active ? `Analysis · ${active.name}` : "No analysis source selected";
         analyzePeriodicity.disabled = disabled;
         if (disabled) {
             analyzePeriodicityControl.tabIndex = 0;
@@ -743,12 +752,15 @@ async function startViewer(url, previous = null) {
             if (!groups.has(workspace.group)) workspace.group = groups.values().next().value;
             lightGroup.replaceChildren(...Array.from(groups, group => new Option(group, group)));
             lightGroup.value = workspace.group ?? "";
-            byId("light-group-label").hidden = groups.size < 2;
+            byId("light-group-label").hidden = figure.multi() || groups.size < 2;
             tools.querySelector("[data-export]").textContent = groups.size > 1 ? "Export all…" : "Export…";
             plotted = curves.filter(curve => lightDimension(curve) === workspace.group);
         }
         for (const control of tools.querySelectorAll("button, input")) control.disabled = !curves.length;
-        if (key === "light") updatePeriodicityControl();
+        if (key === "light") {
+            updatePeriodicityControl();
+            if (workspace.dirty) figure.sync();
+        }
         tools.querySelector("[data-count]").textContent = curves.length
             ? `${curves.length} curve${curves.length === 1 ? "" : "s"}` : "No curves added";
         if (panels.dataset.view === key && traceManager.matches(":popover-open")) renderTraceManager(workspace);
@@ -756,7 +768,7 @@ async function startViewer(url, previous = null) {
         if (!workspace.dirty || panels.dataset.view !== key) return;
         workspace.dirty = false;
         try {
-            workspace.node.hidden = false;
+            workspace.node.hidden = key === "light" && figure.multi();
             const scatter = key === "light";
             const connected = scatter && tools.querySelector("[data-connect]").checked;
             const traces = plotted.map(({data, polarization, name, uid, color, operation}) => ({
@@ -848,12 +860,14 @@ async function startViewer(url, previous = null) {
         });
         on(workspace.tools.querySelector("[data-legend]"), "change", event => {
             workspace.chart.showLegend = event.target.checked;
+            if (key === "light") figure.refresh();
             workspace.chart.frame.schedule();
         });
         const connect = workspace.tools.querySelector("[data-connect]");
         if (connect) on(connect, "change", event => {
             if (workspace.ready && workspace.curves.length) {
                 workspace.chart.setConnected(event.target.checked);
+                if (key === "light") figure.refresh();
             }
         });
     }
