@@ -8,7 +8,7 @@ The [observation audit CSV](archive-transition-audit-a3-4.csv) gives one row per
 
 The [A.3.3 baseline](archive-filename-compatibility-a3-3.md) used the literal HDU 1 MOLECULE as a registry key. It then tested the frequency and directory against the selected rule. All 481 affected files say `CH3OH 6668` but declare both FREQ and RESTFRQ as 12,178,594,730 Hz in HDU 1. This produced both an out-of-range rejection and a wrong-directory rejection. None supplies other rest declarations in either HDU.
 
-The [shared resolver](../src/rt4_online/transitions.py) implements `fits-rest-frequency-v1`. The top-level keys of [transitions.yaml](../configs/transitions.yaml) are canonical transition IDs and display labels. The shipped inclusive ±16 MHz ranges are unchanged.
+The [shared resolver](../src/rt4_online/transitions.py) implements `fits-rest-frequency-v1`. The top-level keys of [transitions.yaml](../configs/transitions.yaml) are canonical transition IDs and display labels. At A.3.4 the three inclusive ±16 MHz ranges were unchanged. [RT4-009](archive-transitions-rt4-009.md) retains them and adds 13 narrower ranges.
 
 | Canonical transition | Minimum Hz | Maximum Hz | Required directory |
 | --- | ---: | ---: | --- |

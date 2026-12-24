@@ -6,7 +6,7 @@ RT4 Online is an integrated platform for managing, reducing and analyzing spectr
 
 Search by source directory, FITS OBJECT or transition. Open [all eligible aliases or a selected subset](docs/archive-unified-source-loading-a3-1.md) for one source, band and verified transition together in RT4SV++ Online. Each observation keeps its original label, native grid and archive flags. The live index refreshes incrementally. Operators can enable [controlled replacement with retained FITS history](docs/archive-replacement-a3-report.md) for trusted uploaders. They can configure [observation ingestion](docs/archive-ingestion.md) and [permanent flag management](docs/rt4-archive-pilot.md) separately.
 
-The Archive [identifies transitions by FITS rest frequency](docs/archive-frequency-identification-a3-4.md). Search using the canonical transition. **Observation Properties** shows the original MOLECULE, effective Hz and any discrepancy. Two settings can belong to one transition and still be incompatible for analysis. In **Flags**, use the Hz values and **Use in session** to select a compatible subset. Operators upgrading from A.3.3 should [finish pending writes before upgrading the live index](docs/archive-frequency-identification-a3-4.md#production-upgrade).
+The Archive [identifies transitions by FITS rest frequency](docs/archive-frequency-identification-a3-4.md). Search using one of the [16 shipped transition labels](docs/archive-transitions-rt4-009.md#approved-settings) or the configured operator labels. **Observation Properties** shows the original MOLECULE, effective Hz and any discrepancy. Two settings can belong to one transition and still be incompatible for analysis. In **Flags**, use the Hz values and **Use in session** to select a compatible subset. Operators upgrading from A.3.3 should [finish pending writes before upgrading the live index](docs/archive-frequency-identification-a3-4.md#production-upgrade).
 
 The live Archive counts [historical filenames that differ from FITS OBJECT](docs/archive-filename-compatibility-a3-3.md). Inspect the original label in **Observation Properties**. An ordinary refresh admits otherwise valid observations with these differences. New uploads retain their existing review requirements.
 
@@ -30,7 +30,7 @@ cd rt4-online
 uv sync --locked --python 3.13
 ```
 
-The lock pins NCU-SALSA v0.3.0 at `c199912732b4abd4a26e991a12bcd5eeaa5b806c`. The initial sync needs the dependencies or a populated cache. Reduced FITS viewing works offline. RAW reduction requires the [astronomy resources](docs/dachstud-pilot.md). The [S.T3 report](docs/salsa-0-3-0-integration.md) covers REST provenance, transition validation and compatibility checks. Individual observations can have different native grids. Operations sharing channels still require compatible grids.
+The lock pins NCU-SALSA v0.3.1 at `aa7881d1240e77ecc4aa5c24d7c030733c04441c`. The initial sync needs the dependencies or a populated cache. Reduced FITS viewing works offline. RAW reduction requires the [astronomy resources](docs/dachstud-pilot.md). The [S.T3 report](docs/salsa-0-3-0-integration.md) covers REST provenance, transition validation and compatibility checks. Individual observations can have different native grids. Operations sharing channels still require compatible grids.
 
 ## Start the integrated pilot
 

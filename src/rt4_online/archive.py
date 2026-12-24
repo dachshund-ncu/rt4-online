@@ -305,7 +305,7 @@ def archive_summary(entry, approval):
     if not has_text(molecule):
         # Only separate an explicit numeric suffix for presentation.
         label, _, suffix = entry["transition"].rpartition(" ")
-        molecule = label if label and suffix.isdecimal() else None
+        molecule = label if label and re.fullmatch(r"\d+(?:\.\d+)?", suffix) else None
     return ArchiveSummary(
         aliases=tuple(approval.get("aliases", ())),
         catalogue_ids=tuple(approval.get("catalogue_ids", ())),

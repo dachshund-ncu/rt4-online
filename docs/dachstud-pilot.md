@@ -236,7 +236,7 @@ Startup refreshes the index. For a direct `rt4fv --integrated` live launch, refr
 
 ## Transition changes
 
-Startup reports the registry path and SHA-256. The [tracked YAML](../configs/transitions.yaml) supplies exact molecule declarations, rest-frequency policy in Hz and destination directories. See [configuration, migration and recovery](archive-configuration.md) before editing. The first startup refresh migrates older indexes. Keep `index.zip` and any recovery journals in place.
+Startup reports the registry path and SHA-256. The [tracked YAML](../configs/transitions.yaml) supplies canonical transition labels, rest-frequency intervals in Hz and destination directories. [RT4-009](archive-transitions-rt4-009.md#dachstud-deployment) adds 13 settings. An external `RT4_ARCHIVE_TRANSITIONS_FILE` keeps its own rules until the operator updates it. See [configuration, migration and recovery](archive-configuration.md) before editing. The first startup refresh migrates older indexes. Keep `index.zip` and any recovery journals in place.
 
 After a registry edit, run `./start_archive.sh refresh` or let the timer refresh it. The serving process retains the last valid catalogue if validation fails. Check `refresh.log` in the private state directory, correct the named entry and retry. A change to operator settings still requires a restart.
 

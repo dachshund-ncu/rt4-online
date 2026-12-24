@@ -1,16 +1,19 @@
 """Registry policy, live generations and transactions on disposable archives."""
 
+from itertools import combinations
 import json
 from pathlib import Path
 from zipfile import ZipFile
 
+from astropy.io import fits
+from ncu_salsa_rt4 import load_transition_registry
 import pytest
 import yaml
 
-from rt4_online import archive, archive_import, archive_live, create_app
+from rt4_online import archive, archive_import, archive_live, archive_pilot, create_app
 from rt4_online.archive_live import refresh
 from rt4_online.archive_pilot import dataset_id
-from rt4_online.transitions import RegistryError, load_registry, published_registry, registry_path
+from rt4_online.transitions import RegistryError, load_registry, published_registry, registry_path, validate
 from test_archive import open_request
 from test_archive_import import Client, app, groups
 from test_archive_live import KEY, document, tree
@@ -324,24 +327,84 @@ def test_new_source_rejects_competing_lists_for_two_transitions_in_one_band(app,
     assert not (root / "107.29+5.64").exists()
 
 
-@pytest.mark.parametrize("label,band,low,nominal,high", [
-    (M, "m_band", 6652518000, 6668518000, 6684518000),
-    (X, "x_band", 12162595000, 12178595000, 12194595000),
-    ("H2O 22235", "k_band", 22219080000, 22235080000, 22251080000),
-])
-def test_shipped_ranges(tmp_path, monkeypatch, label, band, low, nominal, high):
+# PI decision, 24 December 2026. Keep these expectations independent of both loaders.
+# SALSA ID, canonical FITS label, archive directory, low / nominal / high in Hz.
+SETTINGS = [
+    ("ch3oh_6668", M, "m_band", 6652518000, 6668518000, 6684518000),
+    ("ch3oh_12178", X, "x_band", 12162595000, 12178595000, 12194595000),
+    ("h2o_22235", "H2O 22235", "k_band", 22219080000, 22235080000, 22251080000),
+    ("hi_1420", "HI 1420", "hi_1420", 1419405751, 1420405751, 1421405751),
+    ("oh_1612", "OH 1612", "oh_1612", 1611231010, 1612231010, 1613231010),
+    ("oh_1665", "OH 1665", "oh_1665", 1664901840, 1665401840, 1665901840),
+    ("oh_1667", "OH 1667", "oh_1667", 1666859030, 1667359030, 1667859030),
+    ("oh_1720", "OH 1720", "oh_1720", 1719529980, 1720529980, 1721529980),
+    ("exoh_4765", "exOH 4765", "exoh_4765", 4764562000, 4765562000, 4766562000),
+    ("exoh_6017", "exOH 6017", "exoh_6017", 6015746000, 6016746000, 6017746000),
+    ("exoh_6031", "exOH 6031", "exoh_6031", 6029747000, 6030747000, 6031747000),
+    ("exoh_6035", "exOH 6035", "exoh_6035", 6034092000, 6035092000, 6036092000),
+    ("exoh_6049", "exOH 6049", "exoh_6049", 6048084000, 6049084000, 6050084000),
+    ("h213co_4592", "H213CO 4592.976", "h213co_4592", 4592926000, 4592976000, 4593026000),
+    ("h213co_4593", "H213CO 4593.098", "h213co_4593", 4593048000, 4593098000, 4593148000),
+    ("h2co_4829", "H2CO 4829.664", "h2co_4829", 4828664000, 4829664000, 4830664000),
+]
+
+
+@pytest.fixture
+def shipped(monkeypatch):
     monkeypatch.delenv("RT4_ARCHIVE_TRANSITIONS_FILE", raising=False)
-    assert load_registry().document()[label] == dict(sub_cat=band, frequency_range=[low, high])
+    return load_registry()
+
+
+def test_shipped_registry_matches_salsa(shipped):
+    salsa = load_transition_registry()
+    assert (salsa.schema_version, salsa.registry_version) == (2, "2.1")
+    assert salsa.digest == "eb127f62f96b107c7f893849eb4afdb36d830db7f6c10316f961b57824436f37"
+    assert len(shipped.lines) == len(salsa.transitions) == len(SETTINGS) == 16
+    assert {t.id for t in salsa.transitions} == {row[0] for row in SETTINGS}
+    assert set(shipped.lines) == {row[1] for row in SETTINGS}
+    for identifier, label, band, low, nominal, high in SETTINGS:
+        line = salsa[identifier]
+        assert (line.fits_label, line.identification_frequency_hz) == (label, nominal)
+        assert line.identification_range_hz == (low, high)
+        assert salsa.identify(nominal).transition == line
+        assert shipped.document()[label] == dict(sub_cat=band, frequency_range=[low, high])
+        result = shipped.resolve({"FREQ": nominal}, band)
+        assert result.transition == label and not result.issues
+    assert not list(shipped.overlaps())
+    for a, b in combinations(shipped.lines.values(), 2):
+        assert a.frequency_range[1] < b.frequency_range[0] or b.frequency_range[1] < a.frequency_range[0]
+
+
+@pytest.mark.parametrize("left,right,endpoints", [
+    ("OH 1665", "OH 1667", [1665901840, 1665901841, 1666380435, 1666859029, 1666859030]),
+    ("H213CO 4592.976", "H213CO 4593.098", [4593026000, 4593026001, 4593037000, 4593047999, 4593048000]),
+])
+def test_closed_gaps_and_order_independent_collision(shipped, left, right, endpoints):
+    assert [shipped.resolve({"FREQ": hz}).transition for hz in endpoints] == [left, None, None, None, right]
+    rules = shipped.document()
+    rules[left]["frequency_range"][1] = endpoints[-1]
+    for document in (rules, dict(reversed(rules.items()))):
+        registry = validate(document)
+        warning, = registry.overlaps()
+        assert f"overlap at {endpoints[-1]} Hz" in warning
+        result = registry.resolve(dict(FREQ=endpoints[-1], MOLECULE=right), rules[right]["sub_cat"])
+        assert result.transition is None and "Ambiguous" in result.issues[0]
+
+
+@pytest.mark.parametrize("identifier,label,band,low,nominal,high", SETTINGS)
+def test_shipped_ranges(tmp_path, shipped, identifier, label, band, low, nominal, high):
     root = tmp_path / "input"
     folder = root / "109.871+2.114" / band
     folder.mkdir(parents=True)
     index = tmp_path / "index.zip"
-    valid = [low, nominal, nominal + 35, nominal + 70, high]
+    valid = [low, low + 0.25, nominal, nominal + 35, nominal + 70, high - 0.25, high]
+    outside = [low - 1, low - 0.25, high + 0.25, high + 1]
     if label == M:
         valid.append(6668519000)
-    for hz in valid + [low - 1, high + 1]:
+    for hz in valid + outside:
         amended(folder, f"{hz}.fits", MOLECULE=label, FREQ=hz, RESTFRQ=hz, FREQ1=hz, FREQ2=hz)
-    for name, text in (("case", label.lower()), ("unknown", "OH 1665")):
+    other = "OH 1665" if label != "OH 1665" else "OH 1667"
+    for name, text in (("case", label.lower()), ("different", other)):
         amended(folder, name + ".fits", MOLECULE=text, FREQ=nominal, RESTFRQ=nominal)
     bad = {
         "conflict": (dict(RESTFREQ=nominal + 1000), "RESTFREQ"),
@@ -351,12 +414,67 @@ def test_shipped_ranges(tmp_path, monkeypatch, label, band, low, nominal, high):
     }
     for name, (change, _) in bad.items():
         amended(folder, name + ".fits", **(dict(MOLECULE=label, FREQ=nominal, RESTFRQ=nominal) | change))
+    for key in ("FREQ", "MOLECULE"):
+        with fits.open(SAMPLES[0]) as hdus:
+            hdus[1].header.update(MOLECULE=label, FREQ=nominal, RESTFRQ=nominal)
+            del hdus[1].header[key]
+            hdus.writeto(folder / f"missing-{key}.fits")
+    wrong = folder.with_name("wrong")
+    wrong.mkdir()
+    amended(wrong, identifier + ".fits", MOLECULE=label, FREQ=nominal, RESTFRQ=nominal)
     assert refresh(root, index)["candidate_files"] == len(valid) + 2
     entry = document(index, "datasets/" + dataset_id("cepa", label))
+    assert {r["rest_frequency_hz"] for r in entry["observations"]} == set(valid)
+    assert archive.archive_summary(entry, {}).molecule == label.split()[0]
     assert {r["header"]["MOLECULE"] for r in entry["observations"] if r.get("warnings")} == {
-        label.lower(), "OH 1665"}
+        label.lower(), other}
     review = {Path(r["path"]).stem: str(r["reasons"]) for r in document(index, "review")["files"]}
-    for hz in (low - 1, high + 1):
+    assert f"Expected {band}" in review[identifier]
+    for key in ("FREQ", "MOLECULE"):
+        assert key in review[f"missing-{key}"]
+    for hz in outside:
         assert "outside configured range" in review[str(hz)]
     for name, (_, reason) in bad.items():
         assert reason in review[name]
+
+
+def test_shipped_upgrade_preserves_pins_and_reclassifies_cache(shipped, tmp_path, monkeypatch):
+    root, index = tmp_path / "live", tmp_path / "index.zip"
+    source = root / "109.871+2.114"
+    for _, label, band, _, nominal, _ in SETTINGS:
+        (source / band).mkdir(parents=True)
+        amended(source / band, "a.fits", MOLECULE=label, FREQ=nominal, RESTFRQ=nominal)
+    legacy = {key: shipped.document()[key] for key in (M, X, "H2O 22235")}
+    override = tmp_path / "old.yaml"
+    override.write_text(yaml.safe_dump(legacy))
+    monkeypatch.setenv("RT4_ARCHIVE_TRANSITIONS_FILE", str(override))
+    assert refresh(root, index)["review_files"] == 13
+    before = document(index)
+    assert before["transition_digest"] == "cae7c3ac6780587c247f0f89888f565ba5908da325d31f7065241c7365d89c1d"
+    with ZipFile(index) as old:
+        evidence = old.read("cache.json")
+
+    output = tmp_path / "snapshot"
+    archive_pilot.run(root, output)
+    manifest = output / "manifest.json"
+    entries = json.loads(manifest.read_bytes())["datasets"]
+    assert {e["dataset_id"] for e in entries} == set(before["datasets"])
+    approvals = tmp_path / "approvals.json"
+    approvals.write_text(json.dumps(dict(schema="rt4-archive-approvals-v1", approvals=[
+        dict(dataset_id=e["dataset_id"], entry_sha256=archive.entry_sha256(e)) for e in entries])))
+    pinned = manifest.read_bytes(), approvals.read_bytes()
+
+    monkeypatch.delenv("RT4_ARCHIVE_TRANSITIONS_FILE")
+    stats = refresh(root, index)
+    assert stats["published"] and stats["reused"] == 16 and stats["scanned"] == stats["review_files"] == 0
+    assert document(index)["transition_digest"] == shipped.digest
+    assert set(document(index)["datasets"]) == {dataset_id("cepa", row[1]) for row in SETTINGS}
+    with ZipFile(index) as current:
+        assert current.read("cache.json") == evidence
+    assert not refresh(root, index)["published"]
+    assert pinned == (manifest.read_bytes(), approvals.read_bytes())
+    client = create_app(config=dict(TESTING=True, ARCHIVE_ROOT=root, ARCHIVE_MANIFEST=manifest,
+                                    ARCHIVE_APPROVALS=approvals)).test_client()
+    client.get("/")
+    assert open_request(client, dataset_id("cepa", "OH 1665")).status_code == 404
+    assert open_request(client, KEY).status_code == 200

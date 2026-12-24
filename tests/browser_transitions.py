@@ -13,7 +13,7 @@ from rt4_online.archive_pilot import dataset_id
 from rt4_online.transitions import load_registry
 from test_archive_live import document
 from test_viewer import SAMPLES, amended
-from test_transitions import X, X_CARDS, X_KEY
+from test_transitions import SETTINGS, X, X_CARDS, X_KEY
 
 
 def exercise(browser, url, root, state):
@@ -86,6 +86,26 @@ def exercise(browser, url, root, state):
     print("Registry error retained ZIP, automatic retry, shared-band selector and old session passed.")
 
 
+def check_settings(browser, url, root, state):
+    browser.command("WebDriver:Navigate", url=url)
+    browser.until("return document.querySelectorAll('#archive-bands button').length === 16", "Missing bands")
+    for width in (1440, 390):
+        browser.command("WebDriver:SetWindowRect", width=width, height=950)
+        assert browser.js("""
+            const tabs = document.querySelector('#archive-bands');
+            return tabs.scrollWidth <= tabs.parentNode.clientWidth &&
+                [...tabs.children].every(tab => tab.offsetHeight < 60);
+        """)
+        for _, label, folder, _, hz, _ in SETTINGS:
+            tab = {"m_band": "M", "x_band": "X", "k_band": "K"}.get(folder, folder)
+            browser.click("#band-" + tab)
+            assert browser.js("return document.querySelector('[name=dataset_id]').value") == dataset_id("cepa", label)
+            summary = browser.js("return document.querySelector('article:not([hidden])').innerText")
+            assert label in summary and f"{hz} Hz" in summary
+            assert "Molecule\n" + label.split()[0] + "\n" in summary
+    print("All 16 tabs, labels, molecule summaries and selections passed at both widths.")
+
+
 if __name__ == "__main__":
     with TemporaryDirectory() as work:
         tmp = Path(work)
@@ -101,3 +121,12 @@ if __name__ == "__main__":
         (tmp / "configs").mkdir()
         (tmp / "configs/transitions.yaml").write_text(yaml.safe_dump(data))
         run(tmp, root, tmp / "state", check=exercise, interval=2, settings="RT4_ARCHIVE_ALLOW_UPLOADS=1\n")
+
+    with TemporaryDirectory() as work:
+        tmp = Path(work)
+        root = tmp / "copy"
+        for _, label, folder, _, hz, _ in SETTINGS:
+            band = root / "109.871+2.114" / folder
+            band.mkdir(parents=True)
+            amended(band, "a.fits", MOLECULE=label, FREQ=hz, RESTFRQ=hz)
+        run(tmp, root, tmp / "state", check=check_settings)

@@ -51,13 +51,30 @@ Each top-level key is the **canonical archive transition ID and display label**.
 
 A nonempty YAML mapping is required. Duplicate keys, unknown fields, missing properties, numeric strings, booleans, nonfinite values, reversed ranges and inconsistent lists fail the entire load. Use plain numeric literals. The loader uses PyYAML's safe constructors.
 
-The shipped policy uses inclusive ±16 MHz ranges without either optional list.
+The [RT4-009 defaults](archive-transitions-rt4-009.md) cover 16 operational settings in integer Hz. Both endpoints are included. Only M, X and K use ±16 MHz. No default entry uses either optional list. The nominal column is a reference for operators.
 
-| Canonical transition | Directory | Lower Hz | Upper Hz |
-| --- | --- | ---: | ---: |
-| CH3OH 6668 | m_band | 6652518000 | 6684518000 |
-| CH3OH 12178 | x_band | 12162595000 | 12194595000 |
-| H2O 22235 | k_band | 22219080000 | 22251080000 |
+| SALSA ID | FITS label / archive key | sub_cat | Lower Hz | Nominal Hz | Upper Hz |
+| --- | --- | --- | ---: | ---: | ---: |
+| ch3oh_6668 | CH3OH 6668 | m_band | 6652518000 | 6668518000 | 6684518000 |
+| ch3oh_12178 | CH3OH 12178 | x_band | 12162595000 | 12178595000 | 12194595000 |
+| h2o_22235 | H2O 22235 | k_band | 22219080000 | 22235080000 | 22251080000 |
+| hi_1420 | HI 1420 | hi_1420 | 1419405751 | 1420405751 | 1421405751 |
+| oh_1612 | OH 1612 | oh_1612 | 1611231010 | 1612231010 | 1613231010 |
+| oh_1665 | OH 1665 | oh_1665 | 1664901840 | 1665401840 | 1665901840 |
+| oh_1667 | OH 1667 | oh_1667 | 1666859030 | 1667359030 | 1667859030 |
+| oh_1720 | OH 1720 | oh_1720 | 1719529980 | 1720529980 | 1721529980 |
+| exoh_4765 | exOH 4765 | exoh_4765 | 4764562000 | 4765562000 | 4766562000 |
+| exoh_6017 | exOH 6017 | exoh_6017 | 6015746000 | 6016746000 | 6017746000 |
+| exoh_6031 | exOH 6031 | exoh_6031 | 6029747000 | 6030747000 | 6031747000 |
+| exoh_6035 | exOH 6035 | exoh_6035 | 6034092000 | 6035092000 | 6036092000 |
+| exoh_6049 | exOH 6049 | exoh_6049 | 6048084000 | 6049084000 | 6050084000 |
+| h213co_4592 | H213CO 4592.976 | h213co_4592 | 4592926000 | 4592976000 | 4593026000 |
+| h213co_4593 | H213CO 4593.098 | h213co_4593 | 4593048000 | 4593098000 | 4593148000 |
+| h2co_4829 | H2CO 4829.664 | h2co_4829 | 4828664000 | 4829664000 | 4830664000 |
+
+**An external `RT4_ARCHIVE_TRANSITIONS_FILE` overrides the packaged file.** Review and apply the desired entries separately. The [Dachstud procedure](archive-transitions-rt4-009.md#dachstud-deployment) covers verification and rollback. SALSA and the archive have independent registries.
+
+The two H213CO settings have separate destinations, dataset IDs and selections. Keep the rounded exOH 6017 and exOH 6031 labels. The unresolved 2178595000 Hz setting stays in review even if MOLECULE says CH3OH 12178. New directories appear only on authorized import of their observations. Leave existing paths and flag lists in place.
 
 These are archive admission ranges. SALSA independently identifies RAW settings and applies any permitted corrections before writing the FITS. The archive compares all supplied rest cards with HDU 1 `FREQ` in Hz. With valid metadata, the setting must match exactly one inclusive range and its optional discrete list. A legacy restriction can then veto polarization-specific settings. The required directory is checked last. Missing or malformed mandatory metadata still blocks admission.
 

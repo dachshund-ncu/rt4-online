@@ -12,11 +12,13 @@ from rt4_online import archive_import, archive_live, archive_write
 from rt4_online.api.services import matrix_data, native_map_data, spectrum_data
 from rt4_online.archive import ArchiveConfigError
 from rt4_online.archive_live import refresh
+from rt4_online.archive_pilot import dataset_id
 from rt4_online.datasets import ViewerError, load_dataset
 from rt4_online.transitions import (IDENTIFICATION_POLICY, METHOD, MOLECULE_MISMATCH,
                                     RegistryError, load_registry)
+from test_archive import open_request
 from test_archive_handoff import pair, review, transfer
-from test_archive_import import Client
+from test_archive_import import Client, groups
 from test_archive_live import KEY, document, tree
 from test_archive_replacement import app
 from test_archive_write import Session, operator
@@ -246,3 +248,104 @@ def test_pending_policy_mismatch_cannot_cross_refresh(tree, app, operation, monk
     assert journal.exists() and index.read_bytes() == original
     assert (band / "flagged_obs.dat").read_text() == "a.fits\n"
     assert (band / "a.fits").read_bytes() == SAMPLES[0].read_bytes()
+
+
+def test_ambiguous_import_cannot_use_label_as_tiebreaker(app, tree, tmp_path, policy):
+    root, index, band = tree
+    data, apply = policy
+    hz = 1665901840
+    data["OH 1665"] = dict(sub_cat="oh_1665", frequency_range=[1664901840, hz])
+    data["OH 1667"] = dict(sub_cat="oh_1667", frequency_range=[hz, 1667859030])
+    apply()
+    refresh(root, index)
+    user = Client(app)
+    item = user.add(amended(tmp_path, MOLECULE="OH 1665", FREQ=hz, RESTFRQ=hz))
+    rows, proposals = groups(user)
+    row, = rows
+    assert row["identified_transition"] is None and "Ambiguous" in str(row["blockers"])
+    assert not proposals and user.confirm(item).status_code == 422
+    assert set(band.parent.iterdir()) == {band}
+
+
+def test_unresolved_rest_cannot_enter_x_band(app, tree, tmp_path):
+    root, index, band = tree
+    incoming = amended(tmp_path, "unresolved.fits", MOLECULE=X, FREQ=2178595000, RESTFRQ=2178595000)
+    user = Client(app)
+    key = user.add(incoming)
+    row, = user.review()
+    assert row["identified_transition"] is None and row["status"] == "Requires review"
+    assert "outside configured ranges" in str(row["blockers"])
+    assert user.confirm(key).status_code == 422
+    wrong = band.with_name("x_band")
+    assert not wrong.exists()
+    wrong.mkdir()
+    incoming.rename(wrong / incoming.name)
+    assert refresh(root, index)["candidate_files"] == 2
+    rejected, = document(index, "review")["files"]
+    assert rejected["identified_transition"] is None and "outside configured ranges" in str(rejected["reasons"])
+
+
+def test_same_epoch_separate_transitions_and_flag_scopes(app, tree, tmp_path):
+    root, index, band = tree
+    user = Client(app)
+    incoming = {}
+    for label, hz in [("OH 1665", 1665401840), ("OH 1667", 1667359030),
+                      ("H213CO 4592.976", 4592976000), ("H213CO 4593.098", 4593098000)]:
+        path = amended(tmp_path, f"{hz}.fits", OBJECT="new", MOLECULE="UNKNOWN", FREQ=hz, RESTFRQ=hz)
+        incoming[dataset_id("new", label)] = (user.add(path, "a.fits"), path, label)
+    _, proposals = groups(user)
+    assert proposals.keys() == incoming.keys()
+    names = {key: "107.29+5.64" for key in proposals}
+    rows, proposals = groups(user, names)
+    assert all(r["status"] == "New source" and MOLECULE_MISMATCH in r["warnings"] for r in rows)
+    ids = [row["id"] for row in rows]
+    sidecar = tmp_path / "flagged_obs.dat"
+    sidecar.write_bytes(b"A.fits\na.fits\n")
+    flag = user.add(sidecar)
+    rows, _ = groups(user, names)
+    flagged = dataset_id("new", "OH 1665")
+    assert user.confirm(*ids, sources=names, flags={flag: flagged}).status_code == 200
+    assert set(document(index)["datasets"]) == {KEY, *incoming}
+    assert {p.name for p in (root / "107.29+5.64").iterdir()} == {
+        "oh_1665", "oh_1667", "h213co_4592", "h213co_4593"}
+    for row in rows:
+        key = row["group"]
+        identifier, original, label = incoming[key]
+        assert row["id"] == identifier and row["identified_transition"] == label
+        path = root / names[key] / proposals[key]["band"] / "a.fits"
+        assert path == root / row["destination"] and path.read_bytes() == original.read_bytes()
+        assert document(index)["datasets"][key]["excluded_count"] == int(key == flagged)
+        if key != flagged:
+            session = Session(app, key)
+            assert session.dataset.archive_transition == label and len(session.ids) == 1
+    assert (band / "flagged_obs.dat").read_bytes() == b"a.fits\n"
+    pair = [dataset_id("new", line) for line in ("H213CO 4592.976", "H213CO 4593.098")]
+    assert open_request(user.client, pair).status_code == 404
+
+
+def test_new_exoh_band_and_repeated_replacement(app, tree, tmp_path):
+    root, index, band = tree
+    original = {p: p.read_bytes() for p in band.iterdir()}
+    label = "exOH 6031"
+    key = dataset_id("cepa", label)
+    target = band.parent / "exoh_6031/a.fits"
+    for version in range(3):
+        user = Client(app)
+        path = amended(tmp_path, f"v{version}.fits", MOLECULE=M, FREQ=6030747000, RESTFRQ=6030747000,
+                       CALIB=version + 1)
+        item = user.add(path, "a.fits")
+        row, = user.review()
+        assert row["identified_transition"] == label and root / row["destination"] == target
+        if version == 0:
+            assert row["status"] == "New band"
+            assert user.confirm(item, confirm="replace").status_code == 422
+            assert not target.exists()
+            assert user.confirm(item, sources={key: band.parent.name}).status_code == 200
+        else:
+            assert row["status"] == "Replacement available" and not row["flagged"]
+            assert user.confirm(item, confirm="replace").status_code == 200
+        assert target.read_bytes() == path.read_bytes()
+        assert set(document(index)["datasets"]) == {KEY, key}
+        assert {p: p.read_bytes() for p in band.iterdir()} == original
+    assert len(list(tmp_path.glob("index.zip.versions/*/manifest.json"))) == 2
+    assert set(band.parent.iterdir()) == {band, target.parent}

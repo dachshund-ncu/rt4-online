@@ -286,6 +286,7 @@
   #applications { display: flex; align-self: stretch; }
   #applications a { display: flex; align-items: center; justify-content: center; gap: 7px; }
   #archive-bands {
+    flex-wrap: wrap;
     display: flex;
     background: var(--panel);
     border-bottom: 1px solid var(--outline);

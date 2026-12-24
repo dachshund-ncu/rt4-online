@@ -80,7 +80,7 @@ from pathlib import Path
 import rt4_online
 
 assert version("rt4-online") == "0.5.0"
-assert version("ncu-salsa-rt4") == "0.3.0"
+assert version("ncu-salsa-rt4") == "0.3.1"
 assert find_spec("rt4_simple_fits_viewer") is None
 assert Path(rt4_online.__file__).resolve() == Path("src/rt4_online/__init__.py").resolve()
 print(rt4_online.__file__)
@@ -91,7 +91,7 @@ PY
 ./start_archive.sh refresh
 ```
 
-Check the selected configuration, root, listener, index path, astronomy status, periodic schedule and transition digest against the recorded values. Open an existing dataset and check its saved flags. An unchanged scan should reuse all records. If a stale editable path or old installation appears, stop and recreate the environment before serving. Use `./start_archive.sh logs` for diagnostics.
+Check the selected configuration, root, listener, index path, astronomy status and periodic schedule against the recorded values. Check the [RT4-009 registry digest](archive-transitions-rt4-009.md) or the expected operator override. Open an existing dataset and check its saved flags. An unchanged scan should reuse all records. If a stale editable path or old installation appears, stop and recreate the environment before serving. Use `./start_archive.sh logs` for diagnostics.
 
 ### Optional local directory rename
 

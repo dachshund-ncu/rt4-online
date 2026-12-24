@@ -1,5 +1,5 @@
 # Canonical archive transition names. FITS MOLECULE is provenance.
-# Inclusive rest-frequency bounds in Hz (nominal ±16 MHz).
+# Match HDU 1 FREQ in Hz to exactly one closed interval, then check sub_cat.
 
 "CH3OH 6668":
   sub_cat: m_band
@@ -12,3 +12,55 @@
 "H2O 22235":
   sub_cat: k_band
   frequency_range: [22219080000, 22251080000]
+
+"HI 1420":
+  sub_cat: hi_1420
+  frequency_range: [1419405751, 1421405751]
+
+"OH 1612":
+  sub_cat: oh_1612
+  frequency_range: [1611231010, 1613231010]
+
+"OH 1665":
+  sub_cat: oh_1665
+  frequency_range: [1664901840, 1665901840]
+
+"OH 1667":
+  sub_cat: oh_1667
+  frequency_range: [1666859030, 1667859030]
+
+"OH 1720":
+  sub_cat: oh_1720
+  frequency_range: [1719529980, 1721529980]
+
+"exOH 4765":
+  sub_cat: exoh_4765
+  frequency_range: [4764562000, 4766562000]
+
+"exOH 6017":
+  sub_cat: exoh_6017
+  frequency_range: [6015746000, 6017746000]
+
+"exOH 6031":
+  sub_cat: exoh_6031
+  frequency_range: [6029747000, 6031747000]
+
+"exOH 6035":
+  sub_cat: exoh_6035
+  frequency_range: [6034092000, 6036092000]
+
+"exOH 6049":
+  sub_cat: exoh_6049
+  frequency_range: [6048084000, 6050084000]
+
+"H213CO 4592.976":
+  sub_cat: h213co_4592
+  frequency_range: [4592926000, 4593026000]
+
+"H213CO 4593.098":
+  sub_cat: h213co_4593
+  frequency_range: [4593048000, 4593148000]
+
+"H2CO 4829.664":
+  sub_cat: h2co_4829
+  frequency_range: [4828664000, 4830664000]

@@ -2,6 +2,8 @@
 
 ## 0.5.0 — Unreleased
 
+- [RT4-009](docs/archive-transitions-rt4-009.md) extends the default archive registry to 16 settings aligned with NCU-SALSA 0.3.1. M, X and K keep their directories. HI, OH, exOH, H213CO and H2CO use 13 new directories. The two H213CO settings stay separate. Archive tabs wrap and the summary recognizes decimal label suffixes. Review external registry overrides separately.
+
 - The Archive now [identifies transitions by effective FITS rest frequency](docs/archive-frequency-identification-a3-4.md). Historical MOLECULE discrepancies appear in the catalogue, import review and Observation Properties. The first refresh upgrades the live index from cached evidence. Joint operations retain their independent REST and grid tolerances.
 
 - [Historical filename differences](docs/archive-filename-compatibility-a3-3.md) now appear in the live Archive summary and Observation Properties. An ordinary refresh recovers otherwise valid observations and keeps exact basename flags, independent review reasons, upload checks and pinned memberships intact.
@@ -18,4 +20,4 @@
 
 - Integrated NCU-SALSA 0.3.0. SSDDR Online saves REST handling with each prepared observation and shows transition and tuning details. Manual FITS now include selection diagnostics. Corrected the worker’s installed distribution lookup.
 - RT4SV++ Online displays recorded REST provenance in Observation Properties and marks missing history as unknown.
-- Separated historical discrete archive tests from the shipped inclusive ±16 MHz rules. Added boundary and interoperability coverage. See the [S.T3 report](docs/salsa-0-3-0-integration.md).
+- Separated historical discrete archive tests from the original M, X and K inclusive ±16 MHz rules. Added boundary and interoperability coverage. See the [S.T3 report](docs/salsa-0-3-0-integration.md).
