@@ -171,3 +171,21 @@ test("period searches must match the collected observable and partition its obse
         assert.throws(() => decode(packet({}, indices), request), /invalid/);
     }
 });
+
+test("normalized folds require aligned and internally consistent Float64 cycle rows", () => {
+    const kind = "periodicity-fold";
+    const request = {...expected, kind, searchId: "s", usedCount: 2, normalize: true};
+    const arrays = {phase: [.1, .2], cycle_index: [-5, -5], cycle_min: [-1, -1], cycle_max: [2, 2],
+        cycle_range: [3, 3], cycle_count: [2, 2], normalized_value: [0, 1],
+        normalized_stored_uncertainty: [.1, .3], normalized_effective_uncertainty: [.2, .4]};
+    const fields = Object.keys(arrays).map(key => [key, 2]);
+    const payload = (changes = {}) => analysisPacket(kind, fields, ({data}) => Object.assign(data, {
+        search_id: "s", cycle_summary: {represented: 1, normalized: 1, singleton: 0, constant: 0, observations: 2},
+    }), {...arrays, ...changes});
+    assert.deepEqual([...decode(payload(), request).normalized_value], [0, 1]);
+    for (const change of [{cycle_index: [-5, -2]}, {cycle_count: [1, 2]}, {phase: [0, 1]},
+        {cycle_min: [0, -1]}, {cycle_range: [1, 3]}, {normalized_value: [NaN, 1]},
+        {normalized_effective_uncertainty: [-1, 0]}]) assert.throws(() => decode(payload(change), request));
+    assert.throws(() => decode(payload(), {...request, normalize: false}));
+    assert.throws(() => decode(payload(), {...request, searchId: "stale"}));
+});

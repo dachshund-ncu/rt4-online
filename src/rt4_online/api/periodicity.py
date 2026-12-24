@@ -165,20 +165,74 @@ def search_data(snapshot, prepared, grid, search_id, options):
     }
 
 
+def normalize_cycles(prepared, period, anchor):
+    """Return one row per admitted sample, in SALSA source_indices order."""
+    if not isfinite(period) or period <= 0 or not isfinite(anchor):
+        raise ValueError("Invalid period or cycle anchor MJD.")
+    times, values = prepared.times, prepared.amplitudes
+    with np.errstate(over="ignore", invalid="ignore"):
+        q = (times - anchor) / period
+        if not np.isfinite(q).all() or (np.abs(q) > 1e12).any() or not np.isfinite(values).all():
+            raise ValueError("Invalid prepared sample or cycle offset beyond 1e12 cycles.")
+        cycles = np.floor(q).astype(np.int64)
+        # Resolve rounded quotients against represented half-open MJD edges.
+        left, right = anchor + cycles * period, anchor + (cycles + 1) * period
+        cycles[(left < right) & (times < left)] -= 1
+        cycles[(left < right) & (times >= right)] += 1
+
+    # Compact sparse labels only for accumulation. Never allocate the gaps.
+    slots = {}
+    indices = np.fromiter((slots.setdefault(k, len(slots)) for k in cycles), dtype=np.intp, count=len(times))
+    counts = np.bincount(indices)
+    minima = np.full(len(slots), np.inf)
+    maxima = np.full(len(slots), -np.inf)
+    np.minimum.at(minima, indices, values)
+    np.maximum.at(maxima, indices, values)
+    low, high = minima[indices], maxima[indices]
+    with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+        ranges = high - low
+        scale = np.where(np.isfinite(ranges), 1., .5)
+        span = high * scale - low * scale
+        valid = span > 0
+        normalized = np.where(valid, (values * scale - low * scale) / span, np.nan)
+
+        def uncertainty(errors):
+            scaled = errors * scale / span
+            return np.where(valid & np.isfinite(scaled) & (scaled >= 0), scaled, np.nan)
+
+        return {
+            "cycle_summary": {
+                "represented": len(slots), "normalized": int(np.count_nonzero(maxima > minima)),
+                "singleton": int(np.count_nonzero(counts == 1)),
+                "constant": int(np.count_nonzero((counts > 1) & (minima == maxima))),
+                "observations": int(np.count_nonzero(valid)),
+            },
+            "cycle_index": cycles, "cycle_min": low, "cycle_max": high,
+            "cycle_range": ranges, "cycle_count": counts[indices],
+            "normalized_value": normalized,
+            "normalized_stored_uncertainty": uncertainty(prepared.input_uncertainties),
+            "normalized_effective_uncertainty": uncertainty(prepared.effective_uncertainties),
+        }
+
+
 def fold_data(snapshot, prepared, options):
     period = number(options.get("period_days"), "Enter a finite positive period in days.")
     anchor = number(options.get("phase_anchor_mjd"), "Enter a finite UTC MJD phase anchor.")
     offset = number(options.get("phase_offset"), "Enter a finite phase offset in cycles.")
     if not 0 <= offset <= 1:
         raise ViewerError("invalid_periodicity", "Choose a phase offset from zero to one cycle.", 400)
+    normalize = options.get("normalize_each_cycle", False)
+    if type(normalize) is not bool:
+        raise ViewerError("invalid_periodicity", "Cycle normalization must be a boolean.", 400)
     reference = anchor + offset * period
     try:
         folded = phase_fold(prepared, period, reference)
+        extra = normalize_cycles(prepared, period, anchor) if normalize else {}
     except ValueError as error:
         raise ViewerError("invalid_phase_fold", str(error), 400) from None
     return {"observation_ids": list(snapshot.observation_ids), "search_id": options["search_id"],
             "period_days": period, "phase_anchor_mjd": anchor, "phase_offset": offset,
-            "phase_reference_mjd": reference, "phase": folded.phases}
+            "phase_reference_mjd": reference, "phase": folded.phases, **extra}
 
 
 # One active snapshot and prepared search per owning revision. Full trial arrays

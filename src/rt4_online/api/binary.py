@@ -12,6 +12,8 @@ from .services import POLARIZATIONS
 ARRAY_MEDIA_TYPE = "application/vnd.rt4.arrays"
 AMPLITUDE = tuple(f"amplitude.{pol}" for pol in POLARIZATIONS)
 RMS = tuple(f"rms.{pol}" for pol in POLARIZATIONS)
+CYCLE_FIELDS = ("cycle_index", "cycle_min", "cycle_max", "cycle_range", "cycle_count",
+                "normalized_value", "normalized_stored_uncertainty", "normalized_effective_uncertainty")
 ARRAY_FIELDS = {
     "dynamic": ("velocity", "mjd", "amplitude", "color_rms"),
     "native-map": ("velocity", "mjd", "amplitude", "color_rms"),
@@ -74,7 +76,10 @@ def array_packet(dataset_id, revision, kind, data):
     chunks = []
     directory = []
     offset = 0
-    for name in ARRAY_FIELDS[kind]:
+    fields = ARRAY_FIELDS[kind]
+    if kind == "periodicity-fold" and "cycle_summary" in data:
+        fields += CYCLE_FIELDS
+    for name in fields:
         group, _, pol = name.partition(".")
         source = data[group].pop(pol) if pol else data.pop(group)
         if pol and not data[group]:

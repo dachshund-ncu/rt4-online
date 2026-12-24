@@ -168,7 +168,130 @@ def assert_linked_axes(browser):
     """)
 
 
-def verify(browser, downloads, paths):
+def verify_normalization(browser, downloads, kind, original, trials, window, screenshots):
+    toggle = "#periodicity-normalize-each-cycle"
+    period = "#periodicity-fold-controls [name=period_days]"
+    anchor = "#periodicity-fold-controls [name=phase_anchor_mjd]"
+    plot = "const p = document.getElementById('periodicity-fold').scientificPlot;"
+    assert browser.js("""
+        const n = document.querySelector(arguments[0]);
+        n.closest('section').scrollIntoView({block: 'end'});
+        return n.checkVisibility() && !n.checked && n.parentNode.textContent.trim() === 'Normalize each cycle (min–max)';
+    """, toggle)
+    before = folded_plot(browser)
+    unit = browser.js(plot + "return p.frame.labels.y.title")
+    count = browser.js("return scienceCalls.filter(u => u.endsWith('/search')).length")
+    if screenshots and kind == "single_velocity":
+        browser.screenshot(screenshots / "online-physical.png")
+
+    def check():
+        wait_fold(browser)
+        assert browser.js(plot + "return p.frame.labels.y.title") == "Normalized value [0–1]"
+        (_, scan), (_, sampling), (meta, rows) = download(browser, downloads)
+        assert scan == trials and sampling == window and len(rows) == len(original)
+        assert meta["source_type"] == kind and "cycle_boundary" in meta
+        groups = {}
+        for i, (row, old) in enumerate(zip(rows, original, strict=True)):
+            assert all(row[k] == old[k] for k in old if k != "phase")
+            assert int(row["source_index"]) == i
+            assert int(row["observation_number"]) == i + (2 if kind == "velocity_integral" else 1)
+            if row["status"] == "excluded":
+                assert row["normalized_value"] == "nan" and row["normalization_reason"] == "excluded"
+                continue
+            t = float(row["mjd_utc"])
+            k = int(np.floor((t - meta["phase_anchor_mjd"]) / meta["period_days"]))
+            assert int(row["cycle_index"]) == k
+            groups.setdefault(k, []).append(float(row["amplitude"]))
+        points = []
+        for row in rows:
+            if row["status"] == "excluded":
+                continue
+            group = groups[int(row["cycle_index"])]
+            lo, hi = min(group), max(group)
+            assert int(row["cycle_count"]) == len(group)
+            assert float(row["cycle_min"]) == lo and float(row["cycle_max"]) == hi
+            assert float(row["cycle_range"]) == hi - lo
+            if hi == lo:
+                assert row["normalization_reason"] == ("singleton" if len(group) == 1 else "constant")
+                assert row["normalized_value"] == "nan"
+                continue
+            y = (float(row["amplitude"]) - lo) / (hi - lo)
+            sigma = float(row["effective_uncertainty"]) / (hi - lo)
+            assert float(row["normalized_value"]) == y
+            assert float(row["normalized_stored_uncertainty"]) == float(row["stored_rms"]) / (hi - lo)
+            assert float(row["normalized_effective_uncertainty"]) == sigma
+            points.append((float(row["phase"]), y, sigma, row["observation_id"]))
+        points.sort(key=lambda x: x[0])
+        graph = folded_plot(browser)
+        repeats = int(graph["range"][1])
+        assert graph["flux"] == [pt[1] for pt in points] * repeats
+        assert graph["rms"] == [pt[2] for pt in points] * repeats
+        assert graph["phase"][:len(points)] == [pt[0] for pt in points]
+        if points:
+            tip = browser.js(plot + "return p.traces[0].sampleDetails(p.traces[0].y.length-1)")
+            assert points[-1][-1] in tip and "Cycle" in tip
+        else:
+            assert browser.js("return document.getElementById('periodicity-fold-status').textContent.includes('No cycle')")
+        return [{k: v for k, v in row.items() if k != "phase"} for row in rows]
+
+    browser.click(toggle)
+    initial = check()
+    assert folded_plot(browser)["flux"] != before["flux"]
+    if screenshots and kind == "single_velocity":
+        browser.js("document.getElementById('periodicity-fold').scrollIntoView({block: 'end'})")
+        browser.screenshot(screenshots / "online-normalized.png")
+    browser.click(toggle)
+    wait_fold(browser)
+    assert folded_plot(browser) == before and browser.js(plot + "return p.frame.labels.y.title") == unit
+
+    # Deliver a normalized response after the user has switched back.
+    browser.js("""
+        const original = window.fetch;
+        window.fetch = async (...args) => {
+            if (!String(args[0]).endsWith('/fold')) return original(...args);
+            window.fetch = original;
+            const response = await original(...args);
+            const bytes = await response.arrayBuffer();
+            await new Promise(resolve => { window.releaseFold = resolve; });
+            return new Response(bytes, {headers: response.headers});
+        };
+    """)
+    browser.click(toggle)
+    browser.until("return !!window.releaseFold", "Failed to intercept fold")
+    browser.click(toggle)
+    wait_fold(browser)
+    browser.js("releaseFold(); delete window.releaseFold;")
+    assert folded_plot(browser) == before
+    browser.click(toggle)
+    wait_fold(browser)
+    phase = folded_plot(browser)["phase"]
+    start, end = browser.js("""
+        const s = document.getElementById('periodicity-offset-slider');
+        s.scrollIntoView({block: 'center'});
+        const r = s.getBoundingClientRect();
+        return [.2, .65].map(f => [Math.round(r.left + f * r.width), Math.round(r.top + r.height / 2)]);
+    """)
+    gesture(browser, start, end)
+    assert check() == initial and folded_plot(browser)["phase"] != phase
+    browser.click("#periodicity-two-cycles")
+    assert check() == initial
+    browser.click("#periodicity-two-cycles")
+    enter_number(browser, period, 11)
+    changed = check()
+    assert changed != initial
+    enter_number(browser, anchor, float(original[0]["mjd_utc"]) + 13)
+    assert check() != changed
+    enter_number(browser, period, .5)
+    check()
+    assert not folded_plot(browser)["flux"]
+    browser.click(toggle)
+    wait_fold(browser)
+    assert folded_plot(browser)["flux"]
+    assert browser.js("return scienceCalls.filter(u => u.endsWith('/search')).length") == count
+    print(kind, "normalized plot, offset, cycles, anchor, errors, empty state, cancelled fold and ZIP passed")
+
+
+def verify(browser, downloads, paths, screenshots):
     upload(browser, paths)
     assert browser.js("return document.getElementById('mask-gaps').checked")
     browser.zoom_channel(1245)
@@ -357,6 +480,7 @@ def verify(browser, downloads, paths):
         assert used == list(zip(single_cycle["phase"], single_cycle["flux"], single_cycle["rms"], strict=True))
         assert folded[3]["retained_observation_id"] == folded[2]["observation_id"]
         assert folded[5]["channel_count"] == "0"
+        verify_normalization(browser, downloads, trace_type, folded, trials, window, screenshots)
         browser.click("#close-periodicity")
         assert workspace_state(browser, "light") == before
         print(f"{trace_type}: {len(trials)} trials, 10/12 used rows, linked axes, grid and manual period markers, and all three ZIP members.")
@@ -636,6 +760,7 @@ def verify_integrals(browser, downloads, paths, *, genuine):
     assert used == list(zip(chart["phase"], chart["flux"], chart["rms"], strict=True))
     print(len(trials), "integral GLS trials,", len(used), "folded epochs, matching source identities")
     if not genuine:
+        verify_normalization(browser, downloads, "velocity_integral", folded, trials, window, None)
         browser.click("#periodicity-row-summary")
         browser.until("return document.querySelector('#periodicity-exclusions').textContent.includes('epoch-05.fits')",
                       "Subset exclusions used the wrong observation")
@@ -709,7 +834,10 @@ def main():
     parser.add_argument("--launcher", type=Path, default=Path(sys.executable).with_name("rt4fv"))
     parser.add_argument("--firefox", default="firefox")
     parser.add_argument("--observations", type=Path, help="Run integrated workflow on a monitoring directory")
+    parser.add_argument("--screenshots", type=Path)
     args = parser.parse_args()
+    if args.screenshots:
+        args.screenshots.mkdir(parents=True, exist_ok=True)
     http_port, browser_port = free_port(), free_port()
     url = f"http://127.0.0.1:{http_port}/"
     with TemporaryDirectory() as work:
@@ -753,7 +881,7 @@ user_pref("browser.helperApps.neverAsk.saveToDisk", "application/zip");
                     if args.observations:
                         upload(browser, paths)
                     else:
-                        verify(browser, downloads, paths)
+                        verify(browser, downloads, paths, args.screenshots)
                     verify_integrals(browser, downloads, paths, genuine=bool(args.observations))
                     browser.command("WebDriver:DeleteSession")
         assert hashes(before) == before

@@ -5,6 +5,8 @@ const scienceArrays = (() => {
     const polarizations = ["I", "V", "LHC", "RHC"];
     const amplitudes = polarizations.map(pol => `amplitude.${pol}`);
     const errors = polarizations.map(pol => `rms.${pol}`);
+    const cycleFields = ["cycle_index", "cycle_min", "cycle_max", "cycle_range", "cycle_count",
+        "normalized_value", "normalized_stored_uncertainty", "normalized_effective_uncertainty"];
     const fields = {
         dynamic: ["velocity", "mjd", "amplitude", "color_rms"],
         "native-map": ["velocity", "mjd", "amplitude", "color_rms"],
@@ -62,6 +64,45 @@ const scienceArrays = (() => {
         for (const row of data.rejected) claim(row?.source_index);
     }
 
+    function checkFold(data, expected) {
+        if (data.phase.some(x => !(x >= 0 && x < 1))) throw invalid();
+        const summary = data.cycle_summary;
+        if (!expected.normalize) {
+            if (summary !== undefined) throw invalid();
+            return;
+        }
+        if (!object(summary)) throw invalid();
+        const cycles = new Map();
+        let observations = 0, normalized = 0, singleton = 0, constant = 0;
+        for (let i = 0; i < data.phase.length; i++) {
+            const k = data.cycle_index[i], count = data.cycle_count[i];
+            const low = data.cycle_min[i], high = data.cycle_max[i], y = data.normalized_value[i];
+            if (!Number.isSafeInteger(k) || !Number.isSafeInteger(count) || count < 1 ||
+                !Number.isFinite(low) || !Number.isFinite(high) || low > high ||
+                high - low !== data.cycle_range[i] || (count === 1 && high !== low)) throw invalid();
+            if (!cycles.has(k)) {
+                cycles.set(k, {low, high, count, seen: 0});
+                if (count === 1) singleton++;
+                else if (high === low) constant++;
+                else normalized++;
+            }
+            const c = cycles.get(k);
+            if (low !== c.low || high !== c.high || count !== c.count) throw invalid();
+            c.seen++;
+            if (high > low) {
+                if (!(y >= 0 && y <= 1)) throw invalid();
+                observations++;
+            } else if (!Number.isNaN(y)) throw invalid();
+            for (const e of [data.normalized_stored_uncertainty[i], data.normalized_effective_uncertainty[i]]) {
+                if (!Number.isNaN(e) && (high === low || !Number.isFinite(e) || e < 0)) throw invalid();
+            }
+        }
+        for (const c of cycles.values()) if (c.seen !== c.count) throw invalid();
+        if (summary.represented !== cycles.size || summary.normalized !== normalized ||
+            summary.singleton !== singleton || summary.constant !== constant ||
+            summary.observations !== observations) throw invalid();
+    }
+
     function decode(buffer, expected) {
         if (!(buffer instanceof ArrayBuffer) || buffer.byteLength < 8) throw invalid();
         const reader = new DataView(buffer);
@@ -75,7 +116,8 @@ const scienceArrays = (() => {
         } catch {
             throw invalid();
         }
-        const names = fields[expected.kind];
+        const names = expected.kind === "periodicity-fold" && expected.normalize
+            ? fields[expected.kind].concat(cycleFields) : fields[expected.kind];
         if (!names || !object(packet) || packet.version !== 1 || packet.kind !== expected.kind ||
             packet.byte_order !== "little" || packet.layout !== "C" || packet.missing !== "nonfinite" ||
             !object(packet.data) || !Array.isArray(packet.arrays) || packet.arrays.length !== names.length) throw invalid();
@@ -154,7 +196,9 @@ const scienceArrays = (() => {
                 used < 4 || used > epochs.length || plans.slice(6).some(plan => plan.length !== used) ||
                 !Array.isArray(data.rejected) || used + data.rejected.length !== epochs.length) throw invalid();
         } else if (packet.kind === "periodicity-fold") {
-            if (data.search_id !== expected.searchId || plans[0].length !== expected.usedCount) throw invalid();
+            if (data.search_id !== expected.searchId || plans.some(plan => plan.length !== expected.usedCount) ||
+                (expected.foldOptions && ["period_days", "phase_anchor_mjd", "phase_offset"].some(
+                    key => data[key] !== expected.foldOptions[key]))) throw invalid();
         } else if (!Number.isSafeInteger(data.channel) || data.channel < 1 ||
                    data.requested_velocity !== expected.velocity || !Number.isFinite(data.selected_velocity) ||
                    plans.some(plan => plan.length !== epochs.length)) throw invalid();
@@ -178,6 +222,7 @@ const scienceArrays = (() => {
             }
         }
         if (packet.kind === "physical-integrated") checkIntegralSamples(data);
+        if (packet.kind === "periodicity-fold") checkFold(data, expected);
         if (packet.kind === "periodicity-search") checkSearch(data, expected);
         return {...data, dataset_id: packet.dataset_id, revision: packet.revision};
     }

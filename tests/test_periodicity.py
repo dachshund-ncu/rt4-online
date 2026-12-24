@@ -98,6 +98,13 @@ def test_periodicity_uses_stored_samples_and_rms_and_preserves_exact_mjd_identit
         assert fold["phase_reference_mjd"] == options["phase_anchor_mjd"] + offset * 7.25
         expected_cycles = (np.array(source["mjd"])[used] - fold["phase_reference_mjd"]) / 7.25
         np.testing.assert_allclose(fold["phase"], expected_cycles % 1, atol=1e-14)
+    assert client.post(f"{target}/fold", json={**options, "normalize_each_cycle": 1}, headers=headers).status_code == 400
+    with client.post(f"{target}/fold", json={**options, "normalize_each_cycle": True}, headers=headers) as response:
+        normalized = decode(response)["data"]
+    np.testing.assert_array_equal(normalized["phase"], fold["phase"])
+    np.testing.assert_array_equal(normalized["cycle_index"], [0, 0, 1, 2, 3, 4, 5])
+    np.testing.assert_equal(normalized["normalized_value"], [0., 1., *([np.nan] * 5)])
+    np.testing.assert_allclose(normalized["normalized_effective_uncertainty"][:2], expected_error[:2]/7)
     assert client.post(f"{target}/fold", json={**options, "search_id": "stale"}, headers=headers).status_code == 404
     assert client.delete(target, headers=headers).status_code == 204
     assert client.post(f"{target}/fold", json=options, headers=headers).status_code == 404

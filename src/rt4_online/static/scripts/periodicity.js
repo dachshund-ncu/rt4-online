@@ -13,6 +13,7 @@ function bindPeriodicity(signal) {
     const peakSelect = get("peak");
     const weightedWindow = get("weighted-window");
     const offsetSlider = get("offset-slider");
+    const normalize = get("normalize-each-cycle");
     const twoCycles = get("two-cycles");
     const results = get("results");
     const exportButton = get("export");
@@ -247,16 +248,30 @@ function bindPeriodicity(signal) {
 
     function drawFold(state) {
         const {search, fold, source} = state;
-        const order = Array.from(fold.phase.keys()).sort((a, b) => fold.phase[a] - fold.phase[b]);
+        const normalized = Boolean(fold.cycle_summary);
+        const order = Array.from(fold.phase.keys())
+            .filter(i => !normalized || Number.isFinite(fold.normalized_value[i]))
+            .sort((a, b) => fold.phase[a] - fold.phase[b]);
         const x = order.map(i => fold.phase[i]);
-        const y = order.map(i => source.amplitude[search.used_index[i]]);
-        const error = order.map(i => search.effective_uncertainty[i]);
+        const y = order.map(i => normalized ? fold.normalized_value[i] : source.amplitude[search.used_index[i]]);
+        const error = order.map(i => normalized ? fold.normalized_effective_uncertainty[i] : search.effective_uncertainty[i]);
         const integral = source.source_type === "velocity_integral";
         const unit = search.provenance.amplitude_unit;
-        const title = integral
+        const title = normalized ? "Normalized value [0–1]" : integral
             ? `Integrated flux density (${unit ?? (search.provenance.spectral_amplitude_unit.status || "undeclared") + " units × km/s"})`
             : unit ? `Amplitude (${unit})` : "Amplitude";
         const repeat = twoCycles.checked;
+        function sampleDetails(index) {
+            const i = order[index % order.length], j = search.used_index[i];
+            const time = `Time: ${source.mjd[j]} MJD UTC`;
+            if (!normalized) return time;
+            const physical = unit ?? (integral ? "undeclared units × km/s" : "undeclared units");
+            return [time, `Observation ${source.observation_ids[j]} · Cycle ${fold.cycle_index[i]} (${fold.cycle_count[i]} accepted)`,
+                `${source.source_type} · ${source.amplitude[j]} ${physical}`,
+                `Min ${fold.cycle_min[i]} · Max ${fold.cycle_max[i]}`,
+                `Stored error ${format(source.rms[j])} · Effective ${format(search.effective_uncertainty[i])}`,
+                `Normalized stored error ${format(fold.normalized_stored_uncertainty[i])}`].join("\n");
+        }
         state.charts.fold.setData([{
             name: search.provenance.curve_label, color: "#bf497a", points: true, connected: false,
             // A phase just below one can round to two after the addition.
@@ -264,10 +279,10 @@ function bindPeriodicity(signal) {
             y: repeat ? y.concat(y) : y,
             error: repeat ? error.concat(error) : error,
             xLabel: "Phase (cycles)",
-            valueLabel: integral ? title : null,
-            errorLabel: integral ? (search.settings.calibration ? "Propagated uncertainty with calibration" : "Propagated uncertainty")
+            valueLabel: normalized || integral ? title : null,
+            errorLabel: normalized ? "Normalized effective uncertainty" : integral ? (search.settings.calibration ? "Propagated uncertainty with calibration" : "Propagated uncertainty")
                 : search.settings.calibration ? "RMS with calibration uncertainty" : "Stored RMS",
-            sampleDetails: i => `Time: ${source.mjd[search.used_index[order[i % order.length]]]} MJD UTC`,
+            sampleDetails,
         }], {x: {title: "Phase (cycles)"}, y: {title}},
         false, {range: [0, repeat ? 2 : 1]});
     }
@@ -309,13 +324,29 @@ function bindPeriodicity(signal) {
             period_days: period, phase_anchor_mjd: Number(foldInput.phase_anchor_mjd.value),
             phase_offset: Number(foldInput.phase_offset.value), search_id: expected.searchId,
         };
+        // The last normalized response belongs to this search. Offset-only
+        // changes need just SALSA phases, never new extrema or a new search.
+        const reuse = normalize.checked && state.fold?.cycle_summary &&
+            state.fold.period_days === period && state.fold.phase_anchor_mjd === options.phase_anchor_mjd;
+        expected.normalize = options.normalize_each_cycle = normalize.checked && !reuse;
+        expected.foldOptions = options;
         foldStatus.textContent = "Folding…";
         try {
             const fold = await scienceArrays.read(`${state.endpoint}/fold`, expected, requestSignal, post(options));
             if (requestSignal.aborted) return;
-            state.fold = fold;
+            const changed = Boolean(state.fold?.cycle_summary) !== normalize.checked;
+            state.fold = reuse ? {...state.fold, ...fold} : fold;
             drawFold(state);
+            if (changed) state.charts.fold.frame.setRange({y: null});
             foldStatus.textContent = `${fold.period_days} days · Phase zero at UTC MJD ${fold.phase_reference_mjd}`;
+            const summary = state.fold.cycle_summary;
+            if (summary) {
+                const {represented, normalized, singleton, constant, observations} = summary;
+                if (!normalized) foldStatus.textContent += " · No cycle has two distinct measurements.";
+                foldStatus.textContent += ` · ${represented} cycles · ${normalized} normalized · ${singleton + constant} unavailable` +
+                    ` (${singleton} singleton, ${constant} constant) · ${observations} observations normalized · ` +
+                    `${fold.phase.length - observations} unavailable. Incomplete sampling may distort the profile.`;
+            }
             exportButton.disabled = false;
         } catch (error) {
             if (!requestSignal.aborted) foldStatus.textContent = error.message;
@@ -348,6 +379,7 @@ function bindPeriodicity(signal) {
         queueOffsetFold();
     });
     on(foldInput.phase_offset, "change", refold);
+    on(normalize, "change", refold);
     on(twoCycles, "change", () => {
         if (!active.fold) return;
         drawFold(active);

@@ -12,6 +12,30 @@ Click anywhere inside the GLS plotting area to select the trial nearest the clic
 
 The phase-offset slider and numeric field share a value from zero to one cycle. The numeric field accepts precise typed offsets. Changes to the period, offset or UTC MJD anchor refold the prepared observations. **Show two cycles** repeats the plotted samples and error bars one cycle later on a 0–2 axis. Closing the dialog returns to the selected trace and its existing plot range.
 
+## Comparing successive cycles
+
+In **Folded Light Curve**, check **Normalize each cycle (min–max)** to
+compare shapes across different baselines and amplitudes. The control
+starts unchecked when the dialog opens. The server groups the admitted
+measurements by `floor((MJD − anchor) / period)`. Each cycle includes its
+left endpoint and excludes the right. The phase offset moves the horizontal
+coordinates only. A change to period or anchor recalculates the groups.
+
+Each cycle uses its own observed minimum and maximum. The dimensionless
+value is `(value − min) / (max − min)`. A two-point cycle with distinct
+values spans 0 to 1. Singletons and constant cycles have no normalized
+values. Their original measurements remain in the folded table. The status
+line reports the counts and hovering shows cycle details. Coverage gaps
+can bias the observed extrema. Use this view to compare sampled profiles,
+with care when interpreting sparsely observed cycles.
+
+For single velocities, averages and signed integrals, the error bars use
+the existing effective uncertainties divided by that cycle's range. Any
+calibration contribution is computed on the physical measurement first.
+The scaled errors condition on the extrema and omit their estimation
+uncertainty. The selected trace, search weights, GLS powers, window and
+significance calculations are unchanged.
+
 ## Scientific behavior
 
 - Online calls the pinned NCU-SALSA time-series routines for preparation, the frequency grid, standard floating-mean single-harmonic GLS, both windows, approximate Baluev FAP and folding. It uses the original irregular timestamps and scalar values. The stored errors come from the selected trace's existing noise policy. Analysis creates a revision-scoped snapshot and retains the prepared rows for folding.
@@ -25,6 +49,23 @@ The phase-offset slider and numeric field share a value from zero to one cycle. 
 **Export all…** downloads `rt4-periodicity.zip` with `rt4-periodogram.csv`, `rt4-spectral-window.csv` and `rt4-folded-curve.csv`. The two periodogram tables include `frequency_day^-1` and `period_days` for every evaluated trial across the full search range. The window member follows the ordinary or weighted selector. The folded member has one row per source observation, even in the two-cycle view. It includes the original per-epoch amplitudes and RMS, normalized weights and effective uncertainties for admitted rows, phase, sampled velocity bounds and channel counts. It also includes the native channel number for a single-velocity trace.
 
 The browser builds the archive from the current search and fold results. Leading `#` lines carry JSON metadata values for the dataset revision, curve, units, velocity request, search grid, weighting, row counts and phase anchor. The folded CSV adds the active period, offset and effective phase reference. Skip the leading comments when reading the table with a CSV parser. An undefined numeric field is written as `nan`.
+
+When enabled, normalization adds `source_index` (zero-based in the collected
+trace), `observation_number` (one-based in the dataset), `cycle_index`,
+`cycle_min`, `cycle_max`, `cycle_range`, `cycle_count`, `normalized_value`,
+`normalized_stored_uncertainty`, `normalized_effective_uncertainty`,
+`normalization_status` and `normalization_reason` to the folded CSV. The
+original exclusion fields still describe search admission. Only one row
+is written per source observation even with **Show two cycles** enabled.
+
+The fold endpoint accepts an optional boolean `normalize_each_cycle`.
+When true, its RT4B packet includes the eight cycle and normalized numeric
+arrays in prepared order and a `cycle_summary` object. Phase-only requests
+retain the previous schema. The browser reuses the normalized arrays for
+offset changes within the same search, period and anchor. The reference
+fixture is `tests/cycle_normalization.csv`. Use `python -m pytest -q
+tests/test_cycle_normalization.py tests/test_periodicity.py` and
+`python tests/browser_periodicity.py --screenshots build/rt4-045` for local checks.
 
 ## Desktop 2.20 verification
 

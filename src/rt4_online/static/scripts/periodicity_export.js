@@ -22,17 +22,33 @@ function periodicityCsv(kind, {search, fold, source, sampled}, weightedWindow) {
         for (const key of ["period_days", "phase_anchor_mjd", "phase_offset", "phase_reference_mjd"]) metadata[key] = fold[key];
         const positions = new Map(Array.from(search.used_index, (sourceIndex, i) => [sourceIndex, i]));
         const exclusions = new Map(search.rejected.map(row => [row.source_index, row]));
-        rows.push("observation_id,mjd_utc,status,exclusion_reason,retained_observation_id,phase,amplitude,stored_rms,effective_uncertainty,weight,sampled_velocity_min_km_s,sampled_velocity_max_km_s,channel_count,native_channel\n");
+        const normalized = Boolean(fold.cycle_summary);
+        if (normalized) Object.assign(metadata, {
+            cycle_normalization: "dimensionless (value-min)/(max-min) per observed cycle",
+            cycle_boundary: "[anchor+k*period, anchor+(k+1)*period), before display offset",
+            degenerate_cycles: "singleton or constant gives unavailable normalized fields",
+            normalized_uncertainty: "physical uncertainty divided by observed range, extrema treated as fixed",
+            cycle_summary: fold.cycle_summary,
+        });
+        const fields = ["cycle_index", "cycle_min", "cycle_max", "cycle_range", "cycle_count",
+            "normalized_value", "normalized_stored_uncertainty", "normalized_effective_uncertainty"];
+        const extra = normalized ? ",source_index,observation_number," + fields.join(",") +
+            ",normalization_status,normalization_reason" : "";
+        rows.push("observation_id,mjd_utc,status,exclusion_reason,retained_observation_id,phase,amplitude,stored_rms,effective_uncertainty,weight,sampled_velocity_min_km_s,sampled_velocity_max_km_s,channel_count,native_channel" + extra + "\n");
         source.observation_ids.forEach((id, i) => {
             const index = positions.get(i);
             const exclusion = exclusions.get(i);
             const retained = exclusion?.duplicate_of != null ? source.observation_ids[search.used_index[exclusion.duplicate_of]] : "";
             const native = sampled.native_velocity?.[i];
+            const reason = exclusion ? "excluded" : !normalized || Number.isFinite(fold.normalized_value[index])
+                ? "" : fold.cycle_count[index] === 1 ? "singleton" : "constant";
+            const cycle = normalized ? [i, (search.provenance.first_epoch ?? 1) + i,
+                ...fields.map(key => number(fold[key][index])), reason ? "unavailable" : "normalized", reason] : [];
             rows.push(csv([id, source.mjd[i], exclusion ? "excluded" : "used", exclusion?.reason ?? "", retained,
                 number(fold.phase[index]), number(source.amplitude[i]), number(source.rms[i]),
                 number(search.effective_uncertainty[index]), number(search.weight[index]),
                 number(sampled.velocity_start?.[i] ?? native), number(sampled.velocity_end?.[i] ?? native),
-                sampled.channel_count?.[i] ?? Number(Number.isFinite(native)), number(sampled.native_channel?.[i])]));
+                sampled.channel_count?.[i] ?? Number(Number.isFinite(native)), number(sampled.native_channel?.[i]), ...cycle]));
         });
     }
     const comments = Object.entries(metadata).map(([key, value]) => `# ${key}: ${JSON.stringify(value)}\n`);
