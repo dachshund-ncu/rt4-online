@@ -470,3 +470,8 @@ Use the shared immutable registry in [transitions.py](src/rt4_online/transitions
 Keep cached physical evidence independent of the registry digest and identification policy. Reclassify on changes to either. Keep live publication atomic and bind write recovery to the originating policy. Preserve approved snapshots. Use verified archive identity only for the viewer's text check. Retain standalone behavior and all native and shared-channel scientific checks. Never modify a header, SALSA science value or grid to make observations agree.
 
 See [A.3.4 results and upgrade procedure](docs/archive-frequency-identification-a3-4.md) and [the read-only audit](tests/audit_archive_transitions.py). Keep scratch indexes, output and all write tests outside the real archive.
+
+## RT4-012 and RT4-013 — collected traces
+
+- Keep collection membership, visibility, removal marks, active UID and camera independent. Batch deletion retains survivor order and native arrays. Only keyboard focus moves to a neighbor. Invalidate the interactive periodicity source by UID and release late creation receipts. The collected plots opt into finite-pair fitting. Linked previews still show masked edge coverage.
+- Run the shared Firefox helper through `tests/browser_native_grids.py` and run `tests/browser_periodicity.py` separately. See the [audit and reproduction commands](docs/rt4-012-013-trace-management.md) for the baseline lock mismatch and verification evidence.

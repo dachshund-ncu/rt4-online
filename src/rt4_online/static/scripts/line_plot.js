@@ -56,11 +56,12 @@ class LinePlot {
             const [first, last] = fitIndices ?? this.selection?.indices ?? [0, y.length - 1];
             for (let i = 0; i < x.length; i++) {
                 if (!Number.isFinite(x[i])) continue;
-                // Masked amplitudes still have physical velocity or time coverage.
+                // Linked previews keep masked edge coverage. Collected plots fit plottable pairs.
+                if (this.options?.fitValidPairs && !Number.isFinite(y[i])) continue;
                 xMin = Math.min(xMin, x[i]);
                 xMax = Math.max(xMax, x[i]);
                 if (i < first || i > last || !Number.isFinite(y[i])) continue;
-                const spread = Number.isFinite(error?.[i]) ? error[i] : 0;
+                const spread = Number.isFinite(error?.[i]) && error[i] >= 0 ? error[i] : 0;
                 yMin = Math.min(yMin, Math.max(-Number.MAX_VALUE, y[i] - spread));
                 yMax = Math.max(yMax, Math.min(Number.MAX_VALUE, y[i] + spread));
             }

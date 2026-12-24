@@ -1,6 +1,8 @@
 # RT4SV++ Online periodicity analysis
 
-In **Light Curve**, use **Manage traces…** to select a collected single-velocity or velocity-averaged trace, then choose **Analyze periodicity…**. The dialog keeps the selected trace's original observation IDs, UTC MJD, amplitudes, units, stored RMS and radio LSRK velocity selection. A trace can be analyzed while hidden. The analysis uses the full collected trace, including epochs on both sides of any gaps masked in Dynamic Spectrum.
+In **Light Curve**, use the active radio button in **Manage traces…** to select a collected single-velocity or velocity-averaged trace, then choose **Analyze periodicity…**. The dialog keeps the selected trace's original observation IDs, UTC MJD, amplitudes, units, stored RMS and radio LSRK velocity selection. A trace can be analyzed while hidden. The analysis uses the full collected trace, including epochs on both sides of any gaps masked in Dynamic Spectrum.
+
+The **Remove** checkboxes mark entries for deletion only. Removing the active source clears its selection and disables **Analyze periodicity…**. Select a surviving trace explicitly to open a fresh analysis. Closing the dialog releases the interactive snapshot. Save a ZIP before closing if you need to keep the result.
 
 Set the period bounds in days and choose **Compute**. The GLS periodogram sits above the sampling window. Their plotting areas line up and share horizontal zoom, pan and reset. The ordinary window is the default. A weighted search also makes the window calculated with its GLS weights available.
 

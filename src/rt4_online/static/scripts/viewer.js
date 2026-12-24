@@ -22,7 +22,7 @@ async function startViewer(url, previous = null) {
     };
     const workspaces = Object.fromEntries(["spectrum", "light"].map(key => [key, {
         node: byId(`${key}-workspace-chart`), tools: byId(`${key}-workspace-tools`),
-        curves: [], hidden: new Set(), selectedTrace: null, requests: new Set(), generation: 0, dirty: true,
+        curves: [], hidden: new Set(), marked: new Set(), selectedTrace: null, requests: new Set(), generation: 0, dirty: true,
     }]));
     const diagnostics = {
         rms: {node: byId("diagnostic-rms-chart")},
@@ -593,13 +593,22 @@ async function startViewer(url, previous = null) {
         workspace.dirty = true;
     }
 
+    function updateRemovalControl(workspace) {
+        const count = workspace.marked.size;
+        removeSelected.disabled = !count;
+        removeSelected.textContent = count ? `Remove selected (${count})` : "Remove selected";
+    }
+
     function renderTraceManager(workspace) {
+        const focused = traceList.contains(document.activeElement) ? document.activeElement : null;
         const rows = workspace.curves.map(({uid, name, color}) => {
             const row = document.createElement("li");
+            const description = `${name} (trace ${uid})`;
             const trace = document.createElement("label");
             const selection = document.createElement("input");
             selection.type = "radio";
             selection.name = "selected-trace";
+            selection.setAttribute("aria-label", `Active trace: ${description}`);
             selection.value = uid;
             selection.checked = workspace.selectedTrace === uid;
             const swatch = document.createElement("span");
@@ -613,32 +622,50 @@ async function startViewer(url, previous = null) {
             checkbox.type = "checkbox";
             checkbox.value = uid;
             checkbox.checked = !workspace.hidden.has(uid);
-            checkbox.setAttribute("aria-label", `Show ${name}`);
+            checkbox.setAttribute("aria-label", `Show ${description}`);
             visibility.append(checkbox, "Visible");
-            row.append(trace, visibility);
+            const removal = document.createElement("label");
+            const mark = document.createElement("input");
+            mark.type = "checkbox";
+            mark.name = "remove-trace";
+            mark.value = uid;
+            mark.checked = workspace.marked.has(uid);
+            mark.setAttribute("aria-label", `Select for removal: ${description}`);
+            removal.append(mark, "Remove");
+            const controls = document.createElement("div");
+            controls.className = "preview-toolbar";
+            controls.append(visibility, removal);
+            row.append(trace, controls);
             return row;
         });
-        const focusedIndex = [...traceList.querySelectorAll("input")].indexOf(document.activeElement);
         traceList.replaceChildren(...rows);
-        byId("trace-manager-heading").textContent = rows.length ? "Collected traces" : "No curves added";
-        removeSelected.disabled = workspace.selectedTrace === null;
-        if (focusedIndex >= 0) {
-            const replacement = traceList.querySelectorAll("input")[focusedIndex];
+        byId("trace-manager-heading").textContent = rows.length ? "Active trace" : "No curves added";
+        updateRemovalControl(workspace);
+        if (focused) {
+            const replacement = [...traceList.querySelectorAll("input")].find(input =>
+                input.value === focused.value && input.name === focused.name);
             (replacement ?? traceManager.querySelector("[popovertargetaction=hide]")).focus({preventScroll: true});
         }
     }
 
     on(traceList, "change", event => {
         const workspace = workspaces[panels.dataset.view];
-        const {type, value, checked} = event.target;
+        const {type, name, value, checked} = event.target;
+        if (name === "remove-trace") {
+            if (checked) workspace.marked.add(value);
+            else workspace.marked.delete(value);
+            updateRemovalControl(workspace);
+            return;
+        }
         if (type === "radio") {
             workspace.selectedTrace = value;
-            removeSelected.disabled = false;
             if (workspace.chart) workspace.chart.selectedTrace = value;
             if (workspace === workspaces.light) updatePeriodicityControl();
-        } else if (checked) workspace.hidden.delete(value);
-        else workspace.hidden.add(value);
-        if (actionStatus.textContent === noVisibleSamples) actionStatus.textContent = "";
+        } else {
+            if (checked) workspace.hidden.delete(value);
+            else workspace.hidden.add(value);
+            if (actionStatus.textContent === noVisibleSamples) actionStatus.textContent = "";
+        }
         workspace.chart?.frame.schedule();
     });
 
@@ -672,6 +699,7 @@ async function startViewer(url, previous = null) {
         tools.querySelector("[data-count]").textContent = curves.length
             ? `${curves.length} curve${curves.length === 1 ? "" : "s"}` : "No curves added";
         if (panels.dataset.view === key && traceManager.matches(":popover-open")) renderTraceManager(workspace);
+        else if (!traceManager.matches(":popover-open")) traceList.replaceChildren();
         if (!workspace.dirty || panels.dataset.view !== key) return;
         workspace.dirty = false;
         try {
@@ -683,7 +711,7 @@ async function startViewer(url, previous = null) {
                 name, id: uid,
             }));
             const chart = workspace.chart ??= new LinePlot(workspace.node, {
-                hidden: workspace.hidden, error: error => failWorkspace(workspace, error),
+                hidden: workspace.hidden, fitValidPairs: true, error: error => failWorkspace(workspace, error),
                 resetRanges: () => {
                     const ranges = chart.visibleRanges();
                     if (ranges.x && ranges.y) return ranges;
@@ -691,6 +719,7 @@ async function startViewer(url, previous = null) {
                     return null;
                 },
             });
+            chart.frame.tooltip.hidden = true;
             chart.selectedTrace = workspace.selectedTrace;
             workspace.node.scientificPlot = chart;
             const labels = new Set(curves.map(curve => amplitudeLabel(curve.data)));
@@ -706,27 +735,30 @@ async function startViewer(url, previous = null) {
         }
     }
 
-    function removeCurve(key, index, selectNeighbor = false) {
+    function removeCurves(key, uids) {
         const workspace = workspaces[key];
-        const {curves} = workspace;
-        if (index < 0 || index >= curves.length) return;
-        const [{uid}] = curves.splice(index, 1);
-        workspace.hidden.delete(uid);
-        if (key === "light") periodicity.invalidate(uid);
-        if (workspace.selectedTrace === uid) {
-            workspace.selectedTrace = selectNeighbor ? curves[Math.min(index, curves.length - 1)]?.uid ?? null : null;
+        const removed = new Set(uids);
+        if (!removed.size) return;
+        workspace.curves = workspace.curves.filter(curve => !removed.has(curve.uid));
+        for (const uid of removed) {
+            workspace.hidden.delete(uid);
+            workspace.marked.delete(uid);
         }
+        if (key === "light") periodicity.invalidate(removed);
+        if (removed.has(workspace.selectedTrace)) workspace.selectedTrace = null;
         workspace.dirty = true;
         actionStatus.textContent = "";
-        renderWorkspace(key, {preserveRange: curves.length > 0});
+        renderWorkspace(key, {preserveRange: workspace.curves.length > 0});
     }
 
     on(removeSelected, "click", () => {
         const key = panels.dataset.view;
-        const {curves, selectedTrace} = workspaces[key];
-        removeCurve(key, curves.findIndex(curve => curve.uid === selectedTrace), true);
-        const next = traceList.querySelector("input[type=radio]:checked");
-        (next ?? traceManager.querySelector("[popovertargetaction=hide]")).focus();
+        const {curves, marked} = workspaces[key];
+        const first = curves.findIndex(curve => marked.has(curve.uid));
+        if (first < 0) return;
+        removeCurves(key, marked);
+        const inputs = traceList.querySelectorAll("[name=remove-trace]");
+        (inputs[Math.min(first, inputs.length - 1)] ?? traceManager.querySelector("[popovertargetaction=hide]")).focus();
     });
 
     for (const [key, workspace] of Object.entries(workspaces)) {
@@ -735,7 +767,7 @@ async function startViewer(url, previous = null) {
             if (!traceManager.matches(":popover-open")) renderTraceManager(workspace);
         });
         on(workspace.tools.querySelector("[data-remove]"), "click", () => {
-            removeCurve(key, workspace.curves.length - 1);
+            if (workspace.curves.length) removeCurves(key, [workspace.curves.at(-1).uid]);
         });
         on(workspace.tools.querySelector("[data-clear]"), "click", () => {
             workspace.generation++;
@@ -744,6 +776,7 @@ async function startViewer(url, previous = null) {
             if (key === "light") periodicity.invalidate();
             workspace.curves.length = 0;
             workspace.hidden.clear();
+            workspace.marked.clear();
             workspace.selectedTrace = null;
             actionStatus.textContent = "";
             workspace.dirty = true;

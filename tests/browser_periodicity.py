@@ -363,11 +363,14 @@ def verify(browser, downloads, paths):
 
     assert browser.js("return scienceCalls.filter(call => call.endsWith('/search')).length") == 2
     browser.click("#light-workspace-tools [popovertarget=trace-manager]")
+    browser.click("#trace-manager-list li:nth-child(2) [name=remove-trace]")
     browser.click("#remove-selected")
     remaining = workspace_state(browser, "light")
-    assert remaining["traces"] == [before["traces"][0]] == [remaining["selected"]]
+    assert remaining["traces"] == [before["traces"][0]]
+    assert remaining["selected"] is None and browser.js(hint + "return button.disabled")
     assert remaining["range"] == before["range"]
     browser.key("Escape")
+    select_trace(browser, 1)
     browser.click("#analyze-periodicity")
     browser.until("return !document.querySelector('#periodicity-search [type=submit]').disabled",
                   "The neighboring trace did not open a fresh snapshot")
@@ -393,7 +396,108 @@ def verify(browser, downloads, paths):
     assert browser.js(hint + """
         return button.disabled && wrapper.tabIndex === 0 && wrapper.getAttribute('aria-describedby') === tip.id;
     """)
+    verify_invalidation(browser)
     print("Both offset controls, two cycles, and ZIP export passed with one GLS search per collected trace.")
+
+
+def verify_invalidation(browser):
+    manage = "#light-workspace-tools [popovertarget=trace-manager]"
+    ready = "return !document.querySelector('#periodicity-search [type=submit]').disabled"
+    browser.js("""
+        window.analysisErrors = [];
+        for (const type of ["error", "unhandledrejection"]) {
+            window.addEventListener(type, e => analysisErrors.push(String(e.message ?? e.reason)));
+        }
+        const original = window.fetch;
+        window.released = [];
+        window.fetch = async (url, options) => {
+            const response = await original(url, options);
+            if (window.delaySearch && String(url).endsWith("/search")) {
+                const bytes = await response.arrayBuffer();
+                await new Promise(resolve => { window.resumeSearch = resolve; });
+                return new Response(bytes, {headers: response.headers});
+            }
+            if (options?.method === "DELETE" && response.ok) released.push(String(url));
+            if (window.delayReceipt && options?.method === "POST" && response.headers.get("content-type").includes("json")) {
+                window.delayReceipt = false;
+                window.oldSnapshot = (await response.clone().json()).snapshot_id;
+                await new Promise(resolve => { window.resumeReceipt = resolve; });
+            }
+            return response;
+        };
+    """)
+    for delayed in (False, True):
+        browser.click("#tab-dynamic")
+        for count in (2, 3, 4):
+            browser.click("#open-velocity-average")
+            browser.click("#velocity-average-form [type=submit]")
+            browser.until(f"return document.querySelector('#light-workspace-tools [data-count]').textContent === '{count} curves'",
+                          "Missing duplicate collection")
+        browser.click("#tab-light")
+        select_trace(browser, 2)
+        browser.click(manage)
+        browser.click("#trace-manager-list li:nth-child(2) input[type=checkbox]")
+        browser.click("#trace-manager-list li:first-child [name=remove-trace]")
+        browser.key("Escape")
+        original = workspace_state(browser, "light")
+        browser.js("window.delayReceipt = arguments[0]", delayed)
+        browser.click("#analyze-periodicity")
+        if delayed:
+            browser.until("return !!window.resumeReceipt", "Creation receipt was not intercepted")
+        else:
+            browser.until(ready, "Hidden B could not be opened")
+            browser.click("#periodicity-search [type=submit]")
+            wait_fold(browser)
+        # A modal makes ordinary pointer input inert. Exercise the same removal handler
+        # programmatically while the analysis is still alive.
+        browser.js("document.getElementById('remove-selected').click()")
+        assert workspace_state(browser, "light")["selected"] == original["traces"][1]
+        assert browser.js("return document.getElementById('periodicity-dialog').open")
+        if not delayed:
+            wait_fold(browser)
+        browser.js("""
+            document.querySelector('#light-workspace-tools [popovertarget=trace-manager]').click();
+            document.querySelector('#trace-manager-list li:first-child [name=remove-trace]').click();
+            document.querySelector('#trace-manager-list li:last-child [name=remove-trace]').click();
+            document.getElementById('remove-selected').click();
+        """)
+        remaining = workspace_state(browser, "light")
+        assert remaining["selected"] is None and remaining["traces"] == original["traces"][2:3]
+        assert browser.js("""
+            return !document.getElementById('periodicity-dialog').open &&
+                document.getElementById('periodicity-export').disabled &&
+                !document.getElementById('periodicity-fold').scientificPlot &&
+                document.getElementById('analyze-periodicity').disabled;
+        """)
+        browser.click("#trace-manager [popovertargetaction=hide]")
+        if delayed:
+            select_trace(browser, 1)
+            browser.click("#analyze-periodicity")
+            browser.until(ready, "C could not be opened")
+            browser.js("resumeReceipt()")
+            browser.until("return released.some(url => url.endsWith(oldSnapshot))", "No late DELETE")
+            assert browser.js("return document.getElementById('periodicity-results').hidden")
+            browser.click("#periodicity-search [type=submit]")
+            wait_fold(browser)
+            browser.click("#close-periodicity")
+    browser.click("#analyze-periodicity")
+    browser.until(ready, "Could not reopen C")
+    browser.js("window.delaySearch = true")
+    browser.click("#periodicity-search [type=submit]")
+    browser.until("return !!window.resumeSearch", "Search was not intercepted")
+    browser.js("""
+        document.querySelector('#light-workspace-tools [data-clear]').click();
+        resumeSearch();
+    """)
+    browser.until("return released.length >= 4", "Missing periodicity cleanup")
+    assert workspace_state(browser, "light")["traces"] == []
+    assert browser.js("""
+        return !document.getElementById('periodicity-dialog').open &&
+            !document.getElementById('periodicity-gls').scientificPlot &&
+            document.getElementById('periodicity-results').hidden &&
+            document.getElementById('analyze-periodicity').disabled;
+    """)
+    assert browser.js("return analysisErrors") == []
 
 
 def main():

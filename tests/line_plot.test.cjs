@@ -69,3 +69,39 @@ test("descending native spectra draw and hit-test the same samples through zoom"
     plot.frame = {inside: () => true, x: {fromPixel: p => p / 10, toPixel: x => 10 * x}, y: {toPixel: y => y}};
     assert.equal(plot.nearest({x: 30, y: 2}).index, 2);
 });
+
+test("collected light curves fit full MJD, signed flux and uncertainties outside zoom", () => {
+    const p = plotWith(
+        {id: "A", x: [58000, 58001, 58002], y: [1, 2, 3]},
+        {id: "B", x: [57000, 59000], y: [-100, 200]},
+        {id: "C", x: [56000, 60000], y: [-10000, 10000]},
+    );
+    p.options = {fitValidPairs: true};
+    p.hidden.add("C");
+    p.frame = {range: {x: [58000, 58002], y: [1, 3]}};
+    assert.deepEqual(p.visibleRanges(), {x: [56930, 59070], y: [-115, 215]});
+    p.hidden.clear();
+    assert.deepEqual(p.frame.range, {x: [58000, 58002], y: [1, 3]});
+    assert.deepEqual(p.visibleRanges(), {x: [55860, 60140], y: [-11000, 11000]});
+    p.traces[2].error = [10, 30];
+    assert.deepEqual(p.visibleRanges().y, [-11012, 11032]);
+    p.traces = [{x: [0, 58000, 58000, Infinity], y: [NaN, -10, -10, 500], error: [99, NaN, 2, 99]}];
+    assert.deepEqual(p.visibleRanges(), {x: [57999.5, 58000.5], y: [-12.2, -7.8]});
+});
+
+test("collected disjoint native spectra retain descending samples after removal", () => {
+    const b = {id: "B", x: [2, 1, 0, -1, -2], y: [-10, 4, 8, 3, 2]};
+    const p = plotWith({id: "A", x: [-8, -7, -6, -5], y: [1, 2, 3, 4]}, b,
+        {id: "C", x: [10, 10.1, 10.2], y: [100, 200, 300]});
+    p.options = {fitValidPairs: true};
+    p.hidden.add("C");
+    assert.deepEqual(p.visibleRanges(), {x: [-8.35, 2.35], y: [-10.9, 8.9]});
+    p.traces.shift();
+    assert.deepEqual(p.visibleRanges(), {x: [-2.14, 2.14], y: [-10.9, 8.9]});
+    assert.deepEqual(b.x, [2, 1, 0, -1, -2]);
+    assert.deepEqual(b.y, [-10, 4, 8, 3, 2]);
+    p.traces = [{x: [-1, 2, 30], y: [NaN, -10, Infinity]}];
+    assert.deepEqual(p.visibleRanges(), {x: [1.5, 2.5], y: [-10.5, -9.5]});
+    p.traces[0].y[1] = NaN;
+    assert.deepEqual(p.visibleRanges(), {x: null, y: null});
+});

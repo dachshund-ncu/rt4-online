@@ -10,23 +10,25 @@ The welcome and replacement loaders display a hint to drag and drop FITS files i
 
 ## Removing traces and setting the default range
 
-Previously, the toolbar could remove the last trace or clear the collection. Resetting the axes reused the range from an earlier plot update, so hidden traces could still determine the scale. Removing a trace could also refit an unzoomed plot.
+Open **Manage traces…** in **Single Spectrum** or **Light Curve**. The round button beside a name makes that trace active. **Visible** controls plotting. Tick **Remove** on any combination of rows, including hidden ones. Use Tab and Space with a keyboard. These choices survive closing and reopening the popup. Uncheck a mark to cancel it.
 
-In **Single Spectrum** and **Light Curve**, select a radio button in **Manage traces…** and choose **Remove selected**. The action is disabled until a row is selected. It works on visible and hidden traces, including epoch-averaged spectra and velocity-averaged light curves. The popup stays open. Selection and keyboard focus move to the next row, or to the preceding row when deleting the last entry. Removing the only trace leaves an empty list with focus on **Close**.
+**Remove selected** shows the marked count and is disabled at zero. It removes those entries from this workspace only. The popup stays open and focus moves to a surviving Remove checkbox or **Close**. If the active trace was removed, no trace is active until you choose another. Otherwise the same trace stays active. **Remove Last** ignores marks and **Clear** empties the collection. Original observations remain available in Dynamic Spectrum.
 
 The other traces keep their order, IDs, colors and visibility. Hiding a trace leaves it in scientific exports. Removing it drops its contribution from subsequent exports. The existing export rules still combine identical scientific selections. Removing the periodicity target discards its analysis, and opening another trace starts a fresh snapshot.
 
 Hiding, restoring or removing one trace keeps the current axes while any traces remain. Choose **Set default range** in the main toolbar or plot controls, or double-click the plot, to fit the visible curves. For example, hide a bright curve and reset to inspect a faint one. Showing the bright curve again leaves the faint curve's scale in place until the next reset.
 
-The browser uses the complete local arrays, including samples outside the current zoom. The horizontal axis covers native velocity in km/s or UTC MJD, including coordinates at masked edges. The vertical axis uses finite amplitudes and includes the existing finite light-curve error bars. The usual 3.5% horizontal and 5% vertical padding and constant-range fallbacks apply. If no visible samples can be plotted, the axes stay in place and the status bar reports **No visible samples to fit.**
+The browser uses the complete local arrays, including samples outside the current zoom. The horizontal axis covers native velocity in km/s or UTC MJD, using only finite coordinate and amplitude pairs. The vertical axis uses finite amplitudes and includes the existing finite light-curve error bars. The usual 3.5% horizontal and 5% vertical padding and constant-range fallbacks apply. If no visible samples can be plotted, the axes stay in place and the status bar reports **No visible samples to fit.**
 
-### Trace verification
+### Trace verification before RT4-012 and RT4-013
+
+See the [current behavior and verification report](rt4-012-013-trace-management.md) for the updated tests.
 
 All 303 Python tests and 17 Node tests across four files passed. Offline pip and uv installations of the wheel passed dependency checks and seeded FITS startup. The packaged template, scripts and stylesheet matched the working tree.
 
 Headless Firefox 162.0 used the normal loopback `rt4fv --no-browser` launcher with the five bundled Cep A files, disposable mixed-grid fixtures and all 3,612 G107 FITS files. Both workspaces passed box zoom, visibility, all-hidden feedback, explicit resets, double-click, removal at each list position and removal of the final trace. Tests compared trace IDs, colors, selection, legend membership and the names and bytes of CSV files in ZIP downloads. Only explicit exports issued fetch requests during the trace checks. FITS checksums were unchanged.
 
-The mixed-grid run checked velocity coverage after hiding a wider spectrum. Collected light curves in one real workspace share the dataset's time axis, so the different time spans were tested in Node. Node also exercised descending axes, hidden outliers, constant values and nonfinite samples. Epoch averaging used the compatible bundled dataset. A separate Firefox test used 12 disposable observations for periodicity, removed the analyzed velocity average and verified that the neighboring curve opened without the old fold or export. Browser acceptance covered Firefox only.
+The mixed-grid run checked velocity coverage after hiding a wider spectrum. Collected light curves in one real workspace share the dataset's time axis, so the different time spans were tested in Node. Node also exercised descending axes, hidden outliers, constant values and nonfinite samples. Epoch averaging used the compatible bundled dataset. A separate Firefox test used 12 disposable observations for periodicity, removed the analyzed velocity average and verified the former automatic neighbor selection without carrying over the fold or export. Browser acceptance covered Firefox only.
 
 ```sh
 uv run --offline --locked python -m pytest -q -rs

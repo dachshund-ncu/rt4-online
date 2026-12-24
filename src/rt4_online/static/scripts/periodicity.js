@@ -35,6 +35,10 @@ function bindPeriodicity(signal) {
         for (const chart of Object.values(active?.charts ?? {})) chart.frame.schedule();
     });
 
+    function release(endpoint) {
+        fetch(endpoint, {method: "DELETE", headers, keepalive: true}).catch(() => {});
+    }
+
     function close() {
         if (!active) return;
         const {controller, endpoint, charts, offsetTimer} = active;
@@ -44,15 +48,19 @@ function bindPeriodicity(signal) {
         results.hidden = true;
         compute.disabled = exportButton.disabled = true;
         get("trace").textContent = "";
+        peakSelect.replaceChildren();
+        get("exclusions").replaceChildren();
+        get("row-summary").textContent = "";
+        status.textContent = foldStatus.textContent = "";
         for (const [key, chart] of Object.entries(charts ?? {})) {
             chart.dispose();
             get(key).scientificPlot = null;
         }
-        if (endpoint) fetch(endpoint, {method: "DELETE", headers, keepalive: true}).catch(() => {});
+        if (endpoint) release(endpoint);
     }
 
-    function invalidate(uid) {
-        if (!active || (uid !== undefined && active.uid !== uid)) return;
+    function invalidate(removed) {
+        if (!active || (removed && !removed.has(active.uid))) return;
         close();
         dialog.close();
     }
@@ -87,14 +95,15 @@ function bindPeriodicity(signal) {
         };
         dialog.showModal();
         try {
-            const response = await fetch(dataset.periodicity_url, {...post(source), signal: requestSignal});
+            // Read the creation receipt even after cancellation so we can release its server ID.
+            const response = await fetch(dataset.periodicity_url, post(source));
             const snapshot = await response.json();
             if (!response.ok) throw new Error(snapshot.error?.message ?? "The collected trace could not be opened.");
-            if (requestSignal.aborted) return;
             if (snapshot.dataset_id !== state.expected.datasetId || snapshot.revision !== state.expected.revision) {
                 throw new Error("The dataset changed. Reopen the trace in the current workspace.");
             }
             state.endpoint = `${dataset.periodicity_url}/${encodeURIComponent(snapshot.snapshot_id)}`;
+            if (requestSignal.aborted) return release(state.endpoint);
             for (const [key, value] of Object.entries(snapshot.defaults)) searchInput[key].value = value;
             compute.disabled = false;
             status.textContent = "";

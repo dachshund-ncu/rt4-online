@@ -276,10 +276,26 @@ def verify_workspace_layout(browser, downloads):
     narrow = workspace_state(browser, "spectrum")["range"]["x"]
     assert narrow != spectrum["defaults"]["x"]
     assert narrow == browser.js("""
-        const {x} = document.getElementById('spectrum-workspace-chart').scientificPlot.traces[1];
+        const t = document.getElementById('spectrum-workspace-chart').scientificPlot.traces[1];
+        const x = t.x.filter((v, i) => Number.isFinite(v) && Number.isFinite(t.y[i]));
         const pad = (x.at(-1) - x[0]) * .035;
         return [x[0] - pad, x.at(-1) + pad];
     """)
+    native = """
+        const p = document.getElementById('spectrum-workspace-chart').scientificPlot;
+        const t = p.traces.at(-1);
+        const i = Math.floor(t.x.length / 2);
+        const point = {x: p.frame.x.toPixel(t.x[i]), y: p.frame.y.toPixel(t.y[i])};
+        return [t.id, [...t.x], [...t.y], p.hover(point), p.frame.range];
+    """
+    retained = browser.js(native)
+    assert len(retained[1]) == 875 and str(retained[1][437]) in retained[3][1]
+    browser.click("#spectrum-workspace-tools [popovertarget=trace-manager]")
+    browser.click("#trace-manager-list li:first-child [name=remove-trace]")
+    browser.click("#remove-selected")
+    browser.key("Escape")
+    assert workspace_state(browser, "spectrum")["selected"] is None
+    assert browser.js(native) == retained
     assert workspace_state(browser, "light") == light
     browser.click("#tab-dynamic")
     browser.click("#reset-zoom")
@@ -388,7 +404,7 @@ def verify_velocity_average(browser, downloads, spectra, observation_ids):
     browser.click("#tab-light")
     browser.click("#light-workspace-tools [popovertarget=trace-manager]")
     assert browser.js("""
-        const labels = [...document.querySelectorAll('#trace-manager-list li label:first-child')];
+        const labels = [...document.querySelectorAll('#trace-manager-list li > label:first-child')];
         return labels.length === 5 && labels.filter(label => label.textContent.startsWith('Mean ·')).length === 3;
     """)
     browser.key("Escape")
@@ -682,7 +698,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--launcher", type=Path, default=Path(sys.executable).with_name("rt4fv"))
     parser.add_argument("--firefox", default="firefox")
-    parser.add_argument("--g107", type=Path, help="Run collected-trace checks on a directory of genuine G107 FITS files")
+    parser.add_argument("--observations", "--g107", type=Path, help="Directory of genuine FITS files")
+    parser.add_argument("--screenshots", type=Path)
+    parser.add_argument("--periodicity", action="store_true", help="Also search the surviving velocity trace")
     args = parser.parse_args()
     launcher = args.launcher.absolute()
     http_port, browser_port = free_port(), free_port()
@@ -707,10 +725,10 @@ user_pref("browser.download.dir", {json.dumps(str(downloads))});
 user_pref("browser.download.useDownloadDir", true);
 user_pref("browser.helperApps.neverAsk.saveToDisk", "text/plain,text/csv,application/zip");
 """)
-        if args.g107:
-            paths = sorted(args.g107.resolve().glob("*.fits"))
+        if args.observations:
+            paths = sorted(args.observations.resolve().glob("*.fits"))
             if len(paths) < 4:
-                parser.error("--g107 requires at least four FITS observations")
+                parser.error("--observations requires at least four FITS observations")
             seeds = [paths]
         else:
             paths = fixtures(root)
@@ -729,12 +747,13 @@ user_pref("browser.helperApps.neverAsk.saveToDisk", "text/plain,text/csv,applica
                         except OSError:
                             return None
 
-                    with wait_for(connect, "Firefox or rt4fv did not start", timeout=120 if args.g107 else 15) as channel:
-                        channel.settimeout(120 if args.g107 else 30)
+                    with wait_for(connect, "Firefox or rt4fv did not start", timeout=120 if args.observations else 15) as channel:
+                        channel.settimeout(120 if args.observations else 30)
                         browser = Browser(channel)
                         if seed:
-                            verify_collected(browser, url, downloads, compatible=not args.g107)
-                        if seed and not args.g107:
+                            verify_collected(browser, url, downloads, compatible=not args.observations,
+                                             screenshots=args.screenshots, analyze=args.periodicity)
+                        if seed and not args.observations:
                             verify_year_display(browser, url)
                             compatible_analysis(browser, url, None, downloads)
                         elif not seed:
@@ -745,7 +764,7 @@ user_pref("browser.helperApps.neverAsk.saveToDisk", "text/plain,text/csv,applica
                             verify_native(browser, downloads, paths)
                         browser.command("WebDriver:DeleteSession")
         assert hashes(before) == before
-        cases = f"{len(paths)} G107 observations" if args.g107 else "Mixed-grid upload and compatible-grid analysis"
+        cases = f"{len(paths)} genuine observations" if args.observations else "Mixed-grid upload and compatible-grid analysis"
         print(f"PASS. {cases} in Firefox. All FITS checksums unchanged.")
 
 
