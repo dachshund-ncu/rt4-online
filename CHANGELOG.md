@@ -2,6 +2,8 @@
 
 ## 0.5.0 — Unreleased
 
+- [RT4-044](docs/rt4-044-integrated-light-curves.md) adds integrated flux density curves for editable radio velocity and epoch ranges. Light Curve separates dimensions, exports mixed collections and supports periodicity on the selected integral with propagated uncertainty.
+
 - [RT4-012 and RT4-013](docs/rt4-012-013-trace-management.md) add batch removal to Light Curve and Single Spectrum. Removing the active trace clears its selection. Late periodicity snapshots are released. Set default range fits visible, valid samples on each native axis, including light-curve uncertainties.
 
 - [RT4-009](docs/archive-transitions-rt4-009.md) extends the default archive registry to 16 settings aligned with NCU-SALSA 0.3.1. M, X and K keep their directories. HI, OH, exOH, H213CO and H2CO use 13 new directories. The two H213CO settings stay separate. Archive tabs wrap and the summary recognizes decimal label suffixes. Review external registry overrides separately.

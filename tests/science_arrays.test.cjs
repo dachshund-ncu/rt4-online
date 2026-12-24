@@ -120,3 +120,21 @@ for (const kind of ["average", "diagnostics", "integrated"]) {
         if (kind === "integrated") assert.throws(() => decode(packet, {...range, upper: 46}), /invalid/);
     });
 }
+
+test("physical integrals require the selected epochs, velocity bounds, operation and product unit", () => {
+    const kind = "physical-integrated";
+    const fields = ["mjd", ...["amplitude", "rms"].flatMap(key => ["I", "V", "LHC", "RHC"].map(pol => key + "." + pol)),
+        "velocity_start", "velocity_end", "channel_count"].map(key => [key, 2]);
+    const range = {...expected, kind, firstEpoch: 2, lastEpoch: 3, velocityMin: -8, velocityMax: 3};
+    const payload = changes => analysisPacket(kind, fields, ({data}) => Object.assign(data, {
+        velocity_bounds: [-8, 3], amplitude_unit: {unit: "Jy"}, integrated_unit: "Jy km/s",
+        operation: "physical velocity integration", velocity_bounds_convention: "inclusive native channel centers",
+        ...changes,
+    }));
+    assert.equal(decode(payload(), range).integrated_unit, "Jy km/s");
+    assert.equal(decode(payload({amplitude_unit: {unit: null}, integrated_unit: null}), range).integrated_unit, null);
+    for (const change of [{velocity_bounds: [-7, 3]}, {operation: "average over velocity"}, {integrated_unit: "Jy"},
+        {observation_ids: ["b", "a"]}, {velocity_bounds_convention: "exclusive"}]) {
+        assert.throws(() => decode(payload(change), range), /invalid/);
+    }
+});

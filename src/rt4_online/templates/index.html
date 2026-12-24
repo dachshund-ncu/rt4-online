@@ -93,6 +93,7 @@
                         </details>
                         <button id="average-epochs" type="button" class="control" disabled>Average epochs</button>
                         <button id="open-velocity-average" class="control" type="button" aria-haspopup="dialog" disabled>Average over velocity…</button>
+                        <button id="open-velocity-integral" class="control" type="button" aria-haspopup="dialog" disabled>Add integrated light curve…</button>
                         <button id="integrate-velocity" type="button" class="control" title="Integrate each observation over native channel centers inside the selected velocity bounds, including the endpoints" disabled>Integrate velocity</button>
                         <button id="integrate-interval" type="button" class="control" title="On compatible grids, integrate the channels strictly inside the reference channel bounds" disabled>Integrate reference channels</button>
                         <span id="scientific-range" class="muted text-xs" role="status"></span>
@@ -126,6 +127,9 @@
                         <button class="control" type="button" data-clear disabled>Clear</button>
                         <label><input type="checkbox" data-legend checked disabled> Show legend</label>
                         {% if key == 'light' %}
+                        <label hidden id="light-group-label">Plot
+                            <select class="control" id="light-group"></select>
+                        </label>
                         <label><input type="checkbox" data-connect disabled> Connect points</label>
                         <span id="analyze-periodicity-control" tabindex="0" aria-describedby="analyze-periodicity-hint">
                             <button id="analyze-periodicity" class="control" type="button" aria-haspopup="dialog" disabled>Analyze periodicity…</button>
@@ -223,6 +227,17 @@
                 <label>From (km/s) <input name="lower" type="number" step="any" class="control" required autofocus></label>
                 <label>To (km/s) <input name="upper" type="number" step="any" class="control" required></label>
             </div>
+            <fieldset id="integral-options" hidden disabled>
+                <legend>Inclusive observation range</legend>
+                <div class="flex flex-wrap items-center gap-3">
+                    <label>First epoch <input class="control" type="number" name="first" min="1" required></label>
+                    <label>Last epoch <input class="control" type="number" name="last" min="1" required></label>
+                    <label>Polarization <select class="control" name="polarization">
+                        <option>I</option><option>V</option><option>LHC</option><option>RHC</option>
+                    </select></label>
+                </div>
+                <p class="muted">Integrate over native channel centers inside the interval. At least two centers are required per epoch.</p>
+            </fieldset>
             <p id="velocity-average-status" class="plot-status" role="status"></p>
             <div class="flex justify-end gap-2 mt-3">
                 <button id="cancel-velocity-average" class="control" type="button">Cancel</button>

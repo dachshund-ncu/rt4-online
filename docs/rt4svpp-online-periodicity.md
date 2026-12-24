@@ -1,6 +1,8 @@
 # RT4SV++ Online periodicity analysis
 
-In **Light Curve**, use the active radio button in **Manage traces…** to select a collected single-velocity or velocity-averaged trace, then choose **Analyze periodicity…**. The dialog keeps the selected trace's original observation IDs, UTC MJD, amplitudes, units, stored RMS and radio LSRK velocity selection. A trace can be analyzed while hidden. The analysis uses the full collected trace, including epochs on both sides of any gaps masked in Dynamic Spectrum.
+In **Light Curve**, use the active radio button in **Manage traces…** to select a collected single-velocity, velocity-averaged or integrated trace, then choose **Analyze periodicity…**. The dialog keeps the selected trace's original observation IDs, UTC MJD, amplitudes, units, stored RMS and radio LSRK velocity selection. A trace can be analyzed while hidden. The analysis uses the full collected trace, including epochs on both sides of any gaps masked in Dynamic Spectrum.
+
+For [integrated curves](rt4-044-integrated-light-curves.md), the source contains only the collected epoch interval. Folding uses the stored signed integral and its propagated uncertainty, with the same optional relative calibration term. The folded CSV retains every source epoch, including unavailable or excluded rows. Its generic amplitude and stored RMS fields carry the integrated unit identified in the metadata.
 
 The **Remove** checkboxes mark entries for deletion only. Removing the active source clears its selection and disables **Analyze periodicity…**. Select a surviving trace explicitly to open a fresh analysis. Closing the dialog releases the interactive snapshot. Save a ZIP before closing if you need to keep the result.
 

@@ -22,6 +22,14 @@ EXPORT_KINDS = ("spectrum-preview", "spectrum", "light", "physical-light", "aver
                 "diagnostics", "integrated", "physical-integrated")
 
 
+# Tagged collection entries normalize to the existing native export selections.
+LIGHT_FIELDS = {
+    "single_velocity": ("velocity",),
+    "velocity_average": ("velocity_min", "velocity_max"),
+    "velocity_integral": ("first", "last", "velocity_min", "velocity_max"),
+}
+
+
 def filename_label(label):
     return "".join("_" if ord(c) < 32 or c in "/\\" else c for c in label)
 
@@ -285,11 +293,18 @@ def validate_selection(kind, selection, extension, separator, include_iso):
     entries = []
     for entry in selection:
         if kind in ("physical-light", "physical-integrated"):
-            if kind == "physical-light":
-                fields = ("velocity",) if isinstance(entry, dict) and "velocity" in entry else ("velocity_min", "velocity_max")
+            if kind == "physical-light" and isinstance(entry, dict) and "source_type" in entry:
+                operation = entry["source_type"]
+                fields = LIGHT_FIELDS.get(operation) if isinstance(operation, str) else None
+                if fields is None:
+                    raise ViewerError("invalid_export_selection", "Unknown light curve operation.", 400)
+                entry = {key: value for key, value in entry.items() if key != "source_type"}
+            elif kind == "physical-light":
+                single = isinstance(entry, dict) and "velocity" in entry
+                fields = LIGHT_FIELDS["single_velocity" if single else "velocity_average"]
             else:
-                fields = ("first", "last", "velocity_min", "velocity_max")
-            bounds = fields if kind == "physical-light" else fields[2:]
+                fields = LIGHT_FIELDS["velocity_integral"]
+            bounds = fields[2:] if len(fields) == 4 else fields
             if (not isinstance(entry, dict) or set(entry) != set(fields) or
                 any(type(entry[key]) is not str for key in fields if key not in bounds) or
                 any(type(entry[key]) not in (int, float) or abs(entry[key]) > float_info.max
@@ -321,9 +336,20 @@ def export_estimate(dataset, kind, ids):
         rows = [len(dataset.observation_ids)] * len(ids)
         compute = 0
     elif kind == "physical-light":
-        rows = [len(dataset.observation_ids)] * len(ids)
-        compute = (velocity_average_estimate(dataset.max_channel_count, rows[0]) if any(len(entry) == 2 for entry in ids)
-                   else rows[0] * 768)
+        rows = []
+        compute = 0
+        for entry in ids:
+            count = len(dataset.observation_ids)
+            if len(entry) == 4:
+                start, stop = epoch_slice(dataset, *entry[:2])
+                count = stop - start
+                cost = integration_estimate(dataset.max_channel_count, count)
+            elif len(entry) == 2:
+                cost = velocity_average_estimate(dataset.max_channel_count, count)
+            else:
+                cost = count * 768
+            rows.append(count)
+            compute = max(compute, cost)
     else:
         rows = []
         compute = 0
@@ -358,7 +384,7 @@ def scientific_export(dataset, kind, selection, extension, separator=",", includ
                 yield channel, light_curve_table(dataset, cube, channel, extension, separator, include_iso, rms)
             return
         for entry in ids:
-            if kind == "physical-light":
+            if kind == "physical-light" and len(entry) < 4:
                 result = physical_light_curve(dataset, entry[0]) if len(entry) == 1 else velocity_average(dataset, *entry)
                 yield entry, physical_table(dataset, 0, len(dataset.observation_ids), result, extension, separator, include_iso)
                 continue
@@ -370,7 +396,7 @@ def scientific_export(dataset, kind, selection, extension, separator=",", includ
                 yield entry, average_table(dataset, start, stop, extension, separator)
             elif kind == "integrated":
                 yield entry, integrated_table(dataset, start, stop, *entry[2:], extension, separator, include_iso)
-            elif kind == "physical-integrated":
+            elif kind in ("physical-integrated", "physical-light"):
                 result = physical_integration(dataset, start, stop, *entry[2:])
                 yield entry, physical_table(dataset, start, stop, result, extension, separator, include_iso)
             else:

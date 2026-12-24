@@ -71,6 +71,8 @@ The server listens on `127.0.0.1:5000` by default. Use `--port` to select anothe
 
 Select an observation with **Choose observation…**, the dynamic spectrum, or the light curve. Clicking the dynamic or single spectrum selects a radio velocity. The light curve uses the covered native channel and SALSA noise estimate from each observation. The dynamic spectrum uses physical UTC MJD and masks cadence gaps longer than 30 days by default. Zooming it also updates the visible range of the corresponding companion plot. [Workspace layout and trace controls](docs/rt4svpp-online-workspace-layout.md) · [Native grids, integration and exports](docs/rt4svpp-online-native-grids.md)
 
+Choose **Add integrated light curve…** in Dynamic Spectrum to collect a velocity integral for a selected epoch range and polarization. Repeat for other intervals. Light Curve keeps amplitude and integrated flux density on separate plot scales. [Compare integrated curves, analyze periods and export results](docs/rt4-044-integrated-light-curves.md)
+
 Use **Replace Dataset** to load a different series. If any file fails validation, the active dataset stays open. Use **Close Dataset** to release it immediately. Datasets belong to the current browser session and are held in memory while the server is running.
 
 See the [Phase 1A implementation record](docs/architecture_audit.md#phase-1a-implementation) for API routes, scientific policies, limits and verification.

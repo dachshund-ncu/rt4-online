@@ -65,7 +65,7 @@ function bindPeriodicity(signal) {
         dialog.close();
     }
 
-    async function open({uid, data, polarization, name}, dataset) {
+    async function open({uid, data, polarization, name, operation}, dataset) {
         close();
         searchForm.reset();
         foldForm.reset();
@@ -77,11 +77,14 @@ function bindPeriodicity(signal) {
         foldStatus.textContent = "";
         const controller = new AbortController();
         const requestSignal = controller.signal;
+        const integral = operation === "velocity_integral";
+        const range = data.epoch_range;
         const source = {
-            label: name, polarization, unit: data.amplitude_unit.unit,
-            velocity_selection: data.velocity_bounds ?
-                {velocity_min: data.velocity_bounds[0], velocity_max: data.velocity_bounds[1]} :
-                {velocity: data.requested_velocity},
+            label: name, polarization, source_type: operation,
+            unit: integral ? data.integrated_unit : data.amplitude_unit.unit,
+            ...(integral ? {observation_range: {first: range.first.id, last: range.last.id}} : {}),
+            velocity_selection: operation === "single_velocity" ? {velocity: data.requested_velocity} :
+                {velocity_min: data.velocity_bounds[0], velocity_max: data.velocity_bounds[1]},
             observation_ids: data.observation_ids.slice(), mjd: Array.from(data.mjd),
             amplitude: Array.from(data.amplitude[polarization]), rms: Array.from(data.rms[polarization]),
         };
@@ -90,7 +93,8 @@ function bindPeriodicity(signal) {
                 .map(key => [key, data[key]?.slice()]));
         const state = active = {
             uid, controller, source, sampled,
-            observations: dataset.observations,
+            observations: integral ? dataset.observations.slice(range.first_epoch - 1, range.last_epoch)
+                : dataset.observations,
             expected: {datasetId: dataset.dataset_id, revision: dataset.revision, observationIds: source.observation_ids},
         };
         dialog.showModal();
@@ -246,7 +250,11 @@ function bindPeriodicity(signal) {
         const x = order.map(i => fold.phase[i]);
         const y = order.map(i => source.amplitude[search.used_index[i]]);
         const error = order.map(i => search.effective_uncertainty[i]);
+        const integral = source.source_type === "velocity_integral";
         const unit = search.provenance.amplitude_unit;
+        const title = integral
+            ? `Integrated flux density (${unit ?? (search.provenance.spectral_amplitude_unit.status || "undeclared") + " units × km/s"})`
+            : unit ? `Amplitude (${unit})` : "Amplitude";
         const repeat = twoCycles.checked;
         state.charts.fold.setData([{
             name: search.provenance.curve_label, color: "#bf497a", points: true, connected: false,
@@ -255,9 +263,11 @@ function bindPeriodicity(signal) {
             y: repeat ? y.concat(y) : y,
             error: repeat ? error.concat(error) : error,
             xLabel: "Phase (cycles)",
-            errorLabel: search.settings.calibration ? "RMS with calibration uncertainty" : "Stored RMS",
+            valueLabel: integral ? title : null,
+            errorLabel: integral ? (search.settings.calibration ? "Propagated uncertainty with calibration" : "Propagated uncertainty")
+                : search.settings.calibration ? "RMS with calibration uncertainty" : "Stored RMS",
             sampleDetails: i => `Time: ${source.mjd[search.used_index[order[i % order.length]]]} MJD UTC`,
-        }], {x: {title: "Phase (cycles)"}, y: {title: unit ? `Amplitude (${unit})` : "Amplitude"}},
+        }], {x: {title: "Phase (cycles)"}, y: {title}},
         false, {range: [0, repeat ? 2 : 1]});
     }
 

@@ -12,8 +12,9 @@ from ncu_salsa_rt4.time_series_analysis import (
 )
 
 from ..datasets import ViewerError
-from .services import POLARIZATIONS
-from .units import series_units, unit_contract, unit_warnings
+from .analysis import PHYSICAL_INTEGRATION, epoch_slice, integrated_unit
+from .services import POLARIZATIONS, physical_series
+from .units import series_units, unit_contract
 
 
 def number(value, message):
@@ -45,11 +46,23 @@ class TraceSnapshot:
 
 def trace_snapshot(dataset, body):
     """Use the submitted scalar samples and RMS, checking membership against the revision."""
-    ids = dataset.observation_ids
+    operation = body.get("source_type")
+    integral = operation == "velocity_integral"
+    start, stop = 0, len(dataset.observation_ids)
+    if integral:
+        interval = body.get("observation_range")
+        if (not isinstance(interval, dict) or set(interval) != {"first", "last"} or
+                not all(isinstance(value, str) for value in interval.values())):
+            raise ViewerError("invalid_periodicity", "Specify the integrated trace's observation range.", 400)
+        start, stop = epoch_slice(dataset, interval["first"], interval["last"])
+    elif "observation_range" in body:
+        raise ViewerError("invalid_periodicity", "Only integrated traces support observation subsets.", 400)
+    ids = dataset.observation_ids[start:stop]
     if body.get("observation_ids") != list(ids):
         raise ViewerError("invalid_periodicity", "The trace observations differ from this dataset revision.", 400)
+    spectra, warnings = physical_series(dataset, start, stop)
     times = scalar_array(body.get("mjd"), len(ids))
-    if not np.array_equal(times, [spectrum.mjd for spectrum in dataset._spectra]):
+    if not np.array_equal(times, [spectrum.mjd for spectrum in spectra]):
         raise ViewerError("invalid_periodicity", "The trace times differ from this dataset revision.", 400)
     label, pol = body.get("label"), body.get("polarization")
     if not isinstance(label, str) or not 1 <= len(label) <= 512 or not label.isprintable() or pol not in POLARIZATIONS:
@@ -59,11 +72,17 @@ def trace_snapshot(dataset, body):
         raise ViewerError("invalid_periodicity", "Provide the collected trace's radio velocity selection.", 400)
     selection = {key: number(value, "Trace velocities must be finite.") for key, value in selection.items()}
     single = "velocity" in selection
+    # Older clients only submitted full-series single velocities and means.
+    expected = "single_velocity" if single else "velocity_average"
+    if "source_type" not in body:
+        operation = expected
+    elif operation != expected and not (integral and not single):
+        raise ViewerError("invalid_periodicity", "The operation and velocity selection disagree.", 400)
     if not single and selection["velocity_min"] > selection["velocity_max"]:
         raise ViewerError("invalid_periodicity", "Trace velocity bounds must be ordered.", 400)
-    warnings = unit_warnings(dataset._spectra, joint=True)
-    unit = unit_contract(series_units(dataset._spectra))["unit"]
-    if body.get("unit") != unit:
+    amplitude = unit_contract(series_units(spectra))
+    unit = integrated_unit(amplitude) if integral else amplitude["unit"]
+    if (integral and "unit" not in body) or body.get("unit") != unit:
         raise ViewerError("invalid_periodicity", "The trace unit differs from this dataset revision.", 400)
     source = TimeSeries.from_arrays(times, scalar_array(body.get("amplitude"), len(ids)),
                                     scalar_array(body.get("rms"), len(ids)), polarization=pol, unit=unit,
@@ -71,7 +90,9 @@ def trace_snapshot(dataset, body):
     return TraceSnapshot(source, ids, {
         "curve_label": label, "polarization": pol, "amplitude_unit": unit,
         "unit_warnings": warnings,
-        "source_type": "single_velocity" if single else "velocity_average", "velocity_selection": selection,
+        "source_type": operation, "velocity_selection": selection,
+        **({**PHYSICAL_INTEGRATION, "observation_range": interval, "first_epoch": start + 1,
+            "last_epoch": stop, "spectral_amplitude_unit": amplitude, "integrated_unit": unit} if integral else {}),
         "velocity_unit": "km/s", "velocity_convention": "radio LSRK", "time_scale": "UTC MJD",
         "uncertainty_model": source.uncertainty_model,
         **dataset.noise_provenance(salsa=single),

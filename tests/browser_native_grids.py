@@ -325,7 +325,7 @@ def verify_velocity_average(browser, downloads, spectra, observation_ids):
     def fields():
         return browser.js("""
             const form = document.getElementById('velocity-average-form');
-            return [...form.querySelectorAll('input')].map(field => field.value);
+            return [...form.querySelectorAll('input:enabled')].map(field => field.value);
         """)
 
     def open_form():
@@ -683,6 +683,23 @@ def verify_native(browser, downloads, paths):
     print("Physical integration passed. Native sample counts:", [row["native_channel_count"] for row in rows],
           "Stokes I:", [row["I"] for row in rows], "max delta from Float64 reference:", maximum_delta)
 
+    browser.click("#tab-dynamic")
+    browser.click("#open-velocity-integral")
+    assert browser.js("""
+        const f = document.getElementById('velocity-average-form').elements;
+        return [+f.lower.value, +f.upper.value, +f.first.value, +f.last.value, f.polarization.value];
+    """) == [lower, upper, 1, 5, "I"]
+    browser.click("#velocity-average-form [type=submit]")
+    browser.until("return !document.getElementById('velocity-average-dialog').open", "Integral not collected")
+    browser.click("#tab-light")
+    browser.until("""
+        const p = document.getElementById('light-workspace-chart').scientificPlot;
+        return p.traces.length === 1 && p.traces[0].operation === 'velocity_integral';
+    """, "Integral mixed with amplitudes")
+    assert browser.js("""
+        const [t] = document.getElementById('light-workspace-chart').scientificPlot.traces;
+        return {x: [...t.x], y: [...t.y], rms: [...t.error]};
+    """) == integrated
     browser.click("#tab-dynamic")
     browser.click("#average-epochs")
     browser.until("return document.querySelector('#workspace-action').textContent.includes('Averaging requires compatible')",

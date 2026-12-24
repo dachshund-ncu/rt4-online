@@ -209,6 +209,17 @@ def integrated_light_curve(dataset, start, stop, lower, upper):
     }
 
 
+PHYSICAL_INTEGRATION = {
+    "velocity_bounds_convention": "inclusive native channel centers",
+    "integration_method": "SALSA trapezoidal integration on each observation's native radio velocity grid",
+    "uncertainty_propagation": "independent sample noise propagated through trapezoid weights",
+}
+
+
+def integrated_unit(amplitude):
+    return f'{amplitude["unit"]} km/s' if amplitude["unit"] else None
+
+
 def physical_integration(dataset, start, stop, lower, upper):
     if lower is None or upper is None or not isfinite(lower) or not isfinite(upper) or lower > upper:
         raise ViewerError("invalid_integration", "Choose finite radio velocity bounds in order from low to high.", 400)
@@ -234,18 +245,16 @@ def physical_integration(dataset, start, stop, lower, upper):
         "epoch_range": epoch_range(dataset, start, stop),
         "observation_ids": list(dataset.observation_ids[start:stop]),
         "velocity_bounds": [lower, upper],
-        "velocity_bounds_convention": "inclusive native channel centers",
+        **PHYSICAL_INTEGRATION,
         "velocity_start": spans[:, 0],
         "velocity_end": spans[:, 1],
         "channel_count": channels,
-        "integration_method": "SALSA trapezoidal integration on each observation's native radio velocity grid",
         **dataset.noise_provenance(),
-        "uncertainty_propagation": "independent sample noise propagated through trapezoid weights",
         "mjd": np.asarray([s.mjd for s in spectra], dtype=np.float64),
         "amplitude": {pol: samples[:, index] for index, pol in enumerate(POLARIZATIONS)},
         "rms": {pol: values * weights for pol, values in rms_columns(dataset, spectra).items()},
         "amplitude_unit": amplitude,
-        "integrated_unit": f'{amplitude["unit"]} km/s' if amplitude["unit"] else None,
+        "integrated_unit": integrated_unit(amplitude),
         "warnings": warnings,
         "axes": {"time": TIME, "velocity": NATIVE_VELOCITY},
     }

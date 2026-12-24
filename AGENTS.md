@@ -475,3 +475,7 @@ See [A.3.4 results and upgrade procedure](docs/archive-frequency-identification-
 
 - Keep collection membership, visibility, removal marks, active UID and camera independent. Batch deletion retains survivor order and native arrays. Only keyboard focus moves to a neighbor. Invalidate the interactive periodicity source by UID and release late creation receipts. The collected plots opt into finite-pair fitting. Linked previews still show masked edge coverage.
 - Run the shared Firefox helper through `tests/browser_native_grids.py` and run `tests/browser_periodicity.py` separately. See the [audit and reproduction commands](docs/rt4-012-013-trace-management.md) for the baseline lock mismatch and verification evidence.
+
+## RT4-044 — integrated light curves
+
+Keep `single_velocity`, `velocity_average` and `velocity_integral` explicit in collection traffic. Use the existing physical integration packet for both Diagnostics and Light Curve. Validate integrated snapshots against the exact contiguous observation slice. Keep visibility, plot group and export membership independent. See [the workflow, numerical checks and reproduction commands](docs/rt4-044-integrated-light-curves.md).

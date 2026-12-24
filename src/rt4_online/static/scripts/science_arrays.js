@@ -100,6 +100,13 @@ const scienceArrays = (() => {
         } else if (packet.kind === "physical-integrated" || packet.kind === "velocity-average") {
             if (data.velocity_bounds?.[0] !== expected.velocityMin || data.velocity_bounds?.[1] !== expected.velocityMax ||
                 plans.some(plan => plan.length !== epochs.length)) throw invalid();
+            if (packet.kind === "physical-integrated") {
+                const unit = data.amplitude_unit?.unit;
+                if ((unit !== null && typeof unit !== "string") ||
+                    data.integrated_unit !== (unit ? `${unit} km/s` : null) ||
+                    data.operation !== "physical velocity integration" ||
+                    data.velocity_bounds_convention !== "inclusive native channel centers") throw invalid();
+            }
         } else if (packet.kind === "physical-light") {
             if (data.requested_velocity !== expected.velocity || plans.some(plan => plan.length !== epochs.length)) throw invalid();
         } else if (packet.kind === "periodicity-search") {

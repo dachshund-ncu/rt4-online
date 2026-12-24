@@ -1,6 +1,6 @@
 [project]
 name = "rt4-online"
-version = "0.5.1"
+version = "0.5.2"
 description = "Integrated radio astronomy platform for managing, reducing and analyzing RT4 spectral observations"
 readme = "README.md"
 requires-python = ">=3.11"

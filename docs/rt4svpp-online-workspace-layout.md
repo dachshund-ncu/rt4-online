@@ -6,6 +6,8 @@ Dynamic Spectrum, Single Spectrum, Light Curve and Diagnostics use a compact lef
 
 **Manage traces…** opens the same popup in Single Spectrum and Light Curve. The popup shows the current workspace's collected traces with their plot colors. Select a row to emphasize that trace. Use its separate **Visible** checkbox to hide or restore it. Both workspaces retain their own selection, visibility and camera. **Remove Last**, **Clear** and **Show legend** remain in the toolbar. Scientific exports still include all collected observations or velocities, including hidden traces. [Desktop spectrum traces and export](https://github.com/dachshund-ncu/rt4svpp/blob/5c4a3b8f91e8a17c22dbd86469270536a6723077/UI/single_spec_widget.cpp) · [Desktop light-curve visibility](https://github.com/dachshund-ncu/rt4svpp/blob/5c4a3b8f91e8a17c22dbd86469270536a6723077/UI/light_curve_widget.cpp)
 
+In Light Curve, **Plot** appears when more than one observable group is present. It switches the displayed traces and remembers each group’s manual zoom. **Manage traces…**, **Remove Last**, **Clear** and **Export all…** apply across groups. Choosing an active trace from another group also displays that group. [Integrated curves and units](rt4-044-integrated-light-curves.md)
+
 The welcome and replacement loaders display a hint to drag and drop FITS files if the system file chooser refuses a large selection.
 
 ## Removing traces and setting the default range

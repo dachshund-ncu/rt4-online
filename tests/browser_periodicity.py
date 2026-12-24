@@ -1,4 +1,4 @@
-"""Exercise both collected trace types and all periodicity downloads in Firefox."""
+"""Exercise all collected trace types and all periodicity downloads in Firefox."""
 
 import argparse
 from csv import DictReader
@@ -413,6 +413,7 @@ def verify_invalidation(browser):
         window.fetch = async (url, options) => {
             const response = await original(url, options);
             if (window.delaySearch && String(url).endsWith("/search")) {
+                window.delaySearch = false;
                 const bytes = await response.arrayBuffer();
                 await new Promise(resolve => { window.resumeSearch = resolve; });
                 return new Response(bytes, {headers: response.headers});
@@ -500,10 +501,189 @@ def verify_invalidation(browser):
     assert browser.js("return analysisErrors") == []
 
 
+def verify_integrals(browser, downloads, paths, *, genuine):
+    from browser_smoke import download as export_table
+
+    manage = "#light-workspace-tools [popovertarget=trace-manager]"
+    plot = "const p = document.getElementById('light-workspace-chart').scientificPlot;"
+    form = "#velocity-average-form"
+    browser.click("#tab-dynamic")
+    browser.js("""
+        window.integralErrors = [];
+        for (const event of ["error", "unhandledrejection"])
+            window.addEventListener(event, e => integralErrors.push(String(e.message ?? e.reason)));
+        const original = window.fetch;
+        window.fetch = async (url, options) => {
+            if (String(url).endsWith('/periodicity') && options?.method === 'POST')
+                window.inputSnapshot = JSON.parse(options.body);
+            const response = await original(url, options);
+            if (window.holdIntegral && String(url).includes('/integrated-light-curve?')) {
+                const bytes = await response.arrayBuffer();
+                await new Promise(resolve => { window.releaseIntegral = resolve; });
+                return new Response(bytes, {headers: response.headers});
+            }
+            return response;
+        };
+    """)
+    browser.click("#reset-zoom")
+    browser.heatmap_click(0, 1024, button=2)
+    browser.click("#dynamic-menu [data-add=light]")
+    browser.until("return document.querySelector('#light-workspace-tools [data-count]').textContent === '1 curve'",
+                  "Single velocity missing")
+    windows = [(-4.25, -3.9), (-2.7, -2.25), (-8., 3.)]
+
+    def add(window, count, integral=True, pol="I"):
+        browser.click("#open-velocity-integral" if integral else "#open-velocity-average")
+        assert browser.js("""
+            const f = document.getElementById('velocity-average-form').elements;
+            if (arguments[2]) {
+                if (+f.first.value !== 1 || +f.last.value !== arguments[3]) return false;
+                f.first.value = 2;
+                f.last.value = arguments[3] - 1;
+                f.polarization.value = arguments[4];
+            }
+            f.lower.value = arguments[0];
+            f.upper.value = arguments[1];
+            return true;
+        """, *window, integral, len(paths), pol)
+        browser.click(f"{form} [type=submit]")
+        if count:
+            browser.until(f"""
+                return !document.getElementById('velocity-average-dialog').open &&
+                    document.querySelector('#light-workspace-tools [data-count]').textContent === '{count} curves';
+            """, "Collection did not grow")
+
+    add(windows[0], 2, integral=False)
+    browser.click("#tab-light")
+    browser.click("#light-workspace-chart [data-plot-action=in]")
+    ordinary = workspace_state(browser, "light")
+    assert browser.js(plot + "return p.traces.map(t => t.operation)") == ["single_velocity", "velocity_average"]
+    browser.click("#tab-dynamic")
+    for n, window in enumerate(windows, 3):
+        add(window, n)
+    browser.click("#tab-light")
+    browser.until(plot + "return p.traces.length === 3", "Integrated traces missing")
+    unit = None if genuine else "Jy km/s"
+    title = browser.js(plot + "return p.frame.labels.y.title")
+    assert "Integrated flux density" in title and (unit or "undeclared") in title
+    traces = browser.js(plot + """
+        return p.traces.map(t => [t.id, t.operation, [...t.x], [...t.y], [...t.error], t.sampleDetails(0)]);
+    """)
+    assert len({t[0] for t in traces}) == 3 and all(t[1] == "velocity_integral" for t in traces)
+    browser.js("""
+        const g = document.getElementById('light-group');
+        g.selectedIndex = 0;
+        g.dispatchEvent(new Event('change'));
+    """)
+    assert workspace_state(browser, "light") == ordinary
+    browser.js("""
+        const g = document.getElementById('light-group');
+        g.selectedIndex = 1;
+        g.dispatchEvent(new Event('change'));
+    """)
+    browser.click("#light-workspace-chart [data-plot-action=in]")
+    zoom = workspace_state(browser, "light")["range"]
+    browser.click(manage)
+    browser.click("#trace-manager-list li:nth-child(5) input[type=checkbox]")
+    browser.key("Escape")
+    assert workspace_state(browser, "light")["range"] == zoom
+    browser.click("#reset-zoom")
+    assert browser.js(plot + """
+        const [lo, hi] = p.frame.range.y;
+        return p.traces.slice(0,2).every(t => t.y.every((y,i) => !Number.isFinite(y) ||
+            (lo <= y - t.error[i] && y + t.error[i] <= hi)));
+    """)
+    with ZipFile(export_table(browser, downloads, "light", "csv", include_iso=True)) as bundle:
+        names = bundle.namelist()
+        assert len(names) == 5 and "_averaged_velocity_" in names[1]
+        tables = [list(DictReader(StringIO(bundle.read(name).decode()))) for name in names[2:]]
+        assert all("_integrated_velocity_" in name for name in names[2:])
+    for window, table, (_, _, times, samples, errors, details) in zip(windows, tables, traces, strict=True):
+        assert len(table) == len(paths) - 2
+        assert details.startswith(table[0]["native_channel_count"] + " native channel")
+        for row, t, y, error in zip(table, times, samples, errors, strict=True):
+            assert (float(row["velocity_min_km_s"]), float(row["velocity_max_km_s"])) == window
+            assert float(row["MJD_UTC"]) == t
+            assert float(row["I"]) == y if y is not None else row["I"] == "nan"
+            assert float(row["I_error"]) == error if error is not None else row["I_error"] == "nan"
+            assert row["value_unit"] == (unit or "undeclared_amplitude_unit*km/s")
+        print(window, len(table), "epochs,", samples.count(None), "missing, export matched plotted values and RMS")
+
+    select_trace(browser, 3)
+    browser.click("#analyze-periodicity")
+    browser.until("return !document.querySelector('#periodicity-search [type=submit]').disabled", "Integral rejected")
+    snapshot = browser.js("return inputSnapshot")
+    assert snapshot["source_type"] == "velocity_integral" and snapshot["unit"] == unit
+    assert [snapshot[key] for key in ("mjd", "amplitude", "rms")] == traces[0][2:5]
+    assert snapshot["observation_ids"] == [row["observation_id"] for row in tables[0]]
+    browser.click("#periodicity-search [type=submit]")
+    wait_fold(browser)
+    (meta, trials), (_, window), (_, folded) = download(browser, downloads)
+    assert len(trials) == len(window) and meta["integrated_unit"] == unit and meta["source_type"] == "velocity_integral"
+    assert meta["observation_range"] == snapshot["observation_range"]
+    for row, orig in zip(folded, tables[0], strict=True):
+        assert row["observation_id"] == orig["observation_id"]
+        assert row["channel_count"] == orig["native_channel_count"]
+        for a, b in [("amplitude", "I"), ("stored_rms", "I_error"), ("sampled_velocity_min_km_s", "sampled_min_km_s"),
+                     ("sampled_velocity_max_km_s", "sampled_max_km_s")]:
+            np.testing.assert_equal(float(row[a]), float(orig[b]))
+    used = sorted((float(row["phase"]), float(row["amplitude"]), float(row["effective_uncertainty"]))
+                  for row in folded if row["status"] == "used")
+    chart = folded_plot(browser)
+    assert used == list(zip(chart["phase"], chart["flux"], chart["rms"], strict=True))
+    print(len(trials), "integral GLS trials,", len(used), "folded epochs, matching source identities")
+    if not genuine:
+        browser.click("#periodicity-row-summary")
+        browser.until("return document.querySelector('#periodicity-exclusions').textContent.includes('epoch-05.fits')",
+                      "Subset exclusions used the wrong observation")
+    # Exercise batch removal of an active source while the modal keeps ordinary pointer input inert.
+    browser.js("""
+        document.querySelector('#light-workspace-tools [popovertarget=trace-manager]').click();
+        for (const n of [3,5]) document.querySelector('#trace-manager-list li:nth-child('+n+') [name=remove-trace]').click();
+        document.getElementById('remove-selected').click();
+    """)
+    assert browser.js(plot + """
+        return !document.getElementById('periodicity-dialog').open && document.getElementById('analyze-periodicity').disabled &&
+            p.traces.length === 1 && p.traces[0].id === arguments[0] && !p.selectedTrace && !p.hidden.size;
+    """, traces[1][0])
+    browser.key("Escape")
+    browser.click("#light-workspace-tools [data-remove]")
+    assert workspace_state(browser, "light")["traces"] == ordinary["traces"]
+    assert workspace_state(browser, "light")["range"] == ordinary["range"]
+    browser.click("#tab-dynamic")
+    add(windows[0], 3, pol="V")
+    browser.click("#tab-light")
+    assert browser.js(plot + "return p.traces[0].name.includes('Integral · V')")
+    browser.click("#light-workspace-tools [data-clear]")
+    browser.click("#tab-dynamic")
+    assert browser.js("return integralErrors") == []
+    browser.js("window.holdIntegral = true")
+    add(windows[0], None)
+    browser.until("return !!window.releaseIntegral", "No delayed integral")
+    browser.click("#cancel-velocity-average")
+    browser.click("#open-loader")
+    browser.files(*SAMPLES[:2])
+    old = browser.js("return document.getElementById('viewer').dataset.datasetUrl")
+    browser.js("""
+        const send = XMLHttpRequest.prototype.send;
+        XMLHttpRequest.prototype.send = function (...args) {
+            send.apply(this, args);
+            releaseIntegral();
+        };
+    """)
+    browser.click("#submit-files")
+    browser.until("return document.querySelectorAll('#observation-options option').length === 2", "No replacement")
+    assert browser.js("return document.getElementById('viewer').dataset.datasetUrl") != old
+    browser.click("#tab-light")
+    browser.until(plot + "return p?.traces.length === 0 && !p.selectedTrace", "Stale integrated collection")
+    print("PASS. Integrated group, visibility, batch removal, periodicity cleanup and delayed replacement.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--launcher", type=Path, default=Path(sys.executable).with_name("rt4fv"))
     parser.add_argument("--firefox", default="firefox")
+    parser.add_argument("--observations", type=Path, help="Run integrated workflow on a monitoring directory")
     args = parser.parse_args()
     http_port, browser_port = free_port(), free_port()
     url = f"http://127.0.0.1:{http_port}/"
@@ -526,7 +706,7 @@ user_pref("browser.download.dir", {json.dumps(str(downloads))});
 user_pref("browser.download.useDownloadDir", true);
 user_pref("browser.helperApps.neverAsk.saveToDisk", "application/zip");
 """)
-        paths = fixtures(root)
+        paths = sorted(args.observations.glob("*.fits")) if args.observations else fixtures(root)
         before = hashes([*SAMPLES, *paths])
         with process([str(args.launcher.absolute()), "--no-browser", "--port", str(http_port)], root / "server.log", root):
             with process([args.firefox, "--headless", "--no-remote", "--profile", str(profile),
@@ -545,7 +725,11 @@ user_pref("browser.helperApps.neverAsk.saveToDisk", "application/zip");
                     chrome = browser.js("return [outerWidth - innerWidth, outerHeight - innerHeight]")
                     browser.command("WebDriver:SetWindowRect", width=1366 + chrome[0], height=820 + chrome[1])
                     browser.command("WebDriver:Navigate", url=url)
-                    verify(browser, downloads, paths)
+                    if args.observations:
+                        upload(browser, paths)
+                    else:
+                        verify(browser, downloads, paths)
+                    verify_integrals(browser, downloads, paths, genuine=bool(args.observations))
                     browser.command("WebDriver:DeleteSession")
         assert hashes(before) == before
 
