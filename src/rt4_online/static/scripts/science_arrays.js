@@ -25,6 +25,43 @@ const scienceArrays = (() => {
     const object = value => Boolean(value && typeof value === "object" && !Array.isArray(value));
     const invalid = () => new Error("The scientific array response is invalid. Reload the workspace to retry.");
 
+    function checkIntegralSamples(data) {
+        const [lower, upper] = data.velocity_bounds;
+        for (let i = 0; i < data.mjd.length; i++) {
+            const count = data.channel_count[i], start = data.velocity_start[i], end = data.velocity_end[i];
+            if (!Number.isSafeInteger(count) || count < 0) throw invalid();
+            if (count === 0) {
+                if (Number.isFinite(start) || Number.isFinite(end)) throw invalid();
+            } else if (!(lower <= start && end <= upper && (count === 1 ? start === end : start < end))) {
+                throw invalid();
+            }
+            if (count < 2 && polarizations.some(pol =>
+                Number.isFinite(data.amplitude[pol][i]) || Number.isFinite(data.rms[pol][i]))) throw invalid();
+        }
+    }
+
+    function checkSearch(data, {source, integrationMethod}) {
+        // A mean and an integral can have identical epochs, velocity bounds and undeclared units.
+        const p = data.provenance;
+        if (!source || p?.source_type !== source.source_type || p.polarization !== source.polarization ||
+            p.amplitude_unit !== source.unit || !object(p.velocity_selection) ||
+            Object.keys(p.velocity_selection).length !== Object.keys(source.velocity_selection).length ||
+            Object.entries(source.velocity_selection).some(([key, value]) => p.velocity_selection[key] !== value)) throw invalid();
+        if (source.source_type === "velocity_integral" &&
+            (p.integrated_unit !== source.unit || p.integration_method !== integrationMethod ||
+             p.observation_range?.first !== source.observation_range.first ||
+             p.observation_range?.last !== source.observation_range.last)) throw invalid();
+
+        // Folded samples and exclusions both index the collected slice, including its missing rows.
+        const seen = new Uint8Array(data.observation_ids.length);
+        function claim(index) {
+            if (!Number.isSafeInteger(index) || index < 0 || index >= seen.length || seen[index]) throw invalid();
+            seen[index] = 1;
+        }
+        data.used_index.forEach(claim);
+        for (const row of data.rejected) claim(row?.source_index);
+    }
+
     function decode(buffer, expected) {
         if (!(buffer instanceof ArrayBuffer) || buffer.byteLength < 8) throw invalid();
         const reader = new DataView(buffer);
@@ -98,15 +135,16 @@ const scienceArrays = (() => {
                 data.sampled_channels?.[0] !== expected.lower + 1 || data.sampled_channels?.[1] !== expected.upper - 1 ||
                 plans.some(plan => plan.length !== epochs.length)) throw invalid();
         } else if (packet.kind === "physical-integrated" || packet.kind === "velocity-average") {
-            if (data.velocity_bounds?.[0] !== expected.velocityMin || data.velocity_bounds?.[1] !== expected.velocityMax ||
+            if (!Array.isArray(data.velocity_bounds) || data.velocity_bounds.length !== 2 ||
+                data.velocity_bounds[0] !== expected.velocityMin || data.velocity_bounds[1] !== expected.velocityMax ||
+                data.velocity_bounds_convention !== "inclusive native channel centers" ||
                 plans.some(plan => plan.length !== epochs.length)) throw invalid();
             if (packet.kind === "physical-integrated") {
                 const unit = data.amplitude_unit?.unit;
                 if ((unit !== null && typeof unit !== "string") ||
                     data.integrated_unit !== (unit ? `${unit} km/s` : null) ||
-                    data.operation !== "physical velocity integration" ||
-                    data.velocity_bounds_convention !== "inclusive native channel centers") throw invalid();
-            }
+                    data.operation !== "physical velocity integration" || !data.integration_method) throw invalid();
+            } else if (data.operation !== "average over velocity") throw invalid();
         } else if (packet.kind === "physical-light") {
             if (data.requested_velocity !== expected.velocity || plans.some(plan => plan.length !== epochs.length)) throw invalid();
         } else if (packet.kind === "periodicity-search") {
@@ -139,6 +177,8 @@ const scienceArrays = (() => {
                 data[group] = values;
             }
         }
+        if (packet.kind === "physical-integrated") checkIntegralSamples(data);
+        if (packet.kind === "periodicity-search") checkSearch(data, expected);
         return {...data, dataset_id: packet.dataset_id, revision: packet.revision};
     }
 

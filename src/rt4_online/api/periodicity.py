@@ -12,7 +12,7 @@ from ncu_salsa_rt4.time_series_analysis import (
 )
 
 from ..datasets import ViewerError
-from .analysis import PHYSICAL_INTEGRATION, epoch_slice, integrated_unit
+from .analysis import PHYSICAL_INTEGRATION, epoch_slice, integrated_unit, native_interval
 from .services import POLARIZATIONS, physical_series
 from .units import series_units, unit_contract
 
@@ -84,8 +84,16 @@ def trace_snapshot(dataset, body):
     unit = integrated_unit(amplitude) if integral else amplitude["unit"]
     if (integral and "unit" not in body) or body.get("unit") != unit:
         raise ViewerError("invalid_periodicity", "The trace unit differs from this dataset revision.", 400)
-    source = TimeSeries.from_arrays(times, scalar_array(body.get("amplitude"), len(ids)),
-                                    scalar_array(body.get("rms"), len(ids)), polarization=pol, unit=unit,
+    values = scalar_array(body.get("amplitude"), len(ids))
+    errors = scalar_array(body.get("rms"), len(ids))
+    if integral:
+        # Check coverage without recomputing the collected values or their uncertainties.
+        for i, spectrum in enumerate(spectra):
+            first, end = native_interval(spectrum.velocity_table, selection["velocity_min"], selection["velocity_max"])
+            if end - first < 2 and (isfinite(values[i]) or isfinite(errors[i])):
+                raise ViewerError("invalid_periodicity", "An integral and its uncertainty must be unavailable "
+                                  "where fewer than two native channel centers were selected.", 400)
+    source = TimeSeries.from_arrays(times, values, errors, polarization=pol, unit=unit,
                                     label=label, uncertainty_model="stored_trace_rms")
     return TraceSnapshot(source, ids, {
         "curve_label": label, "polarization": pol, "amplitude_unit": unit,

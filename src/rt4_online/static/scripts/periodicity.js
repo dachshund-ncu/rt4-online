@@ -95,7 +95,8 @@ function bindPeriodicity(signal) {
             uid, controller, source, sampled,
             observations: integral ? dataset.observations.slice(range.first_epoch - 1, range.last_epoch)
                 : dataset.observations,
-            expected: {datasetId: dataset.dataset_id, revision: dataset.revision, observationIds: source.observation_ids},
+            expected: {datasetId: dataset.dataset_id, revision: dataset.revision, observationIds: source.observation_ids,
+                source, integrationMethod: data.integration_method},
         };
         dialog.showModal();
         try {

@@ -139,6 +139,21 @@ def test_subset_validation_and_periodicity(tmp_path):
     assert client.delete(target, headers=headers).status_code == 204
 
 
+def test_snapshot_rejects_measurements_without_native_support():
+    dataset = native_dataset(SAMPLES[0], [[0, 1, 2], [1, 2, 3], [2, 3, 4]])
+    body = dict(source_type="velocity_integral", label="Integral", polarization="I", unit=None,
+                observation_range=dict(first="0", last="2"), observation_ids=["0", "1", "2"],
+                mjd=[float(s.mjd) for s in dataset._spectra], velocity_selection=dict(velocity_min=0., velocity_max=1.),
+                amplitude=[-5., None, None], rms=[.3, None, None])
+    assert trace_snapshot(dataset, body).observation_ids == dataset.observation_ids
+    for field in ("amplitude", "rms"):
+        for index in (1, 2):
+            fabricated = body[field].copy()
+            fabricated[index] = 0.
+            with pytest.raises(ViewerError, match="two native channel centers"):
+                trace_snapshot(dataset, {**body, field: fabricated})
+
+
 def test_subset_unit_contract(tmp_path):
     paths = [amended(tmp_path, name="jy.fits", BUNIT="Jy"), SAMPLES[0], amended(tmp_path, name="kelvin.fits", BUNIT="K")]
     data = Dataset("test", ("a", "b", "c"), tuple(FitsSpectrum(str(p)) for p in paths), "fixture")

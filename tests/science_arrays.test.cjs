@@ -68,7 +68,7 @@ test("rejects malformed, truncated and inconsistent packets", () => {
     assert.throws(() => decode(base, {...expected, revision: "old"}), /dataset changed/);
 });
 
-function analysisPacket(kind, fields, change = () => {}) {
+function analysisPacket(kind, fields, change = () => {}, values = {}) {
     let size = 0;
     const arrays = fields.map(([name, count]) => {
         const entry = {name, dtype: "<f8", shape: [count], offset: size};
@@ -93,7 +93,10 @@ function analysisPacket(kind, fields, change = () => {}) {
     new Uint8Array(buffer).set(json, 8);
     const view = new DataView(buffer);
     view.setUint32(4, json.length, true);
-    for (let offset = 0; offset < size; offset += 8) view.setFloat64(start + offset, offset / 8 + 0.125, true);
+    let index = 0;
+    for (const [name, count] of fields) {
+        for (let i = 0; i < count; i++, index++) view.setFloat64(start + index * 8, values[name]?.[i] ?? index + 0.125, true);
+    }
     return buffer;
 }
 
@@ -126,15 +129,45 @@ test("physical integrals require the selected epochs, velocity bounds, operation
     const fields = ["mjd", ...["amplitude", "rms"].flatMap(key => ["I", "V", "LHC", "RHC"].map(pol => key + "." + pol)),
         "velocity_start", "velocity_end", "channel_count"].map(key => [key, 2]);
     const range = {...expected, kind, firstEpoch: 2, lastEpoch: 3, velocityMin: -8, velocityMax: 3};
-    const payload = changes => analysisPacket(kind, fields, ({data}) => Object.assign(data, {
+    const payload = (changes, values) => analysisPacket(kind, fields, ({data}) => Object.assign(data, {
         velocity_bounds: [-8, 3], amplitude_unit: {unit: "Jy"}, integrated_unit: "Jy km/s",
+        integration_method: "native trapezoids",
         operation: "physical velocity integration", velocity_bounds_convention: "inclusive native channel centers",
         ...changes,
-    }));
+    }), {velocity_start: [-8, -7], velocity_end: [3, 2], channel_count: [12, 10], ...values});
     assert.equal(decode(payload(), range).integrated_unit, "Jy km/s");
     assert.equal(decode(payload({amplitude_unit: {unit: null}, integrated_unit: null}), range).integrated_unit, null);
     for (const change of [{velocity_bounds: [-7, 3]}, {operation: "average over velocity"}, {integrated_unit: "Jy"},
         {observation_ids: ["b", "a"]}, {velocity_bounds_convention: "exclusive"}]) {
         assert.throws(() => decode(payload(change), range), /invalid/);
+    }
+    for (const values of [{velocity_start: [-9]}, {velocity_end: [4]}, {channel_count: [1.5]},
+        {channel_count: [1], velocity_end: [-8]}, {channel_count: [0], velocity_start: [NaN], velocity_end: [NaN]}]) {
+        assert.throws(() => decode(payload({}, values), range), /invalid/);
+    }
+    const missing = Object.fromEntries(fields.slice(1, 9).map(([field]) => [field, [NaN, NaN]]));
+    const data = decode(payload({}, {...missing, channel_count: [0, 1], velocity_start: [NaN, 1], velocity_end: [NaN, 1]}), range);
+    assert.deepEqual([...data.channel_count], [0, 1]);
+});
+
+test("period searches must match the collected observable and partition its observation slice", () => {
+    const kind = "periodicity-search", observationIds = ["a", "b", "c", "d", "e"];
+    const source = {source_type: "velocity_integral", polarization: "V", unit: null,
+        velocity_selection: {velocity_min: -8, velocity_max: 3}, observation_range: {first: "a", last: "e"}};
+    const request = {...expected, kind, observationIds, source, integrationMethod: "native trapezoids"};
+    const fields = ["frequency", "period", "power", "fap", "ordinary_window", "weighted_window",
+        "used_index", "effective_uncertainty", "weight"].map(name => [name, 4]);
+    const packet = (changes, indices = [0, 1, 3, 4]) => analysisPacket(kind, fields, ({data}) => Object.assign(data, {
+        search_id: "search", grid: {frequency_count: 4}, rejected: [{source_index: 2}], observation_ids: observationIds,
+        provenance: {...source, amplitude_unit: null, integrated_unit: null, integration_method: "native trapezoids", ...changes},
+    }), {used_index: indices});
+    assert.deepEqual([...decode(packet(), request).used_index], [0, 1, 3, 4]);
+    for (const change of [{source_type: "velocity_average"}, {polarization: "I"}, {amplitude_unit: "Jy"},
+        {integrated_unit: "Jy km/s"}, {velocity_selection: {velocity_min: -8, velocity_max: 4}},
+        {observation_range: {first: "b", last: "e"}}, {integration_method: "mean"}]) {
+        assert.throws(() => decode(packet(change), request), /invalid/);
+    }
+    for (const indices of [[0, 1, 2, 4], [0, 1, 3, 3], [0, 1, 3, 5], [0, 1.1, 3, 4]]) {
+        assert.throws(() => decode(packet({}, indices), request), /invalid/);
     }
 });

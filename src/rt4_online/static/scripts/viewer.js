@@ -97,6 +97,7 @@ async function startViewer(url, previous = null) {
         };
         disposeViewer();
         // A membership change invalidates every result and every revision-bound request.
+        setPlotControls("dynamic", false);
         for (const control of document.querySelectorAll("[data-export], #open-properties, #open-observations, #open-velocity-average")) {
             control.disabled = true;
         }
@@ -614,7 +615,12 @@ async function startViewer(url, previous = null) {
         const color = curveColors.find(value => !used.has(value)) ?? curveColors[workspace.curves.length % curveColors.length];
         const curve = {data, polarization, name, operation, color, uid: String(nextCurveId++)};
         workspace.curves.push(curve);
-        if (workspace === workspaces.light) workspace.group = lightDimension(curve);
+        if (workspace === workspaces.light) {
+            workspace.group = lightDimension(curve);
+            // A new curve changes the default fit, but never a user's manual zoom.
+            const camera = lightCameras.get(workspace.group);
+            if (camera) camera.defaults = null;
+        }
         workspace.dirty = true;
     }
 
@@ -776,11 +782,13 @@ async function startViewer(url, previous = null) {
             if (scatter && workspace.drawnGroup !== workspace.group) {
                 const {frame} = chart;
                 if (curves.some(curve => lightDimension(curve) === workspace.drawnGroup)) {
-                    lightCameras.set(workspace.drawnGroup, {...frame.manual});
+                    lightCameras.set(workspace.drawnGroup, {manual: {...frame.manual}, defaults: frame.defaults});
                 }
                 workspace.drawnGroup = workspace.group;
-                chart.fit();
-                frame.setRange({x: null, y: null, ...lightCameras.get(workspace.group)});
+                const camera = lightCameras.get(workspace.group);
+                if (camera?.defaults) frame.setDefaults(camera.defaults, frame.labels);
+                else chart.fit();
+                frame.setRange({x: null, y: null, ...camera?.manual});
             } else if (!preserveRange) chart.fit();
             if (!curves.length) chart.frame.setRange({x: null, y: null});
             chart.frame.draw();

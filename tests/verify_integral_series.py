@@ -1,6 +1,7 @@
 """Read-only RT4-044 comparison of physical integration, collection export and native data."""
 
 import argparse
+from collections import Counter
 from csv import DictReader
 from hashlib import sha256
 from io import StringIO
@@ -23,8 +24,9 @@ def verify(paths):
     selected = data["observations"][1:-1]
     by_name = {p.name: p for p in paths}
     spectra = [FitsSpectrum(str(by_name[row["filename"]])) for row in selected]
-    print(len(paths), "inputs,", len(spectra), "selected,", len({s.velocity_table.tobytes() for s in spectra}),
-          "native grids,", spectra[0].mjd, "to", spectra[-1].mjd)
+    grids = Counter(s.velocity_table.tobytes() for s in spectra)
+    print(len(paths), "inputs,", len(spectra), "selected,", len(grids), "native grids with",
+          sorted(grids.values(), reverse=True), "epochs,", spectra[0].mjd, "to", spectra[-1].mjd)
     for lower, upper in [(-4.25, -3.9), (-2.7, -2.25), (-8., 3.)]:
         query = dict(bounds(data, 1, len(paths) - 2), velocity_min=lower, velocity_max=upper)
         with client.get(data["integration_url"], query_string=query) as response:
@@ -70,8 +72,9 @@ def verify(paths):
                 noise_delta.append(abs(error - uncertainty))
                 assert flux_delta[-1] <= 2 * np.finfo(samples.dtype).eps * (weights @ abs(values))
                 np.testing.assert_allclose(error, uncertainty, rtol=2e-15)
-        print((lower, upper), "missing polarization values", missing, "maximum absolute differences",
-              float(max(flux_delta)), float(max(noise_delta)))
+        print((lower, upper), "native counts", sorted(set(map(int, result["channel_count"]))),
+              "missing polarization values", missing, "maximum absolute differences",
+              max(flux_delta, default=None), max(noise_delta, default=None))
     assert before == [sha256(p.read_bytes()).digest() for p in paths]
 
 

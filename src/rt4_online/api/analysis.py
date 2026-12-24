@@ -220,6 +220,11 @@ def integrated_unit(amplitude):
     return f'{amplitude["unit"]} km/s' if amplitude["unit"] else None
 
 
+def native_interval(axis, lower, upper):
+    """Half-open array indices of all channel centers in the closed velocity interval."""
+    return int(np.searchsorted(axis, lower, side="left")), int(np.searchsorted(axis, upper, side="right"))
+
+
 def physical_integration(dataset, start, stop, lower, upper):
     if lower is None or upper is None or not isfinite(lower) or not isfinite(upper) or lower > upper:
         raise ViewerError("invalid_integration", "Choose finite radio velocity bounds in order from low to high.", 400)
@@ -231,8 +236,7 @@ def physical_integration(dataset, start, stop, lower, upper):
     channels = np.zeros(count, dtype=np.float64)
     for index, spectrum in enumerate(spectra):
         axis = spectrum.velocity_table
-        first = int(np.searchsorted(axis, lower, side="left"))
-        end = int(np.searchsorted(axis, upper, side="right"))
+        first, end = native_interval(axis, lower, upper)
         channels[index] = end - first
         if first < end:
             spans[index] = axis[first], axis[end - 1]

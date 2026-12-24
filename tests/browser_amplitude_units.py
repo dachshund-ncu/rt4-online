@@ -90,7 +90,31 @@ def exercise(tmp, paths):
                 text = browser.js("return document.querySelector('#header-table-container').innerText")
                 assert "HDU 1 TUNIT1" in text and "HDU 1 BUNIT" in text and value in text
                 browser.key("Escape")
-            print("Firefox passed conflict counts, session exclusions, partial coverage and Properties.")
+            # Every integral derives its own unit from the selected epochs.
+            for start, stop in [(1, 2), (1, 1), (2, 2)]:
+                browser.click("#open-velocity-integral")
+                browser.js("""
+                    const fields = document.getElementById("velocity-average-form").elements;
+                    fields.first.value = arguments[0];
+                    fields.last.value = arguments[1];
+                """, start, stop)
+                browser.click("#velocity-average-form [type=submit]")
+                browser.until("return !document.getElementById('velocity-average-dialog').open",
+                              "Could not collect the selected observation range")
+            browser.click("#tab-light")
+            titles = browser.js("""
+                const group = document.getElementById("light-group");
+                const plot = document.getElementById("light-workspace-chart").scientificPlot;
+                return Array.from(group.options, option => option.value).map(value => {
+                    group.value = value;
+                    group.dispatchEvent(new Event("change"));
+                    return [plot.frame.labels.y.title, plot.traces.length, plot.traces[0].y.length];
+                });
+            """)
+            assert titles == [["Integrated flux density (incomplete units × km/s)", 1, 2],
+                              ["Integrated flux density (K km/s)", 1, 1],
+                              ["Integrated flux density (undeclared units × km/s)", 1, 1]], titles
+            print("Firefox passed conflicts, session exclusions, Properties and independent integral units.")
     finally:
         server.close()
 

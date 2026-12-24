@@ -570,23 +570,26 @@ def verify_integrals(browser, downloads, paths, *, genuine):
         return p.traces.map(t => [t.id, t.operation, [...t.x], [...t.y], [...t.error], t.sampleDetails(0)]);
     """)
     assert len({t[0] for t in traces}) == 3 and all(t[1] == "velocity_integral" for t in traces)
-    browser.js("""
-        const g = document.getElementById('light-group');
-        g.selectedIndex = 0;
-        g.dispatchEvent(new Event('change'));
-    """)
+    def switch_group(index):
+        browser.js("""
+            const g = document.getElementById('light-group');
+            g.selectedIndex = arguments[0];
+            g.dispatchEvent(new Event('change'));
+        """, index)
+
+    switch_group(0)
     assert workspace_state(browser, "light") == ordinary
-    browser.js("""
-        const g = document.getElementById('light-group');
-        g.selectedIndex = 1;
-        g.dispatchEvent(new Event('change'));
-    """)
+    switch_group(1)
     browser.click("#light-workspace-chart [data-plot-action=in]")
     zoom = workspace_state(browser, "light")["range"]
     browser.click(manage)
     browser.click("#trace-manager-list li:nth-child(5) input[type=checkbox]")
     browser.key("Escape")
     assert workspace_state(browser, "light")["range"] == zoom
+    hidden = workspace_state(browser, "light")
+    switch_group(0)
+    switch_group(1)
+    assert workspace_state(browser, "light") == hidden
     browser.click("#reset-zoom")
     assert browser.js(plot + """
         const [lo, hi] = p.frame.range.y;
@@ -636,6 +639,28 @@ def verify_integrals(browser, downloads, paths, *, genuine):
         browser.click("#periodicity-row-summary")
         browser.until("return document.querySelector('#periodicity-exclusions').textContent.includes('epoch-05.fits')",
                       "Subset exclusions used the wrong observation")
+    # Repeat on the same captured slice. Wait for the new fold before downloading again.
+    browser.click("#periodicity-search [name=calibration]")
+    enter_number(browser, "#periodicity-search [name=calibration_percent]", 12)
+    for weighted in (True, False):
+        if not weighted:
+            browser.click("#periodicity-search [name=weighted]")
+        browser.click("#periodicity-search [type=submit]")
+        browser.until("return !document.querySelector('#periodicity-search [type=submit]').disabled",
+                      "Recomputing the integral search did not finish")
+        wait_fold(browser)
+        (settings, _), _, (_, rows) = download(browser, downloads)
+        assert settings["search_id"] != meta["search_id"] and settings["weighted"] == weighted
+        assert settings["calibration"] and settings["calibration_fraction"] == .12
+        assert [row["observation_id"] for row in rows] == snapshot["observation_ids"]
+        admitted = [row for row in rows if row["status"] == "used"]
+        assert len(admitted) == len(used)
+        sigma = np.hypot([float(row["stored_rms"]) for row in admitted],
+                         [.12 * float(row["amplitude"]) for row in admitted])
+        weights = sigma ** -2 if weighted else np.ones(len(admitted))
+        np.testing.assert_allclose([float(row["effective_uncertainty"]) for row in admitted], sigma, rtol=2e-15)
+        np.testing.assert_allclose([float(row["weight"]) for row in admitted], weights / weights.sum(), rtol=1e-13)
+        np.testing.assert_equal(sorted(folded_plot(browser)["flux"]), sorted(value for _, value, _ in used))
     # Exercise batch removal of an active source while the modal keeps ordinary pointer input inert.
     browser.js("""
         document.querySelector('#light-workspace-tools [popovertarget=trace-manager]').click();
