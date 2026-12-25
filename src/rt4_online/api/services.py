@@ -157,21 +157,44 @@ def light_curve_data(dataset, velocity):
     }
 
 
-def native_map_data(dataset, polarization):
+def circular_samples(result, spectra):
+    # Concatenation or a scalar series can promote f4 to f8. Preserve the
+    # actual arithmetic precision of each SALSA Stokes row independently.
+    result["transport"] = "circular"
+    result["stokes_bytes"] = [s.i_tab.dtype.itemsize for s in spectra]
+    result["amplitude"] = {pol: result["amplitude"][pol] for pol in ("LHC", "RHC")}
+    return result
+
+
+def native_map_data(dataset, polarization=None):
     spectra, warnings = physical_series(dataset)
-    field = SAMPLE_ARRAYS[polarization]
     # One packed row per observation, including epochs at identical times.
     counts = [len(s.velocity_table) for s in spectra]
-    return {
+    common = {
         "axes": {"velocity": NATIVE_VELOCITY, "time": TIME},
         "amplitude_unit": unit_contract(series_units(spectra)),
         "observation_ids": list(dataset.observation_ids),
         "mjd": np.asarray([s.mjd for s in spectra], dtype=np.float64),
         "warnings": warnings,
         **dataset.noise_provenance(),
-        "polarization": polarization,
         "channel_counts": counts,
         "velocity": np.concatenate([s.velocity_table for s in spectra]),
+    }
+    if polarization is None:
+        common.update(
+            amplitude={pol: np.concatenate([getattr(s, SAMPLE_ARRAYS[pol]) for s in spectra])
+                       for pol in ("LHC", "RHC")},
+            color_rms={pol: np.asarray([dataset.desktop_noise(s, field) for s in spectra], dtype=np.float64)
+                       for pol, field in SAMPLE_ARRAYS.items()},
+            rms={pol: np.asarray([getattr(s, field) for s in spectra], dtype=np.float64)
+                 for pol, field in zip(POLARIZATIONS, NOISE_FIELDS)},
+            channel_noise=dataset.noise_provenance(salsa=True),
+        )
+        return circular_samples(common, spectra)
+    field = SAMPLE_ARRAYS[polarization]
+    return {
+        **common,
+        "polarization": polarization,
         "amplitude": np.concatenate([getattr(s, field) for s in spectra]),
         "color_rms": np.asarray([dataset.desktop_noise(s, field) for s in spectra], dtype=np.float64),
     }

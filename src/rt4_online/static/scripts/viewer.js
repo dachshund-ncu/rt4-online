@@ -67,7 +67,9 @@ async function startViewer(url, previous = null) {
     const openVelocityAverage = byId("open-velocity-average");
     let menuSelection = null;
     let nextCurveId = 0;
-    let cachedMatrix = null;
+    const {profileLabels} = scienceArrays;
+    const isProfile = operation => Object.hasOwn(profileLabels, operation);
+    let nativeMap;
     let colorTimer;
     const allPlots = [...Object.values(plots), ...Object.values(workspaces), ...Object.values(diagnostics)];
 
@@ -82,7 +84,8 @@ async function startViewer(url, previous = null) {
             plot.node.scientificPlot = plot.chart = plot.data = null;
             if (plot.curves) plot.curves.length = 0;
         }
-        cachedMatrix = null;
+        nativeMap = null;
+        byId("collect-diagnostics").disabled = true;
         state.observations.clear();
         state.observationIds = null;
         state.dataset = null;
@@ -192,9 +195,10 @@ async function startViewer(url, previous = null) {
             "spectrum-preview": () => [state.id],
             "light-preview": () => [{velocity: plots.light.data.requested_velocity}],
             spectrum: () => workspaces.spectrum.curves.map(({data}) => data.observation?.id ?? epochs(data)),
-            light: () => workspaces.light.curves.map(({data, operation}) => ({
+            light: () => workspaces.light.curves.map(({data, operation, polarization}) => ({
                 source_type: operation,
-                ...(operation === "velocity_integral" ? epochs(data) : {}),
+                ...(operation === "velocity_integral" || isProfile(operation) ? epochs(data) : {}),
+                ...(isProfile(operation) ? {polarization} : {}),
                 ...(operation === "single_velocity" ? {velocity: data.requested_velocity}
                     : {velocity_min: data.velocity_bounds[0], velocity_max: data.velocity_bounds[1]}),
             })),
@@ -274,11 +278,11 @@ async function startViewer(url, previous = null) {
     function selectionMarker(key, data) {
         const channel = state.channel;
         if (key === "spectrum" && data.observation.id === state.id && channel !== null) {
-            return {x: data.velocity[channel], y: data.amplitude[state.polarization][channel]};
+            return {x: data.velocity[channel], y: data.samples.at(state.polarization, 0, channel)};
         }
         if (key === "light" && data.requested_velocity === state.velocity) {
             const index = activeIndex();
-            const value = data.amplitude[state.polarization][index];
+            const value = data.samples.at(state.polarization, index);
             if (Number.isFinite(value)) return {x: data.mjd[index], y: value};
         }
         return null;
@@ -306,8 +310,33 @@ async function startViewer(url, previous = null) {
         for (const plot of allPlots) plot.chart?.frame.schedule();
     });
 
+    function nativeCurve(velocity) {
+        const {rows} = plots.dynamic.chart;
+        const column = () => new Float64Array(rows.length).fill(NaN);
+        const native_channel = column(), native_velocity = column();
+        const amplitude = {LHC: column(), RHC: column()};
+        const noisePols = Object.keys(nativeMap.rms);
+        const rms = Object.fromEntries(noisePols.map(pol => [pol, column()]));
+        rows.forEach(({edges, centers}, i) => {
+            const channel = plotGeometry.bin(edges, velocity);
+            if (channel < 0) return;
+            native_channel[i] = channel + 1;
+            native_velocity[i] = centers[channel];
+            for (const pol of ["LHC", "RHC"]) amplitude[pol][i] = nativeMap.samples.at(pol, i, channel);
+            for (const pol of noisePols) rms[pol][i] = nativeMap.rms[pol][i];
+        });
+        const {dataset_id, revision, observation_ids, mjd, warnings, amplitude_unit, channel_noise} = nativeMap;
+        return {dataset_id, revision, observation_ids, mjd, warnings, amplitude_unit, ...channel_noise,
+            requested_velocity: velocity, native_channel, native_velocity, rms,
+            samples: scienceArrays.circularSamples(amplitude, nativeMap.stokes_bytes)};
+    }
+
     function readArrays(kind, endpoint, identifier, requestSignal) {
-        return scienceArrays.read(endpoint, {
+        if (kind === "light" && nativeMap && plots.dynamic.ready) return nativeCurve(identifier);
+        const target = new URL(endpoint, location.href);
+        target.searchParams.set("transport", "circular");
+        return scienceArrays.read(target, {
+            circular: true,
             kind: kind === "light" ? "physical-light" : kind,
             datasetId: state.dataset.dataset_id, revision: state.dataset.revision,
             observationIds: state.observationIds,
@@ -383,7 +412,7 @@ async function startViewer(url, previous = null) {
         const integral = operation === "velocity_integral";
         const averaged = operation === "velocity_average";
         let sampleDetails = null;
-        if (averaged || integral) {
+        if (averaged || integral || isProfile(operation)) {
             sampleDetails = index => {
                 const count = data.channel_count[index];
                 const from = data.velocity_start[index].toFixed(6);
@@ -395,11 +424,11 @@ async function startViewer(url, previous = null) {
         }
         return {
             x: scatter ? data.mjd : data.velocity,
-            y: data.amplitude[polarization],
-            error: scatter ? data.rms[polarization] : null,
+            y: scienceArrays.values(data, polarization, operation),
+            error: scatter && !isProfile(operation) ? data.rms[polarization] : null,
             mjd: scatter ? data.mjd : null,
             sampleDetails,
-            valueLabel: integral ? `Integrated flux density (${integralUnit(data)})` : averaged ? "Mean amplitude" : null,
+            valueLabel: isProfile(operation) ? `${profileLabels[operation]} (km/s)` : integral ? `Integrated flux density (${integralUnit(data)})` : averaged ? "Mean amplitude" : null,
             errorLabel: integral ? `Propagated uncertainty (${integralUnit(data)})` : null,
             points: scatter,
             connected: !scatter || connected,
@@ -452,7 +481,7 @@ async function startViewer(url, previous = null) {
         if (integrated) {
             const unit = integralUnit(integrated);
             const label = `Integrated intensity (${unit})`;
-            const trace = diagnosticTrace(integrated, integrated.amplitude[pol], `Integrated · ${pol}`, colors[pol], label, connect);
+            const trace = diagnosticTrace(integrated, scienceArrays.values(integrated, pol), `Integrated · ${pol}`, colors[pol], label, connect);
             if (integrated.channel_count) trace.sampleDetails = index =>
                 `${integrated.channel_count[index]} native channels · ${integrated.velocity_start[index].toFixed(6)} to ${integrated.velocity_end[index].toFixed(6)} km/s`;
             drawDiagnostic(diagnostics.integrated, {...trace, error: integrated.rms[pol], errorLabel: "Integrated uncertainty"}, label);
@@ -532,6 +561,9 @@ async function startViewer(url, previous = null) {
             }, requestSignal);
             if (requestSignal.aborted) return;
             plot.data = data;
+            byId("collect-diagnostics").disabled = !physical;
+            byId("collect-diagnostics").title = physical ? "Use this velocity window and epoch range" :
+                "Use Integrate velocity to collect a physical window";
             document.querySelector('[data-export="integrated"]').disabled = false;
             const epochsLabel = `Epochs ${epochs.firstEpoch}–${epochs.lastEpoch}`;
             if (physical) {
@@ -601,6 +633,7 @@ async function startViewer(url, previous = null) {
 
     // The manager and exports cover the entire collection. Only the plotted dimension changes.
     function lightDimension(curve) {
+        if (isProfile(curve.operation)) return lightPanelGroup(curve).axis;
         return curve.operation === "velocity_integral" ? `Integral (${integralUnit(curve.data)})` : "Amplitude";
     }
 
@@ -788,8 +821,11 @@ async function startViewer(url, previous = null) {
             chart.frame.tooltip.hidden = true;
             chart.selectedTrace = workspace.selectedTrace;
             workspace.node.scientificPlot = chart;
-            const labels = new Set(plotted.map(({data, operation}) => operation === "velocity_integral"
-                ? `Integrated flux density (${integralUnit(data)})` : amplitudeLabel(data)));
+            const labels = new Set(plotted.map(curve => {
+                if (isProfile(curve.operation)) return lightDimension(curve);
+                return curve.operation === "velocity_integral"
+                    ? `Integrated flux density (${integralUnit(curve.data)})` : amplitudeLabel(curve.data);
+            }));
             const title = labels.size > 1 ? "Amplitude (units vary)" : labels.values().next().value || "Amplitude";
             chart.setTraces(traces, {x: scatter ? canvasCalendarTime : canvasVelocity, y: {title}}, legend.checked);
             if (scatter && workspace.drawnGroup !== workspace.group) {
@@ -902,25 +938,30 @@ async function startViewer(url, previous = null) {
     }
 
     const integralOptions = byId("integral-options");
+    on(integralOptions, "change", () => {
+        if (!intervalRequest) intervalStatus.textContent = "";
+    });
     on(openVelocityAverage, "click", () => openInterval(false));
     on(byId("open-velocity-integral"), "click", () => openInterval(true));
 
-    function openInterval(integral) {
+    on(byId("collect-diagnostics"), "click", () => openInterval(true, diagnostics.integrated.data));
+
+    function openInterval(integral, source = null) {
         intervalRequest?.abort();
         intervalForm.reset();
         intervalStatus.textContent = "";
         intervalSubmit.disabled = averageExport.disabled = false;
         integralOptions.hidden = integralOptions.disabled = !integral;
         averageExport.hidden = integral;
-        byId("velocity-average-heading").textContent = integral ? "Add integrated light curve" : "Average over velocity";
+        byId("velocity-average-heading").textContent = integral ? "Add flux and profile light curves" : "Average over velocity";
         if (integral) {
             const {first, last, polarization} = intervalForm.elements;
             const {firstEpoch, lastEpoch} = selectedEpochRange();
             first.max = last.max = state.observationIds.length;
-            first.value = firstEpoch;
-            last.value = lastEpoch;
-            polarization.value = state.polarization;
-            [intervalFrom.value, intervalTo.value] = state.selectionBounds?.y ?? fullSelectionBounds().y;
+            first.value = source?.epoch_range.first_epoch ?? firstEpoch;
+            last.value = source?.epoch_range.last_epoch ?? lastEpoch;
+            polarization.value = source ? diagnosticPol.value : state.polarization;
+            [intervalFrom.value, intervalTo.value] = source?.velocity_bounds ?? state.selectionBounds?.y ?? fullSelectionBounds().y;
             intervalDialog.showModal();
             return;
         }
@@ -951,11 +992,25 @@ async function startViewer(url, previous = null) {
             intervalStatus.textContent = "First epoch must be at or before last epoch.";
             return;
         }
+        const quantities = integral ? new FormData(intervalForm).getAll("quantity") : ["velocity_average"];
+        if (!quantities.length) {
+            intervalStatus.textContent = "Choose at least one quantity.";
+            return;
+        }
         const {endpoint, ...epochs} = integral ? selectedEpochRange(first - 1, last - 1)
             : {endpoint: {}, observationIds: state.observationIds};
         const target = new URL(integral ? state.dataset.integration_url : state.dataset.velocity_average_url, location.href);
-        target.search = new URLSearchParams({...endpoint, ...bounds});
         const polarization = integral ? fields.polarization.value : state.polarization;
+        const profile = quantities.some(isProfile) ? polarization : undefined;
+        const existing = diagnostics.integrated.data;
+        const reuse = integral && existing && !existing.channel_bounds && existing.dataset_id === state.dataset.dataset_id &&
+            existing.revision === state.dataset.revision && existing.epoch_range.first.id === endpoint.first &&
+            existing.epoch_range.last.id === endpoint.last && existing.velocity_bounds[0] === velocityMin &&
+            existing.velocity_bounds[1] === velocityMax;
+        const profileOnly = profile && (reuse || !quantities.includes("velocity_integral"));
+        const resultPol = profileOnly ? undefined : polarization;
+        target.search = new URLSearchParams({...endpoint, ...bounds, ...(profile ? {profile} : {}),
+            ...(profileOnly ? {profile_only: 1} : {result_pol: polarization})});
         const workspace = workspaces.light;
         const generation = workspace.generation;
         const controller = new AbortController();
@@ -965,19 +1020,26 @@ async function startViewer(url, previous = null) {
         intervalSubmit.disabled = averageExport.disabled = true;
         intervalStatus.textContent = integral ? "Integrating native channels…" : "Averaging native channels…";
         try {
-            const data = await scienceArrays.read(target, {
-                kind: integral ? "physical-integrated" : "velocity-average",
+            const data = reuse && !profile ? existing : await scienceArrays.read(target, {
+                kind: profileOnly ? "physical-profile" : integral ? "physical-integrated" : "velocity-average",
+                resultPol, profile,
                 datasetId: state.dataset.dataset_id, revision: state.dataset.revision,
                 ...epochs, velocityMin, velocityMax,
             }, requestSignal);
             if (requestSignal.aborted || !intervalDialog.open || workspace.generation !== generation) return;
-            const name = integral
-                ? `Integral · ${polarization} · [${velocityMin}, ${velocityMax}] km/s · Epochs ${first}–${last}`
-                : `Mean · ${velocityMin} to ${velocityMax} km/s · ${polarization}`;
-            collectCurve(workspace, data, polarization, name, integral ? "velocity_integral" : "velocity_average");
-            const available = integral ? data.amplitude[polarization].reduce((n, v) => n + Number.isFinite(v), 0) : 0;
+            const counts = [];
+            for (const operation of quantities) {
+                const label = profileLabels[operation] ?? "Integral";
+                const name = integral
+                    ? `${label} · ${polarization} · [${velocityMin}, ${velocityMax}] km/s · Epochs ${first}–${last}`
+                    : `Mean · ${velocityMin} to ${velocityMax} km/s · ${polarization}`;
+                const source = reuse && operation === "velocity_integral" ? existing : data;
+                collectCurve(workspace, source, polarization, name, operation);
+                const values = scienceArrays.values(source, polarization, operation);
+                counts.push(`${label} ${values.reduce((n, v) => n + Number.isFinite(v), 0)}/${values.length}`);
+            }
             actionStatus.textContent = integral
-                ? `Integrated light curve added · ${available}/${data.mjd.length} valid epochs. ${data.warnings.join(" ")}`
+                ? `Valid epochs · ${counts.join(" · ")} ${data.warnings.join(" ")}`
                 : data.warnings.join(" ") || "Averaged light curve added.";
             intervalDialog.close();
             renderWorkspace("light");
@@ -1035,12 +1097,20 @@ async function startViewer(url, previous = null) {
         const title = isSpectrum ? "Single Spectrum View" : "Light Curve View";
         actionStatus.textContent = `Adding curve to ${title}…`;
         try {
-            const data = await readArrays(key, isSpectrum ? state.observations.get(selected.id).spectrum_url
+            const preview = plots[key].data;
+            const current = isSpectrum ? preview?.observation.id === selected.id :
+                preview?.requested_velocity === selected.velocity;
+            const data = current ? preview : await readArrays(key, isSpectrum ? state.observations.get(selected.id).spectrum_url
                 : curveEndpoint(selected.velocity), isSpectrum ? selected.id : selected.velocity, request.signal);
             if (signal.aborted || request.signal.aborted || workspace.generation !== generation || data.dataset_id !== selected.datasetId ||
                 data.revision !== selected.revision) return;
             const label = isSpectrum ? `[${state.observations.get(selected.id).ordinal - 1}] ${data.observation.utc}` : previewName("light", data, 4);
-            collectCurve(workspace, data, selected.polarization, `${label} · ${selected.polarization}`,
+            // Never retain a preview's mutable Stokes scratch in a collected trace.
+            const {samples, ...snapshot} = data;
+            const pol = selected.polarization;
+            const values = samples.values(pol);
+            snapshot.amplitude = {[pol]: pol === "I" || pol === "V" ? values.slice() : values};
+            collectCurve(workspace, snapshot, pol, `${label} · ${pol}`,
                 isSpectrum ? "spectrum" : "single_velocity");
             actionStatus.textContent = `Curve added to ${title}.`;
             renderWorkspace(key);
@@ -1212,21 +1282,25 @@ async function startViewer(url, previous = null) {
     async function loadMatrix() {
         const plot = plots.dynamic;
         const endpoint = new URL(state.dataset.dynamic_url, location.href);
-        const polarization = state.polarization;
-        endpoint.searchParams.set("pol", polarization);
+        if (plot.loading) return;
+        plot.loading = true;
+        endpoint.searchParams.set("transport", "circular");
         endpoint.searchParams.set("layout", "native");
-        plot.request?.abort();
         const request = plot.request = new AbortController();
         plot.status.textContent = "Loading…";
         setPlotControls("dynamic", false);
         delete plot.status.dataset.error;
         try {
-            const data = plot.data?.polarization === polarization ? plot.data :
-                cachedMatrix?.polarization === polarization ? cachedMatrix : await scienceArrays.read(endpoint, {
-                kind: "native-map", datasetId: state.dataset.dataset_id, revision: state.dataset.revision,
-                observationIds: state.observationIds, polarization,
+            const packet = nativeMap ?? await scienceArrays.read(endpoint, {
+                kind: "native-map", circular: true, datasetId: state.dataset.dataset_id, revision: state.dataset.revision,
+                observationIds: state.observationIds,
             }, AbortSignal.any([signal, request.signal]));
             if (signal.aborted || request.signal.aborted) return;
+            nativeMap = packet;
+            // Read the latest choice after the shared download completes.
+            const {polarization} = state;
+            const data = {...packet, polarization, amplitude: packet.samples.values(polarization),
+                color_rms: packet.color_rms[polarization]};
             const chart = plot.chart ??= new DynamicSpectrum(plot.node, {
                 amplitudeLabel,
                 context: openMenu,
@@ -1258,29 +1332,27 @@ async function startViewer(url, previous = null) {
                 error: error => failPlot("dynamic", error),
             });
             plot.node.scientificPlot = chart;
-            if (data !== plot.data) {
-                // Keep one previous packet for quick comparison of two polarizations.
-                const old = plot.data;
-                cachedMatrix = old?.amplitude.buffer.byteLength <= 32 * 1024 * 1024 ? old : null;
-                plot.data = data;
+            const initial = !plot.data;
+            plot.data = data;
+            if (initial) {
                 chart.setData(data, {x: canvasCalendarTime, y: canvasVelocity});
                 chart.setGapMask(maskGaps.checked);
                 chart.frame.limits = chart.frame.defaults;
-                if (!old && previous?.range) {
+                if (previous?.range) {
                     chart.frame.setMode(previous.mode);
                     chart.frame.setRange(previous.range);
                     state.epochRange = chart.frame.range.x;
                     state.velocityRange = chart.frame.range.y;
                     previous.range = null;
                 }
-                if (!old) {
-                    fitLinkedPreviews();
-                    for (const key of ["spectrum", "light"]) {
-                        if (plots[key].ready && previous?.previews[key]) {
-                            plots[key].chart.frame.setRange(previous.previews[key]);
-                        }
+                fitLinkedPreviews();
+                for (const key of ["spectrum", "light"]) {
+                    if (plots[key].ready && previous?.previews[key]) {
+                        plots[key].chart.frame.setRange(previous.previews[key]);
                     }
                 }
+            } else {
+                chart.setPolarization(data);
             }
             chart.normalize(colorPalette.value, logColors.checked);
             plot.node.hidden = false;
@@ -1293,7 +1365,9 @@ async function startViewer(url, previous = null) {
             if (state.velocity !== null) resolveSelection();
             updateMarkers();
         } catch (error) {
-            if (!request.signal.aborted) failPlot("dynamic", error);
+            if (!request.signal.aborted && !signal.aborted) failPlot("dynamic", error);
+        } finally {
+            plot.loading = false;
         }
     }
 
@@ -1321,8 +1395,8 @@ async function startViewer(url, previous = null) {
     on(byId("average-epochs"), "click", async () => {
         const {endpoint, ...epochs} = selectedEpochRange();
         const target = new URL(state.dataset.average_url, location.href);
-        target.search = new URLSearchParams(endpoint);
         const polarization = state.polarization;
+        target.search = new URLSearchParams({...endpoint, result_pol: polarization});
         const workspace = workspaces.spectrum;
         const controller = new AbortController();
         const requestSignal = AbortSignal.any([signal, controller.signal]);
@@ -1331,7 +1405,7 @@ async function startViewer(url, previous = null) {
         actionStatus.textContent = `Averaging ${label.toLowerCase()}…`;
         try {
             const data = await scienceArrays.read(target, {
-                kind: "average", datasetId: state.dataset.dataset_id, revision: state.dataset.revision, ...epochs,
+                kind: "average", resultPol: polarization, datasetId: state.dataset.dataset_id, revision: state.dataset.revision, ...epochs,
             }, requestSignal);
             if (requestSignal.aborted) return;
             collectCurve(workspace, data, polarization, `Mean · ${label} · ${polarization}`, "epoch_average");
@@ -1467,6 +1541,7 @@ async function startViewer(url, previous = null) {
         summary.textContent = `${observations.length} observation${observations.length === 1 ? "" : "s"}`;
         byId("observation-series").textContent = `${source} · ${start === end ? start : `${start} – ${end}`}` +
             ` · Amplitude units: ${state.dataset.unit_distribution}`;
+        state.polarization = byId("polarization").value;
         on(byId("polarization"), "change", event => {
             state.polarization = event.target.value;
             recolorPreviews();

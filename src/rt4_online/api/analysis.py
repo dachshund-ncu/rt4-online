@@ -225,14 +225,62 @@ def native_interval(axis, lower, upper):
     return int(np.searchsorted(axis, lower, side="left")), int(np.searchsorted(axis, upper, side="right"))
 
 
-def physical_integration(dataset, start, stop, lower, upper):
+PROFILE_FIELDS = ("velocity_centroid", "fwhm", "peak_velocity")
+
+
+def feature_diagnostics(axis, samples):
+    """Desktop featureDiagnostics on a native slice, including descending axes.
+
+    Accumulate both moments in Desktop order and double precision. SALSA's
+    separately exported integral can round adjacent sums in float32.
+    """
+    peak = None
+    area = moment = 0.
+    for i, (x, y) in enumerate(zip(axis, samples, strict=True)):
+        x, y = float(x), float(y)
+        if isfinite(y) and (peak is None or y > height or (y == height and x < center)):
+            peak, height, center = i, y, x
+        if i:
+            width = abs(x - previous_x)
+            area += width * (previous_y + y) / 2
+            moment += width * (previous_x * previous_y + x * y) / 2
+        previous_x, previous_y = x, y
+
+    centroid = moment / area if area and isfinite(area) else np.nan
+    if not isfinite(centroid):
+        centroid = np.nan
+
+    def crossing(step):
+        half = height / 2
+        for i in range(peak + step, len(axis) if step > 0 else -1, step):
+            value = float(samples[i])
+            if not isfinite(value):
+                break
+            if value == half:
+                return float(axis[i])
+            if value < half:
+                inner = i - step
+                above, v = float(samples[inner]), float(axis[inner])
+                return v + (half - above) / (value - above) * (float(axis[i]) - v)
+        return np.nan
+
+    width = abs(crossing(1) - crossing(-1)) if peak is not None and height > 0 else np.nan
+    return centroid, width if isfinite(width) else np.nan, center if peak is not None else np.nan
+
+
+def physical_integration(dataset, start, stop, lower, upper, *, profile=None, include_flux=True):
     if lower is None or upper is None or not isfinite(lower) or not isfinite(upper) or lower > upper:
         raise ViewerError("invalid_integration", "Choose finite radio velocity bounds in order from low to high.", 400)
     spectra, warnings = physical_series(dataset, start, stop)
     count = len(spectra)
-    samples = np.full((count, 4), np.nan)
+    if profile is not None:
+        if profile not in POLARIZATIONS:
+            raise ViewerError("invalid_polarization", "Choose I, V, LHC or RHC.", 400)
+        features = np.full((count, len(PROFILE_FIELDS)), np.nan)
+    if include_flux:
+        samples = np.full((count, 4), np.nan)
+        weights = np.full(count, np.nan)
     spans = np.full((count, 2), np.nan)
-    weights = np.full(count, np.nan)
     channels = np.zeros(count, dtype=np.float64)
     for index, spectrum in enumerate(spectra):
         axis = spectrum.velocity_table
@@ -240,25 +288,33 @@ def physical_integration(dataset, start, stop, lower, upper):
         channels[index] = end - first
         if first < end:
             spans[index] = axis[first], axis[end - 1]
-        if end - first >= 2:
+            if profile is not None:
+                values = getattr(spectrum, SAMPLE_ARRAYS[profile])
+                features[index] = feature_diagnostics(axis[first:end], values[first:end])
+        if include_flux and end - first >= 2:
             samples[index] = spectrum.get_integrated_flux_density(first, end + 1)[1:]
             weights[index] = trapezoid_noise_weight(axis[first:end])
     amplitude = unit_contract(series_units(spectra))
-    return {
-        "operation": "physical velocity integration",
+    result = {
+        "operation": "physical velocity integration" if include_flux else "profile diagnostics",
         "epoch_range": epoch_range(dataset, start, stop),
         "observation_ids": list(dataset.observation_ids[start:stop]),
         "velocity_bounds": [lower, upper],
-        **PHYSICAL_INTEGRATION,
+        "velocity_bounds_convention": PHYSICAL_INTEGRATION["velocity_bounds_convention"],
         "velocity_start": spans[:, 0],
         "velocity_end": spans[:, 1],
         "channel_count": channels,
-        **dataset.noise_provenance(),
         "mjd": np.asarray([s.mjd for s in spectra], dtype=np.float64),
-        "amplitude": {pol: samples[:, index] for index, pol in enumerate(POLARIZATIONS)},
-        "rms": {pol: values * weights for pol, values in rms_columns(dataset, spectra).items()},
         "amplitude_unit": amplitude,
-        "integrated_unit": integrated_unit(amplitude),
         "warnings": warnings,
         "axes": {"time": TIME, "velocity": NATIVE_VELOCITY},
     }
+    if profile is not None:
+        result.update(profile_pol=profile, profile_unit="km/s", profile=dict(zip(PROFILE_FIELDS, features.T)))
+    if include_flux:
+        result.update(
+            **PHYSICAL_INTEGRATION, **dataset.noise_provenance(), integrated_unit=integrated_unit(amplitude),
+            amplitude={pol: samples[:, index] for index, pol in enumerate(POLARIZATIONS)},
+            rms={pol: values * weights for pol, values in rms_columns(dataset, spectra).items()},
+        )
+    return result

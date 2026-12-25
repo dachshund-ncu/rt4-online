@@ -9,7 +9,7 @@ from sys import float_info
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from ..datasets import ViewerError
-from .analysis import (average_estimate, averaged_spectrum, diagnostic_data, diagnostic_estimate, epoch_slice,
+from .analysis import (PROFILE_FIELDS, average_estimate, averaged_spectrum, diagnostic_data, diagnostic_estimate, epoch_slice,
                        integrated_light_curve, integration_estimate, physical_integration, velocity_average,
                        velocity_average_estimate)
 from .services import POLARIZATIONS, SAMPLE_ARRAYS, native_light_curve, physical_light_curve, series
@@ -27,6 +27,7 @@ LIGHT_FIELDS = {
     "single_velocity": ("velocity",),
     "velocity_average": ("velocity_min", "velocity_max"),
     "velocity_integral": ("first", "last", "velocity_min", "velocity_max"),
+    **{key: ("first", "last", "velocity_min", "velocity_max", "polarization") for key in PROFILE_FIELDS},
 }
 
 
@@ -281,6 +282,29 @@ def diagnostic_table(dataset, start, stop, result, kind, extension, separator, i
     return f"{prefix}_{kind}_vs_time{range_suffix(dataset, start, stop)}.{extension}", output.getvalue()
 
 
+def profile_table(dataset, start, stop, result, operation, extension, separator, include_iso):
+    pol = result["profile_pol"]
+    low, high = result["velocity_bounds"]
+    prefix = filename_label(dataset.export_source_label.replace(" ", ""))
+    suffix = f"{operation}_{pol}_{low!r}_to_{high!r}_epochs_{start + 1}_to_{stop}"
+    output = StringIO()
+    table = writer(output, delimiter="\t" if extension == "txt" else separator, lineterminator="\n")
+    if extension == "txt":
+        output.write("# Desktop featureDiagnostics on inclusive native channel centers. nan marks unavailable values.\n# ")
+    table.writerow((*(["time_in_isoformat"] if include_iso else []), "observation_id", "FITS_filename", "MJD_UTC",
+                    "first_epoch", "last_epoch", "quantity", "polarization", "velocity_convention", "selection_rule",
+                    "velocity_min_km_s", "velocity_max_km_s", "sampled_min_km_s", "sampled_max_km_s",
+                    "native_channel_count", "value_unit", "valid", "uncertainty", "uncertainty_model", operation))
+    for i, spectrum in enumerate(dataset._spectra[start:stop]):
+        value = result["profile"][operation][i]
+        iso = (spectrum.isotime,) if include_iso else ()
+        table.writerow((*iso, result["observation_ids"][i], spectrum.fits_original_fname, float(result["mjd"][i]),
+                        start + 1, stop, operation, pol, "radio_LSRK_SALSA_RT4", "inclusive_native_centers", low, high,
+                        float(result["velocity_start"][i]), float(result["velocity_end"][i]),
+                        int(result["channel_count"][i]), "km/s", int(isfinite(value)), "nan", "unavailable", float(value)))
+    return f"{prefix}_{suffix}.{extension}", output.getvalue()
+
+
 def validate_selection(kind, selection, extension, separator, include_iso):
     if not isinstance(extension, str) or extension not in MIME_TYPES or separator not in (",", ";"):
         raise ViewerError("invalid_export_format", "Choose TXT or CSV and a supported separator.", 400)
@@ -304,13 +328,18 @@ def validate_selection(kind, selection, extension, separator, include_iso):
                 fields = LIGHT_FIELDS["single_velocity" if single else "velocity_average"]
             else:
                 fields = LIGHT_FIELDS["velocity_integral"]
-            bounds = fields[2:] if len(fields) == 4 else fields
+            bounds = fields[2:4] if len(fields) >= 4 else fields
             if (not isinstance(entry, dict) or set(entry) != set(fields) or
                 any(type(entry[key]) is not str for key in fields if key not in bounds) or
                 any(type(entry[key]) not in (int, float) or abs(entry[key]) > float_info.max
                     or not isfinite(entry[key]) for key in bounds)):
                 raise ViewerError("invalid_export_selection", "Select valid observations and finite velocities.", 400)
-            entries.append(tuple(float(entry[key]) if key in bounds else entry[key] for key in fields))
+            values = tuple(float(entry[key]) if key in bounds else entry[key] for key in fields)
+            if "polarization" in fields:
+                if entry["polarization"] not in POLARIZATIONS:
+                    raise ViewerError("invalid_export_selection", "Choose I, V, LHC or RHC.", 400)
+                values += (operation,)
+            entries.append(values)
             continue
         if (kind == "light" and type(entry) is int) or (kind in ("spectrum", "spectrum-preview") and type(entry) is str):
             entries.append(entry)
@@ -337,19 +366,22 @@ def export_estimate(dataset, kind, ids):
         compute = 0
     elif kind == "physical-light":
         rows = []
-        compute = 0
+        compute = retained = 0
         for entry in ids:
             count = len(dataset.observation_ids)
-            if len(entry) == 4:
+            if len(entry) >= 4:
                 start, stop = epoch_slice(dataset, *entry[:2])
                 count = stop - start
                 cost = integration_estimate(dataset.max_channel_count, count)
+                if len(entry) == 6:
+                    retained += count * 192
             elif len(entry) == 2:
                 cost = velocity_average_estimate(dataset.max_channel_count, count)
             else:
                 cost = count * 768
             rows.append(count)
             compute = max(compute, cost)
+        compute += retained
     else:
         rows = []
         compute = 0
@@ -383,7 +415,27 @@ def scientific_export(dataset, kind, selection, extension, separator=",", includ
             for channel in ids:
                 yield channel, light_curve_table(dataset, cube, channel, extension, separator, include_iso, rms)
             return
-        for entry in ids:
+        # Compute siblings once per common window and polarization, retaining
+        # only compact per-epoch results until the last related table.
+        pending = {}
+        last_use = {}
+        profiles = {}
+        flux_windows = set()
+
+        def window_key(entry):
+            return entry[:5] if len(entry) == 6 else (*entry, profiles.get(entry))
+
+        if kind == "physical-light":
+            for entry in ids:
+                if len(entry) == 6:
+                    profiles.setdefault(entry[:4], entry[4])
+            for i, entry in enumerate(ids):
+                if len(entry) >= 4:
+                    key = window_key(entry)
+                    last_use[key] = i
+                    if len(entry) == 4:
+                        flux_windows.add(key)
+        for i, entry in enumerate(ids):
             if kind == "physical-light" and len(entry) < 4:
                 result = physical_light_curve(dataset, entry[0]) if len(entry) == 1 else velocity_average(dataset, *entry)
                 yield entry, physical_table(dataset, 0, len(dataset.observation_ids), result, extension, separator, include_iso)
@@ -397,8 +449,17 @@ def scientific_export(dataset, kind, selection, extension, separator=",", includ
             elif kind == "integrated":
                 yield entry, integrated_table(dataset, start, stop, *entry[2:], extension, separator, include_iso)
             elif kind in ("physical-integrated", "physical-light"):
-                result = physical_integration(dataset, start, stop, *entry[2:])
-                yield entry, physical_table(dataset, start, stop, result, extension, separator, include_iso)
+                key = window_key(entry)
+                result = pending.pop(key, None)
+                if result is None:
+                    result = physical_integration(dataset, start, stop, *entry[2:4], profile=key[4],
+                                                  include_flux=key[4] is None or key in flux_windows)
+                if last_use.get(key, i) > i:
+                    pending[key] = result
+                if len(entry) == 6:
+                    yield entry, profile_table(dataset, start, stop, result, entry[5], extension, separator, include_iso)
+                else:
+                    yield entry, physical_table(dataset, start, stop, result, extension, separator, include_iso)
             else:
                 result = diagnostic_data(dataset, start, stop)
                 for table in ("rms", "tsys") if kind == "diagnostics" else (kind,):

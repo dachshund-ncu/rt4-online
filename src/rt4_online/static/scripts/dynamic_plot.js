@@ -121,6 +121,17 @@ class DynamicSpectrum {
         this.frame.setDefaults({x: [this.xEdges[0], this.xEdges.at(-1)], y: [minimum, maximum]}, labels);
     }
 
+    setPolarization(data) {
+        this.data = data;
+        if (this.gpu) {
+            try {
+                this.upload();
+            } catch (error) {
+                this.fallback(error.message);
+            }
+        }
+    }
+
     setGapMask(enabled) {
         this.time = plotGeometry.temporalCoverage(this.x, enabled ? 30 : Infinity);
         this.lookup = null;
@@ -147,11 +158,13 @@ class DynamicSpectrum {
     normalize(palette, logarithmic) {
         const region = this.region();
         const key = region?.rows.join(":") ?? null;
-        if (this.statistics?.key !== key) {
-            this.statistics = {key, values: this.colorStatistics(region?.rows)};
-        }
+        // Retain at most four scalar summaries for one set of visible bins.
+        if (this.statistics?.key !== key) this.statistics = {key, byPol: new Map()};
+        const {byPol} = this.statistics;
+        const pol = this.data.polarization;
+        if (!byPol.has(pol)) byPol.set(pol, this.colorStatistics(region?.rows));
         this.color = {
-            bounds: dynamicColorScale.bounds(this.statistics.values, logarithmic),
+            bounds: dynamicColorScale.bounds(byPol.get(pol), logarithmic),
             palette: dynamicColorScale.palettes[palette], logarithmic,
         };
         this.frame.schedule();
@@ -392,7 +405,7 @@ class DynamicSpectrum {
         this.graphics.width = this.graphics.height = 1;
         if (this.canvas2d) this.canvas2d.width = this.canvas2d.height = 1;
         gl?.getExtension("WEBGL_lose_context")?.loseContext();
-        this.data = this.image = this.lookup = this.scratch = this.gpu = null;
-        this.x = this.y = this.xEdges = this.yEdges = null;
+        this.data = this.image = this.lookup = this.statistics = this.scratch = this.gpu = null;
+        this.rows = this.time = this.x = this.y = this.xEdges = this.yEdges = null;
     }
 }

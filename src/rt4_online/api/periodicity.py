@@ -12,7 +12,7 @@ from ncu_salsa_rt4.time_series_analysis import (
 )
 
 from ..datasets import ViewerError
-from .analysis import PHYSICAL_INTEGRATION, epoch_slice, integrated_unit, native_interval
+from .analysis import PHYSICAL_INTEGRATION, PROFILE_FIELDS, epoch_slice, integrated_unit, native_interval
 from .services import POLARIZATIONS, physical_series
 from .units import series_units, unit_contract
 
@@ -48,15 +48,17 @@ def trace_snapshot(dataset, body):
     """Use the submitted scalar samples and RMS, checking membership against the revision."""
     operation = body.get("source_type")
     integral = operation == "velocity_integral"
+    profile = operation in PROFILE_FIELDS
+    ranged = integral or profile
     start, stop = 0, len(dataset.observation_ids)
-    if integral:
+    if ranged:
         interval = body.get("observation_range")
         if (not isinstance(interval, dict) or set(interval) != {"first", "last"} or
                 not all(isinstance(value, str) for value in interval.values())):
-            raise ViewerError("invalid_periodicity", "Specify the integrated trace's observation range.", 400)
+            raise ViewerError("invalid_periodicity", "Specify the profile or integrated trace's observation range.", 400)
         start, stop = epoch_slice(dataset, interval["first"], interval["last"])
     elif "observation_range" in body:
-        raise ViewerError("invalid_periodicity", "Only integrated traces support observation subsets.", 400)
+        raise ViewerError("invalid_periodicity", "Only profiles and integrated traces support observation subsets.", 400)
     ids = dataset.observation_ids[start:stop]
     if body.get("observation_ids") != list(ids):
         raise ViewerError("invalid_periodicity", "The trace observations differ from this dataset revision.", 400)
@@ -76,25 +78,36 @@ def trace_snapshot(dataset, body):
     expected = "single_velocity" if single else "velocity_average"
     if "source_type" not in body:
         operation = expected
-    elif operation != expected and not (integral and not single):
+    elif operation != expected and not (ranged and not single):
         raise ViewerError("invalid_periodicity", "The operation and velocity selection disagree.", 400)
     if not single and selection["velocity_min"] > selection["velocity_max"]:
         raise ViewerError("invalid_periodicity", "Trace velocity bounds must be ordered.", 400)
     amplitude = unit_contract(series_units(spectra))
-    unit = integrated_unit(amplitude) if integral else amplitude["unit"]
+    unit = "km/s" if profile else integrated_unit(amplitude) if integral else amplitude["unit"]
     if (integral and "unit" not in body) or body.get("unit") != unit:
         raise ViewerError("invalid_periodicity", "The trace unit differs from this dataset revision.", 400)
     values = scalar_array(body.get("amplitude"), len(ids))
     errors = scalar_array(body.get("rms"), len(ids))
-    if integral:
+    if profile and (np.isfinite(errors).any() or body.get("weighted") or body.get("calibration")):
+        raise ViewerError("invalid_periodicity", "Profile diagnostics require unavailable errors and unweighted analysis.", 400)
+    if ranged:
         # Check coverage without recomputing the collected values or their uncertainties.
         for i, spectrum in enumerate(spectra):
             first, end = native_interval(spectrum.velocity_table, selection["velocity_min"], selection["velocity_max"])
-            if end - first < 2 and (isfinite(values[i]) or isfinite(errors[i])):
+            if profile:
+                if not isfinite(values[i]):
+                    continue
+                required = {"peak_velocity": 1, "velocity_centroid": 2, "fwhm": 3}[operation]
+                axis = spectrum.velocity_table[first:end]
+                if (len(axis) < required or
+                    operation == "peak_velocity" and values[i] not in axis or
+                    operation == "fwhm" and not 0 <= values[i] <= axis[-1] - axis[0]):
+                    raise ViewerError("invalid_periodicity", "Profile measurement outside native coverage.", 400)
+            elif end - first < 2 and (isfinite(values[i]) or isfinite(errors[i])):
                 raise ViewerError("invalid_periodicity", "An integral and its uncertainty must be unavailable "
                                   "where fewer than two native channel centers were selected.", 400)
     source = TimeSeries.from_arrays(times, values, errors, polarization=pol, unit=unit,
-                                    label=label, uncertainty_model="stored_trace_rms")
+                                    label=label, uncertainty_model="unavailable" if profile else "stored_trace_rms")
     return TraceSnapshot(source, ids, {
         "curve_label": label, "polarization": pol, "amplitude_unit": unit,
         "unit_warnings": warnings,
@@ -103,7 +116,10 @@ def trace_snapshot(dataset, body):
             "last_epoch": stop, "spectral_amplitude_unit": amplitude, "integrated_unit": unit} if integral else {}),
         "velocity_unit": "km/s", "velocity_convention": "radio LSRK", "time_scale": "UTC MJD",
         "uncertainty_model": source.uncertainty_model,
-        **dataset.noise_provenance(salsa=single),
+        **({"observation_range": interval, "first_epoch": start + 1, "last_epoch": stop,
+            "velocity_bounds_convention": PHYSICAL_INTEGRATION["velocity_bounds_convention"],
+            "spectral_amplitude_unit": amplitude, "profile_method": "Desktop featureDiagnostics"}
+           if profile else dataset.noise_provenance(salsa=single)),
     })
 
 
@@ -116,7 +132,7 @@ def prepare(source, *, weighted=True, calibration=False, fraction=.1):
 
 def defaults(snapshot):
     try:
-        prepared = prepare(snapshot.source)
+        prepared = prepare(snapshot.source, weighted=snapshot.provenance["source_type"] not in PROFILE_FIELDS)
         bounds = suggested_periods(prepared)
     except ValueError:
         # Desktop retains these editable initial values when its recommendation is unavailable.
@@ -128,6 +144,8 @@ def search_grid(snapshot, options):
     weighted, calibration = options.get("weighted"), options.get("calibration")
     if type(weighted) is not bool or type(calibration) is not bool:
         raise ViewerError("invalid_periodicity", "Choose weighting and whether to include relative calibration.", 400)
+    if snapshot.provenance["source_type"] in PROFILE_FIELDS and (weighted or calibration):
+        raise ViewerError("invalid_periodicity", "Profile measurements have no weighting or relative calibration.", 400)
     fraction = number(options.get("calibration_fraction"), "Calibration uncertainty must be finite and nonnegative.")
     low = number(options.get("minimum_period_days"), "Enter a finite minimum period in days.")
     high = number(options.get("maximum_period_days"), "Enter a finite maximum period in days.")

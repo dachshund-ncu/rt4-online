@@ -93,7 +93,7 @@
                         </details>
                         <button id="average-epochs" type="button" class="control" disabled>Average epochs</button>
                         <button id="open-velocity-average" class="control" type="button" aria-haspopup="dialog" disabled>Average over velocity…</button>
-                        <button id="open-velocity-integral" class="control" type="button" aria-haspopup="dialog" disabled>Add integrated light curve…</button>
+                        <button id="open-velocity-integral" class="control" type="button" aria-haspopup="dialog" disabled>Add flux &amp; profile curves…</button>
                         <button id="integrate-velocity" type="button" class="control" title="Integrate each observation over native channel centers inside the selected velocity bounds, including the endpoints" disabled>Integrate velocity</button>
                         <button id="integrate-interval" type="button" class="control" title="On compatible grids, integrate the channels strictly inside the reference channel bounds" disabled>Integrate reference channels</button>
                         <span id="scientific-range" class="muted text-xs" role="status"></span>
@@ -175,6 +175,7 @@
                         <section class="plot-panel">
                             <div class="section-bar preview-toolbar">
                                 <h3>Integrated Light Curve</h3>
+                                <button id="collect-diagnostics" class="control" type="button" aria-haspopup="dialog" disabled>Add flux &amp; profile curves…</button>
                                 <button class="control" data-export="integrated" type="button" disabled>Export…</button>
                             </div>
                             <p id="integration-range" class="plot-status" role="status">Use an integration action in Dynamic Spectrum.</p>
@@ -239,7 +240,13 @@
                         <option>I</option><option>V</option><option>LHC</option><option>RHC</option>
                     </select></label>
                 </div>
-                <p class="muted">Integrate over native channel centers inside the interval. At least two centers are required per epoch.</p>
+                <div class="flex flex-wrap items-center gap-3 mt-3">
+                    <label><input name="quantity" type="checkbox" value="velocity_integral" checked> Integrated flux density</label>
+                    <label><input name="quantity" type="checkbox" value="velocity_centroid"> Velocity centroid</label>
+                    <label><input name="quantity" type="checkbox" value="fwhm"> FWHM</label>
+                    <label><input name="quantity" type="checkbox" value="peak_velocity"> Peak velocity</label>
+                </div>
+                <p class="muted mt-3">Uses native channel centers within the window. Flux and centroid require at least two centers. Blended components can shift the centroid and width, and the dominant peak can switch components.</p>
             </fieldset>
             <p id="velocity-average-status" class="plot-status" role="status"></p>
             <div class="flex justify-end gap-2 mt-3">

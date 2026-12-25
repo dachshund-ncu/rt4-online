@@ -357,8 +357,11 @@ def smoke(browser, url, screenshots, bad_file):
         pol.value = 'V';
         pol.dispatchEvent(new Event('change'));
     """)
-    browser.until("return performance.getEntriesByType('resource').some(e => e.name.includes('pol=V')) && !document.querySelector('#dynamic-status').textContent.startsWith('Loading')",
-                  "Changing polarization did not complete")
+    browser.until("""
+        const maps = performance.getEntriesByType('resource').filter(e => e.name.includes('/dynamic-spectrum'));
+        return maps.length === 1 && maps[0].name.includes('transport=circular') &&
+            document.querySelector('#dynamic-spectrum-chart').scientificPlot.data.polarization === 'V';
+    """, "Polarization did not switch locally")
     assert_selected_sample(browser, "V", 1)
     browser.heatmap_click(column=3, channel=1245, button=2)
     browser.click('#dynamic-menu [data-add="spectrum"]')

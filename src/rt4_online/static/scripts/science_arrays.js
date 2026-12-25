@@ -3,6 +3,7 @@
 const scienceArrays = (() => {
     const mediaType = "application/vnd.rt4.arrays";
     const polarizations = ["I", "V", "LHC", "RHC"];
+    const profileLabels = {velocity_centroid: "Velocity centroid", fwhm: "FWHM", peak_velocity: "Peak velocity"};
     const amplitudes = polarizations.map(pol => `amplitude.${pol}`);
     const errors = polarizations.map(pol => `rms.${pol}`);
     const cycleFields = ["cycle_index", "cycle_min", "cycle_max", "cycle_range", "cycle_count",
@@ -17,6 +18,7 @@ const scienceArrays = (() => {
         average: ["velocity", ...amplitudes, ...errors],
         diagnostics: ["mjd", ...errors, "tsys"],
         integrated: ["mjd", ...amplitudes, ...errors, "velocity_start", "velocity_end"],
+        "physical-profile": ["mjd", "velocity_start", "velocity_end", "channel_count"],
         "physical-integrated": ["mjd", ...amplitudes, ...errors, "velocity_start", "velocity_end", "channel_count"],
         "periodicity-search": ["frequency", "period", "power", "fap", "ordinary_window", "weighted_window",
             "used_index", "effective_uncertainty", "weight"],
@@ -26,6 +28,59 @@ const scienceArrays = (() => {
     const align = (offset, bytes) => Math.ceil(offset / bytes) * bytes;
     const object = value => Boolean(value && typeof value === "object" && !Array.isArray(value));
     const invalid = () => new Error("The scientific array response is invalid. Reload the workspace to retry.");
+
+    // One owner per packet. Circular arrays are borrowed views. Only the
+    // renderer borrows the mutable full-map scratch across polarization changes.
+    function circularSamples({LHC, RHC}, precision, counts) {
+        const offsets = new Uint32Array(precision.length + 1);
+        for (let i = 0; i < precision.length; i++) offsets[i + 1] = offsets[i] + (counts?.[i] ?? 1);
+        if (!precision.every(n => n === 4 || n === 8) || offsets.at(-1) !== LHC.length ||
+            LHC.length !== RHC.length || (precision.includes(8) && LHC instanceof Float32Array &&
+                RHC instanceof Float32Array)) throw invalid();
+        const Type = precision.includes(8) ? Float64Array : Float32Array;
+        const direct = pol => pol === "LHC" ? LHC : pol === "RHC" ? RHC : null;
+        let buffer, current;
+
+        function stokes(pol, i, narrow) {
+            const pair = pol === "I" ? LHC[i] + RHC[i] : RHC[i] - LHC[i];
+            // NumPy rounds the pair before division, including overflow and subnormals.
+            return narrow ? Math.fround(Math.fround(pair) / 2) : pair / 2;
+        }
+
+        function fill(out, start, end, pol, row) {
+            const narrow = precision[row] === 4;
+            for (let i = start, j = 0; i < end; i++, j++) out[j] = stokes(pol, i, narrow);
+            return out;
+        }
+
+        function row(pol, index, first = 0, stop = offsets[index + 1] - offsets[index]) {
+            const start = offsets[index] + first, end = offsets[index] + stop;
+            return direct(pol)?.subarray(start, end) ?? fill(new Type(end - start), start, end, pol, index);
+        }
+
+        function values(pol) {
+            if (!polarizations.includes(pol)) throw invalid();
+            if (direct(pol)) return direct(pol);
+            if (current !== pol) {
+                buffer ??= new Type(LHC.length);
+                for (let i = 0; i < precision.length; i++) {
+                    const start = offsets[i], end = offsets[i + 1];
+                    if (end === start + 1) buffer[start] = stokes(pol, start, precision[i] === 4);
+                    else fill(buffer.subarray(start, end), start, end, pol, i);
+                }
+                current = pol;
+            }
+            return buffer;
+        }
+
+        return {row, values, offsets,
+            at(pol, index, channel = 0) {
+                const i = offsets[index] + channel;
+                return direct(pol)?.[i] ?? stokes(pol, i, precision[index] === 4);
+            },
+            get derivedBytes() { return buffer?.byteLength ?? 0; },
+        };
+    }
 
     function checkIntegralSamples(data) {
         const [lower, upper] = data.velocity_bounds;
@@ -37,8 +92,14 @@ const scienceArrays = (() => {
             } else if (!(lower <= start && end <= upper && (count === 1 ? start === end : start < end))) {
                 throw invalid();
             }
-            if (count < 2 && polarizations.some(pol =>
-                Number.isFinite(data.amplitude[pol][i]) || Number.isFinite(data.rms[pol][i]))) throw invalid();
+            if (count < 2 && data.amplitude && [...Object.values(data.amplitude), ...Object.values(data.rms)].some(
+                values => Number.isFinite(values[i]))) throw invalid();
+            if (data.profile) {
+                const {velocity_centroid, peak_velocity, fwhm} = data.profile;
+                if ((count < 2 && Number.isFinite(velocity_centroid[i])) ||
+                    (Number.isFinite(peak_velocity[i]) && !(start <= peak_velocity[i] && peak_velocity[i] <= end)) ||
+                    (Number.isFinite(fwhm[i]) && (count < 3 || fwhm[i] < 0 || fwhm[i] > end - start))) throw invalid();
+            }
         }
     }
 
@@ -54,6 +115,13 @@ const scienceArrays = (() => {
              p.observation_range?.first !== source.observation_range.first ||
              p.observation_range?.last !== source.observation_range.last)) throw invalid();
 
+        if (Object.hasOwn(profileLabels, source.source_type) &&
+            (p.amplitude_unit !== "km/s" || p.uncertainty_model !== "unavailable" ||
+             p.observation_range?.first !== source.observation_range.first ||
+             p.observation_range?.last !== source.observation_range.last ||
+             data.settings?.weighted !== false || data.settings?.calibration ||
+             data.effective_uncertainty.some(Number.isFinite))) throw invalid();
+
         // Folded samples and exclusions both index the collected slice, including its missing rows.
         const seen = new Uint8Array(data.observation_ids.length);
         function claim(index) {
@@ -65,6 +133,9 @@ const scienceArrays = (() => {
     }
 
     function checkFold(data, expected) {
+        if (Object.hasOwn(profileLabels, expected.source?.source_type) && expected.normalize &&
+            [data.normalized_stored_uncertainty, data.normalized_effective_uncertainty].some(
+                array => array.some(Number.isFinite))) throw invalid();
         if (data.phase.some(x => !(x >= 0 && x < 1))) throw invalid();
         const summary = data.cycle_summary;
         if (!expected.normalize) {
@@ -116,8 +187,16 @@ const scienceArrays = (() => {
         } catch {
             throw invalid();
         }
-        const names = expected.kind === "periodicity-fold" && expected.normalize
+        let names = expected.kind === "periodicity-fold" && expected.normalize
             ? fields[expected.kind].concat(cycleFields) : fields[expected.kind];
+        const {circular, resultPol, profile} = expected;
+        if (circular) {
+            names = expected.kind === "native-map" ? ["velocity", "mjd", "amplitude.LHC", "amplitude.RHC",
+                ...polarizations.map(pol => `color_rms.${pol}`), ...errors]
+                : names.filter(name => !["amplitude.I", "amplitude.V"].includes(name));
+        }
+        if (resultPol) names = names.filter(name => !amplitudes.includes(name) || name === `amplitude.${resultPol}`);
+        if (profile) names = names.concat(Object.keys(profileLabels).map(key => `profile.${key}`));
         if (!names || !object(packet) || packet.version !== 1 || packet.kind !== expected.kind ||
             packet.byte_order !== "little" || packet.layout !== "C" || packet.missing !== "nonfinite" ||
             !object(packet.data) || !Array.isArray(packet.arrays) || packet.arrays.length !== names.length) throw invalid();
@@ -125,6 +204,9 @@ const scienceArrays = (() => {
             throw new Error("The dataset changed. Reload the workspace to retrieve its current data.");
         }
         const data = packet.data;
+        if (data.transport !== (circular ? "circular" : undefined) || data.result_pol !== resultPol ||
+            data.profile_pol !== profile || (profile && data.profile_unit !== "km/s") ||
+            Object.hasOwn(data, "profile") || Object.hasOwn(data, "samples")) throw invalid();
         const plans = [];
         let cursor = 0;
         for (const [index, entry] of packet.arrays.entries()) {
@@ -149,7 +231,7 @@ const scienceArrays = (() => {
         if (packet.kind !== "spectrum" && (!Array.isArray(data.observation_ids) ||
             data.observation_ids.length !== epochs.length ||
             !data.observation_ids.every((id, i) => id === epochs[i]))) throw invalid();
-        if (["average", "diagnostics", "integrated", "physical-integrated"].includes(packet.kind) &&
+        if (["average", "diagnostics", "integrated", "physical-integrated", "physical-profile"].includes(packet.kind) &&
             (data.epoch_range?.first?.id !== epochs[0] || data.epoch_range?.last?.id !== epochs.at(-1) ||
                 data.epoch_range?.first_epoch !== expected.firstEpoch || data.epoch_range?.last_epoch !== expected.lastEpoch)) throw invalid();
         if (packet.kind === "dynamic") {
@@ -160,7 +242,8 @@ const scienceArrays = (() => {
                 data.dimensions[1] !== "observation") throw invalid();
         } else if (packet.kind === "native-map") {
             if (data.polarization !== expected.polarization || plans[1].length !== epochs.length ||
-                plans[2].length !== plans[0].length || plans[3].length !== epochs.length ||
+                plans.slice(2, circular ? 4 : 3).some(plan => plan.length !== plans[0].length) ||
+                plans.slice(circular ? 4 : 3).some(plan => plan.length !== epochs.length) ||
                 !Array.isArray(data.channel_counts) || data.channel_counts.length !== epochs.length ||
                 !data.channel_counts.every(count => Number.isSafeInteger(count) && count > 0) ||
                 data.channel_counts.reduce((total, count) => total + count, 0) !== plans[0].length) throw invalid();
@@ -168,15 +251,14 @@ const scienceArrays = (() => {
             if (data.observation?.id !== expected.observationId ||
                 plans.some(plan => plan.length !== plans[0].length)) throw invalid();
         } else if (packet.kind === "average") {
-            if (plans.slice(0, 5).some(plan => plan.length !== plans[0].length) ||
-                plans.slice(5).some(plan => plan.length !== 1)) throw invalid();
+            if (plans.some(plan => plan.length !== (plan.group === "rms" ? 1 : plans[0].length))) throw invalid();
         } else if (packet.kind === "diagnostics") {
             if (plans.some(plan => plan.length !== epochs.length)) throw invalid();
         } else if (packet.kind === "integrated") {
             if (data.channel_bounds?.[0] !== expected.lower || data.channel_bounds?.[1] !== expected.upper ||
                 data.sampled_channels?.[0] !== expected.lower + 1 || data.sampled_channels?.[1] !== expected.upper - 1 ||
                 plans.some(plan => plan.length !== epochs.length)) throw invalid();
-        } else if (packet.kind === "physical-integrated" || packet.kind === "velocity-average") {
+        } else if (["physical-integrated", "physical-profile", "velocity-average"].includes(packet.kind)) {
             if (!Array.isArray(data.velocity_bounds) || data.velocity_bounds.length !== 2 ||
                 data.velocity_bounds[0] !== expected.velocityMin || data.velocity_bounds[1] !== expected.velocityMax ||
                 data.velocity_bounds_convention !== "inclusive native channel centers" ||
@@ -186,6 +268,8 @@ const scienceArrays = (() => {
                 if ((unit !== null && typeof unit !== "string") ||
                     data.integrated_unit !== (unit ? `${unit} km/s` : null) ||
                     data.operation !== "physical velocity integration" || !data.integration_method) throw invalid();
+            } else if (packet.kind === "physical-profile") {
+                if (!profile || data.operation !== "profile diagnostics" || data.rms || data.amplitude) throw invalid();
             } else if (data.operation !== "average over velocity") throw invalid();
         } else if (packet.kind === "physical-light") {
             if (data.requested_velocity !== expected.velocity || plans.some(plan => plan.length !== epochs.length)) throw invalid();
@@ -221,7 +305,13 @@ const scienceArrays = (() => {
                 data[group] = values;
             }
         }
-        if (packet.kind === "physical-integrated") checkIntegralSamples(data);
+        if (circular) {
+            const spectrum = packet.kind === "spectrum";
+            if (!Array.isArray(data.stokes_bytes) || data.stokes_bytes.length !== (spectrum ? 1 : epochs.length))
+                throw invalid();
+            data.samples = circularSamples(data.amplitude, data.stokes_bytes, spectrum ? [data.velocity.length] : data.channel_counts);
+        }
+        if (["physical-integrated", "physical-profile"].includes(packet.kind)) checkIntegralSamples(data);
         if (packet.kind === "periodicity-fold") checkFold(data, expected);
         if (packet.kind === "periodicity-search") checkSearch(data, expected);
         return {...data, dataset_id: packet.dataset_id, revision: packet.revision};
@@ -239,5 +329,10 @@ const scienceArrays = (() => {
         return decode(packet, expected);
     }
 
-    return {read, decode};
+    function values(data, pol, operation) {
+        if (Object.hasOwn(profileLabels, operation)) return data.profile[operation];
+        return data.samples ? data.samples.values(pol) : data.amplitude[pol];
+    }
+
+    return {read, decode, values, circularSamples, profileLabels};
 })();

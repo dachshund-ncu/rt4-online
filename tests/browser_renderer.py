@@ -258,29 +258,45 @@ def verify_lifecycle(browser):
 
     requests = "return performance.getEntriesByType('resource').filter(e => e.name.includes('dynamic-spectrum')).length"
     initial = browser.js(requests)
-    switch("V")
-    wait_pol("V")
-    assert browser.js(requests) == initial + 1
-    switch("I")
-    wait_pol("I")
-    assert browser.js(requests) == initial + 1
     browser.js("""
-        const script = document.createElement('script');
-        script.textContent = `
-            const requestMatrix = window.fetch.bind(window);
-            window.fetch = async (target, options) => {
-                if (!String(target).includes('pol=LHC')) return requestMatrix(target, options);
-                const response = await requestMatrix(target, {...options, signal:undefined});
-                await new Promise(resolve => { window.releaseMatrix = resolve; });
-                window.lateMatrixDelivered = true;
-                return response;
-            };
-        `;
-        document.head.append(script);
+        const p = document.querySelector('#dynamic-spectrum-chart').scientificPlot;
+        window.stokesBuffer = p.data.amplitude;
+        window.layers = [...p.frame.node.querySelectorAll("canvas")];
+        window.listenerAdds = 0;
+        const original = EventTarget.prototype.addEventListener;
+        EventTarget.prototype.addEventListener = function (...args) {
+            if (this === window || this === document || layers.includes(this)) window.listenerAdds++;
+            return original.apply(this, args);
+        };
+        window.stopMonitoring = () => EventTarget.prototype.addEventListener = original;
     """)
-    switch("LHC")
+    for pol in ["V", "LHC", "RHC", "I"] * 3:
+        switch(pol)
+        wait_pol(pol)
+    assert browser.js(requests) == initial == 1
+    assert browser.js("""
+        stopMonitoring();
+        const p = document.querySelector('#dynamic-spectrum-chart').scientificPlot;
+        return p.data.amplitude === stokesBuffer && !listenerAdds && layers.every(c => c.isConnected) &&
+            p.frame.node.querySelectorAll("canvas").length === layers.length;
+    """)
+    # Supersede an in-flight map, then deliver its bytes after the new map.
+    browser.js("""
+        const requestMatrix = window.fetch.bind(window);
+        window.fetch = async (target, options) => {
+            if (!String(target).includes('dynamic-spectrum') || window.releaseMatrix) return requestMatrix(target, options);
+            const response = await requestMatrix(target, {...options, signal:undefined});
+            await new Promise(resolve => { window.releaseMatrix = resolve; });
+            window.lateMatrixDelivered = true;
+            return response;
+        };
+        window.reopen = () => document.dispatchEvent(new CustomEvent("flag-revision",
+            {detail:{dataset_url:document.getElementById("viewer").dataset.datasetUrl}}));
+        reopen();
+    """)
     browser.until("return !!window.releaseMatrix", "Delayed matrix request did not reach the server")
     switch("RHC")
+    browser.js("reopen()")
     wait_pol("RHC")
     browser.js("window.releaseMatrix()")
     browser.until("return window.lateMatrixDelivered", "Delayed response was never delivered")

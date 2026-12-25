@@ -856,6 +856,7 @@ def main():
     parser.add_argument("--observations", type=Path, help="Run integrated workflow on a monitoring directory")
     parser.add_argument("--screenshots", type=Path)
     parser.add_argument("--panels", type=Path, help="Exercise multi-panel figures and save artifacts here")
+    parser.add_argument("--profiles", type=Path, help="Run the Cep A profile workflow and save figures here")
     parser.add_argument("--dpr", type=float)
     args = parser.parse_args()
     if args.panels:
@@ -908,7 +909,11 @@ user_pref("pdfjs.disabled", true);
                         upload(browser, paths)
                     else:
                         verify(browser, downloads, paths, args.screenshots)
-                    verify_integrals(browser, downloads, paths, genuine=bool(args.observations), panels=args.panels)
+                    if args.profiles:
+                        from browser_profiles import verify_profiles
+                        verify_profiles(browser, downloads, args.profiles)
+                    else:
+                        verify_integrals(browser, downloads, paths, genuine=bool(args.observations), panels=args.panels)
                     browser.command("WebDriver:DeleteSession")
         assert hashes(before) == before
 

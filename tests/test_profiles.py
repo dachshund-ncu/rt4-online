@@ -1,0 +1,225 @@
+"""Contracts for circular transport, signed profile diagnostics and profile snapshots."""
+from csv import DictReader
+from io import BytesIO, StringIO
+from zipfile import ZipFile
+
+import numpy as np
+import pytest
+
+from rt4_online import create_app
+from rt4_online.api import analysis
+from rt4_online.api.analysis import PROFILE_FIELDS, feature_diagnostics, physical_integration
+from rt4_online.api.services import SAMPLE_ARRAYS
+from rt4_online.datasets import Dataset
+from science_response import decode
+from test_analysis import bounds, manifest
+from test_integral_collection import native_dataset
+from test_periodicity import search_request, series, session_headers
+from test_viewer import SAMPLES
+
+
+@pytest.mark.parametrize("values,expected", [
+    ([0, 2, 4, 1, 0], [13/7, 5/3, 2]),
+    ([0, -1, 4, 0, 0], [7/3, .9, 2]),
+    ([2, 2, 2], [1, np.nan, 0]),
+    ([0, 0, 0], [np.nan, np.nan, 0]),
+    ([-1, 0, 1], [np.nan, np.nan, 2]),
+    ([-4, -2, -4], [1, np.nan, 1]),
+    ([0, 4, 3, 4, 0], [2, 3, 1]),
+    ([0, 2, 2, 4, 2, 2, 0], [3, 2, 3]),
+    ([0, 4, 3], [14/11, np.nan, 1]),
+    ([0, np.nan, 4, 0], [np.nan, np.nan, 2]),
+    ([np.nan, 0, 4, 0], [np.nan, 1, 2]),
+    ([np.inf, -1, -2], [np.nan, np.nan, 1]),
+    ([np.nan, np.nan], [np.nan, np.nan, np.nan]),
+    ([0], [np.nan, np.nan, 0]),
+    ([], [np.nan, np.nan, np.nan]),
+])
+def test_desktop_profiles(values, expected):
+    for step in (1, -1):
+        axis = np.arange(len(values))[::step]
+        np.testing.assert_allclose(feature_diagnostics(axis, values[::step]), expected, atol=1e-14)
+
+
+def test_native_profiles_and_circular_sign(monkeypatch):
+    data = native_dataset(SAMPLES[0], [range(5), [0, 1, 4], [4, 5, 6], [5, 6], range(5)])
+    monkeypatch.setattr(Dataset, "desktop_noise", lambda *_: 1.)
+    s, irregular, _, _, reference = data._spectra
+    reference.i_tab = np.array([0, 2, 4, 1, 0], dtype=np.float32)
+    irregular.v_tab = np.array([0, 2, 0])
+    s.lhc_tab = np.array([0, 20, 2, 0, 0], dtype=np.float32)
+    s.rhc_tab = np.array([0, 18, 10, 0, 0], dtype=np.float32)
+    s.v_tab = (s.rhc_tab - s.lhc_tab) / 2
+    for pol in ("LHC", "RHC"):
+        part = physical_integration(data, 0, 1, 0., 4., profile=pol)
+        assert part["profile"]["peak_velocity"][0] == 1
+    result = physical_integration(data, 0, 4, 0., 4., profile="V")
+    np.testing.assert_equal(result["channel_count"], [5, 3, 1, 0])
+    np.testing.assert_equal(result["amplitude"]["V"], [3, 4, np.nan, np.nan])
+    np.testing.assert_allclose(result["profile"]["velocity_centroid"], [7/3, 1, np.nan, np.nan])
+    np.testing.assert_allclose(result["profile"]["fwhm"], [.9, 2, np.nan, np.nan])
+    np.testing.assert_equal(result["profile"]["peak_velocity"], [2, 1, 4, np.nan])
+    assert physical_integration(data, 4, 5, 0., 4.)["amplitude"]["I"][0] == 7
+
+
+def test_circular_and_selected_measurement_packets():
+    app = create_app(SAMPLES, {"TESTING": True})
+    client = app.test_client()
+    data = manifest(client)
+    span = bounds(data, 1, 3)
+    interval = dict(velocity_min=-8., velocity_max=3.)
+    urls = data["dynamic_url"], data["observations"][0]["spectrum_url"], data["light_curve_url"]
+
+    def get(url, **options):
+        with client.get(url, query_string=options) as response:
+            return decode(response)["data"]
+
+    for url, params in zip(urls, [dict(layout="native"), {}, dict(layout="native", velocity=-3.)]):
+        result = get(url, **params, transport="circular")
+        assert set(result["amplitude"]) == {"LHC", "RHC"}
+        assert result["stokes_bytes"] == [4] * (1 if url == urls[1] else 5)
+        for pol in SAMPLE_ARRAYS:
+            legacy = get(url, **params, pol=pol)
+            if pol in result["amplitude"]:
+                expected = legacy["amplitude"] if url == urls[0] else legacy["amplitude"][pol]
+                np.testing.assert_equal(result["amplitude"][pol], expected)
+            if url == urls[0]:
+                np.testing.assert_equal(result["velocity"], legacy["velocity"])
+                np.testing.assert_equal(result["color_rms"][pol], legacy["color_rms"])
+            elif url == urls[2]:
+                np.testing.assert_equal(result["rms"][pol], legacy["rms"][pol])
+    for key, params in [("average_url", span), ("velocity_average_url", interval),
+                        ("integration_url", {**span, **interval})]:
+        url = data[key]
+        full = get(url, **params)
+        assert "profile" not in full
+        for pol in SAMPLE_ARRAYS:
+            opts = {"profile": pol} if key == "integration_url" else {}
+            selected = get(url, **params, result_pol=pol, **opts)
+            assert list(selected["amplitude"]) == [pol]
+            np.testing.assert_equal(selected["amplitude"][pol], full["amplitude"][pol])
+            for name in SAMPLE_ARRAYS:
+                np.testing.assert_equal(selected["rms"][name], full["rms"][name])
+            if opts:
+                assert selected["profile_pol"] == pol and selected["profile_unit"] == "km/s"
+                assert list(selected["profile"]) == list(PROFILE_FIELDS)
+                assert selected["observation_ids"] == full["observation_ids"]
+    assert client.get(url, query_string=dict(**span, **interval, profile="I", result_pol="V")).status_code == 400
+    assert app.test_client().get(url, query_string=dict(**span, **interval, profile="V")).status_code == 404
+
+
+@pytest.mark.parametrize("fmt", ["txt", "csv"])
+def test_profile_export_shares_calculation(monkeypatch, fmt):
+    client = create_app(SAMPLES, {"TESTING": True}).test_client()
+    data = manifest(client)
+    span = dict(bounds(data, 1, 3), velocity_min=-8., velocity_max=3.)
+    with client.get(data["integration_url"], query_string=dict(**span, profile="V")) as response:
+        packet = decode(response)["data"]
+    calls = []
+    compute = analysis.feature_diagnostics
+
+    def counted(*args):
+        calls.append(1)
+        return compute(*args)
+
+    monkeypatch.setattr(analysis, "feature_diagnostics", counted)
+    entries = [dict(span, source_type=op, polarization="V") for op in PROFILE_FIELDS]
+
+    def export(items):
+        with client.post(data["export_urls"]["physical-light"], json=dict(selection=items, format=fmt)) as response:
+            assert response.status_code == 200
+            return response.data
+
+    with ZipFile(BytesIO(export(entries + [dict(span, source_type="velocity_integral")]))) as archive:
+        assert len(calls) == 3 and len(set(archive.namelist())) == 4
+        for entry, name in zip(entries, archive.namelist()):
+            op = entry["source_type"]
+            assert op in name and "_V_" in name and "epochs_2_to_4" in name
+            assert archive.read(name) == export([entry])
+            lines = archive.read(name).decode().splitlines()
+            rows = DictReader(StringIO("\n".join(lines[1:])[2:]), delimiter="\t") if fmt == "txt" else DictReader(lines)
+            for i, row in enumerate(rows):
+                assert row["observation_id"] == packet["observation_ids"][i]
+                assert row["value_unit"] == "km/s" and row["uncertainty_model"] == "unavailable"
+                np.testing.assert_equal(float(row[op]), packet["profile"][op][i])
+
+
+@pytest.mark.parametrize("op", PROFILE_FIELDS)
+def test_diagnostic_snapshot_unweighted_only(tmp_path, op):
+    paths = series(tmp_path, [f"2020-01-{i:02}" for i in [1, 2, 3, 3, 6, 8, 11, 18, 22, 24]])
+    client = create_app(paths, {"TESTING": True}).test_client()
+    data = manifest(client)
+    headers = session_headers(client)
+    rows = data["observations"][1:-1]
+    with client.get(rows[0]["spectrum_url"]) as response:
+        axis = decode(response)["data"]["velocity"]
+    values = [float(axis[100 + i]) if op == "peak_velocity" else i / 10 for i in range(len(rows))]
+    values[4] = None
+    source = dict(observation_ids=[o["id"] for o in rows], mjd=[o["mjd"] for o in rows],
+                  source_type=op, polarization="V", unit="km/s", label=op, observation_range=bounds(data, 1, 8),
+                  velocity_selection=dict(velocity_min=float(axis[90]), velocity_max=float(axis[120])),
+                  amplitude=values, rms=[None] * len(rows))
+    url = data["periodicity_url"]
+    for change in (dict(rms=[0.] * 8), dict(unit="Jy"), dict(observation_range=bounds(data, 0, 8)),
+                   dict(velocity_selection=dict(velocity_min=1000., velocity_max=2000.)), dict(calibration=True)):
+        assert client.post(url, json={**source, **change}, headers=headers).status_code == 400
+    with client.post(url, json=source, headers=headers) as response:
+        target = url + "/" + response.json["snapshot_id"]
+    for w, c in ((True, False), (False, True), (False, False)):
+        with client.post(target + "/search", json=search_request(weighted=w, calibration=c), headers=headers) as response:
+            if w or c:
+                assert response.status_code == 400
+                continue
+            result = decode(response)["data"]
+    assert result["provenance"]["uncertainty_model"] == "unavailable"
+    assert np.isnan(result["effective_uncertainty"]).all()
+    assert [r["reason"] for r in result["rejected"]] == ["duplicate_mjd", "invalid_amplitude"]
+    params = dict(search_id=result["search_id"], period_days=6., phase_anchor_mjd=source["mjd"][0],
+                  phase_offset=0., normalize_each_cycle=True)
+    with client.post(target + "/fold", json=params, headers=headers) as response:
+        fold = decode(response)["data"]
+    assert np.isnan(fold["normalized_stored_uncertainty"]).all()
+    assert np.isnan(fold["normalized_effective_uncertainty"]).all()
+
+
+def test_profile_only_skips_flux_and_noise(monkeypatch):
+    client = create_app(SAMPLES, {"TESTING": True}).test_client()
+    data = manifest(client)
+    params = dict(bounds(data, 0, 3), velocity_min=-8., velocity_max=3., profile="V")
+    with client.get(data["integration_url"], query_string=params) as response:
+        original = decode(response)["data"]
+
+    def unexpected(*args):
+        pytest.fail("Profile-only request calculated noise or SALSA flux")
+
+    monkeypatch.setattr(Dataset, "desktop_noise", unexpected)
+    from ncu_salsa_rt4 import FitsSpectrum
+    monkeypatch.setattr(FitsSpectrum, "get_integrated_flux_density", unexpected)
+    with client.get(data["integration_url"], query_string=dict(params, profile_only=1)) as response:
+        packet = decode(response)
+    assert packet["kind"] == "physical-profile"
+    assert not {"amplitude", "rms", "noise_estimator"}.intersection(packet["data"])
+    for op in PROFILE_FIELDS:
+        np.testing.assert_equal(packet["data"]["profile"][op], original["profile"][op])
+
+
+def test_legacy_circle_noise_and_stale_map():
+    from ncu_salsa_rt4.noise import LEGACY_DESKTOP_RMS
+    from test_viewer import upload
+    client = create_app(config={"TESTING": True}).test_client()
+    assert upload(client, *SAMPLES, noise_estimator=LEGACY_DESKTOP_RMS).status_code == 303
+    data = manifest(client)
+    query = dict(layout="native", transport="circular")
+    with client.get(data["dynamic_url"], query_string=query) as response:
+        packet = decode(response)["data"]
+    with client.get(data["light_curve_url"], query_string=dict(layout="native", velocity=-3)) as response:
+        cut = decode(response)["data"]
+    assert packet["noise_estimator"] == LEGACY_DESKTOP_RMS
+    assert packet["channel_noise"]["noise_estimator"] == cut["noise_estimator"]
+    for pol in SAMPLE_ARRAYS:
+        with client.get(data["dynamic_url"], query_string=dict(layout="native", pol=pol)) as response:
+            original = decode(response)["data"]
+        np.testing.assert_equal(packet["color_rms"][pol], original["color_rms"])
+        np.testing.assert_equal(packet["rms"][pol], cut["rms"][pol])
+    assert upload(client, SAMPLES[0]).status_code == 303
+    assert client.get(data["dynamic_url"], query_string=query).status_code in (404, 409)

@@ -11,6 +11,7 @@ from .services import POLARIZATIONS
 
 ARRAY_MEDIA_TYPE = "application/vnd.rt4.arrays"
 AMPLITUDE = tuple(f"amplitude.{pol}" for pol in POLARIZATIONS)
+CIRCULAR = ("amplitude.LHC", "amplitude.RHC")
 RMS = tuple(f"rms.{pol}" for pol in POLARIZATIONS)
 CYCLE_FIELDS = ("cycle_index", "cycle_min", "cycle_max", "cycle_range", "cycle_count",
                 "normalized_value", "normalized_stored_uncertainty", "normalized_effective_uncertainty")
@@ -24,6 +25,7 @@ ARRAY_FIELDS = {
     "average": ("velocity", *AMPLITUDE, *RMS),
     "diagnostics": ("mjd", *RMS, "tsys"),
     "integrated": ("mjd", *AMPLITUDE, *RMS, "velocity_start", "velocity_end"),
+    "physical-profile": ("mjd", "velocity_start", "velocity_end", "channel_count"),
     "physical-integrated": ("mjd", *AMPLITUDE, *RMS, "velocity_start", "velocity_end", "channel_count"),
     "periodicity-search": ("frequency", "period", "power", "fap", "ordinary_window", "weighted_window",
                            "used_index", "effective_uncertainty", "weight"),
@@ -77,6 +79,16 @@ def array_packet(dataset_id, revision, kind, data):
     directory = []
     offset = 0
     fields = ARRAY_FIELDS[kind]
+    if data.get("transport") == "circular":
+        if kind == "native-map":
+            fields = ("velocity", "mjd", *CIRCULAR, *(f"color_rms.{p}" for p in POLARIZATIONS), *RMS)
+        else:
+            fields = tuple(name for name in fields if name not in ("amplitude.I", "amplitude.V"))
+    if "result_pol" in data:
+        selected = "amplitude." + data["result_pol"]
+        fields = tuple(name for name in fields if name not in AMPLITUDE or name == selected)
+    if "profile" in data:
+        fields += tuple(f"profile.{key}" for key in data["profile"])
     if kind == "periodicity-fold" and "cycle_summary" in data:
         fields += CYCLE_FIELDS
     for name in fields:

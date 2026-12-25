@@ -79,22 +79,30 @@ function bindPeriodicity(signal) {
         const controller = new AbortController();
         const requestSignal = controller.signal;
         const integral = operation === "velocity_integral";
+        const diagnostic = Object.hasOwn(scienceArrays.profileLabels, operation);
+        const ranged = integral || diagnostic;
+        for (const field of [searchInput.weighted, searchInput.calibration]) {
+            field.disabled = diagnostic;
+            if (diagnostic) field.checked = false;
+        }
+        if (diagnostic) get("trace").textContent += " · Unweighted (uncertainty unavailable)";
         const range = data.epoch_range;
         const source = {
             label: name, polarization, source_type: operation,
-            unit: integral ? data.integrated_unit : data.amplitude_unit.unit,
-            ...(integral ? {observation_range: {first: range.first.id, last: range.last.id}} : {}),
+            unit: diagnostic ? "km/s" : integral ? data.integrated_unit : data.amplitude_unit.unit,
+            ...(ranged ? {observation_range: {first: range.first.id, last: range.last.id}} : {}),
             velocity_selection: operation === "single_velocity" ? {velocity: data.requested_velocity} :
                 {velocity_min: data.velocity_bounds[0], velocity_max: data.velocity_bounds[1]},
             observation_ids: data.observation_ids.slice(), mjd: Array.from(data.mjd),
-            amplitude: Array.from(data.amplitude[polarization]), rms: Array.from(data.rms[polarization]),
+            amplitude: Array.from(scienceArrays.values(data, polarization, operation)),
+            rms: diagnostic ? Array(data.mjd.length).fill(null) : Array.from(data.rms[polarization]),
         };
         const sampled = Object.fromEntries(
             ["native_velocity", "native_channel", "velocity_start", "velocity_end", "channel_count"]
                 .map(key => [key, data[key]?.slice()]));
         const state = active = {
             uid, controller, source, sampled,
-            observations: integral ? dataset.observations.slice(range.first_epoch - 1, range.last_epoch)
+            observations: ranged ? dataset.observations.slice(range.first_epoch - 1, range.last_epoch)
                 : dataset.observations,
             expected: {datasetId: dataset.dataset_id, revision: dataset.revision, observationIds: source.observation_ids,
                 source, integrationMethod: data.integration_method},
@@ -257,7 +265,8 @@ function bindPeriodicity(signal) {
         const error = order.map(i => normalized ? fold.normalized_effective_uncertainty[i] : search.effective_uncertainty[i]);
         const integral = source.source_type === "velocity_integral";
         const unit = search.provenance.amplitude_unit;
-        const title = normalized ? "Normalized value [0–1]" : integral
+        const diagnostic = scienceArrays.profileLabels[source.source_type];
+        const title = normalized ? "Normalized value [0–1]" : diagnostic ? `${diagnostic} (km/s)` : integral
             ? `Integrated flux density (${unit ?? (search.provenance.spectral_amplitude_unit.status || "undeclared") + " units × km/s"})`
             : unit ? `Amplitude (${unit})` : "Amplitude";
         const repeat = twoCycles.checked;
@@ -277,9 +286,9 @@ function bindPeriodicity(signal) {
             // A phase just below one can round to two after the addition.
             x: repeat ? x.concat(x.map(phase => Math.min(1 + phase, 2 - Number.EPSILON))) : x,
             y: repeat ? y.concat(y) : y,
-            error: repeat ? error.concat(error) : error,
+            error: diagnostic ? null : repeat ? error.concat(error) : error,
             xLabel: "Phase (cycles)",
-            valueLabel: normalized || integral ? title : null,
+            valueLabel: normalized || integral || diagnostic ? title : null,
             errorLabel: normalized ? "Normalized effective uncertainty" : integral ? (search.settings.calibration ? "Propagated uncertainty with calibration" : "Propagated uncertainty")
                 : search.settings.calibration ? "RMS with calibration uncertainty" : "Stored RMS",
             sampleDetails,
@@ -356,7 +365,7 @@ function bindPeriodicity(signal) {
     on(get("rows"), "toggle", () => { if (get("rows").open && active?.search) excludedRows(); });
     on(weightedWindow, "change", () => drawWindow(active));
     on(searchInput.calibration, "change", () => {
-        searchInput.calibration_percent.disabled = !searchInput.calibration.checked;
+        searchInput.calibration_percent.disabled = searchInput.calibration.disabled || !searchInput.calibration.checked;
     });
     on(foldForm, "submit", event => { event.preventDefault(); refold(); });
     on(peakSelect, "change", () => {

@@ -61,7 +61,9 @@ function downloadPeriodicity(state, weightedWindow) {
     const url = URL.createObjectURL(periodicityZip(files));
     const link = document.createElement("a");
     link.href = url;
-    link.download = "rt4-periodicity.zip";
+    const {source_type, polarization} = state.source;
+    link.download = Object.hasOwn(scienceArrays.profileLabels, source_type)
+        ? `rt4-${source_type}-${polarization}-${state.search.search_id}.zip` : "rt4-periodicity.zip";
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

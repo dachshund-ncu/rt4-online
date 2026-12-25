@@ -189,3 +189,43 @@ test("normalized folds require aligned and internally consistent Float64 cycle r
     assert.throws(() => decode(payload(), {...request, normalize: false}));
     assert.throws(() => decode(payload(), {...request, searchId: "stale"}));
 });
+
+test("mixed precision circular rows are borrowed and Stokes scratch is lazy and bounded", () => {
+    const LHC = Float64Array.of(6, 10, 0, -4, NaN, 1, 1, 1, 3.4028234663852886e38);
+    const RHC = Float64Array.of(10, 6, 0, -2, 7, NaN, 1 + 2 ** -52, 1 + 2 ** -23, 3.4028234663852886e38);
+    const a = scienceArrays.circularSamples({LHC, RHC}, [8, 4], [7, 2]);
+    assert.equal(a.values("LHC"), LHC);
+    assert.equal(a.values("RHC"), RHC);
+    assert.equal(a.row("LHC", 1).buffer, LHC.buffer);
+    assert.deepEqual([...a.row("V", 0, 0, 4)], [2, -2, 0, 1]);
+    assert.equal(a.at("V", 0, 6), 2 ** -53);
+    assert.equal(a.at("V", 1), 2 ** -24);
+    assert.equal(a.derivedBytes, 0);
+    const i = a.values("I");
+    assert.deepEqual([...i], [8, 8, 0, -3, NaN, NaN, 1, 1, Infinity]);
+    const v = a.values("V");
+    assert.equal(v, i);
+    assert.deepEqual([...v], [2, -2, 0, 1, NaN, NaN, 2 ** -53, 2 ** -24, 0]);
+    assert.equal(a.derivedBytes, LHC.byteLength);
+    const profile = scienceArrays.circularSamples({LHC: Float32Array.of(0,20,2,0,0),
+        RHC: Float32Array.of(0,18,10,0,0)}, [4], [5]);
+    assert.deepEqual([...profile.values("V")], [0,-1,4,0,0]);
+});
+
+test("circular map validates per-row precision, noise, counts and ownership", () => {
+    const directory = [["velocity", 5], ["mjd", 2], ["amplitude.LHC", 5], ["amplitude.RHC", 5],
+        ...["color_rms", "rms"].flatMap(key => ["I", "V", "LHC", "RHC"].map(pol => [key + "." + pol, 2]))];
+    const make = (change = () => {}) => analysisPacket("native-map", directory, p => {
+        Object.assign(p.data, {channel_counts:[2,3], transport:"circular", stokes_bytes:[4,8]});
+        change(p);
+    });
+    const check = {...expected, kind:"native-map", circular:true, polarization:undefined};
+    const result = decode(make(), check);
+    assert.deepEqual([...result.samples.offsets], [0,2,5]);
+    assert.equal(result.samples.derivedBytes, 0);
+    for (const change of [h=>h.data.stokes_bytes.pop(), h=>h.data.stokes_bytes[0]=2,
+        h=>h.data.channel_counts.pop(), h=>h.data.observation_ids.reverse(),
+        h=>h.arrays[3].name="amplitude.V", h=>h.arrays.pop(), h=>h.revision="bad"]) {
+        assert.throws(()=>decode(make(change),check));
+    }
+});

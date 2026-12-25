@@ -71,7 +71,11 @@ The server listens on `127.0.0.1:5000` by default. Use `--port` to select anothe
 
 Select an observation with **Choose observation…**, the dynamic spectrum, or the light curve. Clicking the dynamic or single spectrum selects a radio velocity. The light curve uses the covered native channel and SALSA noise estimate from each observation. The dynamic spectrum uses physical UTC MJD and masks cadence gaps longer than 30 days by default. Zooming it also updates the visible range of the corresponding companion plot. [Workspace layout and trace controls](docs/rt4svpp-online-workspace-layout.md) · [Native grids, integration and exports](docs/rt4svpp-online-native-grids.md)
 
-Choose **Add integrated light curve…** in Dynamic Spectrum to collect a velocity integral for a selected epoch range and polarization. Repeat for other intervals. Light Curve keeps amplitude and integrated flux density on separate plot scales. [Compare integrated curves, analyze periods and export results](docs/rt4-044-integrated-light-curves.md)
+Once the map loads, switching between I, V, LHC and RHC works locally. The first map includes both circular polarizations and may take longer to load. Stokes V uses (RHC − LHC) / 2.
+
+Choose **Add flux & profile curves…** in Dynamic Spectrum. Set the velocity window, inclusive epoch range and polarization, then choose any combination of integrated flux density (default), velocity centroid, FWHM and peak velocity. Each becomes a separate Light Curve trace. To reuse a physical interval, choose **Integrate velocity** and use **Add flux & profile curves…** in Diagnostics. Repeat for other windows. [Selection rules, numerical checks and examples](docs/rt4-050-051.md)
+
+For blended lines, centroid and width describe the observed profile within the window. The dominant peak can switch components. A missing half-height crossing leaves FWHM unavailable for that epoch. Select a trace in **Manage traces…** to analyze its period. Velocity diagnostics use unweighted GLS without calibration or error bars. Integrated flux retains propagated uncertainty and optional weighting.
 
 Use **Replace Dataset** to load a different series. If any file fails validation, the active dataset stays open. Use **Close Dataset** to release it immediately. Datasets belong to the current browser session and are held in memory while the server is running.
 
@@ -89,8 +93,10 @@ in **Manage traces…**.
 Automatic panels separate quantities and different declared units.
 Fully undeclared measurements share a labelled unknown scale within a
 quantity. Incomplete, malformed or conflicting declarations get separate
-axes. No amplitude units are inferred. Online has no centroid, peak
-velocity or FWHM curves.
+axes. No amplitude units are inferred. Centroid and peak velocity share
+**Line position** in km/s. FWHM has a separate **Line width** scale in km/s.
+Use **Export all…** for an ordered ZIP of distinct selections, including
+hidden curves. One selection downloads directly as CSV or TXT.
 
 Collect two integrated curves and choose **Manage panels…**. Select the
 second **Curve** and **Split into new panel**, then **Side by side**.

@@ -23,7 +23,7 @@ from .analysis import (average_estimate, averaged_spectrum, diagnostic_data, dia
 from .binary import ARRAY_MEDIA_TYPE, array_packet
 from .exports import EXPORT_KINDS, export_estimate, scientific_export, validate_selection
 from .periodicity import defaults, fold_data, search_data, search_grid, trace_snapshot
-from .services import (POLARIZATIONS, light_curve_data, matrix_data, native_map_data, observation, physical_series,
+from .services import (POLARIZATIONS, circular_samples, light_curve_data, matrix_data, native_map_data, observation, physical_series,
                        physical_light_curve, spectrum_data)
 from .units import observation_unit, unit_distribution
 
@@ -252,8 +252,13 @@ def spectrum(dataset_id, revision, observation_id):
     data = owned_dataset(dataset_id, revision)
     spectrum = data.spectrum(observation_id)
     width = len(spectrum.velocity_table)
-    return array_response(dataset_id, revision, "spectrum", BASE + width * 5 * 8,
-                          lambda: spectrum_data(data, observation_id))
+    circular = request.args.get("transport") == "circular"
+
+    def produce():
+        result = spectrum_data(data, observation_id)
+        return circular_samples(result, [spectrum]) if circular else result
+
+    return array_response(dataset_id, revision, "spectrum", BASE + width * (3 if circular else 5) * 8, produce)
 
 
 @bp.get("/dynamic-spectrum")
@@ -264,6 +269,10 @@ def dynamic_spectrum(dataset_id, revision):
         raise ViewerError("invalid_polarization", "Choose I, V, LHC or RHC.", 400)
     width, epochs = data.max_channel_count, len(data.observation_ids)
     if request.args.get("layout") == "native":
+        if request.args.get("transport") == "circular":
+            return array_response(dataset_id, revision, "native-map",
+                                  BASE + data.sample_count * 32 + epochs * 1024,
+                                  lambda: native_map_data(data))
         return array_response(dataset_id, revision, "native-map",
                               BASE + data.sample_count * 24 + epochs * 512,
                               lambda: native_map_data(data, pol))
@@ -282,21 +291,43 @@ def light_curve(dataset_id, revision):
         raise ViewerError("invalid_velocity", "Enter a finite velocity in km/s.", 400)
     epochs = len(data.observation_ids)
     if request.args.get("layout") == "native":
-        return array_response(dataset_id, revision, "physical-light", BASE + epochs * 768,
-                              lambda: physical_light_curve(data, velocity))
+        def produce():
+            result = physical_light_curve(data, velocity)
+            if request.args.get("transport") == "circular":
+                return circular_samples(result, data._spectra)
+            return result
+
+        return array_response(dataset_id, revision, "physical-light", BASE + epochs * 768, produce)
     # SALSA constructs typed columns and a table. Packing strided columns may copy them.
     axes = BASE + data.max_channel_count * 64
     return array_response(dataset_id, revision, "light", axes + epochs * 768,
                           lambda: light_curve_data(data, velocity))
 
 
+def aggregate_response(dataset_id, revision, kind, estimate, produce):
+    # A reduced value must use Stokes samples *before* reduction. Send only
+    # the collected result, or all scalar results for switchable Diagnostics.
+    pol = request.args.get("result_pol")
+    if pol is not None and pol not in POLARIZATIONS:
+        raise ViewerError("invalid_polarization", "Choose I, V, LHC or RHC.", 400)
+
+    def selected():
+        result = produce()
+        if pol is not None:
+            result["result_pol"] = pol
+            result["amplitude"] = {pol: result["amplitude"][pol]}
+        return result
+
+    return array_response(dataset_id, revision, kind, estimate, selected)
+
+
 @bp.get("/averaged-spectrum")
 def average(dataset_id, revision):
     data = owned_dataset(dataset_id, revision)
     start, stop = epoch_slice(data, request.args.get("first"), request.args.get("last"))
-    return array_response(dataset_id, revision, "average",
-                          BASE + average_estimate(data.max_channel_count, stop - start),
-                          lambda: averaged_spectrum(data, start, stop))
+    return aggregate_response(dataset_id, revision, "average",
+                              BASE + average_estimate(data.max_channel_count, stop - start),
+                              lambda: averaged_spectrum(data, start, stop))
 
 
 @bp.get("/averaged-light-curve")
@@ -305,8 +336,8 @@ def average_velocity(dataset_id, revision):
     lower = request.args.get("velocity_min", type=float)
     upper = request.args.get("velocity_max", type=float)
     estimate = BASE + velocity_average_estimate(data.max_channel_count, len(data.observation_ids))
-    return array_response(dataset_id, revision, "velocity-average", estimate,
-                          lambda: velocity_average(data, lower, upper))
+    return aggregate_response(dataset_id, revision, "velocity-average", estimate,
+                              lambda: velocity_average(data, lower, upper))
 
 
 def periodicity_revision(dataset_id, revision):
@@ -407,8 +438,19 @@ def integration(dataset_id, revision):
             raise ViewerError("invalid_integration", "Choose velocity bounds or reference channel bounds.", 400)
         lower = request.args.get("velocity_min", type=float)
         upper = request.args.get("velocity_max", type=float)
-        return array_response(dataset_id, revision, "physical-integrated", estimate,
-                              lambda: physical_integration(data, start, stop, lower, upper))
+        profile = request.args.get("profile")
+        if profile is not None and (profile not in POLARIZATIONS or request.args.get("result_pol", profile) != profile):
+            raise ViewerError("invalid_polarization", "Choose one matching profile polarization.", 400)
+        if request.args.get("profile_only") == "1":
+            if profile is None or "result_pol" in request.args:
+                raise ViewerError("invalid_integration", "Choose one profile polarization without a flux result.", 400)
+            return array_response(dataset_id, revision, "physical-profile", estimate,
+                                  lambda: physical_integration(data, start, stop, lower, upper,
+                                                               profile=profile, include_flux=False))
+        return aggregate_response(dataset_id, revision, "physical-integrated", estimate,
+                                  lambda: physical_integration(data, start, stop, lower, upper, profile=profile))
+    if "profile" in request.args or "profile_only" in request.args:
+        raise ViewerError("invalid_integration", "Profile diagnostics require physical velocity bounds.", 400)
     lower = request.args.get("lower", type=int)
     upper = request.args.get("upper", type=int)
     return array_response(dataset_id, revision, "integrated", estimate,
@@ -435,12 +477,13 @@ def export_data(dataset_id, revision, kind):
         try:
             response = send_file(body, mimetype=mime, as_attachment=True, download_name=name, conditional=False)
             response.content_length = stream.getbuffer().nbytes
-            if kind != "tsys":
+            noise_sizes = {len(entry) for entry in ids if len(entry) < 6} if kind == "physical-light" else None
+            if kind != "tsys" and (noise_sizes is None or noise_sizes):
                 common = kind in ("light", "spectrum-preview") or (
                     kind == "spectrum" and any(isinstance(entry, str) for entry in ids))
                 native = kind not in ("light", "spectrum-preview") and (
                     kind != "spectrum" or any(not isinstance(entry, str) for entry in ids))
-                policies = ([dataset.noise_provenance(salsa=size == 1) for size in sorted({len(entry) for entry in ids})]
+                policies = ([dataset.noise_provenance(salsa=size == 1) for size in sorted(noise_sizes)]
                             if kind == "physical-light" else [dataset.noise_provenance(common_width=common)])
                 for header, key in (("RT4-Noise-Estimator", "noise_estimator"), ("RT4-Noise-Region-Policy", "noise_region_policy")):
                     response.headers[header] = ",".join(dict.fromkeys(policy[key] for policy in policies))
