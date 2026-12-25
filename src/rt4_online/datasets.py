@@ -11,6 +11,7 @@ from shutil import copyfileobj
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
+import ncu_salsa_rt4 as salsa
 from fitsio import FITS
 from ncu_salsa_rt4 import FitsCube, FitsLoadError, FitsSpectrum
 from ncu_salsa_rt4.noise import (
@@ -20,6 +21,9 @@ from ncu_salsa_rt4.noise import (
 
 from .archive import ArchiveMember, ArchiveMemberError, FILENAME_MISMATCH
 from .transitions import MOLECULE_MISMATCH
+
+# Keep the locked SALSA release usable until the batch API ships.
+FitsSpectrumBatch = getattr(salsa, "FitsSpectrumBatch", None)
 
 STORAGE_FULL = (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC))
 
@@ -177,24 +181,25 @@ def rest_properties(header):
     return fields
 
 
-def original_properties(path):
+def original_properties(path, headers=None):
     """Read only the desktop's relevant header cards, never observation paths."""
     fields = {"OBJECT": "", "EQUINOX": "", "SRC_RA": "", "SRC_DEC": "",
               "DATE-OBS": "", "FREQ": "Hz", "FRQ_BEG": "MHz", "FRQ_END": "MHz",
               "FRQ_RANG": "MHz", "VSYS": "km/s", "DOPP_VSU": "km/s",
               "DOPP_VOB": "km/s", "DOPP_VTO": "km/s", "MOLECULE": "",
               "AZ": "deg", "Z": "deg", "TSYS": "K", "TSYS1": "K", "TSYS2": "K"}
-    with FITS(str(path)) as fits:
-        header = fits[1].read_header()
-        primary = fits[0].read_header()
-        properties = {key + (f" ({unit})" if unit else ""): str(header[key])
-                      for key, unit in fields.items() if key in header}
-        for key in ("SPECSYS", "VELREF", "VELDEF", "RADESYS", "RADECSYS", "EQUINOX", "SRC_RA", "SRC_DEC"):
-            for hdu, cards in enumerate((primary, header)):
-                if key in cards:
-                    properties[f"HDU {hdu} {key}"] = str(cards[key])
-        properties.update(rest_properties(header))
-        return properties
+    if headers is None:
+        with FITS(str(path)) as fits:
+            headers = fits[0].read_header(), fits[1].read_header()
+    primary, header = headers
+    properties = {key + (f" ({unit})" if unit else ""): str(header[key])
+                  for key, unit in fields.items() if key in header}
+    for key in ("SPECSYS", "VELREF", "VELDEF", "RADESYS", "RADECSYS", "EQUINOX", "SRC_RA", "SRC_DEC"):
+        for hdu, cards in enumerate((primary, header)):
+            if key in cards:
+                properties[f"HDU {hdu} {key}"] = str(cards[key])
+    properties.update(rest_properties(header))
+    return properties
 
 
 def load_dataset(sources, *, max_files=None, max_bytes=None, max_samples=None, reservation=None,
@@ -229,57 +234,102 @@ def load_dataset(sources, *, max_files=None, max_bytes=None, max_samples=None, r
         return _decode_dataset(sources, sizes, max_samples, reservation, directory, noise_estimator, pending)
 
 
+def _invalid_spectrum(exc, name):
+    # Never include native errors containing private local or staged paths.
+    issue = getattr(exc, "field", None) or str(exc).partition(", ")[2].partition(":")[0]
+    field = ""
+    if issue and issue.replace(" ", "").replace("/", "").replace("-", "").isalnum():
+        field = f" Check the {issue} field or extension."
+    return ViewerError("invalid_fits", f"{name} could not be read as a reduced RT4 FITS spectrum.{field}")
+
+
+def _legacy_decode(path, estimator, admit):
+    """Compatibility path for SALSA 0.3.1."""
+    if admit is not None:
+        try:
+            with FITS(str(path)) as fits:
+                hdu = fits[1]
+                rows = hdu.get_nrows() if hdu.get_exttype() == "BINARY_TBL" else 0
+                fields = hdu.get_rec_dtype()[0].itemsize if rows else 0
+        except (OSError, ValueError, IndexError):
+            rows = fields = 0  # SALSA supplies the scientific validation error.
+        admit(rows, fields)
+    spectrum = FitsSpectrum(str(path), noise_estimator=estimator)
+    spectrum.viewer_properties = original_properties(path)
+    return spectrum
+
+
 def _decode_dataset(sources, sizes, max_samples, reservation, directory, noise_estimator, pending=0):
     salsa_estimator = POOLED_NOISE if noise_estimator == POOLED_NOISE else LEGACY_SALSA_FITS_RMS
     total_samples = 0
     spectra = []
     transitions = set()
+    # Manifest comparisons must finish before touching the next member.
+    # Preserve the single-stream API for unreserved programmatic uploads.
+    batch = None
+    properties = []
+    if FitsSpectrumBatch is not None and not any(isinstance(s, ArchiveMember) for s in sources):
+        if reservation is not None or all(isinstance(s, Path) for s in sources):
+            batch = FitsSpectrumBatch(noise_estimator=salsa_estimator)
+
+    def check_samples(count):
+        if max_samples is not None and total_samples + count > max_samples:
+            raise ViewerError("too_many_samples", "The series exceeds the decoded channel limit. Load fewer observations.", 413)
+
     for source, size in zip(sources, sizes):
         local = isinstance(source, Path)
         filename = source.name if local else source.filename.rsplit("/", 1)[-1]
-        # Manifest members already have exact POSIX basenames. A colon in
-        # one of those names must not be interpreted as a drive prefix.
         name = filename if isinstance(source, ArchiveMember) else PureWindowsPath(filename).name
         try:
-            if reservation is None:
-                spectrum = FitsSpectrum(str(source) if local else source, noise_estimator=salsa_estimator)
-                if local:
-                    spectrum.viewer_properties = original_properties(source)
+            if reservation is None and not local:
+                spectrum = FitsSpectrum(source, noise_estimator=salsa_estimator)
             else:
-                pending -= size * 2 + 4096
-                with input_path(source, local, directory, size, pending, reservation) as (path, decoded):
-                    # Inspect actual FITS dimensions before SALSA reads the complete table.
-                    reservation.resize(memory=pending + decoded * 4 + 256 * 1024)
-                    try:
-                        with FITS(str(path)) as fits:
-                            hdu = fits[1]
-                            rows = hdu.get_nrows() if hdu.get_exttype() == "BINARY_TBL" else 0
-                            # Use the same decoded structured dtype as fitsio uses for
-                            # SALSA's complete record read, including expanded fields.
-                            fields = hdu.get_rec_dtype()[0].itemsize if rows else 0
-                    except (OSError, ValueError, IndexError):
-                        rows = fields = 0  # SALSA supplies the scientific validation error.
-                    if max_samples is not None and total_samples + rows > max_samples:
-                        raise ViewerError("too_many_samples", "The series exceeds the decoded channel limit. Load fewer observations.", 413)
-                    reservation.resize(memory=pending + max(decoded * 4, rows * (2 * fields + 96)) + 256 * 1024)
-                    spectrum = FitsSpectrum(str(path), noise_estimator=salsa_estimator)
-                    spectrum.viewer_properties = original_properties(path)
+                if reservation is None:
+                    staged = nullcontext((source, size))
+                else:
+                    pending -= size * 2 + 4096
+                    staged = input_path(source, local, directory, size, pending, reservation)
+                with staged as (path, decoded):
+                    def admit(rows, fields):
+                        check_samples(rows)
+                        allocation = max(decoded * 4, rows * (2 * fields + 96))
+                        reservation.resize(memory=pending + allocation + 256 * 1024)
+
+                    if reservation is not None:
+                        reservation.resize(memory=pending + decoded * 4 + 256 * 1024)
+                    guard = admit if reservation is not None else None
+                    if FitsSpectrumBatch is None:
+                        spectrum = _legacy_decode(path, salsa_estimator, guard)
+                    else:
+                        reader = batch or FitsSpectrumBatch(noise_estimator=salsa_estimator, batch_utc=False)
+
+                        def headers(primary, extension):
+                            properties.append(original_properties(path, (primary, extension)))
+
+                        count = reader.add(path, admit=guard, headers=headers, filename=name)
+                        if batch is None:
+                            spectrum, = reader.finish()
+                            spectrum.viewer_properties = properties.pop()
                     if isinstance(source, ArchiveMember) and spectrum.mjd != source.mjd_utc:
                         raise ArchiveMemberError(f"Archive member {name} disagrees with the manifest UTC MJD.")
-                reservation.resize(memory=pending + 256 * 1024)
+                if reservation is not None:
+                    reservation.resize(memory=pending + 256 * 1024)
+            if batch is None:
+                spectrum.fits_original_fname = name
+                spectra.append(spectrum)
+                count = len(spectrum.velocity_table)
+            check_samples(count)
+            total_samples += count
         except EOFError:
             raise ViewerError("invalid_fits", f"{name} contains a truncated compressed FITS stream.") from None
         except FitsLoadError as exc:
-            # Native FITS error details can contain the staged or local path.
-            issue = str(exc).partition(", ")[2].partition(":")[0]
-            field = ""
-            if issue and issue.replace(" ", "").replace("/", "").replace("-", "").isalnum():
-                field = f" Check the {issue} field or extension."
-            raise ViewerError("invalid_fits", f"{name} could not be read as a reduced RT4 FITS spectrum.{field}") from None
+            raise _invalid_spectrum(exc, getattr(exc, "filename", name)) from None
         except OSError as exc:
             if exc.errno in STORAGE_FULL:
                 raise ViewerError("temporary_storage", "Temporary storage filled during FITS decoding. Free space and try again.", 503) from None
             raise ViewerError("unreadable_file", f"{name} could not be read. Check the file and try again.") from None
+        if batch is not None:
+            continue
         if isinstance(source, ArchiveMember) and source.differing_label is not None:
             spectrum.viewer_properties["Filename label"] = source.differing_label
             spectrum.viewer_properties["Archive provenance"] = FILENAME_MISMATCH
@@ -302,15 +352,18 @@ def _decode_dataset(sources, sizes, max_samples, reservation, directory, noise_e
                 spectrum.viewer_properties["Diagnostic"] = MOLECULE_MISMATCH
         else:
             transitions.add(None)
-        spectrum.fits_original_fname = name
+    if batch is not None:
+        try:
+            spectra = batch.finish()
+        except FitsLoadError as exc:
+            raise _invalid_spectrum(exc, exc.filename) from None
+        for spectrum, fields in zip(spectra, properties, strict=True):
+            spectrum.viewer_properties = fields
+        transitions.add(None)
+    for spectrum in spectra:
         spectrum.fits_input = None
-        if max_samples is not None:
-            total_samples += len(spectrum.velocity_table)
-            if total_samples > max_samples:
-                raise ViewerError("too_many_samples", "The series exceeds the decoded channel limit. Load fewer observations.", 413)
         for array in (spectrum.velocity_table, spectrum.i_tab, spectrum.v_tab, spectrum.lhc_tab, spectrum.rhc_tab):
             array.flags.writeable = False
-        spectra.append(spectrum)
     export_source_label = spectra[-1].sourcename
     spectra.sort(key=lambda spectrum: spectrum.mjd)
     if len(transitions) != 1:

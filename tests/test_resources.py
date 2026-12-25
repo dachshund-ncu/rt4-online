@@ -283,7 +283,7 @@ def test_cancelled_load_discards_sample_and_staged_file(clock, monkeypatch):
     ledger = app.extensions["resources"]
     staged = []
 
-    def cancel(path):
+    def cancel(path, headers=None):
         assert path.is_file()
         staged.append(path)
         raise CancelledError

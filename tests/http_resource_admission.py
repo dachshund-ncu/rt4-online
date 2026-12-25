@@ -51,11 +51,11 @@ def test_parallel_http_replacements(monkeypatch, tmp_path, budget_kib, expected_
         temporary_file = uploads.TemporaryFile
         spools, balances = [], []
 
-        def pause_first(path):
+        def pause_first(path, headers=None):
             if not held.is_set():
                 held.set()
                 assert release.wait(15)
-            return properties(path)
+            return properties(path, headers)
 
         def observe_resize(ticket, memory, temp):
             resize(ticket, memory, temp)
