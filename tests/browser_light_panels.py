@@ -28,6 +28,30 @@ def verify_panels(browser, downloads, captures):
             browser.until(charts + "return frames.length && frames.every(f => f.rect && f.width === f.node.clientWidth);",
                           "Panel layout did not settle")
 
+    def resize(width, height):
+        extra = js("return [outerWidth - innerWidth, outerHeight - innerHeight]")
+        browser.command("WebDriver:SetWindowRect", width=width + extra[0], height=height + extra[1])
+        sleep(.35)
+
+    def measure(name):
+        js("document.getElementById('light-panels').scrollTo(0,0)")
+        sleep(.3)
+        print(name, js(charts + """
+            const root = document.getElementById('light-panels'), clip = root.getBoundingClientRect();
+            const work = root.parentElement.getBoundingClientRect();
+            const boxes = frames.map(f => {
+                const b = f.node.getBoundingClientRect(), r = f.rect;
+                const w = Math.max(0, Math.min(b.left+r.right,clip.left+root.clientWidth,innerWidth)
+                    - Math.max(b.left+r.left,clip.left,0));
+                const h = Math.max(0, Math.min(b.top+r.bottom,clip.top+root.clientHeight,innerHeight)
+                    - Math.max(b.top+r.top,clip.top,0));
+                return [w,h,f.range];
+            });
+            return [innerWidth,innerHeight,work.width,work.height,boxes,
+                boxes.reduce((area,[w,h]) => area+w*h,0)/(work.width*work.height)];
+        """))
+        browser.screenshot(captures / (name + "-screen.png"))
+
     def capture(name):
         sleep(.25)
         if captures:
@@ -53,6 +77,13 @@ def verify_panels(browser, downloads, captures):
         window.fetch = (...args) => { panelRequests.push(String(args[0])); return original(...args); };
     """)
     assert js("return document.getElementById('light-layout').value") == "single"
+    resize(1920, 1080)
+    capture("multiple")
+    single = "const p=document.getElementById('light-workspace-chart').scientificPlot;"
+    js(single + "p.hidden.add(p.traces[1].id); p.frame.schedule();")
+    capture("one")
+    assert js(single + "return p.legend.length === 1 && p.legend[0].trace === p.traces[0]")
+    js(single + "p.hidden.delete(p.traces[1].id); p.frame.schedule();")
     layout(1)
     assert js(charts + """
         window.activeUid = document.getElementById('light-workspace-chart').scientificPlot.selectedTrace;
@@ -85,6 +116,21 @@ def verify_panels(browser, downloads, captures):
             plots.map(p => p.traces[0].operation).join() === 'single_velocity,velocity_average,velocity_integral,velocity_integral' &&
             frames.every(f => f.range.x.join() === frames[0].range.x.join());
     """)
+    capture("stacked")
+    measure("stacked")
+    assert js(charts + """
+        const root = document.getElementById('light-panels');
+        return root.scrollHeight <= root.clientHeight && frames.every((f, i) =>
+            f.hideBottom === (i < 3) && f.hideTop === (i > 0) &&
+            f.rect.left === frames[0].rect.left && f.rect.right === frames[0].rect.right &&
+            f.rect.bottom - f.rect.top >= 100 && plots[i].legend.length === 1);
+    """)
+    resize(3440, 1440)
+    measure("wide")
+    resize(540, 800)
+    measure("narrow-stacked")
+    assert js(charts + "return frames.every(f => !f.hideBottom && f.rect.bottom - f.rect.top > 60)")
+    resize(1920, 1080)
     click(root + " section:nth-child(2) [data-plot-action=in]")
     assert js(charts + """
         return frames.every(f => f.range.x.join() === frames[1].range.x.join()) &&
@@ -129,6 +175,15 @@ def verify_panels(browser, downloads, captures):
         return nodes.every(n => n.nextElementSibling.textContent.includes("MJD"));
     """)
     capture("grid")
+    # Stress wrapping with labelled copies of one borrowed series.
+    js(charts + """
+        const p = plots[0], t = p.traces[0];
+        window.savedTraces = p.traces;
+        p.setTraces([t, ...Array.from({length: 12}, (_, i) =>
+            ({...t, id: 'copy'+i, name: t.name + ' · copy ' + (i+1)}))], p.frame.labels, true);
+    """)
+    capture("dense")
+    js(charts + "plots[0].setTraces(savedTraces, frames[0].labels, true);")
     # Magnify an actual interval with no observations. The cursor must not
     # jump across it even if data are available elsewhere in every trace.
     gap = js(charts + """

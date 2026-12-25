@@ -2,26 +2,32 @@
 #light-source {margin-inline-start:auto; overflow-wrap:anywhere}
 #light-panels:not([hidden]) {
     display:grid;
-    grid-template-columns:repeat(var(--columns), minmax(420px, 1fr));
-    grid-auto-rows:minmax(320px, 1fr);
-    gap:6px;
+    grid-template-columns:repeat(var(--columns), minmax(380px, 1fr));
+    grid-auto-rows:minmax(188px, 1fr);
+    gap:2px;
     flex:1;
     overflow:auto;
-    padding:4px;
+    padding:1px;
     min-height:0;
     background:var(--outline);
 }
-#light-panels section:not([hidden]) {display:flex;flex-direction:column;min-width:0;background:var(--surface)}
-#light-panels header {display:flex;align-items:center;justify-content:space-between;padding:3px 8px;gap:8px}
-#light-panels h3, #light-panels output {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#light-panels .scientific-plot {min-height:210px}
-#light-panels output {font-size:12px;padding:3px 8px;height:26px}
-#light-panels .control {flex:none}
+#light-panels section:not([hidden]) {display:flex;position:relative;min-width:0;background:var(--surface)}
+#light-panels header {position:absolute;top:2px;right:4px;z-index:3}
+#light-panels h3 {position:absolute;width:1px;height:1px;overflow:hidden}
+#light-panels .control {min-height:25px;padding:1px 6px;width:68px}
+#light-panels .scientific-plot {min-height:0}
+#light-panels .plot-tools {right:76px;z-index:3}
+#light-panels output {
+    position:absolute;top:0;left:0;right:0;z-index:2;
+    pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+    padding:0 8px;line-height:30px;font-size:13px;background:var(--surface);
+}
+#light-panels output:empty {display:none}
 :is(#panel-dialog,#figure-dialog) {max-width:min(94vw, 32rem);max-height:92dvh;overflow:auto;padding:16px}
 :is(#panel-dialog,#figure-dialog) > * + * {margin-top:12px}
 :is(#panel-dialog,#figure-dialog) label {display:flex;align-items:center;gap:8px}
 #panel-dialog :is(select,input:not([type=checkbox])) {min-width:0;flex:1}
 :is(#panel-dialog,#figure-dialog) form {text-align:end;justify-content:flex-end}
 @media (max-width:760px) {
-    #light-panels:not([hidden]) {min-height:400px;max-height:80dvh;grid-template-columns:repeat(var(--columns), minmax(min(88vw, 420px),1fr))}
+    #light-panels:not([hidden]) {min-height:400px;max-height:80dvh;grid-auto-rows:minmax(232px, 1fr);grid-template-columns:repeat(var(--columns), minmax(min(88vw, 420px),1fr))}
 }

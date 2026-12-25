@@ -167,9 +167,7 @@ function bindLightPanels(workspace, signal, calendar, makeTrace, error) {
                     details.push(`MJD ${t.x[i]} · ${t.y[i].toPrecision(8)}${sigma} ${t.group.unit} · ${t.name}`);
                 }
             }
-            output.textContent = details.length ? details.join("   |   ") : cursor !== null ?
-                `MJD ${cursor.toFixed(7)} · No nearby measurement` :
-                p.ids.every(id => workspace.hidden.has(id)) ? "No visible curves" : "";
+            output.textContent = details.join("   |   ");
             output.title = details.join("\n");
             chart.frame.node.title = output.title;
             frame.schedule(false);
@@ -190,6 +188,7 @@ function bindLightPanels(workspace, signal, calendar, makeTrace, error) {
         card.append(header, node, output);
         const chart = node.scientificPlot = new LinePlot(node, {
             error, hidden: workspace.hidden, fitValidPairs: true, middlePan: true,
+            ...lightPlotOptions(error, signal),
             resetRanges: () => ({x: model.fit(model.panels, "x", workspace.hidden) ?? time ?? [0, 1],
                 y: model.fit([panel], "y", workspace.hidden) ?? chart.frame.range.y}),
             change: (frame, axes) => {
@@ -207,6 +206,8 @@ function bindLightPanels(workspace, signal, calendar, makeTrace, error) {
                 ink.stroke();
             },
         });
+        chart.readout = output;
+        chart.frame.options.hover = null; // use the synchronized key instead of covering the plot
         const events = {signal: chart.frame.abort.signal};
         y.addEventListener("click", () => resetY(panel), events);
         node.addEventListener("pointermove", e => {
@@ -231,6 +232,7 @@ function bindLightPanels(workspace, signal, calendar, makeTrace, error) {
             const traces = p.ids.map(id => model.traces.get(id));
             for (const t of traces) t.connected = connect.checked;
             heading.textContent = heading.title = p.title;
+            chart.panelTitle = p.title;
             chart.selectedTrace = workspace.selectedTrace;
             chart.setTraces(traces, {x: calendar, y: {title: traces[0]?.group.axis ?? ""}}, legend.checked);
             chart.frame.tooltip.hidden = true;
@@ -263,6 +265,7 @@ function bindLightPanels(workspace, signal, calendar, makeTrace, error) {
         if (!shown.length) root.replaceChildren(...cards, "No visible panels. Add curves or open Manage panels.");
         else if (root.childNodes.length !== cards.length || cards.some((card, i) => root.children[i] !== card))
             root.replaceChildren(...cards);
+        if (active) arrangeTimeLabels();
         refresh();
         time ??= model.fit(model.panels, "x", workspace.hidden);
         shareTime(time);
@@ -331,6 +334,21 @@ function bindLightPanels(workspace, signal, calendar, makeTrace, error) {
         destinations();
     }
 
+    // When the bottom axis scrolls away, keep MJD on every visible card.
+    const resize = new ResizeObserver(() => {
+        if (multi()) arrangeTimeLabels();
+    });
+    function arrangeTimeLabels() {
+        const shown = visible(), cols = columns(shown.length);
+        const scrolls = root.scrollHeight > root.clientHeight;
+        shown.forEach((p, i) => {
+            const frame = views.get(p).chart.frame;
+            frame.hideTop = i >= cols;
+            frame.hideBottom = !scrolls && i + cols < shown.length;
+            frame.schedule();
+        });
+    }
+    resize.observe(root);
     on(layout, "change", () => {
         arrange();
         root.scrollTo(0, 0);
@@ -388,14 +406,14 @@ function bindLightPanels(workspace, signal, calendar, makeTrace, error) {
     on(save, "click", () => { formats.returnValue = ""; formats.showModal(); });
     on(formats, "close", async () => {
         if (!["png", "pdf"].includes(formats.returnValue)) return;
-        const tiles = multi() ? visible().map(p => views.get(p)).map(v => ({title: v.heading.textContent, chart: v.chart}))
-            : [{title: "Light Curve", chart: workspace.chart}];
+        const tiles = multi() ? visible().map(p => views.get(p)) : [{chart: workspace.chart}];
         try {
             await exportLightFigure(tiles, columns(tiles.length), formats.returnValue, get("figure-white").checked, signal);
         } catch (failure) { if (!signal.aborted) error(failure); }
     });
     on(document, "viewer-theme", refresh);
     signal.addEventListener("abort", () => {
+        resize.disconnect();
         for (const p of views.keys()) dispose(p);
         dialog.close();
         formats.close();

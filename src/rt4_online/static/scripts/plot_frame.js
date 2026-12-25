@@ -128,9 +128,10 @@ class PlotFrame {
         this.scaleY = pixelHeight / height;
         const left = Math.min(68, width / 4);
         const right = Math.max(left + 1, width - (this.options.right ?? 16));
-        const header = Math.min(this.options.headerHeight?.(width, height) ?? 32, height / 3);
-        const top = header + (this.labels.x?.top ? 28 : 0);
-        const bottom = Math.max(top + 1, height - 43);
+        const header = this.options.headerHeight?.(width, height) ?? 32;
+        const top = Math.min(header, this.options.externalTitle ? height - 60 : height / 3)
+            + (this.labels.x?.top && !this.hideTop ? 28 : 0);
+        const bottom = Math.max(top + 1, height - (this.hideBottom ? 9 : 43));
         this.rect = {left, top, right, bottom};
         this.x = this.axis("x");
         this.y = this.axis("y");
@@ -197,7 +198,7 @@ class PlotFrame {
     drawAxes() {
         const ctx = this.ink;
         const {left, right, top, bottom} = this.rect;
-        ctx.font = "11px system-ui, sans-serif";
+        ctx.font = this.options.axisFont ?? "11px system-ui, sans-serif";
         ctx.lineWidth = 1;
         for (const key of ["x", "y"]) {
             const horizontal = key === "x";
@@ -225,6 +226,7 @@ class PlotFrame {
                 ctx.fillStyle = this.colors.foreground;
                 const text = plotGeometry.label(value, ticks.step, axis.decimals);
                 if (horizontal) {
+                    if (this.hideBottom) continue;
                     const maxWidth = Math.max(50, (right - left) / count);
                     const halfWidth = Math.min(maxWidth, ctx.measureText(text).width) / 2;
                     const center = Math.max(4 + halfWidth, Math.min(this.width - 4 - halfWidth, position));
@@ -239,7 +241,7 @@ class PlotFrame {
             ctx.fillStyle = this.colors.foreground;
             ctx.textAlign = "center";
             ctx.textBaseline = "middle";
-            const title = axis.title ?? "";
+            const title = (horizontal ? this.hideBottom : this.options.externalTitle) ? "" : axis.title ?? "";
             const titleWidth = ctx.measureText(title).width;
             if (horizontal) {
                 ctx.translate((left + right) / 2, this.height - 11);
@@ -254,7 +256,7 @@ class PlotFrame {
             }
             ctx.restore();
         }
-        if (this.labels.x?.top) this.drawTopAxis(this.labels.x.top);
+        if (this.labels.x?.top && !this.hideTop) this.drawTopAxis(this.labels.x.top);
         ctx.strokeStyle = this.colors.outline;
         ctx.strokeRect(left, top, right - left, bottom - top);
     }
@@ -268,7 +270,7 @@ class PlotFrame {
         ctx.strokeStyle = this.colors.outline;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText(axis.title, (left + right) / 2, top - 24);
+        ctx.fillText(axis.title, (left + right) / 2, top - (this.options.externalTitle ? 28 : 24));
         let lastLabelEdge = -Infinity;
         for (const {value, label} of axis.ticks(this.range.x, count)) {
             const x = this.x.toPixel(value);
@@ -442,6 +444,7 @@ class PlotFrame {
     }
 
     download() {
+        if (this.options.download) return this.options.download(this.node);
         if (!this.rect) return;
         this.full = true;
         this.draw();

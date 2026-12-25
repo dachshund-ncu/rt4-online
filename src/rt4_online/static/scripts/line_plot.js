@@ -14,7 +14,12 @@ class LinePlot {
         this.hidden = options.hidden ?? new Set();
         this.selectedTrace = null;
         this.frame = new PlotFrame(node, {
-            headerHeight: (width, height) => this.legendHeight(width, height),
+            externalTitle: Boolean(options.caption),
+            axisFont: options.axisFont,
+            download: options.download,
+            headerHeight: (width, height) => options.caption
+                ? (this.caption = options.caption(this, width, height)).height
+                : this.legendHeight(width, height),
             paint: frame => this.paint(frame),
             overlay: (frame, ink) => {
                 this.drawMarker(frame, ink);
@@ -122,6 +127,7 @@ class LinePlot {
             if (!this.hidden.has(trace.id)) this.drawTrace(frame, trace);
         }
         ctx.restore();
+        if (this.caption) return this.caption.paint(ctx, frame.colors.foreground);
         ctx.font = "11px system-ui, sans-serif";
         ctx.textAlign = "left";
         ctx.textBaseline = "middle";

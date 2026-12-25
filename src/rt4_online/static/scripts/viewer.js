@@ -776,6 +776,7 @@ async function startViewer(url, previous = null) {
                 name, id: uid, operation,
             }));
             const chart = workspace.chart ??= new LinePlot(workspace.node, {
+                ...(scatter ? lightPlotOptions(error => failWorkspace(workspace, error), signal) : {}),
                 hidden: workspace.hidden, fitValidPairs: true, error: error => failWorkspace(workspace, error),
                 resetRanges: () => {
                     const ranges = chart.visibleRanges();

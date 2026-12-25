@@ -216,7 +216,7 @@ def verify_workspace(browser, downloads, key, *, averaged, screenshots):
                 return radio.value === t.id && radio.checked === (p.selectedTrace === t.id) &&
                     checkbox.checked === !p.hidden.has(t.id);
             }) && p.legend.every(({trace}) => p.traces.includes(trace)) && !p.legendOverflow &&
-                p.legend.length === rows.length;
+                p.legend.length === (p.caption ? p.traces.filter(t => !p.hidden.has(t.id)).length : rows.length);
         """)
 
     browser.click(f"#tab-{key}")

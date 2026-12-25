@@ -108,10 +108,20 @@ workspace **Reset zoom** for both. The cursor reports nearby finite
 samples within eight CSS pixels of the cursor time. Compare the actual
 MJDs shown for each series. The readout leaves gaps unfilled.
 
+The heading shows the quantity, units and keys for visible curves.
+Hover temporarily replaces the first line with sample readings. If a
+large key exceeds the available rows, **Manage traces…** lists all
+series. Year appears above the first row and MJD below the last.
+When the panels scroll vertically, each retains its MJD labels.
+
 Use **Export figure…** for the entire enabled layout, including panels
 outside the viewport. Choose a high-resolution PNG or a single-page PDF
 and optionally use **White background**. Both replay the Canvas renderer
 at up to three times logical resolution. PDF embeds a lossless raster.
+Both formats include all visible series keys even if **Show legend**
+is off. A long key increases only its own row’s height. The PNG button
+on an individual plot also includes both time axes and omits the cursor.
+See [RT4-049 visual checks](docs/rt4-049-light-curve-density.md).
 Very large figures may require fewer enabled panels. The layout belongs
 to the current Light Curve collection. Scientific data exports and
 periodicity plots keep their existing controls.
