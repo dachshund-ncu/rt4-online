@@ -1183,7 +1183,7 @@ wheels = [
 
 [[package]]
 name = "rt4-online"
-version = "0.5.5"
+version = "0.5.6"
 source = { editable = "." }
 dependencies = [
     { name = "astropy" },
