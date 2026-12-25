@@ -672,8 +672,8 @@ wheels = [
 
 [[package]]
 name = "ncu-salsa-rt4"
-version = "0.4.0"
-source = { git = "https://github.com/dachshund-ncu/ncu-salsa-rt4.git?tag=v0.4.0#8d2ca553764be00c1a566a9ef5cc97696802848c" }
+version = "0.4.1"
+source = { git = "https://github.com/dachshund-ncu/ncu-salsa-rt4.git?tag=v0.4.1#efb4c97ac219d2741d9de95e95d89043b96edab3" }
 dependencies = [
     { name = "astropy" },
     { name = "barycorrpy" },
@@ -1183,7 +1183,7 @@ wheels = [
 
 [[package]]
 name = "rt4-online"
-version = "0.5.6"
+version = "0.5.7"
 source = { editable = "." }
 dependencies = [
     { name = "astropy" },
@@ -1209,7 +1209,7 @@ requires-dist = [
     { name = "astropy", specifier = ">=6" },
     { name = "fitsio", specifier = ">=1.3" },
     { name = "flask", specifier = ">=3.1" },
-    { name = "ncu-salsa-rt4", git = "https://github.com/dachshund-ncu/ncu-salsa-rt4.git?tag=v0.4.0" },
+    { name = "ncu-salsa-rt4", git = "https://github.com/dachshund-ncu/ncu-salsa-rt4.git?tag=v0.4.1" },
     { name = "numpy", specifier = ">=2.0" },
     { name = "onnxruntime", marker = "platform_machine != 'x86_64' or sys_platform != 'darwin'", specifier = ">=1.23.2,<2" },
     { name = "onnxruntime", marker = "platform_machine == 'x86_64' and sys_platform == 'darwin'", specifier = "==1.23.2" },
