@@ -40,7 +40,31 @@ def setup_astronomy(directory, salsa, kernel, manifest):
         (directory / source.stem).write_bytes(payload)
 
 
-def compare(download, reference, *, table_imports=False):
+def compare_frozen_header(current, previous):
+    """The captured ON/OFF fixture predates the registry, tuning diagnostics and RT4-014."""
+    n = previous["NAXIS2"]
+    width = previous["FRQ_RANG"]
+    assert current["RT4AXIS"] == "rt4-full-band-v2" and current["RT4REF"] == n - n // 2
+    assert current["FRQ_RANG"] == width and current["GRIDMATCH"]
+    assert current["TRNID1"] == current["TRNID2"] == "h2o_22235"
+    assert current["RESTPOL"] == "legacy_bounded" and not current["TRNCONF"]
+    assert current["TUNGRID1"] and current["TUNGRID2"]
+    first = previous["FRQ_MID"] - (n - 1 - n // 2) * width / n
+    last = first + (n - 1) * width / n
+    low, high = 299792.458 * (1 - np.array([last, first]) / (previous["FREQ"] / 1e6))
+    expected = dict(FRQ_BEG=first, FRQ_END=last, VEL_BEG=high, VEL_END=low)
+    for hand in ("1", "2"):
+        expected.update({"FRQ_MIN"+hand: first, "FRQ_MAX"+hand: last, "VEL_MIN"+hand: low, "VEL_MAX"+hand: high})
+    for key, value in previous.items():
+        if key in expected:
+            assert abs(current[key] - expected[key]) < 2e-10
+        elif key in ("FRQ_MID", "DOPP_VSU"):
+            assert abs(current[key] - value) < 1e-9
+        else:
+            assert current[key] == value, key
+
+
+def compare(download, reference, *, table_imports=False, frozen=False):
     def exact(label, left, right):
         assert left.dtype == right.dtype and left.shape == right.shape, label
         np.testing.assert_array_equal(~np.isfinite(left), ~np.isfinite(right), err_msg=label)
@@ -57,6 +81,9 @@ def compare(download, reference, *, table_imports=False):
         assert actual[1].columns.names == desktop[1].columns.names == ["Pol 1", "Pol 2"]
         assert actual[1].columns.units == desktop[1].columns.units == ["Jy", "Jy"]
         for index, (candidate, golden) in enumerate(zip(actual, desktop, strict=True)):
+            if frozen and index == 1:
+                compare_frozen_header(candidate.header, golden.header)
+                continue
             for new, old in zip(candidate.header.cards, golden.header.cards, strict=True):
                 assert (new.keyword, new.comment, type(new.value)) == (old.keyword, old.comment, type(old.value))
                 if new.value == old.value:
@@ -79,7 +106,10 @@ def compare(download, reference, *, table_imports=False):
         tag = keyword.encode("ascii").ljust(8)
         [start] = [i for i in range(0, len(original), 80) if original[i:i + 8] == tag]
         normalized[start:start + 80] = original[start:start + 80]
-    assert normalized == original, "FITS payload differs outside the accepted cards"
+    if frozen:
+        assert normalized[:2880] == original[:2880], "Unexpected primary header change"
+    else:
+        assert normalized == original, "FITS payload differs outside the accepted cards"
 
     actual, desktop = map(NativeSpectrum.from_fits, (download, reference))
     for pol in ("LHC", "RHC", "I", "V"):
@@ -89,7 +119,10 @@ def compare(download, reference, *, table_imports=False):
     assert actual.metadata.mjd == desktop.metadata.mjd
     print(f"FITS time readback: {actual.metadata.iso_time}, MJD {actual.metadata.mjd:.12f}, exact")
     print("Producer provenance:", changed.pop("VERSION", "unchanged"))
-    print("Scientific FITS card differences:", changed or "none")
+    if frozen:
+        print("Verified the RT4-014 centre cards against historical tuning and nominal bandwidth")
+    else:
+        print("Scientific FITS card differences:", changed or "none")
 
 
 def main():

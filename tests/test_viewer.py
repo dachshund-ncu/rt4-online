@@ -262,7 +262,7 @@ def test_exports_match_phase_1e_bytes(app):
             "d621ca74c713f91f6ee0b051638391ed3ad2c2d76c2a9020d45b96e0a76c16f3",
         "18a45129537ef111416a17af44404e8e0845498481ebf2dda580b2895613e59b":
             "beba7d6088fce905a74f76c5cd0de5ff725216af7b2cc7cd319fca1cda39e7f2",
-    } if policies == {"rt4-full-band-v1"} else {}
+    } if policies == {"rt4-full-band-v2"} else {}
     for kind, selection, extension, options, filename, digests in cases:
         with client.post(dataset["export_urls"][kind],
                          json=dict(selection=selection, format=extension, **options)) as response:

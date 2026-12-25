@@ -458,3 +458,19 @@ def test_transfer_during_staging_is_deferred(tree, monkeypatch):
             refresh(root, index)
     assert index.read_bytes() == before
     assert refresh(root, index)["published"]
+
+
+def test_axis_upgrade_rebuilds_spectral_digests_even_for_identical_files(tree):
+    root, index, _ = tree
+    with ZipFile(index) as original:
+        members = {key: original.read(key) for key in original.namelist()}
+    info = json.loads(members["index.json"])
+    assert info.pop("spectral_policy") == "rt4-full-band-v2"
+    members["index.json"] = json.dumps(info)
+    with ZipFile(index, "w") as old:
+        for name, value in members.items():
+            old.writestr(name, value)
+    with ZipFile(index) as old, pytest.raises(archive.ArchiveConfigError, match="rt4-archive-refresh"):
+        archive_live.metadata(old, root)
+    assert refresh(root, index)["scanned"] == 2
+    assert refresh(root, index)["reused"] == 2

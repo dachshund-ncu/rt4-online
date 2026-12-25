@@ -45,7 +45,7 @@ def frozen_regression(root, astronomy, archive, capture, reference, compare):
     directory.mkdir()
     worker_output(directory, prepared, workspace, {pol: PolarizationCache() for pol in expected},
                   "export", None, None, "Online 0.2.0")
-    compare(directory / "reduced.fits", reference)
+    compare(directory / "reduced.fits", reference, frozen=True)
     print("Frozen 2017-03-18 g111p25 numerical regression passed")
 
 

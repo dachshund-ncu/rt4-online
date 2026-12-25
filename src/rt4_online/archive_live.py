@@ -16,6 +16,8 @@ from time import monotonic
 from zipfile import BadZipFile, ZipFile, ZIP_DEFLATED
 from zlib import error as ZlibError
 
+from ncu_salsa_rt4.spectral_axis import FULL_BAND
+
 from .archive import (ArchiveConfigError, FILENAME_MISMATCH, FLAG_FILENAME, SOURCE,
                       approved_dataset, has_text, validate_entry)
 from .archive_pilot import (associate_flags, cached_source_frames, dataset_id, group_observations,
@@ -203,7 +205,7 @@ def scan(directory, stage, previous, registry, migrating):
 
 def metadata(zipped, root, *, upgrading=False):
     info = json.loads(zipped.read("index.json"))
-    if info["schema"] == LEGACY_SCHEMA and not upgrading:
+    if not upgrading and (info["schema"] == LEGACY_SCHEMA or info.get("spectral_policy") != FULL_BAND):
         raise ArchiveConfigError("Run rt4-archive-refresh to migrate the live index.")
     if info["schema"] not in (SCHEMA, LEGACY_SCHEMA) or info["root"] != str(root):
         raise ArchiveConfigError("Live index schema or archive root mismatch.")
@@ -235,7 +237,7 @@ def publish(target, root, cache, entries, review, stats, auxiliary, registry):
                 write(f"datasets/{key}.json", entry)
             write("cache.json", cache)
             write("review.json", review)
-            write("index.json", {"schema": SCHEMA, "root": str(root), "stats": stats, "auxiliary": auxiliary,
+            write("index.json", {"schema": SCHEMA, "spectral_policy": FULL_BAND, "root": str(root), "stats": stats, "auxiliary": auxiliary,
                                  "identification_policy": IDENTIFICATION_POLICY,
                                  "transition_digest": registry.digest, "transitions": registry.document(),
                                  "inventory": {k: inventory_digest(v) for k, v in by_band.items()},
@@ -327,7 +329,8 @@ def refresh_locked(root, index, *, parent_fd=None, registry=None, replacement=No
         directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
             cache, entries, review, stats, auxiliary, flag_stats = scan(
-                directory, Path(scratch) / "observation.fits", previous, registry, "transition_digest" not in info)
+                directory, Path(scratch) / "observation.fits",
+                previous if info.get("spectral_policy") == FULL_BAND else {}, registry, "transition_digest" not in info)
             if previous and not cache:
                 raise ArchiveConfigError("Previously populated archive is empty. Check the mount and archive root.")
             if info.get("datasets") and not entries and not any("mjd_utc" in item["row"] for item in cache.values()):
@@ -340,7 +343,8 @@ def refresh_locked(root, index, *, parent_fd=None, registry=None, replacement=No
                 if registry.digest != replacement["transition_digest"]:
                     raise ArchiveConfigError("Transition registry changed during replacement.")
                 validate_generation(entries, stats, auxiliary, info, replacement)
-            changed = (info.get("schema") != SCHEMA or info.get("identification_policy") != IDENTIFICATION_POLICY
+            changed = (info.get("schema") != SCHEMA or info.get("spectral_policy") != FULL_BAND
+                       or info.get("identification_policy") != IDENTIFICATION_POLICY
                        or cache != previous or auxiliary != info.get("auxiliary")
                        or any("excluded_count" not in item for item in info.get("datasets", {}).values())
                        or registry.digest != info.get("transition_digest")

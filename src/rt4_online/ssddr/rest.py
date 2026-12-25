@@ -26,9 +26,11 @@ def check_preparation(metadata, policy, previous=None):
 
 
 def binding(prepared):
+    from ncu_salsa_rt4.spectral_axis import FULL_BAND
+
     if not prepared.rest_policy or not prepared.registry:
         raise ReviewError("Missing REST provenance. Reset the reduction and prepare the RAW again.")
-    return dict(policy=prepared.rest_policy.value, version=prepared.registry.registry_version,
+    return dict(velocity_axis=FULL_BAND, policy=prepared.rest_policy.value, version=prepared.registry.registry_version,
                 digest=prepared.registry.digest, observation=prepared.identity.observation_id)
 
 

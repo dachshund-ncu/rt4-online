@@ -275,8 +275,8 @@ def test_input_calibration_and_velocity_transport():
             np.testing.assert_allclose([float(r[1]) for r in rows[1:]], s.velocity_table, atol=5.01e-8, rtol=0)
             if hasattr(s, "input_axis"):
                 assert item["input_axis"]["reference_index"] == 1024
-                assert item["input_axis"]["convention"] == "rt4-full-band-v1"
-                assert packet["axes"]["velocity"]["coordinate_policies"] == ["rt4-full-band-v1"]
-                assert response.headers["RT4-Dataset-Velocity-Axes"] == "rt4-full-band-v1"
+                assert item["input_axis"]["convention"] == "rt4-full-band-v2"
+                assert packet["axes"]["velocity"]["coordinate_policies"] == ["rt4-full-band-v2"]
+                assert response.headers["RT4-Dataset-Velocity-Axes"] == "rt4-full-band-v2"
             else:
                 assert response.headers["RT4-Dataset-Velocity-Axes"] == "legacy_salsa"

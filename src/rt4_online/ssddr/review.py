@@ -82,7 +82,7 @@ def scan_trace(pair, bbc, decision, *, on_off):
             np.where(result.fit.mask, edited, np.nan), reduction.scan_residual_rms(result.fit.residual))
 
 
-def finish_trace(axis, mean, operations):
+def finish_trace(axis, mean, operations, *, fit_axis=None):
     corrected = mean
     baseline = None
     continuum = None
@@ -96,7 +96,8 @@ def finish_trace(axis, mean, operations):
                     raise ReviewError("The selected fit intervals contain no velocity samples.")
                 bounds = [(first, last + 1) for first, last in intervals]
             fit_mask = reduction.channel_mask(axis.size, bounds, inclusive=False)
-            fit = reduction.fit_baseline(axis, corrected, fit_mask, step.degree, edge_fraction=step.edge)
+            fit = reduction.fit_baseline(axis if fit_axis is None else fit_axis, corrected, fit_mask,
+                                         step.degree, edge_fraction=step.edge)
             continuum = np.where(fit.mask, corrected, np.nan)
             baseline, corrected = fit.baseline, fit.residual
         else:
@@ -171,7 +172,8 @@ class PolarizationCache:
         mean = self.stack_view(prepared, row)
         key = self.stack[0], row.final
         if self.final is None or self.final[0] != key:
-            self.final = key, finish_trace(prepared.bbc(row.bbc).grid.velocity_kms, mean, row.final)
+            bbc = prepared.bbc(row.bbc)
+            self.final = key, finish_trace(bbc.grid.velocity_kms, mean, row.final, fit_axis=bbc.fit_velocity_kms)
         return self.final[1]
 
     def product_row(self, prepared, row, pol):
