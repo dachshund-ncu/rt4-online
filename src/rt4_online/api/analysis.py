@@ -9,7 +9,7 @@ from ncu_salsa_rt4.spectral_analysis import VelocityInterval, average_over_veloc
 import numpy as np
 
 from ..datasets import ViewerError
-from .services import (NATIVE_VELOCITY, POLARIZATIONS, SAMPLE_ARRAYS, TIME, VELOCITY, observation, physical_series,
+from .services import (POLARIZATIONS, SAMPLE_ARRAYS, TIME, velocity_metadata, observation, physical_series,
                        series)
 from .units import series_units, unit_contract, unit_warnings
 
@@ -64,7 +64,7 @@ def averaged_spectrum(dataset, start, stop):
         "rms": errors,
         "amplitude_unit": unit_contract(cube.unit_diagnostics),
         "warnings": warnings,
-        "axes": {"velocity": VELOCITY},
+        "axes": {"velocity": velocity_metadata(cube.spectra)},
     }
 
 
@@ -105,7 +105,7 @@ def velocity_average(dataset, lower, upper):
             rms[pol][index] = dataset.desktop_noise(spectrum, field)
     return {
         "operation": "average over velocity",
-        "axes": {"time": TIME, "velocity": NATIVE_VELOCITY},
+        "axes": {"time": TIME, "velocity": velocity_metadata(spectra, native=True)},
         "amplitude_unit": unit_contract(series_units(spectra)),
         "observation_ids": list(dataset.observation_ids),
         "mjd": np.asarray([s.mjd for s in spectra], dtype=np.float64),
@@ -205,7 +205,7 @@ def integrated_light_curve(dataset, start, stop, lower, upper):
         "amplitude_unit": amplitude,
         "integrated_unit": f'{amplitude["unit"]} km/s' if amplitude["unit"] else None,
         "warnings": warnings,
-        "axes": {"time": TIME, "velocity": VELOCITY},
+        "axes": {"time": TIME, "velocity": velocity_metadata(cube.spectra)},
     }
 
 
@@ -307,7 +307,7 @@ def physical_integration(dataset, start, stop, lower, upper, *, profile=None, in
         "mjd": np.asarray([s.mjd for s in spectra], dtype=np.float64),
         "amplitude_unit": amplitude,
         "warnings": warnings,
-        "axes": {"time": TIME, "velocity": NATIVE_VELOCITY},
+        "axes": {"time": TIME, "velocity": velocity_metadata(spectra, native=True)},
     }
     if profile is not None:
         result.update(profile_pol=profile, profile_unit="km/s", profile=dict(zip(PROFILE_FIELDS, features.T)))

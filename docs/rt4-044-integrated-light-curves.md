@@ -117,3 +117,5 @@ Both installations passed the 47 focused tests. The uv wheel passed all 595 Pyth
 - [ ] Compare an integral against **Integrate velocity** with identical bounds and polarization. Export all and inspect the separate tables.
 - [ ] Analyze a restricted integral. Check its excluded rows, phase samples and ZIP provenance.
 - [ ] Mark hidden and active traces for removal. Check that survivors retain their data, analysis requires a fresh selection and dataset replacement clears the collection.
+
+The historical counts above precede the [RT4-014 input calibration](rt4-014.md).

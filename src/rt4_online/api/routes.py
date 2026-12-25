@@ -23,7 +23,7 @@ from .analysis import (average_estimate, averaged_spectrum, diagnostic_data, dia
 from .binary import ARRAY_MEDIA_TYPE, array_packet
 from .exports import EXPORT_KINDS, export_estimate, scientific_export, validate_selection
 from .periodicity import defaults, fold_data, search_data, search_grid, trace_snapshot
-from .services import (POLARIZATIONS, circular_samples, light_curve_data, matrix_data, native_map_data, observation, physical_series,
+from .services import (POLARIZATIONS, axis_conventions, circular_samples, light_curve_data, matrix_data, native_map_data, observation, physical_series,
                        physical_light_curve, spectrum_data)
 from .units import observation_unit, unit_distribution
 
@@ -477,6 +477,7 @@ def export_data(dataset_id, revision, kind):
         try:
             response = send_file(body, mimetype=mime, as_attachment=True, download_name=name, conditional=False)
             response.content_length = stream.getbuffer().nbytes
+            response.headers["RT4-Dataset-Velocity-Axes"] = ",".join(axis_conventions(dataset._spectra))
             noise_sizes = {len(entry) for entry in ids if len(entry) < 6} if kind == "physical-light" else None
             if kind != "tsys" and (noise_sizes is None or noise_sizes):
                 common = kind in ("light", "spectrum-preview") or (

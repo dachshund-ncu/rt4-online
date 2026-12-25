@@ -259,3 +259,24 @@ def test_short_salsa_windows_report_unavailable_without_dropping_data(tmp_path):
     assert series["noise_region_policy"] == "salsa_fits_edges_25_300_v1"
     assert np.isnan(series["rms"]["I"][0])
     assert np.isfinite(series["amplitude"]["I"][0])
+
+
+def test_input_calibration_and_velocity_transport():
+    client = create_app(SAMPLES, {"TESTING": True}).test_client()
+    data = manifest(client)
+    for item in data["observations"]:
+        s = FitsSpectrum(str(next(path for path in SAMPLES if path.name == item["filename"])))
+        with client.get(item["spectrum_url"]) as response:
+            packet = decode(response)["data"]
+        np.testing.assert_array_equal(packet["velocity"], s.velocity_table)
+        with client.post(data["export_urls"]["spectrum"],
+                         json=dict(selection=[item["id"]], format="csv")) as response:
+            rows = list(reader(StringIO(response.data.decode())))
+            np.testing.assert_allclose([float(r[1]) for r in rows[1:]], s.velocity_table, atol=5.01e-8, rtol=0)
+            if hasattr(s, "input_axis"):
+                assert item["input_axis"]["reference_index"] == 1024
+                assert item["input_axis"]["convention"] == "rt4-full-band-v1"
+                assert packet["axes"]["velocity"]["coordinate_policies"] == ["rt4-full-band-v1"]
+                assert response.headers["RT4-Dataset-Velocity-Axes"] == "rt4-full-band-v1"
+            else:
+                assert response.headers["RT4-Dataset-Velocity-Axes"] == "legacy_salsa"

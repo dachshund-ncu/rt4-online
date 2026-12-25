@@ -1,5 +1,6 @@
 """Scientific result contracts. SALSA owns FITS interpretation and calculations."""
 
+from dataclasses import asdict
 from math import isfinite
 
 from ncu_salsa_rt4 import SpectralGridError
@@ -18,12 +19,30 @@ NATIVE_VELOCITY = {**VELOCITY, "frame": "LSRK"}
 TIME = {"format": "MJD", "scale": "UTC", "unit": "d"}
 
 
+def axis_conventions(spectra):
+    # The published 0.4.0 reader predates per-input calibration metadata.
+    return sorted({s.input_axis.convention if getattr(s, "input_axis", None) else "legacy_salsa"
+                   for s in spectra})
+
+
+def velocity_metadata(spectra, *, native=False):
+    policies = axis_conventions(spectra)
+    result = dict(NATIVE_VELOCITY if native else VELOCITY)
+    if policies != ["legacy_salsa"]:
+        result.update(reference="SALSA input calibration", coordinate_policies=policies)
+    return result
+
+
 def observation(dataset, observation_id):
     spectrum = dataset.spectrum(observation_id)
     item = {
         "id": observation_id, "filename": spectrum.fits_original_fname,
         "mjd": float(spectrum.mjd), "utc": spectrum.isotime, "source": spectrum.sourcename,
     }
+    if getattr(spectrum, "input_axis", None):
+        item["input_axis"] = asdict(spectrum.input_axis)
+        if spectrum.axis_warning:
+            item["axis_warning"] = spectrum.axis_warning
     if dataset.archive_transition is not None:
         item.update(identified_transition=dataset.archive_transition, rest_frequency_hz=spectrum._rest_frequency_hz)
     return item
@@ -31,16 +50,20 @@ def observation(dataset, observation_id):
 
 def spectrum_data(dataset, observation_id):
     spectrum = dataset.spectrum(observation_id)
+    axis = getattr(spectrum, "input_axis", None)
+    properties = {"Velocity axis": axis.convention} if axis else {}
+    if getattr(spectrum, "axis_warning", None):
+        properties["Calibration warning"] = spectrum.axis_warning
     return {
         "observation": observation(dataset, observation_id),
         "metadata": {"FILE NAME": spectrum.fits_original_fname, **spectrum.get_header_data(),
-                     **getattr(spectrum, "viewer_properties", {}), **unit_properties(spectrum)},
+                     **getattr(spectrum, "viewer_properties", {}), **unit_properties(spectrum), **properties},
         **dataset.noise_provenance(salsa=True),
         "velocity": spectrum.velocity_table,
         "amplitude": {pol: getattr(spectrum, SAMPLE_ARRAYS[pol]) for pol in POLARIZATIONS},
         "amplitude_unit": unit_contract(spectrum.unit_diagnostics),
         "warnings": unit_warnings([spectrum]),
-        "axes": {"velocity": VELOCITY},
+        "axes": {"velocity": velocity_metadata([spectrum])},
     }
 
 
@@ -57,6 +80,8 @@ def series_warnings(spectra, archive_transition=None):
                 cards.get(f"HDU {hdu} VELREF", "257").strip() != "257" or
                 cards.get(f"HDU {hdu} VELDEF", "RADIO-LSR").strip().upper() not in ("RADIO-LSR", "RADI-LSR")):
                 raise ViewerError("velocity_frame_mismatch", "Joint analysis supports the RT4 radio velocity convention and LSRK frame.")
+    if any(getattr(s, "axis_warning", None) for s in spectra):
+        warnings.append("Inconsistent row calibration. Check the full-band fallback in Observation Properties.")
     if len({s.sourcename for s in spectra}) > 1:
         warnings.append("FITS OBJECT labels differ across observations. Physical source identity is unverified.")
         positions = set()
@@ -95,7 +120,7 @@ def physical_series(dataset, start=0, stop=None):
 
 def shared_result(dataset, cube, warnings, mjd):
     return {
-        "axes": {"velocity": VELOCITY, "time": TIME},
+        "axes": {"velocity": velocity_metadata(cube.spectra), "time": TIME},
         "amplitude_unit": unit_contract(cube.unit_diagnostics),
         "observation_ids": list(dataset.observation_ids),
         "mjd": mjd,
@@ -171,7 +196,7 @@ def native_map_data(dataset, polarization=None):
     # One packed row per observation, including epochs at identical times.
     counts = [len(s.velocity_table) for s in spectra]
     common = {
-        "axes": {"velocity": NATIVE_VELOCITY, "time": TIME},
+        "axes": {"velocity": velocity_metadata(spectra, native=True), "time": TIME},
         "amplitude_unit": unit_contract(series_units(spectra)),
         "observation_ids": list(dataset.observation_ids),
         "mjd": np.asarray([s.mjd for s in spectra], dtype=np.float64),
@@ -232,7 +257,7 @@ def physical_light_curve(dataset, velocity):
             amplitude[pol][index] = getattr(spectrum, field)[local]
             rms[pol][index] = getattr(spectrum, noise)
     return {
-        "axes": {"velocity": NATIVE_VELOCITY, "time": TIME},
+        "axes": {"velocity": velocity_metadata(spectra, native=True), "time": TIME},
         "amplitude_unit": unit_contract(series_units(spectra)),
         "observation_ids": list(dataset.observation_ids),
         "mjd": np.asarray([s.mjd for s in spectra], dtype=np.float64),

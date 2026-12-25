@@ -647,7 +647,8 @@ def smoke_phase_1d(browser, downloads, screenshots):
     browser.until("""
         const legend = id => document.getElementById(id).scientificPlot.legend.map(item => item.trace.name);
         return legend('spectrum-chart').join() === '[1] 2021-05-07T21:21:02 · I' &&
-               legend('light-curve-chart').join() === 'Channel 1246 · 6.729 km/s';
+               legend('light-curve-chart').join() === 'Channel 1246 · ' +
+               document.getElementById('dynamic-spectrum-chart').scientificPlot.y[1245].toFixed(3) + ' km/s';
     """, "Compact legends with a single entry were not drawn")
     assert_color_range(browser)
 

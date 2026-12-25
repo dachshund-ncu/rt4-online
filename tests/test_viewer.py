@@ -248,6 +248,21 @@ def test_exports_match_phase_1e_bytes(app):
             "cepa_5934189_AVR_ascii.csv": "18a45129537ef111416a17af44404e8e0845498481ebf2dda580b2895613e59b",
         }),
     )
+    # Keep Phase 1E bytes for the pinned reader. RT4-014 changes only
+    # tables that serialize the velocity column or the velocity comment.
+    policies = {item.get("input_axis", {}).get("convention") for item in dataset["observations"]}
+    new_bytes = {
+        "f43b0ea502564921eaa8acde6aa9782cb5d325100eb6b3b995e7f6398db544fc":
+            "661bd501c37ce7ad8e02fc4fe3b0f7837391ef710c1a53cbff84f353240e4eb6",
+        "88b77a145524cdea835a3b3ee66dc06b849e0b6d1090e8cce35718ef590fe1bc":
+            "5c73a7e22bd15136e46c9c66851ef008a2b6a82859771fdb21a81e4f7afacc03",
+        "53555fe4611bb4678bb077d989e52e3fe05b3d28c2f624f8e1fe06d09868caa9":
+            "47ae783f3b98803ec43c25acfb1529c9ca9c69d30e197b0de04c9554ddc4897a",
+        "64159fe83debc1447eba95aa8bf15d0fdddbb06528b2379796918c0428fcf5c5":
+            "d621ca74c713f91f6ee0b051638391ed3ad2c2d76c2a9020d45b96e0a76c16f3",
+        "18a45129537ef111416a17af44404e8e0845498481ebf2dda580b2895613e59b":
+            "beba7d6088fce905a74f76c5cd0de5ff725216af7b2cc7cd319fca1cda39e7f2",
+    } if policies == {"rt4-full-band-v1"} else {}
     for kind, selection, extension, options, filename, digests in cases:
         with client.post(dataset["export_urls"][kind],
                          json=dict(selection=selection, format=extension, **options)) as response:
@@ -257,9 +272,9 @@ def test_exports_match_phase_1e_bytes(app):
                 with ZipFile(BytesIO(response.data)) as archive:
                     assert archive.namelist() == list(digests)
                     for name, digest in digests.items():
-                        assert sha256(archive.read(name)).hexdigest() == digest
+                        assert sha256(archive.read(name)).hexdigest() == new_bytes.get(digest, digest)
             else:
-                assert sha256(response.data).hexdigest() == digests[filename]
+                assert sha256(response.data).hexdigest() == new_bytes.get(digests[filename], digests[filename])
 
 
 def test_independent_clients_replace_close_and_reject_stale_mutations(app):
