@@ -1,4 +1,4 @@
-"""RT4-016. Retain the one-based desktop year convention across centuries."""
+"""RT4-054. Gregorian UTC year boundaries and leap seconds."""
 import pytest
 
 from rt4_online.api.exports import decimal_year
@@ -6,7 +6,7 @@ from rt4_online.api.exports import decimal_year
 
 @pytest.mark.parametrize("year,days", [(2000, 366), (2038, 365), (2100, 365)])
 def test_century(year, days):
-    assert decimal_year(f"{year}-03-01T00:00:00Z") == year + (days - 305) / (days + .25)
+    assert decimal_year(f"{year}-03-01T00:00:00Z") == year + (days - 306) / days
 
 
 def test_future_archive_incremental_flags_and_epoch_selection(tmp_path):
@@ -82,3 +82,13 @@ def test_gls_and_cycles_are_shift_invariant(tmp_path):
 
     for old, new in zip(analyse(datetime(2000, 1, 1)), analyse(datetime(2037, 12, 10)), strict=True):
         np.testing.assert_array_equal(old, new)
+
+
+def test_utc_year_boundaries():
+    stamps = ["2016-12-31T23:59:59", "2016-12-31T23:59:60", "2017-01-01T00:00:00",
+              "2024-12-31T23:59:59.499999", "2024-12-31T23:59:59.500001", "2025-01-01T00:00:00"]
+    years = decimal_year(stamps)
+    assert list(years) == sorted(years)
+    assert years[0] == 2017 - 2 / (86401 * 366)
+    assert years[1] == 2017 - 1 / (86401 * 366)
+    assert years[2] == 2017 and years[-1] == 2025

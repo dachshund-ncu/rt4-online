@@ -140,6 +140,7 @@ def test_profile_export_shares_calculation(monkeypatch, fmt):
             rows = DictReader(StringIO("\n".join(lines[1:])[2:]), delimiter="\t") if fmt == "txt" else DictReader(lines)
             for i, row in enumerate(rows):
                 assert row["observation_id"] == packet["observation_ids"][i]
+                assert float(row["MJD_UTC"]) == packet["mjd"][i]
                 assert row["value_unit"] == "km/s" and row["uncertainty_model"] == "unavailable"
                 np.testing.assert_equal(float(row[op]), packet["profile"][op][i])
 

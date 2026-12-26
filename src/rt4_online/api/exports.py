@@ -1,12 +1,15 @@
 """Desktop-compatible scientific tables and download packaging."""
 
-from calendar import monthrange
+from calendar import isleap
 from csv import writer
 from io import BytesIO, StringIO
 from math import isfinite
 from pathlib import PurePath
 from sys import float_info
 from zipfile import ZIP_DEFLATED, ZipFile
+
+from astropy.time import Time
+import numpy as np
 
 from ..datasets import ViewerError
 from .analysis import (PROFILE_FIELDS, average_estimate, averaged_spectrum, diagnostic_data, diagnostic_estimate, epoch_slice,
@@ -36,15 +39,17 @@ def filename_label(label):
 
 
 def decimal_year(utc):
-    date, _, time = utc.partition("T")
-    year, month, day = map(int, date.split("-"))
-    fields = time.rstrip("Z").split(":") if time else []
-    hours, minutes, seconds = (fields + ["0", "0", "0"])[:3]
-    # Match the historical desktop convention, including its one-based day.
-    leap = year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
-    elapsed = sum((29 if leap else 28) if m == 2 else monthrange(year, m)[1] for m in range(1, month))
-    elapsed += day + int(hours) / 24 + int(minutes) / 1440 + float(seconds) / 86400
-    return year + elapsed / (366.25 if leap else 365.25)
+    """UTC quasi-JD fraction of the Gregorian year for admitted ISO epochs."""
+    times = Time(utc, format="isot", scale="utc")
+    stamps = [utc] if times.isscalar else utc
+    # Astropy 8 decimalyear rounds to whole seconds when selecting the
+    # year. Use the original year even in the final half second of Dec 31.
+    years = np.array([int(stamp[:4]) for stamp in stamps])
+    unique, index = np.unique(years, return_inverse=True)
+    starts = Time([f"{y:04}-01-01" for y in unique], format="isot", scale="utc")
+    elapsed = (times.jd1 - starts.jd1[index]) + (times.jd2 - starts.jd2[index])
+    result = years + elapsed / np.array([366 if isleap(y) else 365 for y in unique])[index]
+    return float(result[0]) if times.isscalar else result
 
 
 def field_text(value):
@@ -65,6 +70,11 @@ class ExportTable:
             output.writelines(f"# {line}\n" for line in comments)
             output.write("# columns:\n# " + "".join(f"{label:<{width}}" for label, width in text_headings) + "\n")
             output.write(RULE)
+
+    def time_coordinate(self, value):
+        if self.csv and value is not None and isfinite(value):
+            return repr(float(value))
+        return value
 
     def row(self, values):
         fields = map(field_text, values)
@@ -143,7 +153,7 @@ def time_table(output, extension, separator, include_iso, comments):
     return ExportTable(output, extension, separator, headings, widths, comments, text_headings)
 
 
-def light_curve_table(dataset, cube, channel, extension, separator, include_iso, rms):
+def light_curve_table(dataset, cube, channel, extension, separator, include_iso, rms, years):
     axis = cube.get_vel_array()
     if not 1 <= channel <= len(axis):
         raise ViewerError("invalid_channel", f"Choose a channel from 1 to {len(axis)}.", 400)
@@ -159,9 +169,10 @@ def light_curve_table(dataset, cube, channel, extension, separator, include_iso,
         comments += tuple(unit_warnings(cube.spectra))
     output = StringIO()
     table = time_table(output, extension, separator, include_iso, comments)
-    for spectrum, samples, errors in zip(cube.spectra, frame[list(POLARIZATIONS)].itertuples(index=False, name=None), rms):
+    rows = frame[list(POLARIZATIONS)].itertuples(index=False, name=None)
+    for spectrum, year, samples, errors in zip(cube.spectra, years, rows, rms):
         iso = (spectrum.isotime,) if include_iso else ()
-        table.row((*iso, spectrum.mjd, decimal_year(spectrum.isotime), *flux_fields(samples, errors)))
+        table.row((*iso, table.time_coordinate(spectrum.mjd), table.time_coordinate(year), *flux_fields(samples, errors)))
     return f"{label}_lc_over_channel_{channel}.{extension}", output.getvalue()
 
 
@@ -187,9 +198,11 @@ def integrated_table(dataset, start, stop, lower, upper, extension, separator, i
     table = time_table(output, extension, separator, include_iso, comments)
     samples = zip(*(result["amplitude"][pol] for pol in POLARIZATIONS))
     errors = zip(*(result["rms"][pol] for pol in POLARIZATIONS))
-    for spectrum, row, rms in zip(dataset._spectra[start:stop], samples, errors):
+    spectra = dataset._spectra[start:stop]
+    years = decimal_year([s.isotime for s in spectra])
+    for spectrum, year, row, rms in zip(spectra, years, samples, errors):
         iso = (spectrum.isotime,) if include_iso else ()
-        table.row((*iso, spectrum.mjd, decimal_year(spectrum.isotime), *flux_fields(row, rms)))
+        table.row((*iso, table.time_coordinate(spectrum.mjd), table.time_coordinate(year), *flux_fields(row, rms)))
     return f"{name}.{extension}", output.getvalue()
 
 
@@ -278,7 +291,7 @@ def diagnostic_table(dataset, start, stop, result, kind, extension, separator, i
                         text_headings, flux_columns=())
     for spectrum, row in zip(dataset._spectra[start:stop], zip(*columns)):
         iso = (spectrum.isotime,) if include_iso else ()
-        table.row((*iso, spectrum.mjd, *row))
+        table.row((*iso, table.time_coordinate(spectrum.mjd), *row))
     return f"{prefix}_{kind}_vs_time{range_suffix(dataset, start, stop)}.{extension}", output.getvalue()
 
 
@@ -412,8 +425,9 @@ def scientific_export(dataset, kind, selection, extension, separator=",", includ
         if kind == "light":
             cube, _ = series(dataset)
             rms = [[dataset.desktop_noise(s, SAMPLE_ARRAYS[pol], common_width=True) for pol in POLARIZATIONS] for s in cube.spectra]
+            years = decimal_year([s.isotime for s in cube.spectra])
             for channel in ids:
-                yield channel, light_curve_table(dataset, cube, channel, extension, separator, include_iso, rms)
+                yield channel, light_curve_table(dataset, cube, channel, extension, separator, include_iso, rms, years)
             return
         # Compute siblings once per common window and polarization, retaining
         # only compact per-epoch results until the last related table.

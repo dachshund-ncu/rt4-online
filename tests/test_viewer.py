@@ -8,6 +8,7 @@ import tempfile
 from zipfile import ZipFile
 
 from astropy.io import fits
+from astropy.time import Time
 import numpy as np
 from ncu_salsa_rt4 import FitsSpectrum
 from ncu_salsa_rt4.noise import LEGACY_DESKTOP_RMS, POOLED_NOISE
@@ -175,7 +176,7 @@ def test_desktop_export_tables_keep_salsa_samples(app):
     assert light.headers["Content-Disposition"] == f"attachment; filename=cepa_lc_over_channel_{channel}.csv"
     rows = list(reader(StringIO(light.get_data(as_text=True))))
     assert rows[0] == ["time_in_isoformat", "MJD", "year", *EXPORT_FLUX_COLUMNS]
-    assert rows[2] == [item["utc"], f'{item["mjd"]:.7f}', "2021.3501427", *row[2:]]
+    assert rows[2] == [item["utc"], repr(item["mjd"]), repr(float(Time(item["utc"]).decimalyear)), *row[2:]]
     assert [entry[0] for entry in rows[1:]] == [obs["utc"] for obs in dataset["observations"]]
     assert download("light", [channel], "txt").get_data(as_text=True).splitlines()[2] == (
         f'# velocity range: {science["velocity"][channel - 1]:.6g} to {science["velocity"][channel - 1]:.6g} km/s'
@@ -225,7 +226,7 @@ def test_exports_match_phase_1e_bytes(app):
     assert upload(client, *SAMPLES, noise_estimator=LEGACY_DESKTOP_RMS).status_code == 303
     dataset = client.get(dataset_url(client)).json
     first, second = [item["id"] for item in dataset["observations"][:2]]
-    light_csv = "531b004c69fdb7594b01b06bd2ae170e76d893f7f8ba23252c4ad72f2429c157"
+    light_csv = "4724449b117aa7cc9f143628f15f2d91f1879640e3addf980ee1656829b5b8f4"
     cases = (
         ("spectrum-preview", [second], "txt", {}, "cepa_averaged_over_time_from_2_to_2.txt", {
             "cepa_averaged_over_time_from_2_to_2.txt": "f43b0ea502564921eaa8acde6aa9782cb5d325100eb6b3b995e7f6398db544fc",
@@ -241,14 +242,14 @@ def test_exports_match_phase_1e_bytes(app):
         }),
         ("light", [1246, 1247], "csv", {"include_iso": True}, "light-curves.zip", {
             "cepa_lc_over_channel_1246.csv": light_csv,
-            "cepa_lc_over_channel_1247.csv": "94785a9248d6e4d2d65e05c816f7e552f9e0560db14807bb504c7dbe00b7ad45",
+            "cepa_lc_over_channel_1247.csv": "04611460a6b86125b0781586c0af77f98f022dd79517a90489a563a676b9a5aa",
         }),
         ("spectrum", [first, second], "csv", {}, "spectra.zip", {
             "cepa_58739554_AVR_ascii.csv": "64159fe83debc1447eba95aa8bf15d0fdddbb06528b2379796918c0428fcf5c5",
             "cepa_5934189_AVR_ascii.csv": "18a45129537ef111416a17af44404e8e0845498481ebf2dda580b2895613e59b",
         }),
     )
-    # Keep Phase 1E bytes for the pinned reader. RT4-014 changes only
+    # RT4-054 updates light-curve timestamps. RT4-014 changes only
     # tables that serialize the velocity column or the velocity comment.
     policies = {item.get("input_axis", {}).get("convention") for item in dataset["observations"]}
     new_bytes = {
@@ -257,7 +258,7 @@ def test_exports_match_phase_1e_bytes(app):
         "88b77a145524cdea835a3b3ee66dc06b849e0b6d1090e8cce35718ef590fe1bc":
             "5c73a7e22bd15136e46c9c66851ef008a2b6a82859771fdb21a81e4f7afacc03",
         "53555fe4611bb4678bb077d989e52e3fe05b3d28c2f624f8e1fe06d09868caa9":
-            "47ae783f3b98803ec43c25acfb1529c9ca9c69d30e197b0de04c9554ddc4897a",
+            "b3fa94f73c2ffefad9f8ffd7f3ea5bd72854bdad885a6facf02940e228c4495b",
         "64159fe83debc1447eba95aa8bf15d0fdddbb06528b2379796918c0428fcf5c5":
             "d621ca74c713f91f6ee0b051638391ed3ad2c2d76c2a9020d45b96e0a76c16f3",
         "18a45129537ef111416a17af44404e8e0845498481ebf2dda580b2895613e59b":
