@@ -28,6 +28,14 @@ The archive requires HDU 1 FREQ in Hz, even when RESTFRQ permits diagnosis. All 
 
 The action describes metadata eligibility. It cannot grant permissions. A product missing required HDU 1 MOLECULE is withheld by the locked reader. The report proposes a label, but replacement cannot promote a withheld product. Extra unsupported HDUs are also withheld. A partial report with skipped entries or read errors cannot authorize a batch.
 
+### Reviewing labels across HDUs
+
+After upgrading, run `molecule-report` again. The writer rejects manifests from the earlier `rt4-molecule-1` policy even if their digest and index generation still match. In `rt4-molecule-2`, compare `labels` with `missing_hdus` in JSON or CSV. The latter lists zero-based HDUs with a blank declaration and includes HDU 1 if its required card is absent. An absent optional card stays absent.
+
+Every existing MOLECULE card is a write target, including one in a supported RT4TUNE extension. Repeated cards in one HDU, invalid types and distinct nonblank declarations block replacement. When only one distinct nonblank label remains, a recognizable different transition takes precedence over missing text. For example, primary `CH3OH 6668` and blank HDU 1 with FREQ 12178594730 Hz yield OTHER_TRANSITION and missing_hdus [1]. A published, otherwise valid product needs explicit confirmation. An admission failure still blocks it. Batch approval alone skips both cases. Staging repeats the diagnosis on the original bytes before patching.
+
+The [RT4-056 follow-up](https://github.com/dachshund-ncu/rt4-docs/tree/main/docs/rt4-056/uzupelnienie) explains the legacy X converter. Its fixed label is evidence about conversion. Retrieve independent tuning records before authorizing a correction. Keep ambiguous archive identities blocked.
+
 ## Review and apply
 
 Use the serving Linux account. The normal [upload and replacement controls](archive-configuration.md#controlled-replacement) must both equal 1 for changes. A running pilot must also have both permissions. Existing file permissions, single-link checks and the configured upload batch limit apply. Report and preview do not require write authorization for the archive.

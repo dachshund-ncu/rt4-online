@@ -23,7 +23,7 @@ from .flags import FITS_NAME
 from .transitions import IDENTIFICATION_POLICY, load_registry, registry_path
 
 
-SCHEMA = "rt4-molecule-1"
+SCHEMA = "rt4-molecule-2"
 REFERENCE = load_transition_registry()
 UNITS = re.compile(r"\b([a-z]*hz|[a-z]*hertz|ghz|mhz|khz|m/s|km/s)\b", re.I)
 
@@ -100,12 +100,16 @@ def diagnose(cards, registry, band):
         elif key == "MOLECULE":
             repeated |= i in labels or not isinstance(value, str)
             labels[i] = value
+    # The writer always targets HDU 1 and every existing MOLECULE card.
+    # An absent optional card is not a missing mandatory declaration.
+    missing_hdus = sorted(i for i in labels.keys() | {1} if not str(labels.get(i, "")).strip())
     hz = rest.get((1, "FREQ"))
     effective = rest.get((1, "RESTFRQ"), rest.get((0, "RESTFRQ"))) if hz is None else hz
 
     def issue(status, why):
         return dict(
             status=status,
+            missing_hdus=missing_hdus,
             reason=why,
             block=why,
             rest_hz=effective,
@@ -144,15 +148,17 @@ def diagnose(cards, registry, band):
             transition_id=line.id,
             proposed=line.fits_label,
         )
-    if repeated or len({str(v) for v in labels.values() if v}) > 1:
+    present = {v for v in labels.values() if isinstance(v, str) and v.strip()}
+    if repeated or len(present) > 1:
         status = "LABEL_CONFLICT"
         block = "Conflicting or repeated MOLECULE"
     else:
-        status = label_status(labels.get(1), line)
-        if status == "MATCH" and any(not v for v in labels.values()):
+        status = label_status(next(iter(present), ""), line)
+        if missing_hdus and status != "OTHER_TRANSITION":
             status = "MISSING"
     return dict(
         status=status,
+        missing_hdus=missing_hdus,
         rest_hz=effective,
         transition=decision.transition,
         transition_id=line.id,
@@ -186,12 +192,14 @@ def rows(cache, entries, flags, skipped, registry, **_):
         band = path.parts[1]
         decision = diagnose(cards, registry, band)
         reasons = row["reasons"]
-        missing = decision["status"] == "MISSING" and len(reasons) == 1 and "MOLECULE" in reasons[0]
+        label_failure = decision["status"] in ("MISSING", "OTHER_TRANSITION", "LABEL_CONFLICT") and (
+            reasons and all("MOLECULE" in reason for reason in reasons)
+        )
         if (
             not evidence
             or not cards
             or any("Expected a primary" in r for r in reasons)
-            or ("mjd_utc" not in row and not missing and not decision["status"].startswith("REST_"))
+            or ("mjd_utc" not in row and not label_failure and not decision["status"].startswith("REST_"))
         ):
             decision.update(status="READ_ERROR", block="FITS validation failed", reason=" ".join(reasons))
         source = header.get("OBJECT")
@@ -311,6 +319,7 @@ def publish_report(root, index, snapshot, stats):
                     "release",
                     "flagged",
                     "labels",
+                    "missing_hdus",
                     "rest_hz",
                     "rest_unit",
                     "transition",

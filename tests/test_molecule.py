@@ -313,3 +313,111 @@ def test_partial_authorization_does_not_change_other_rows(local):
     )
     assert (band / "1.fits").read_bytes() == before
     assert report(state)[1]["counts"]["status"] == {"MISMATCH": 1, "MATCH": 1}
+
+
+def test_primary_other_line_with_blank_spectrum():
+    cards = [[0, "MOLECULE", M, ""], [1, "MOLECULE", "", ""], [1, "FREQ", 12178594730, "Hz"]]
+    path = "source/x_band/a.fits"
+    row = dict(path=path, header={"OBJECT": "source", "FREQ": 12178594730}, mjd_utc=59000.0, reasons=[])
+    cache = {path: dict(row=row, audit=dict(cards=cards), stat=[])}
+    entries = [dict(dataset_id="example", observations=[row], transition="CH3OH 12178")]
+    (item,) = molecule.rows(cache, entries, {}, [], load_registry())
+    assert (item["status"], item["action"]) == ("OTHER_TRANSITION", "confirm")
+    assert item["missing_hdus"] == [1]
+    options = SimpleNamespace(
+        source=None,
+        band=None,
+        transition=None,
+        status=None,
+        observation=None,
+        restore=None,
+        acknowledge_conflict=False,
+    )
+    assert molecule_write.selection(options, [item], {}) == []
+
+
+@pytest.mark.parametrize("blank", [None, "", "   "])
+@pytest.mark.parametrize("hdu", [0, 2])
+@pytest.mark.parametrize(
+    "label,status",
+    [
+        (M, "MATCH"),
+        ("CH3OH 6.7 GHz", "ALIAS"),
+        ("ch3oh_6668", "COSMETIC"),
+        ("legacy", "MISMATCH"),
+        ("CH3OH 12178", "OTHER_TRANSITION"),
+    ],
+)
+def test_one_declaration_and_missing_card(blank, hdu, label, status):
+    extra = [hdu, "MOLECULE", label, ""]
+    result = classify(extra, label=blank)
+    assert result["missing_hdus"] == [1]
+    assert result["status"] == ("OTHER_TRANSITION" if status == "OTHER_TRANSITION" else "MISSING")
+    optional = [] if blank is None else [[hdu, "MOLECULE", blank, ""]]
+    result = classify(*optional, label=label)
+    assert result["missing_hdus"] == ([] if blank is None else [hdu])
+    assert result["status"] == (status if blank is None or status == "OTHER_TRANSITION" else "MISSING")
+
+
+@pytest.mark.parametrize("hdu", [0, 1, 2])
+def test_repeated_or_conflicting_declarations(hdu):
+    card = [hdu, "MOLECULE", "H2O", ""]
+    for cards in ([card, card], [card, [hdu, "MOLECULE", "", ""]], [card, [(hdu + 1) % 3, "MOLECULE", M, ""]]):
+        result = classify(*cards, label=None)
+        assert result["status"] == "LABEL_CONFLICT" and result["block"]
+
+
+@pytest.mark.parametrize("blank", [None, "", "   "])
+def test_withheld_primary_conflict(local, blank):
+    state, band = local
+    x = band.parent / "x_band"
+    x.mkdir()
+    path = x / "test.fits"
+    with fits.open(SAMPLES[0]) as h:
+        h[0].header["MOLECULE"] = M
+        if blank is None:
+            del h[1].header["MOLECULE"]
+        else:
+            h[1].header["MOLECULE"] = blank
+        h[1].header["FREQ"] = h[1].header["RESTFRQ"] = 12178594730
+        h.writeto(path)
+    original = path.read_bytes()
+    pilot.run("molecule-report")
+    (item,) = report(state)[1]["products"]
+    assert item["status"] == "OTHER_TRANSITION" and item["missing_hdus"] == [1]
+    assert item["action"] == "blocked"
+    execute(state)
+    assert path.read_bytes() == original
+
+
+def test_tuning_extension_and_old_policy(local, monkeypatch):
+    state, band = local
+    path = band / "test.fits"
+    with fits.open(SAMPLES[0]) as h:
+        h[1].header["MOLECULE"] = "CH3OH 12178"
+        h[1].header["RT4TUNE"] = 1
+        cols = [
+            fits.Column(name=name, format=fmt, unit="Hz" if 7 <= i <= 13 else None)
+            for i, (name, fmt) in enumerate(_TUNING_LAYOUT, 1)
+        ]
+        h.append(fits.BinTableHDU.from_columns(cols, nrows=4, name="RT4TUNE"))
+        h[2].header["MOLECULE"] = " "
+        h.writeto(path, checksum=True)
+    original = path.read_bytes()
+    with monkeypatch.context() as patch:
+        patch.setattr(molecule, "SCHEMA", "rt4-molecule-1")
+        pilot.run("molecule-report")
+    with pytest.raises(ValueError, match="Refresh the review"):
+        execute(state, status=["OTHER_TRANSITION"], acknowledge_conflict=True)
+    pilot.run("molecule-report")
+    (item,) = report(state)[1]["products"]
+    assert item["missing_hdus"] == [2] and item["action"] == "confirm"
+    execute(state)
+    assert path.read_bytes() == original
+    with pytest.raises(ValueError, match="Explicit acknowledgment"):
+        molecule_write.prepare(band.parents[1], state, state, item, load_registry(), None)
+    execute(state, observation=[item["observation_id"]], acknowledge_conflict=True)
+    with fits.open(path) as h:
+        assert "MOLECULE" not in h[0].header
+        assert h[1].header["MOLECULE"] == h[2].header["MOLECULE"] == M
+    assert report(state)[1]["counts"]["status"] == {"MATCH": 1}

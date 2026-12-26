@@ -159,7 +159,7 @@ def selection(options, products, backups):
     return selected
 
 
-def prepare(root, versions, scratch, r, registry, backup):
+def prepare(root, versions, scratch, r, registry, backup, *, acknowledge_conflict=False):
     path = Path(r["path"])
     key = uuid4().hex
     original = versions / (key + ".fits")
@@ -180,7 +180,9 @@ def prepare(root, versions, scratch, r, registry, backup):
         os.fsync(stream.fileno())
     verify_staged(original, old)
     decision = diagnose(old["_audit"]["cards"], registry, r["band"])
-    if decision["block"] or any(decision[k] != r[k] for k in ("status", "transition", "proposed")):
+    if decision["status"] == "OTHER_TRANSITION" and not acknowledge_conflict:
+        raise ValueError("Explicit acknowledgment required for conflicting MOLECULE")
+    if decision["block"] or any(decision[k] != r[k] for k in ("status", "transition", "proposed", "missing_hdus")):
         stale()
     target = scratch / (key + ".fits")
     restore = (backup[0], backup[1]["previous"]) if backup else None
@@ -266,7 +268,16 @@ def normalize(root, state, options, values, record):
         with TemporaryDirectory(dir=state) as temp:
             scratch = Path(temp)
             records = [
-                prepare(root, versions, scratch, r, snapshot["registry"], backups.get(r["path"])) for r in selected
+                prepare(
+                    root,
+                    versions,
+                    scratch,
+                    r,
+                    snapshot["registry"],
+                    backups.get(r["path"]),
+                    acknowledge_conflict=options.acknowledge_conflict,
+                )
+                for r in selected
             ]
             operator = pwd.getpwuid(os.getuid()).pw_name
             manifest = dict(
