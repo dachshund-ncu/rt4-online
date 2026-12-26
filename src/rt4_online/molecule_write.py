@@ -7,6 +7,8 @@ import json
 import os
 from pathlib import Path
 import pwd
+import re
+import sys
 from shutil import copyfile
 from tempfile import TemporaryDirectory
 from uuid import UUID, uuid4
@@ -21,7 +23,7 @@ from .archive_live import fingerprint, publication_lock, refresh_lock, refresh_l
 from .archive_matching import replaceable_file, stale
 from .archive_pilot import read_observation
 from .archive_write import directory
-from .molecule import diagnose, policy, rows
+from .molecule import diagnose, invalidate, policy, publish_report, rows
 from .transitions import IDENTIFICATION_POLICY, load_registry, registry_path
 
 
@@ -79,26 +81,39 @@ def patch(original, target, label, restore=None):
         verify_staged(target, restore[1])
 
 
-def current(state, path, index):
+def current(state, path, index, *, automatic=False):
     from .pilot import private_file
 
     pointer = state / "molecule-current.json"
+    if automatic and not os.path.lexists(pointer):
+        return None
     private_file(pointer)
     stamp = json.loads(pointer.read_bytes())
-    expected = state / ("molecule-" + UUID(stamp["id"]).hex) / "manifest.json"
+    if not re.fullmatch("[0-9a-f]{32}", stamp["id"]) or not re.fullmatch("[0-9a-f]{64}", stamp["sha256"]):
+        raise ValueError("Invalid MOLECULE pointer. Check private state and run molecule-report.")
+    expected = state / ("molecule-" + stamp["id"]) / "manifest.json"
     if (path and path.absolute() != expected) or expected.resolve() != expected:
         raise ValueError("Use the current private manifest")
+    if automatic and not os.path.lexists(expected):
+        return None
     private_file(expected)
     raw = expected.read_bytes()
     if sha256(raw).hexdigest() != stamp["sha256"]:
-        raise ValueError("Modified MOLECULE manifest")
+        raise ValueError("Modified MOLECULE manifest. Investigate private state before running molecule-report.")
     report = json.loads(raw)
+    if report["id"] != stamp["id"]:
+        raise ValueError("MOLECULE report ID mismatch")
+    if automatic and not report["complete"]:
+        raise ValueError("Incomplete audit. Resolve skipped entries and read errors, then run molecule-report.")
     if (
-        report["id"] != stamp["id"]
+        not index.exists()
         or report["generation"] != fingerprint(index.lstat())
         or not policy(load_registry()).items() <= report.items()
     ):
+        if automatic:
+            return None
         stale()
+    report["manifest_digest"] = stamp["sha256"]
     return report
 
 
@@ -106,14 +121,16 @@ def permission(values, root, record):
     if (
         values["RT4_ARCHIVE_ALLOW_UPLOADS"] != "1"
         or values["RT4_ARCHIVE_ALLOW_REPLACEMENTS"] != "1"
-        or not root.stat().st_mode & 0o222
-        or not os.access(root, os.W_OK)
-        or not hasattr(os, "O_TMPFILE")
-        or not Path("/proc/self/fd").is_dir()
         or record
         and not {"--allow-uploads", "--allow-replacements", "--archive-enable-all"} <= set(record["argv"])
     ):
-        raise ValueError("Upload and replacement permissions required for this archive and running pilot")
+        raise ValueError(
+            "Missing permissions. Set RT4_ARCHIVE_ALLOW_UPLOADS=1 and RT4_ARCHIVE_ALLOW_REPLACEMENTS=1 in archive.conf and restart any running pilot with those permissions."
+        )
+    if not root.stat().st_mode & 0o222 or not os.access(root, os.W_OK):
+        raise ValueError("Check archive directory write permissions for the pilot account.")
+    if not hasattr(os, "O_TMPFILE") or not Path("/proc/self/fd").is_dir():
+        raise ValueError("Replacement requires Linux O_TMPFILE and /proc/self/fd.")
 
 
 def originals(index, root, transaction):
@@ -129,7 +146,7 @@ def originals(index, root, transaction):
     return {r["destination"]: (folder / (UUID(r["id"]).hex + ".fits"), r) for r in manifest["observations"]}
 
 
-def selection(options, products, backups):
+def selection(options, products, backups, *, display=None):
     fields = ("source", "band", "transition", "status", "observation")
     filters = {
         ("observation_id" if k == "observation" else k): set(getattr(options, k))
@@ -141,10 +158,13 @@ def selection(options, products, backups):
     ):
         raise ValueError("Specify --observation or --status OTHER_TRANSITION to acknowledge a conflict")
     selected = []
+    other = 0
     counts = Counter()
+    changes = Counter()
     for r in products:
         if any(r.get(k) not in choices for k, choices in filters.items()):
             continue
+        other += r["status"] == "OTHER_TRANSITION"
         if options.restore:
             if r["path"] not in backups:
                 continue
@@ -154,8 +174,35 @@ def selection(options, products, backups):
             counts[r["action"]] += 1
             continue
         selected.append(r)
-        counts[str(r["labels"]) + " -> " + ("original" if options.restore else r["proposed"])] += 1
-    print(f"MOLECULE plan: {len(selected)} products. {dict(counts)}", flush=True)
+        labels = sorted({str(value) for _, value in r["labels"]})
+        before = " | ".join(labels) or "(missing)"
+        after = r["proposed"]
+        if options.restore:
+            previous = backups[r["path"]][1]["previous"]["labels"]
+            after = " | ".join(sorted({str(card[2]) for card in previous})) or "(missing)"
+        changes[before, after] += 1
+    if display:
+        root, index, report = display
+        print("\nMOLECULE normalization" if not options.restore else f"MOLECULE restore {options.restore}")
+        print(f"Archive: {root}\nManifest: {report['id']}\nGenerated: {report['utc']}")
+        print("Filters:", ", ".join(f"{key}={sorted(v)!r}" for key, v in filters.items()) or "all")
+        print(
+            f"Selected FITS: {len(selected)}\nBlocked FITS: {counts['blocked']}\nSkipped conflicts: {counts['confirm']}"
+        )
+        if other:
+            print(f"OTHER_TRANSITION in selection (including blocked): {other}")
+        if counts["confirm"]:
+            print(
+                "OTHER_TRANSITION requires separate approval. Example for ALL conflicts. Keep any scope filters:\n"
+                "./start_archive.sh normalize-molecule --apply --status OTHER_TRANSITION --acknowledge-conflict"
+            )
+        if selected:
+            print("Planned changes:")
+            for (before, after), n in sorted(changes.items()):
+                print(f"  {before!r} -> {after!r}    {n}")
+            print(f"Original FITS will be backed up.\nBackup directory: {index}.versions")
+        else:
+            print(f"No changes. No eligible products for this selection. Already canonical: {counts['none']}")
     return selected
 
 
@@ -224,30 +271,80 @@ def prepare(root, versions, scratch, r, registry, backup, *, acknowledge_conflic
     )
 
 
-def normalize(root, state, options, values, record):
+def normalize(root, state, options, values):
+    from .pilot import lock, running
+
+    if options.restore == "":
+        raise ValueError("A restore transaction ID is required.")
+
+    def phase(approved=None):
+        with lock(state / "operation.lock"):
+            record = running(state)
+            if record and record["root"] != str(root):
+                raise ValueError("The running pilot uses another FITS root.")
+            return locked_phase(root, state, options, values, record, approved)
+
+    plan = phase()
+    if plan is None:
+        return
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        raise ValueError("Interactive --apply needs a TTY. For scripts review and specify --manifest.")
+    try:
+        answer = input(f"Apply changes to {len(plan[1])} FITS files? [y/N]: ")
+    except (EOFError, KeyboardInterrupt):
+        answer = ""
+    if answer.strip().lower() not in ("y", "yes"):
+        print("Cancelled. No changes.")
+        return
+    phase(plan)
+
+
+def locked_phase(root, state, options, values, record, approved):
     from .pilot import configuration, update
 
     index = state / "index.zip"
-    if options.apply:
+    automatic = options.manifest is None and approved is None
+    scripted_write = options.apply and options.manifest is not None
+    if scripted_write:
         permission(values, root, record)
-        if not options.manifest:
-            raise ValueError("--apply requires --manifest")
-    with refresh_lock(index), publication_lock(root, index, readonly=not options.apply) as parent:
-        report = current(state, options.manifest, index)
-        backups = originals(index, root, options.restore) if options.restore else {}
+    with (
+        refresh_lock(index),
+        publication_lock(root, index, readonly=not scripted_write) as parent,
+    ):
+        if configuration(quiet=True) != values:
+            raise ValueError("Configuration changed. Review the plan again.")
+        try:
+            report = current(state, options.manifest, index, automatic=automatic)
+        except (KeyError, AttributeError, TypeError, json.JSONDecodeError, FileNotFoundError) as exc:
+            raise ValueError(
+                "Invalid or missing MOLECULE report. Check private state and run molecule-report."
+            ) from exc
         snapshot = {}
-        if refresh_locked(root, index, snapshot, parent_fd=parent)["published"]:
-            stale()
+        stats = refresh_locked(root, index, snapshot, parent_fd=parent)
+        if report is None or stats["published"]:
+            if not automatic:
+                stale()
+            invalidate(state)
+            publish_report(root, index, snapshot, stats, parent_fd=parent)
+            report = current(state, None, index)
         products = report.pop("products")
         if any(old != fresh for old, fresh in zip(products, rows(**snapshot), strict=True)):
             stale()
-        selected = selection(options, products, backups)
+        backups = originals(index, root, options.restore) if options.restore else {}
+        selected = selection(options, products, backups, display=None if approved else (root, index, report))
         del products, snapshot["entries"], snapshot["cache"]
-        if not options.apply or not selected:
-            print("Dry run" if not options.apply else "No changes")
+        plan = (report["manifest_digest"], tuple(r["observation_id"] for r in selected), backups)
+        if approved is not None and approved != plan:
+            stale()
+        if not options.apply:
+            print("Dry run")
             return
         if not report["complete"]:
             raise ValueError("Incomplete audit. Resolve skipped entries and read errors first.")
+        if not selected:
+            return
+        if not scripted_write:
+            permission(values, root, record)
         if len(selected) > upload_file_limit(values["RT4_ARCHIVE_MAX_UPLOAD_FILES"]):
             raise ValueError("Selection exceeds archive batch limit")
         replacement.check_space(
@@ -262,6 +359,8 @@ def normalize(root, state, options, values, record):
             ],
             staging_bytes=sum(r["stat"][2] + 4096 for r in selected) + max(r["stat"][2] for r in selected),
         )
+        if automatic:
+            return plan
         tx = uuid4().hex
         versions = replacement.history(index, root, tx, create=True)
         replacement.sync_directory(versions.parent)
@@ -305,5 +404,10 @@ def normalize(root, state, options, values, record):
             replacement.commit(
                 root, index, parent, versions, manifest, report["generation"], operator, incoming, lambda *_: None
             )
-            print(f"Committed MOLECULE transaction {tx}", flush=True)
+            print(
+                f"Committed MOLECULE transaction {tx}\nModified FITS: {len(records)}\nBackup directory: {versions}",
+                flush=True,
+            )
+            if not options.restore:
+                print(f"Restore: ./start_archive.sh normalize-molecule --restore {tx} --apply", flush=True)
     update(root, state)

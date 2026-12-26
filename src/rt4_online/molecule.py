@@ -1,6 +1,7 @@
 """Private, generation-bound MOLECULE diagnostics. No RAW rest correction."""
 
 from collections import Counter
+from contextlib import nullcontext
 import csv
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -281,7 +282,7 @@ def invalidate(state):
                     previous.rmdir()
 
 
-def publish_report(root, index, snapshot, stats):
+def publish_report(root, index, snapshot, stats, *, parent_fd=None):
     started = monotonic()
     state = index.parent
     uid = uuid4().hex
@@ -364,7 +365,13 @@ def publish_report(root, index, snapshot, stats):
         with (folder / "manifest.json").open("rb") as stream:
             digest = file_digest(stream, "sha256").hexdigest()
         sync_directory(folder)
-        with publication_lock(root, index, wait=True, readonly=True) as parent:
+        # Normalization already owns the publication lock while validating its plan.
+        guard = (
+            nullcontext(parent_fd)
+            if parent_fd is not None
+            else publication_lock(root, index, wait=True, readonly=True)
+        )
+        with guard as parent:
             if fingerprint(index.lstat()) != generation or policy(load_registry()) != active:
                 raise ValueError("Generation changed during MOLECULE audit")
             os.rename(folder, target)

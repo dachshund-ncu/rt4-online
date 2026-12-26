@@ -456,6 +456,12 @@ def run(action, options=None):
         pilot_refresh.report(state, record)
         astronomy(record)
         return
+    if action == "normalize-molecule":
+        from .molecule_write import normalize
+        try:
+            return normalize(root, state, options, values)
+        except BlockingIOError:
+            raise ValueError("Archive refresh already running. Check status before retrying.") from None
     with lock(state / "operation.lock"):
         record = running(state)
         if action in ("setup-astronomy", "update-astronomy"):
@@ -465,19 +471,11 @@ def run(action, options=None):
                 sys.exit(1)
         elif action == "stop":
             stop(state, record)
-        elif action in ("refresh", "molecule-report", "normalize-molecule"):
+        elif action in ("refresh", "molecule-report"):
             if record and record["root"] != str(root):
                 raise ValueError("The running pilot uses another FITS root.")
             try:
-                if action == "normalize-molecule":
-                    from .molecule_write import normalize
-                    if options.manifest is None:
-                        if options.apply:
-                            raise ValueError("--apply requires --manifest")
-                        update(root, state)
-                    normalize(root, state, options, values, record)
-                else:
-                    update(root, state)
+                update(root, state)
             except BlockingIOError:
                 raise ValueError("Archive refresh already running. Check status before retrying.") from None
         else:
@@ -494,9 +492,9 @@ def main(*, prog=None):
                         help="molecule-report refreshes without HTTP or FITS writes, normalize-molecule previews changes. "
                              "check-astronomy verifies offline, setup-astronomy repairs missing or invalid "
                              "resources, update-astronomy downloads both IERS tables even when valid")
-    group = parser.add_argument_group("normalize-molecule (dry-run unless --manifest and --apply)")
-    group.add_argument("--manifest", type=Path, help="Current private MOLECULE manifest.json")
-    group.add_argument("--apply", action="store_true", help="Commit a versioned replacement batch")
+    group = parser.add_argument_group("normalize-molecule (dry-run unless --apply)")
+    group.add_argument("--manifest", type=Path, help="Pin the current private manifest.json for scripted use (no prompt or automatic refresh)")
+    group.add_argument("--apply", action="store_true", help="Without --manifest, find or refresh the report and confirm the plan in a TTY (default no)")
     group.add_argument("--restore", help="Restore selected originals from a committed normalization transaction")
     group.add_argument("--acknowledge-conflict", action="store_true", help="Confirm other-line labels by explicit observation ID or --status OTHER_TRANSITION")
     for field in ("source", "band", "transition", "status", "observation"):

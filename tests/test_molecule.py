@@ -98,7 +98,7 @@ def execute(state, **kwargs):
         band=None,
         apply=True,
         acknowledge_conflict=False,
-        manifest=report(state)[0],
+        manifest=None if "manifest" in kwargs else report(state)[0],
     )
     pilot.run("normalize-molecule", SimpleNamespace(**dict(opts, **kwargs)))
 
@@ -421,3 +421,206 @@ def test_tuning_extension_and_old_policy(local, monkeypatch):
         assert "MOLECULE" not in h[0].header
         assert h[1].header["MOLECULE"] == h[2].header["MOLECULE"] == M
     assert report(state)[1]["counts"]["status"] == {"MATCH": 1}
+
+
+def terminal(monkeypatch, response):
+    import sys
+
+    def reply(prompt):
+        assert "[y/N]" in prompt
+        if isinstance(response, BaseException):
+            raise response
+        return response() if callable(response) else response
+
+    for stream in (sys.stdin, sys.stdout):
+        monkeypatch.setattr(stream, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", reply)
+
+
+@pytest.mark.parametrize("answer", ["", "no", "n", "ok", EOFError(), KeyboardInterrupt()])
+def test_automatic_cancel_without_backup(local, monkeypatch, answer):
+    state, band = local
+    path = amended(band, MOLECULE="legacy")
+    before = path.read_bytes()
+    terminal(monkeypatch, answer)
+    execute(state, manifest=None)
+    assert report(state)[1]["complete"]
+    assert path.read_bytes() == before and not (state / "index.zip.versions").exists()
+
+
+def test_automatic_report_reuse_and_refresh(local, monkeypatch, capsys):
+    state, band = local
+    path = amended(band, MOLECULE="legacy")
+    before = path.read_bytes()
+    execute(state, manifest=None, apply=False)
+    first, data = report(state)
+    terminal(monkeypatch, "n")
+    execute(state, manifest=None)
+    assert report(state)[0] == first
+    output = capsys.readouterr().out
+    for value in (
+        str(band.parents[1]),
+        data["utc"],
+        data["id"],
+        "Selected FITS: 1",
+        "Backup directory:",
+        "legacy",
+    ):
+        assert value in output
+    (state / "index.zip").touch()
+    with pytest.raises(ValueError):
+        execute(state, manifest=first)
+    assert report(state)[0] == first
+    execute(state, manifest=None)
+    second = report(state)[0]
+    assert second != first
+    path.touch()
+    execute(state, manifest=None)
+    third = report(state)[0]
+    assert third != second
+    third.unlink()
+    execute(state, manifest=None)
+    assert report(state)[0] != third
+    assert path.read_bytes() == before
+
+
+def test_automatic_integrity_failures(local, monkeypatch):
+    state, band = local
+    path = amended(band, MOLECULE="legacy")
+    before = path.read_bytes()
+    pilot.run("molecule-report")
+    manifest = report(state)[0]
+    manifest.write_bytes(manifest.read_bytes() + b" ")
+    with pytest.raises(ValueError, match="Modified"):
+        execute(state, manifest=None)
+    assert report(state)[0] == manifest
+    (band / "bad.fits").write_bytes(b"bad")
+    pilot.run("molecule-report")
+    with pytest.raises(ValueError, match="Incomplete"):
+        execute(state, manifest=None)
+    (state / "molecule-current.json").write_bytes(b"{")
+    with pytest.raises(ValueError, match="private state"):
+        execute(state, manifest=None)
+    assert path.read_bytes() == before and not (state / "index.zip.versions").exists()
+
+
+def test_automatic_approval_and_restore(local, monkeypatch, capsys):
+    state, band = local
+    path = amended(band, MOLECULE="legacy")
+    original = path.read_bytes()
+    terminal(monkeypatch, " YeS ")
+    execute(state, manifest=None)
+    (tx,) = (state / "index.zip.versions").iterdir()
+    output = capsys.readouterr().out
+    assert str(tx) in output and f"--restore {tx.name} --apply" in output and "Modified FITS: 1" in output
+    assert path.read_bytes() != original and report(state)[1]["counts"]["status"] == {"MATCH": 1}
+    terminal(monkeypatch, "Y")
+    execute(state, manifest=None, restore=tx.name)
+    assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize("change", ["fits", "refresh", "registry", "permission", "manifest"])
+def test_approval_expires(local, monkeypatch, change):
+    state, band = local
+    path = amended(band, MOLECULE="legacy")
+    original = path.read_bytes()
+    rules = band.parents[2] / "local.yaml"
+    rules.write_bytes(molecule.registry_path().read_bytes())
+    monkeypatch.setenv("RT4_ARCHIVE_TRANSITIONS_FILE", str(rules))
+    called = []
+
+    def change_plan():
+        called.append(True)
+        if change == "refresh":
+            pilot.run("refresh")  # Requires all three locks to be available.
+        elif change == "fits":
+            path.touch()
+        elif change == "registry":
+            rules.write_bytes(rules.read_bytes() + b"\n# changed\n")
+        elif change == "permission":
+            monkeypatch.setenv("RT4_ARCHIVE_ALLOW_UPLOADS", "0")
+        else:
+            manifest = report(state)[0]
+            manifest.write_bytes(manifest.read_bytes() + b" ")
+        return "y"
+
+    terminal(monkeypatch, change_plan)
+    with pytest.raises(ValueError, match="Refresh the review|Configuration changed|Modified"):
+        execute(state, manifest=None)
+    assert called == [True]
+    assert path.read_bytes() == original and not (state / "index.zip.versions").exists()
+
+
+def test_automatic_noninteractive_and_script(local, monkeypatch):
+    import sys
+
+    state, band = local
+    path = amended(band, MOLECULE="legacy")
+    original = path.read_bytes()
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
+    with pytest.raises(ValueError, match="TTY"):
+        execute(state, manifest=None)
+    with monkeypatch.context() as patch:
+        patch.setenv("RT4_ARCHIVE_ALLOW_UPLOADS", "0")
+        with pytest.raises(ValueError, match="RT4_ARCHIVE_ALLOW_UPLOADS"):
+            execute(state, manifest=None)
+    assert path.read_bytes() == original and not (state / "index.zip.versions").exists()
+    monkeypatch.setattr(
+        sys, "argv", ["rt4-online", "normalize-molecule", "--apply", "--manifest", str(report(state)[0])]
+    )
+    pilot.main()
+    assert path.read_bytes() != original
+
+
+def test_automatic_conflict_filters_and_blocked(local, monkeypatch, capsys):
+    state, band = local
+    for i, sample in enumerate(SAMPLES[:2]):
+        with fits.open(sample) as h:
+            h[1].header["MOLECULE"] = "H2O 22235"
+            h.writeto(band / f"{i}.fits")
+    blocked = band / "1.fits"
+    (band / "duplicate.fits").write_bytes(blocked.read_bytes())
+    originals = {p: p.read_bytes() for p in band.iterdir()}
+    execute(state, manifest=None)
+    out = capsys.readouterr().out
+    for text in (
+        "Selected FITS: 0",
+        "Blocked FITS: 2",
+        "Skipped conflicts: 1",
+        "--status OTHER_TRANSITION --acknowledge-conflict",
+    ):
+        assert text in out
+    assert not (state / "index.zip.versions").exists()
+    assert all(p.read_bytes() == v for p, v in originals.items())
+    terminal(monkeypatch, "y")
+    execute(
+        state,
+        manifest=None,
+        status=["OTHER_TRANSITION"],
+        band=["m_band"],
+        transition=[M],
+        acknowledge_conflict=True,
+    )
+    out = capsys.readouterr().out
+    assert "Selected FITS: 1" in out and "Blocked FITS: 2" in out and "Skipped conflicts: 0" in out
+    assert [p.name for p, v in originals.items() if p.read_bytes() != v] == ["0.fits"]
+
+
+def test_empty_restore_cannot_turn_into_normalization(local):
+    state, band = local
+    path = amended(band, MOLECULE="legacy")
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match="transaction ID"):
+        execute(state, manifest=None, restore="")
+    assert path.read_bytes() == before
+
+
+def test_new_incomplete_plan_is_refused(local, monkeypatch):
+    state, band = local
+    path = amended(band, MOLECULE="legacy")
+    before = path.read_bytes()
+    (band / "bad.fits").write_bytes(b"bad")
+    terminal(monkeypatch, "yes")
+    with pytest.raises(ValueError, match="Incomplete"):
+        execute(state, manifest=None)
+    assert path.read_bytes() == before and not (state / "index.zip.versions").exists()

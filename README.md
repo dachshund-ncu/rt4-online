@@ -4,7 +4,7 @@ RT4 Online is an integrated platform for managing, reducing and analyzing spectr
 
 ### Archive
 
-The pilot automatically [audits MOLECULE against effective REST](docs/molecule.md). Run `./start_archive.sh molecule-report` for a private report without HTTP. Corrections require a separate versioned operation.
+The pilot automatically [audits MOLECULE against effective REST](docs/molecule.md). Run `./start_archive.sh molecule-report` for a private report without HTTP. Use `./start_archive.sh normalize-molecule` to preview. [Interactive application](docs/molecule.md#review-and-apply) uses `--apply` and asks before writing.
 
 Search by source directory, FITS OBJECT or transition. Open [all eligible aliases or a selected subset](docs/archive-unified-source-loading-a3-1.md) for one source, band and verified transition together in RT4SV++ Online. Each observation keeps its original label, native grid and archive flags. The live index refreshes incrementally. Operators can enable [controlled replacement with retained FITS history](docs/archive-replacement-a3-report.md) for trusted uploaders. They can configure [observation ingestion](docs/archive-ingestion.md) and [permanent flag management](docs/rt4-archive-pilot.md) separately.
 
