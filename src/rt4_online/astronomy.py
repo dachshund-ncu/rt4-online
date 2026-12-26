@@ -4,12 +4,16 @@ import argparse
 from contextlib import contextmanager, ExitStack
 from datetime import datetime, timezone
 import fcntl
+import filecmp
 from http.client import HTTPException
 import logging
 import os
 from pathlib import Path
+import shutil
 import signal
+import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 from urllib.error import HTTPError, URLError
 from warnings import catch_warnings, simplefilter
@@ -85,6 +89,13 @@ def fetch(label, url):
     raise Unavailable(f"{label} download failed ({detail}). Check connectivity, TLS and temporary disk space.")
 
 
+def stage(stack, label, url):
+    path = fetch(label, url)
+    stack.callback(path.unlink, missing_ok=True)
+    report(f"[OK] {label} received {path.stat().st_size} bytes")
+    return path
+
+
 def verify(staged):
     # Even during setup only fetch() may use the network. A successful SALSA
     # initialization installs process-global tables, hence the separate process.
@@ -98,9 +109,12 @@ def check_staleness(diagnostics):
     now = datetime.now(timezone.utc)
     today = now.timestamp() / 86400 + 40587
     limit = diagnostics.iers_auto_max_age_days
+    age = today - diagnostics.ut1_predictive_start_mjd
+    policy = "no age limit" if limit is None else f"limit: {limit:g} days"
+    report(f"IERS A prediction age: {age:.2f} days ({policy})")
     if today > diagnostics.ut1_mjd[1]:
         report("[WARN] IERS A coverage ends before today.", logging.WARNING)
-    elif limit is not None and today - diagnostics.ut1_predictive_start_mjd > limit:
+    elif limit is not None and age > limit:
         report("[WARN] IERS A predictions exceed Astropy's configured age limit.", logging.WARNING)
     if now.replace(tzinfo=None) >= datetime.fromisoformat(diagnostics.leap_seconds_expires):
         report(f"[WARN] Leap-second table expired {diagnostics.leap_seconds_expires} UTC.", logging.WARNING)
@@ -123,15 +137,118 @@ def cache_location(repair, root):
     return get_cache_dir_path(ensure_exists=False)
 
 
+def protect_archive(cache, root):
+    if (cache / "download" / "url").resolve().is_relative_to(root.resolve()):
+        raise Unavailable("Choose an Astropy cache outside the FITS root.")
+
+
+def describe(diagnostics):
+    for label in resources():
+        report(f"[OK] {label} cached")
+    report(f"UT1 MJD {diagnostics.ut1_mjd[0]:.0f}–{diagnostics.ut1_mjd[1]:.0f}, "
+           f"polar motion MJD {diagnostics.polar_motion_mjd[0]:.0f}–{diagnostics.polar_motion_mjd[1]:.0f}, "
+           f"leap seconds expire {diagnostics.leap_seconds_expires}")
+    check_staleness(diagnostics)
+    report("[OK] SSDDR offline astronomy initialization verified")
+
+
+def validate_candidate(paths, ends):
+    try:
+        candidate = verify(dict(zip(("iers_a", "iers_b"), paths, strict=True)))
+    except AstronomyInitializationError as exc:
+        raise Unavailable(f"{exc.resource} failed offline SALSA validation.") from exc
+    for label, previous, current in zip(("IERS A (UT1)", "IERS B (polar motion)"), ends,
+                                        (candidate.ut1_mjd[1], candidate.polar_motion_mjd[1]), strict=True):
+        if current < previous:
+            raise Unavailable(f"{label} coverage regressed from MJD {previous:g} to {current:g}.")
+        report(f"[OK] {label} validated offline through MJD {current:g}")
+
+
+def check_command(log):
+    command = [sys.executable, "-I", "-B", "-m", __spec__.name]
+    if log:
+        command.extend(["--log", str(log)])
+    return command
+
+
+def fresh_check(log, *args):
+    if subprocess.run([*check_command(log), *args]).returncode:
+        raise Unavailable("Offline SALSA verification failed.")
+
+
+def publish(url, path):
+    target = Path(data.import_file_to_cache(url, str(path)))
+    if not filecmp.cmp(target, path, shallow=False):
+        raise OSError("Astropy cache content mismatch")
+
+
+def update(root, log):
+    cache = cache_location(False, root)
+    protect_archive(cache, root)
+    required = resources()
+    tables = {label: required[label][1] for label in ("IERS A", "IERS B")}
+    with cache_lock(cache), TemporaryDirectory() as scratch, ExitStack() as stack:
+        report(f"[BEFORE] Astropy cache: {cache}")
+        try:
+            before = verify({})
+        except AstronomyInitializationError as exc:
+            raise Unavailable(f"{exc.resource} missing or invalid. Run ./start_archive.sh setup-astronomy.") from exc
+        describe(before)
+        cached = data.cache_contents()
+        backups = {}
+        for label, url in tables.items():
+            backups[label] = Path(scratch) / label
+            shutil.copyfile(cached[url], backups[label])
+        staged = {label: stage(stack, label, url) for label, url in tables.items()}
+
+        # SALSA installs process-global tables once, including the B merge for A.
+        fresh_check(log, "--candidate", *map(str, staged.values()), "--ends",
+                    str(before.ut1_mjd[1]), str(before.polar_motion_mjd[1]))
+        attempted = []
+        try:
+            for label, url in tables.items():
+                if filecmp.cmp(staged[label], backups[label], shallow=False):
+                    report(f"[OK] {label} identical to cache")
+                    continue
+                # Astropy may have removed the old entry even if import raises.
+                attempted.append(label)
+                try:
+                    publish(url, staged[label])
+                except OSError as exc:
+                    raise Unavailable(f"{label} cache write failed. Check permissions and free space.") from exc
+                report(f"[OK] {label} changed and published")
+            report("[AFTER] Checking published cache offline")
+            fresh_check(log)
+        except BaseException:
+            failed = []
+            for label in reversed(attempted):
+                try:
+                    url = tables[label]
+                    previous = Path(cached[url])
+                    if not previous.is_file() or not filecmp.cmp(previous, backups[label], shallow=False):
+                        publish(url, backups[label])
+                except Exception:
+                    failed.append(label)
+            if failed:
+                raise Unavailable(f"Rollback failed for {', '.join(failed)}. Check disk and repair before RAW use.")
+            if attempted:
+                report("[ROLLBACK] Previous IERS tables restored.", logging.WARNING)
+            raise
+        if attempted:
+            report("[OK] IERS update verified. If SSDDR workers are running, save active sessions "
+                   "and restart the pilot to reload the tables.")
+        else:
+            report("[OK] Both downloads identical. Cache unchanged.")
+
+
 def prepare(repair, root):
     cache = cache_location(repair, root)
-    print(f"Astropy cache: {cache}", flush=True)
+    report(f"Astropy cache: {cache}")
     required = resources()
     staged = {}
     with ExitStack() as stack:
         if repair:
-            if (cache / "download" / "url").resolve().is_relative_to(root.resolve()):
-                raise Unavailable("Choose an Astropy cache outside the FITS root.")
+            protect_archive(cache, root)
             stack.enter_context(cache_lock(cache))
         # SALSA identifies the failing input. Retry with only that input
         # replaced, leaving the rest (including any valid kernel) untouched.
@@ -150,10 +267,7 @@ def prepare(repair, root):
                     raise Unavailable(f"{label} download failed SALSA validation. Check the source and retry.") from exc
                 if isinstance(exc.__cause__, OSError) and exc.__cause__.errno is not None:
                     raise Unavailable(f"{label} could not be read. Check cache permissions and disk health.") from exc
-            path = fetch(label, url)
-            stack.callback(path.unlink, missing_ok=True)
-            staged[name] = path
-            report(f"[OK] {label} received {path.stat().st_size} bytes")
+            staged[name] = stage(stack, label, url)
 
         for label, (name, url) in required.items():
             if name in staged:
@@ -163,19 +277,17 @@ def prepare(repair, root):
                     raise Unavailable(f"{label} cache write failed. Check permissions and free space.") from exc
         if staged:
             return True  # Recheck the published cache in a clean interpreter.
-        for label in required:
-            report(f"[OK] {label} cached")
-        report(f"UT1 MJD {diagnostics.ut1_mjd[0]:.0f}–{diagnostics.ut1_mjd[1]:.0f}, "
-               f"polar motion MJD {diagnostics.polar_motion_mjd[0]:.0f}–{diagnostics.polar_motion_mjd[1]:.0f}, "
-               f"leap seconds expire {diagnostics.leap_seconds_expires}")
-        check_staleness(diagnostics)
-        report("[OK] SSDDR offline astronomy initialization verified")
+        describe(diagnostics)
         return False
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--repair", type=Path, metavar="ARCHIVE_ROOT")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--repair", type=Path, metavar="ARCHIVE_ROOT")
+    mode.add_argument("--update", type=Path, metavar="ARCHIVE_ROOT")
+    mode.add_argument("--candidate", nargs=2, type=Path)
+    parser.add_argument("--ends", nargs=2, type=float)
     parser.add_argument("--log", type=Path)
     args = parser.parse_args()
     if args.log:
@@ -184,6 +296,12 @@ def main():
         events.addHandler(logging.NullHandler())
     started = monotonic()
     try:
+        if args.update:
+            update(args.update, args.log)
+            return 0
+        if args.candidate:
+            validate_candidate(args.candidate, args.ends)
+            return 0
         published = prepare(args.repair is not None, args.repair)
     except Unavailable as exc:
         report(f"[ERROR] {exc}", logging.ERROR)
@@ -198,10 +316,7 @@ def main():
     if published:
         # SALSA remembers the first successful initialization per process.
         # Validate the actual cache with the worker's zero-argument call.
-        command = [sys.executable, "-I", "-B", "-m", __spec__.name]
-        if args.log:
-            command.extend(["--log", str(args.log)])
-        os.execv(sys.executable, command)
+        os.execv(sys.executable, check_command(args.log))
     return 0
 
 

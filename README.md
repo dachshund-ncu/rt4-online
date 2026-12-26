@@ -44,7 +44,9 @@ uv run --locked rt4-online start
 
 Wait for **Archive ready** and open <http://127.0.0.1:8090/>. Startup prepares astronomy resources and refreshes the index. The pilot runs in the background with an hourly refresh by default. It binds to loopback and leaves ingestion, replacement and permanent flag writes disabled by default. There is no public authentication or built-in TLS. Restrict access to trusted users and networks.
 
-From the checkout, `uv run --locked python -m rt4_online` and `./start_archive.sh` use the same pilot. The script resolves its own directory from any working directory. With no action all three start the pilot. Use `status`, `logs`, `refresh`, `restart`, `stop`, `check-astronomy` or `setup-astronomy` as needed.
+From the checkout, `uv run --locked python -m rt4_online` and `./start_archive.sh` use the same pilot. The script resolves its own directory from any working directory. With no action all three start the pilot. Use `status`, `logs`, `refresh`, `restart` or `stop` for the archive.
+
+For SSDDR, `check-astronomy` verifies the cache offline and `setup-astronomy` repairs missing or invalid resources. If valid IERS predictions are old, run **`./start_archive.sh update-astronomy`**, `rt4-online update-astronomy` or `python -m rt4_online update-astronomy` under the serving account. This downloads IERS A and B only, with the pilot running or stopped. Review the [coverage, warnings and recovery procedure](docs/dachstud-pilot.md#updating-iers-tables). If the tables changed, save active work and restart a running pilot to reload persistent workers.
 
 The first available file wins in this order — `configs/archive.conf`, `archive.conf`, then `~/.config/rt4-pilot/archive.conf`. Environment settings override individual values. Keep the same state directory and index across upgrades. See [operator setup and trusted LAN access](docs/dachstud-pilot.md) and [transition configuration](docs/archive-configuration.md).
 

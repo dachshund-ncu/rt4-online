@@ -100,6 +100,21 @@ The first two commands also work with the server stopped. Neither starts a liste
 
 The [calibration cache](ssddr-online.md#shared-calibration-cache) remains under `$XDG_CACHE_HOME/ssddr-online/calibration` or `~/.cache/ssddr-online/calibration`. Valid pairs persist across restarts. The background refresh needs access to the configured table sources when pairs are missing or due. A failed transfer preserves an existing validated pair. Check cache permissions and availability before a calibrated run. The usual import, manual coefficient and uncalibrated choices remain available. No launcher option changes the scientific defaults.
 
+#### Updating IERS tables
+
+Use the serving account and the same pilot state directory. A running pilot supplies its recorded FITS root and Astropy environment. With the pilot stopped, use the same cache and configuration directories as at startup. The configured FITS root can be offline. Schedule a quiet interval without new RAW preparations, including other clients sharing this cache.
+
+1. Run `./start_archive.sh check-astronomy`. This offline check makes no repairs. If a resource is missing or invalid, run `./start_archive.sh setup-astronomy` first. Setup retains valid tables even when their predictions are old.
+2. Run `./start_archive.sh update-astronomy` to fetch **both** IERS A and IERS B from the configured Astropy sources even if both pass validation. The equivalent commands are `rt4-online update-astronomy` and `python -m rt4_online update-astronomy`. The update uses the transfer limits above and leaves DE430, leap seconds and other cache entries alone.
+3. Compare the before and after cache paths, UT1 and polar motion MJD ranges, prediction age in days since the start of IERS A predictions and leap-second expiry. Exit 0 means the final offline check passed. Identical downloads leave the corresponding files untouched. A warning after success can mean even the available source is stale. Check the observation dates and consult the scientific maintainer before relying on expired predictions or leap seconds. The configured age limit stays in force.
+4. Run `./start_archive.sh check-astronomy` again. If tables changed, **save active sessions and results before restarting a running pilot** with `./start_archive.sh restart`. A resident SSDDR worker may still hold the previous tables. Restart clears sessions and runs normal startup including index refresh. The update itself never starts or restarts the server, triggers indexing or edits FITS.
+
+The operator and cache locks serialize participating writers through final verification. The updater keeps private copies of both original tables, stages downloads in private temporary storage and checks the pair offline with SALSA against cached leap seconds and DE430 in a separate interpreter. It rejects a shorter end date for either range. After importing changed entries separately through Astropy, a fresh interpreter verifies the actual cache with the worker's default SALSA call.
+
+**Failures return nonzero.** A busy lock, transfer error or rejected candidate leaves the old pair in place. Retry a busy operation later. Check `refresh.log`, connectivity, permissions and disk space for other failures. On a publication or final verification error the updater attempts to restore every entry it tried to write, including a failed second write. Look for the rollback result and run `check-astronomy`. If rollback fails or the process is killed during publication, pause RAW work, inspect both entries and restore a known good pair or repair invalid inputs with `setup-astronomy` before retrying the update.
+
+The pair has **no atomic snapshot guarantee**. Readers such as new workers and `check-astronomy` do not take the writer lock. They may observe a mixture of versions or a temporarily missing entry during publication or rollback. The locks cannot protect against unrelated cache writers, power loss or a failed disk.
+
 ### SSDDR automatic reduction
 
 The usual locked sync installs the CPU runtime. The two factory models and manifest ship in the checkout and wheel. No separate installation, GPU, external inference service or change to the host, DNS, LAN configuration, archive or launch command is required. Workers verify the packaged checksums on first automatic use. If validation fails, restore the packaged files, check the locked environment and restart after saving work. Manual reduction and the other applications remain available.
@@ -265,13 +280,14 @@ For external transfers, stage a complete file under an unrecognized extension su
 | `./start_archive.sh` or `./start_archive.sh start` | Check settings, root, port and ownership, prepare astronomy, refresh the index and start in the background |
 | `./start_archive.sh status` | Verify process identity, listener and integrated HTTP response. Report refresh status and offline astronomy separately. Exit status tracks HTTP readiness |
 | `./start_archive.sh setup-astronomy` | Repair missing or invalid cache inputs and verify offline. Exit nonzero on failure |
+| `./start_archive.sh update-astronomy` | Force IERS A and B downloads, check coverage and verify offline. Requires a valid cache |
 | `./start_archive.sh check-astronomy` | Read-only offline SALSA check. Exit 0 on success, nonzero if unavailable |
 | `./start_archive.sh refresh` | Scan immediately and publish changes without restarting |
 | `./start_archive.sh logs` | Follow both logs across rotations. Ctrl+C stops following |
 | `./start_archive.sh restart` | Stop a verified instance and start again. Active sessions are lost |
 | `./start_archive.sh stop` | Send SIGTERM to the verified process and wait up to 15 seconds |
 
-Start, restart and refresh require an existing, readable archive. Status, stop, log following and the read-only astronomy check work without a configured root. Astronomy repair uses the running server's recorded root or, when stopped, the configured path to keep the cache outside the FITS tree. It can repair the cache while the archive is offline.
+Start, restart and refresh require an existing, readable archive. Status, stop, log following and the read-only astronomy check work without a configured root. Astronomy repair and update use the running server's recorded root or, when stopped, the configured path to keep the cache outside the FITS tree. Both work while the archive is offline.
 
 Restart checks the configuration, root, state and requested listener before stopping a verified instance. A different archive needs its own state directory. A successful preflight cannot guarantee that a later refresh, bind or readiness check will succeed. Save active work first.
 
@@ -289,7 +305,7 @@ Return to Archive or click its active tab to fetch the latest catalogue. The sea
 
 The launcher reports the index and log paths. Under the state directory, each UTF-8 log rotates at 5 MiB and retains up to four previous files (`.1` through `.4`). Budget about 50 MiB total for both logs. Use the built-in rotation.
 
-* `refresh.log` records UTC start time, trigger (`startup`, `manual` or `automatic`), Git revision, interpreter, process ID and elapsed seconds. Completed scans include process CPU seconds and peak RSS in KiB, discovered, scanned and reused FITS counts, additions, modifications, removals, flag changes, eligible datasets, review and withheld counts, publication result and ZIP publication time. A failed attempt reports the reason. Counts are unavailable when discovery cannot finish. It also records astronomy setup attempts, sizes, validation results and failures. Read-only astronomy checks write no logs.
+* `refresh.log` records UTC start time, trigger (`startup`, `manual` or `automatic`), Git revision, interpreter, process ID and elapsed seconds. Completed scans include process CPU seconds and peak RSS in KiB, discovered, scanned and reused FITS counts, additions, modifications, removals, flag changes, eligible datasets, review and withheld counts, publication result and ZIP publication time. A failed attempt reports the reason. Counts are unavailable when discovery cannot finish. It also records astronomy setup and update attempts, sizes, validation results and failures. Read-only astronomy checks write no logs.
 * `rt4fv.log` records UTC startup, revision, Python, PID, mode, listener, Waitress thread count and orderly shutdown. It includes FITS load timings, archive-open, viewer upload, RAW validation and handoff outcomes, preparation times and Flask error responses including queue or resource rejections. For example, look for `main.open_archive`, `review_add`, `handoff_single`, `handoff_bulk` and status 429 or 507.
 * Import review, request, completion, rejection and recovery events carry transaction identifiers and counts. Check both logs for recovery after interruption. See [the import guide](archive-ingestion.md#publication-and-recovery).
 * Each successful flag publication adds an `archive_flags_published` entry to `rt4fv.log` with the UTC timestamp, direct client IP, stable archive dataset ID, observing band, added exclusions, restored observations and resulting exclusion count. Direct CLI launches without a managed log write these events to standard error.

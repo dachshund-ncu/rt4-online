@@ -320,7 +320,7 @@ def report(record, state):
     print(f"Index: {state / 'index.zip'}\nLogs: {state / 'rt4fv.log'} and {state / 'refresh.log'}", flush=True)
 
 
-def astronomy(record=None, *, repair_root=None, state=None):
+def astronomy(record=None, *, repair_root=None, state=None, update_tables=False):
     command = [sys.executable, "-I", "-B", "-m", "rt4_online.astronomy"]
     environment = os.environ.copy()
     if record and "astronomy_env" in record:
@@ -333,11 +333,15 @@ def astronomy(record=None, *, repair_root=None, state=None):
             if repair_root is not None:
                 # The controller owns the scratch space even if the downloader exits abruptly.
                 environment["TMPDIR"] = stack.enter_context(TemporaryDirectory(dir=state))
-                command.extend(["--repair", str(repair_root), "--log", str(state / "refresh.log")])
+                mode = "--update" if update_tables else "--repair"
+                command.extend([mode, str(repair_root), "--log", str(state / "refresh.log")])
             if subprocess.run(command, env=environment).returncode == 0:
                 return True
     except OSError as exc:
         print(f"[ERROR] Cannot run astronomy check ({exc.strerror}).", flush=True)
+    if update_tables:
+        print("[ERROR] IERS update failed. Run ./start_archive.sh check-astronomy.", flush=True)
+        return False
     print("[WARN] SSDDR scientific operations unavailable. Check the Python environment and run "
           "./start_archive.sh setup-astronomy.", flush=True)
     return False
@@ -446,10 +450,10 @@ def run(action):
         return
     with lock(state / "operation.lock"):
         record = running(state)
-        if action == "setup-astronomy":
+        if action in ("setup-astronomy", "update-astronomy"):
             repair_root = Path(record["root"]) if record else root
             require_root(repair_root, for_repair=True)
-            if not astronomy(record, repair_root=repair_root, state=state):
+            if not astronomy(record, repair_root=repair_root, state=state, update_tables=action == "update-astronomy"):
                 sys.exit(1)
         elif action == "stop":
             stop(state, record)
@@ -470,7 +474,9 @@ def main(*, prog=None):
     parser = argparse.ArgumentParser(prog=prog, description="Manage the integrated RT4 Online pilot on Linux")
     parser.add_argument("action", nargs="?", default="start",
                         choices=["start", "stop", "restart", "refresh", "status", "logs",
-                                 "setup-astronomy", "check-astronomy"])
+                                 "setup-astronomy", "check-astronomy", "update-astronomy"],
+                        help="check-astronomy verifies offline, setup-astronomy repairs missing or invalid "
+                             "resources, update-astronomy downloads both IERS tables even when valid")
     try:
         run(parser.parse_args().action)
     except (ValueError, OSError, subprocess.SubprocessError, psutil.Error) as exc:

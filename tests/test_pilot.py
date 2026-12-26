@@ -1,6 +1,7 @@
 """Local WSGI and Linux operator checks. No external interface is bound."""
 
 import errno
+from http.cookiejar import CookieJar
 import json
 import logging
 import os
@@ -12,7 +13,7 @@ import sys
 from time import monotonic, sleep
 from types import SimpleNamespace
 from urllib.error import HTTPError
-from urllib.request import build_opener, ProxyHandler, Request
+from urllib.request import build_opener, HTTPCookieProcessor, ProxyHandler, Request
 
 import pytest
 
@@ -362,6 +363,11 @@ def test_integrated_entry_points(command, launcher, settings_files, tmp_path):
     state = tmp_path / "pilot"
     (config / "archive.conf").write_text(f"RT4_ARCHIVE_ROOT={root}\nRT4_ARCHIVE_STATE={state}\n")
     tool, *args = command
+    result = subprocess.run([Path(sys.prefix) / "bin" / tool, *args, "update-astronomy"], cwd=checkout,
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 1 and "IERS A missing" in result.stdout
+    assert str(tmp_path / "astronomy") in result.stdout and "[DOWNLOAD]" not in result.stdout
+    assert not (state / "index.zip").exists()
     result = subprocess.run([Path(sys.prefix) / "bin" / tool, *args, "refresh"], cwd=checkout,
                             capture_output=True, text=True, timeout=40, check=True)
     assert str(config / "archive.conf") in result.stdout
@@ -475,6 +481,8 @@ def test_managed_lifecycle(tmp_path, monkeypatch, launcher, settings_files):
     monkeypatch.setenv("RT4_ARCHIVE_STATE", str(state))
     assert "IERS A missing" in run("check-astronomy", ok=False)
     assert not state.exists() and not list(astro.iterdir())
+    assert "update-astronomy" in run("--help")
+    assert "IERS A missing" in run("update-astronomy", ok=False)
     assert "IERS A download failed" in run("setup-astronomy", ok=False)
     assert "IERS A download failed" in (state / "refresh.log").read_text()
     assert not (state / "rt4fv.pid").exists() and not (state / "index.zip").exists()
@@ -495,6 +503,7 @@ def test_managed_lifecycle(tmp_path, monkeypatch, launcher, settings_files):
     assert "No signal sent" in run("stop", ok=False)
     with manager.lock(state / "operation.lock"):
         assert "busy" in run("start", ok=False)
+        assert "busy" in run("update-astronomy", ok=False)
     monkeypatch.setenv("RT4_ARCHIVE_ALLOW_FLAG_WRITES", "1")
     try:
         initial_start = run()
@@ -510,6 +519,22 @@ def test_managed_lifecycle(tmp_path, monkeypatch, launcher, settings_files):
         assert pidfile.read_bytes() == initial
         url = f"http://127.0.0.1:{os.environ['RT4_ARCHIVE_PORT']}"
         http = build_opener(ProxyHandler({}))
+        session = build_opener(ProxyHandler({}), HTTPCookieProcessor(CookieJar()))
+
+        def csrf():
+            with session.open(url + "/archive", timeout=5) as response:
+                return response.read().split(b'data-csrf="', 1)[1].split(b'"', 1)[0]
+
+        token = csrf()
+        protected = (pidfile, state / "index.zip", band / "a.fits")
+        before_update = [(path.stat().st_mtime_ns, path.read_bytes()) for path in protected]
+        with monkeypatch.context() as patch:
+            patch.setenv("ASTROPY_CACHE_DIR", str(tmp_path / "wrong-cache"))
+            patch.setenv("RT4_ARCHIVE_ROOT", str(tmp_path / "wrong-root"))
+            result = run("update-astronomy", ok=False)
+        assert str(astro) in result and "IERS A missing" in result and "[DOWNLOAD]" not in result
+        assert token and csrf() == token
+        assert before_update == [(path.stat().st_mtime_ns, path.read_bytes()) for path in protected]
         named = Request(url, headers={"Host": f"DaChStUd:{os.environ['RT4_ARCHIVE_PORT']}"})
         with pytest.raises(HTTPError) as failure:
             http.open(named, timeout=5)
