@@ -67,7 +67,7 @@ def configuration_file():
     return None, ""
 
 
-def configuration():
+def configuration(*, quiet=False):
     path, contents = configuration_file()
     values = DEFAULTS.copy()
     for number, line in enumerate(contents.split("\n"), 1):
@@ -90,9 +90,10 @@ def configuration():
     interval = values["RT4_ARCHIVE_REFRESH_INTERVAL"]
     if not interval.isascii() or not interval.isdecimal():
         raise ValueError("RT4_ARCHIVE_REFRESH_INTERVAL must be a nonnegative integer in seconds.")
-    print(f"Pilot configuration: {path or 'built-in defaults (no configuration file)'}", flush=True)
-    if overrides:
-        print(f"Environment overrides: {', '.join(overrides)}", flush=True)
+    if not quiet:
+        print(f"Pilot configuration: {path or 'built-in defaults (no configuration file)'}", flush=True)
+        if overrides:
+            print(f"Environment overrides: {', '.join(overrides)}", flush=True)
     return values
 
 
@@ -183,7 +184,14 @@ def update(root, state, trigger="manual", *, interval=None):
         print("Refreshing live index...", flush=True)
         stats = None
         try:
-            stats = refresh_locked(root, index)
+            from .molecule import invalidate, publish_report
+            invalidate(state)
+            snapshot = {}
+            stats = refresh_locked(root, index, snapshot)
+            summary, seconds = publish_report(root, index, snapshot, stats)
+            stats["molecule_seconds"] = round(seconds, 3)
+            print(summary, flush=True)
+            events.info("%s", summary)
         except Exception as exc:
             reason = failure_reason(exc)
             status["failure"] = f"{pilot_refresh.utc()} {trigger} {reason}"
@@ -417,7 +425,7 @@ def start(values, root, state, *, previous=None):
             raise
 
 
-def run(action):
+def run(action, options=None):
     os.umask(0o077)
     if sys.version_info[:2] != (3, 13) or not callable(getattr(tarfile.TarInfo, "replace", None)):
         raise ValueError("The pilot requires Python 3.13 with TarInfo.replace. Run uv sync --locked --python 3.13.")
@@ -433,7 +441,7 @@ def run(action):
         if not astronomy(record):
             sys.exit(1)
         return
-    if action in ("start", "restart", "refresh"):
+    if action in ("start", "restart", "refresh", "molecule-report", "normalize-molecule"):
         require_root(root)
     state = state_directory(state_path, root, create=action not in ("stop", "status", "logs"))
     if action == "logs":
@@ -457,11 +465,19 @@ def run(action):
                 sys.exit(1)
         elif action == "stop":
             stop(state, record)
-        elif action == "refresh":
+        elif action in ("refresh", "molecule-report", "normalize-molecule"):
             if record and record["root"] != str(root):
                 raise ValueError("The running pilot uses another FITS root.")
             try:
-                update(root, state)
+                if action == "normalize-molecule":
+                    from .molecule_write import normalize
+                    if options.manifest is None:
+                        if options.apply:
+                            raise ValueError("--apply requires --manifest")
+                        update(root, state)
+                    normalize(root, state, options, values, record)
+                else:
+                    update(root, state)
             except BlockingIOError:
                 raise ValueError("Archive refresh already running. Check status before retrying.") from None
         else:
@@ -471,14 +487,25 @@ def run(action):
 
 
 def main(*, prog=None):
-    parser = argparse.ArgumentParser(prog=prog, description="Manage the integrated RT4 Online pilot on Linux")
+    parser = argparse.ArgumentParser(prog=prog, allow_abbrev=False, description="Manage the integrated RT4 Online pilot on Linux")
     parser.add_argument("action", nargs="?", default="start",
-                        choices=["start", "stop", "restart", "refresh", "status", "logs",
+                        choices=["start", "stop", "restart", "refresh", "status", "logs", "molecule-report", "normalize-molecule",
                                  "setup-astronomy", "check-astronomy", "update-astronomy"],
-                        help="check-astronomy verifies offline, setup-astronomy repairs missing or invalid "
+                        help="molecule-report refreshes without HTTP or FITS writes, normalize-molecule previews changes. "
+                             "check-astronomy verifies offline, setup-astronomy repairs missing or invalid "
                              "resources, update-astronomy downloads both IERS tables even when valid")
+    group = parser.add_argument_group("normalize-molecule (dry-run unless --manifest and --apply)")
+    group.add_argument("--manifest", type=Path, help="Current private MOLECULE manifest.json")
+    group.add_argument("--apply", action="store_true", help="Commit a versioned replacement batch")
+    group.add_argument("--restore", help="Restore selected originals from a committed normalization transaction")
+    group.add_argument("--acknowledge-conflict", action="store_true", help="Confirm other-line labels by explicit observation ID or --status OTHER_TRANSITION")
+    for field in ("source", "band", "transition", "status", "observation"):
+        group.add_argument("--" + field, action="append", help="Repeatable exact filter (observation uses report ID)")
+    options = parser.parse_args()
+    if options.action != "normalize-molecule" and any(v for k, v in vars(options).items() if k != "action"):
+        parser.error("Normalization options require normalize-molecule")
     try:
-        run(parser.parse_args().action)
+        run(options.action, options)
     except (ValueError, OSError, subprocess.SubprocessError, psutil.Error) as exc:
         sys.exit(f"Pilot error: {exc}")
 

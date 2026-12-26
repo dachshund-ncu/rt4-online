@@ -2,6 +2,8 @@
 
 ## Upgrading an existing pilot
 
+[MOLECULE reports](molecule.md) use the active transitions YAML and the existing pilot state. No additional settings are required. The upgrade populates the new header cache once. Reserve space for reports, temporary index generations and versioned originals. The audit never enables uploads or replacements.
+
 For the namespace change, [stop before updating the environment](rt4-online-0-5-0-migration.md#dachstud-upgrade). Keep the active operator file, archive root, state directory and index in place. Save active viewer and SSDDR results before restarting the process for this software upgrade. Once the updated code is in the checkout, run these commands as the serving account.
 
 ```sh

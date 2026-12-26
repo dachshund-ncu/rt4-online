@@ -2,6 +2,8 @@
 
 ## Quick start
 
+Every successful pilot scan publishes a [private MOLECULE audit](molecule.md). The same guide covers standalone reports, dry runs, selective approval and restoration.
+
 Use a regular Linux account with Git, uv and read access to an existing FITS archive. In a new installation run
 
 ```sh

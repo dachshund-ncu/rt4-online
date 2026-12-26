@@ -111,13 +111,13 @@ def write_record(folder, name, data):
     return sha256(raw).hexdigest()
 
 
-def check_space(root, index, plans):
+def check_space(root, index, plans, *, staging_bytes=0):
     # Include allocation rounding, history metadata, the next ZIP and a rollback scratch file.
     required = defaultdict(int)
     locations = {}
     state = index.parent.stat().st_dev
     locations[state] = index.parent
-    required[state] += index.stat().st_size * 2 + 8 * 1024**2
+    required[state] += index.stat().st_size * 2 + 8 * 1024**2 + staging_bytes
     for row, original in plans:
         dest = root / Path(original["destination"]).parent
         device = original["stat"][0]
@@ -297,26 +297,39 @@ def publish(archive, inventory, batch, selected, peer):
                         identification_policy=IDENTIFICATION_POLICY,
                         utc=datetime.now(timezone.utc).isoformat(), transition_digest=inventory.registry.digest,
                         observations=records)
-        digest = write_record(versions, "manifest.json", manifest)
-        if (load_registry().digest != inventory.registry.digest
-                or fingerprint(index.stat(follow_symlinks=False)) != inventory.version):
-            stale()
-        pending = dict(operation="replace", transaction=tx, root=str(root), index=inventory.version,
-                       identification_policy=IDENTIFICATION_POLICY, manifest_sha256=digest)
-        atomic_bytes(parent, pending_path(index).name, json.dumps(pending).encode())
-        events.info("Archive replacement transaction=%s peer=%s selected=%d", tx, peer, len(records))
-        try:
-            for n, record in enumerate(records, 1):
-                install(root, record, batch.path / record["id"] / record["incoming"])
-                batch.progress = ("Replacing observations", n)
-            batch.progress = ("Updating index", len(records))
-            update = monotonic()
-            stats = refresh_locked(root, index, parent_fd=parent, replacement=manifest)
-            if not stats["published"]:
-                stale()
-            complete(index, parent, versions, tx, "committed")
-        except Exception:
-            if not recover(root, index, parent, pending):
-                raise
+
+        def progress(message, count):
+            batch.progress = (message, count)
+
+        update = commit(root, index, parent, versions, manifest, inventory.version, peer,
+                        lambda r: batch.path / r["id"] / r["incoming"], progress)
         return dict(transaction=tx, committed=selected, seconds=monotonic() - started,
                     index_seconds=monotonic() - update)
+
+
+def commit(root, index, parent, versions, manifest, generation, peer, incoming, progress):
+    """Common journal, conditional swaps, index commit and recovery under both locks."""
+    tx, records = manifest["transaction"], manifest["observations"]
+    digest = write_record(versions, "manifest.json", manifest)
+    if (load_registry().digest != manifest["transition_digest"]
+            or fingerprint(index.stat(follow_symlinks=False)) != generation):
+        stale()
+    pending = dict(operation="replace", transaction=tx, root=str(root), index=generation,
+                   identification_policy=IDENTIFICATION_POLICY, manifest_sha256=digest)
+    atomic_bytes(parent, pending_path(index).name, json.dumps(pending).encode())
+    events.info("Archive replacement transaction=%s peer=%s selected=%d", tx, peer, len(records))
+    try:
+        for n, record in enumerate(records, 1):
+            source = incoming(record)
+            install(root, record, source)
+            progress("Replacing observations", n)
+        progress("Updating index", len(records))
+        update = monotonic()
+        stats = refresh_locked(root, index, parent_fd=parent, replacement=manifest)
+        if not stats["published"]:
+            stale()
+        complete(index, parent, versions, tx, "committed")
+    except Exception:
+        if not recover(root, index, parent, pending):
+            raise
+    return update

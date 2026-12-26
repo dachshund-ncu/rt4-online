@@ -1,5 +1,7 @@
 # Archive A.3 — Controlled observation replacement
 
+[RT4-056 operator procedure](molecule.md#recovery) covers restoration of MOLECULE corrections through a separate versioned transaction.
+
 RT4 Online 0.5.0 can retain previous reduced FITS and publish a reviewed batch in one live catalogue generation. This opt-in operation shares the [ingestion workspace](archive-ingestion.md), private staging and SSDDR handoff. It leaves the transition registry, SALSA science, exports and immutable publication datasets unchanged.
 
 ## Operator procedure

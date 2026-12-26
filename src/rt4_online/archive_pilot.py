@@ -122,11 +122,20 @@ def numeric(value):
     return type(value) in (float, int) and isfinite(value)
 
 
-def read_cards(hdu, index, reasons, keys=CARDS):
+AUDIT_KEYS = {*REST_KEYS, "MOLECULE", "ORIGIN", "SOFTWARE", "CREATOR", "VERSION", "RT4TUNE",
+              "TRNVER", "TRNSHA", "FREQUNIT", "RESTUNIT", "FREQ1UNI", "FREQ2UNI"}
+
+
+def read_cards(hdu, index, reasons, keys=CARDS, audit=None):
     # FITSHDR's dictionary interface silently collapses repeated keywords.
     values = {}
     for card in hdu.read_header_list():
         key = card["name"]
+        if audit is not None and key in AUDIT_KEYS:
+            value = card["value"]
+            if isinstance(value, complex) or isinstance(value, float) and not isfinite(value):
+                value = repr(value)
+            audit.append([index, key, value, card.get("comment", "") if key in REST_KEYS else ""])
         if key not in keys:
             continue
         if key in values:
@@ -282,6 +291,10 @@ def read_observation(directory, path, stage, *, strict=False, upload_limit=None)
         with FITS(str(staged)) as fits:
             if upload_limit and (len(fits) < 2 or fits[1].get_info()["data_start"] > 65536):
                 raise UploadFormatError("Expected at most 64 KiB before spectrum data.")
+            audit = None
+            if strict and not upload_limit:
+                audit = []
+                row["_audit"] = {"cards": audit, "compressed": staged != stage}
             valid = _valid_extensions(fits)
             if upload_limit and not valid:
                 raise UploadFormatError("Expected one spectrum with an optional RT4TUNE v1 table.")
@@ -290,9 +303,12 @@ def read_observation(directory, path, stage, *, strict=False, upload_limit=None)
             if strict and fits[len(fits) - 1].get_info()["data_end"] > staged.stat().st_size:
                 raise ValueError("Incomplete FITS data or padding")
             for hdu, field in enumerate(("primary", "header")):
-                values = read_cards(fits[hdu], hdu, row["reasons"])
+                values = read_cards(fits[hdu], hdu, row["reasons"], audit=audit)
                 if values:
                     row[field] = values
+            if audit is not None:
+                for i in range(2, len(fits)):
+                    read_cards(fits[i], i, [], (), audit)
             if upload_limit:
                 if fits[len(fits) - 1].get_info()["data_end"] != staged.stat().st_size:
                     raise UploadFormatError("Unexpected trailing FITS data. Check the original file.")

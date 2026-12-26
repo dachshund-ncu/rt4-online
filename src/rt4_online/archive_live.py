@@ -93,7 +93,7 @@ def supported_path(path, name):
 
 
 def cached_row(old, before, migrating):
-    if not old or old["stat"] != before:
+    if not old or "audit" not in old or old["stat"] != before:
         return None
     row = old["row"]
     if "mjd_utc" not in row or "sha256" not in row:
@@ -128,7 +128,7 @@ def live_validation(row):
     return dict(row, reasons=reasons, warnings=[*row.get("warnings", ()), FILENAME_MISMATCH])
 
 
-def scan(directory, stage, previous, registry, migrating):
+def scan(directory, stage, previous, registry, migrating, audit=None):
     cache = {}
     locations = defaultdict(set)
     labels = defaultdict(Counter)
@@ -162,15 +162,17 @@ def scan(directory, stage, previous, registry, migrating):
         row = cached_row(previous.get(name), before, migrating)
         if row is not None:
             reused += 1
+            evidence = previous[name]["audit"]
             if FILENAME_MISMATCH in row["reasons"]:
                 row = cached_source_frames(value, path, stage, row)
                 frame_checks += 1
         else:
             row = read_observation(value, path, stage, strict=True)
+            evidence = row.pop("_audit", None)
             if before != fingerprint(os.stat(path.name, dir_fd=value, follow_symlinks=False)):
                 raise ArchiveConfigError(f"File changed during refresh: {name}")
         row = live_validation(row)
-        cache[name] = {"stat": before, "row": row}
+        cache[name] = {"stat": before, "row": row, "audit": evidence}
         label = row.get("header", {}).get("OBJECT")
         if has_text(label):
             locations[label].add(path.parts[0])
@@ -200,6 +202,17 @@ def scan(directory, stage, previous, registry, migrating):
         "withheld_datasets": len(entries) - len(candidates),
         "review_files": len(rejected), "skipped_entries": len(skipped), "flag_review_items": len(issues),
     }
+    if audit is not None:
+        from io import BytesIO
+        from .flags import exclusions
+        from .datasets import ViewerError
+        flags = {}
+        for folder, (_, raw) in sidecars.items():
+            try:
+                flags[folder] = exclusions(BytesIO(raw))
+            except ViewerError:
+                flags[folder] = None
+        audit.update(cache=cache, entries=candidates, flags=flags, skipped=skipped, registry=registry)
     return cache, candidates, review, stats, auxiliary, flag_stats
 
 
@@ -247,7 +260,7 @@ def publish(target, root, cache, entries, review, stats, auxiliary, registry):
 
 
 @contextmanager
-def publication_lock(root, index, *, wait=False):
+def publication_lock(root, index, *, wait=False, readonly=False):
     import fcntl
     from .archive_write import recover
     from .archive_import import recover_import
@@ -255,8 +268,13 @@ def publication_lock(root, index, *, wait=False):
     parent = os.open(index.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         fcntl.flock(parent, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
-        recover(root, index, parent)
-        recover_import(root, index, parent)
+        if readonly:
+            for suffix in (".flags-pending", ".import-pending"):
+                if os.path.lexists(index.with_name(index.name + suffix)):
+                    raise ArchiveConfigError("Pending archive transaction. Recover under the write lock before auditing.")
+        else:
+            recover(root, index, parent)
+            recover_import(root, index, parent)
         yield parent
     finally:
         os.close(parent)
@@ -306,10 +324,12 @@ def verify_inputs(directory, cache, flag_stats):
         raise ArchiveConfigError("Archive membership changed during refresh.")
 
 
-def refresh_locked(root, index, *, parent_fd=None, registry=None, replacement=None):
+def refresh_locked(root, index, audit=None, *, parent_fd=None, registry=None, replacement=None):
     """Run under the scan lease or an exclusive import publication/recovery lock."""
     def guard():
-        return publication_lock(root, index) if parent_fd is None else nullcontext(parent_fd)
+        if parent_fd is not None:
+            return nullcontext(parent_fd)
+        return publication_lock(root, index, readonly=True) if audit is not None else publication_lock(root, index)
 
     root, index = paths(root, index)
     pinned = registry is not None
@@ -330,7 +350,7 @@ def refresh_locked(root, index, *, parent_fd=None, registry=None, replacement=No
         try:
             cache, entries, review, stats, auxiliary, flag_stats = scan(
                 directory, Path(scratch) / "observation.fits",
-                previous if info.get("spectral_policy") == FULL_BAND else {}, registry, "transition_digest" not in info)
+                previous if info.get("spectral_policy") == FULL_BAND else {}, registry, "transition_digest" not in info, audit)
             if previous and not cache:
                 raise ArchiveConfigError("Previously populated archive is empty. Check the mount and archive root.")
             if info.get("datasets") and not entries and not any("mjd_utc" in item["row"] for item in cache.values()):
@@ -371,6 +391,8 @@ def refresh_locked(root, index, *, parent_fd=None, registry=None, replacement=No
                     stats["publication_seconds"] = staged + monotonic() - started
                 else:
                     stats["publication_seconds"] = 0
+                if audit is not None:
+                    audit["generation"] = fingerprint(index.stat(follow_symlinks=False))
                 stats["published"] = changed
                 return stats
         finally:
