@@ -238,6 +238,34 @@ def inspect_upload(hdus, row):
             row["reasons"].append(f"HDU 0 {key} disagrees with HDU 1")
 
 
+# RT4TUNE v1 is a fixed-width, non-spectral provenance table. Validate
+# its layout without materializing its rows or allowing arbitrary HDUs.
+_TUNING_LAYOUT = (
+    ("HAND", "B"), ("SLOT", "B"), ("BBCID", "J"), ("SCAN", "J"), ("PAIR", "J"), ("PHASE", "B"),
+    ("LO1RAW", "D"), ("LO1EFF", "D"), ("BBCFR", "D"), ("FSKY", "D"), ("FVIDEO", "D"),
+    ("REST", "D"), ("BW", "D"), ("ROTBIN", "D"), ("SIDE", "4A"),
+)
+
+
+def _valid_extensions(hdus):
+    if len(hdus) not in (2, 3):
+        return False
+    version = hdus[1].read_header().get("RT4TUNE")
+    if len(hdus) == 2:
+        return version is None
+    hdu = hdus[2]
+    info = hdu.get_info()
+    if (type(version) is not int or version != 1 or hdu.get_exttype() != "BINARY_TBL" or hdu.get_extname() != "RT4TUNE"
+            or info["data_start"] - info["header_start"] > 65536
+            or info["ncols"] != len(_TUNING_LAYOUT) or not 0 < info["nrows"] <= 262144):
+        return False
+    header = hdu.read_header()
+    return (header["PCOUNT"] == 0 and header["NAXIS1"] == 83
+            and all(header.get(f"TUNIT{i}") == "Hz" for i in range(7, 14))
+            and all((header.get(f"TTYPE{i}"), header.get(f"TFORM{i}")) == field
+                    for i, field in enumerate(_TUNING_LAYOUT, 1)))
+
+
 def read_observation(directory, path, stage, *, strict=False, upload_limit=None):
     row = {"path": path.as_posix(), "reasons": []}
     match = NAME.fullmatch(path.name)
@@ -252,18 +280,21 @@ def read_observation(directory, path, stage, *, strict=False, upload_limit=None)
                 if stream.read(9) != b"SIMPLE  =" or staged.stat().st_size > upload_limit:
                     raise UploadFormatError("Invalid primary header or expanded size. Choose a complete reduced FITS file.")
         with FITS(str(staged)) as fits:
-            if upload_limit and (len(fits) != 2 or fits[1].get_info()["data_start"] > 65536):
-                raise UploadFormatError("Expected two HDUs and at most 64 KiB before the spectrum data.")
-            if len(fits) != 2:
+            if upload_limit and (len(fits) < 2 or fits[1].get_info()["data_start"] > 65536):
+                raise UploadFormatError("Expected at most 64 KiB before spectrum data.")
+            valid = _valid_extensions(fits)
+            if upload_limit and not valid:
+                raise UploadFormatError("Expected one spectrum with an optional RT4TUNE v1 table.")
+            if not valid:
                 row["reasons"].append("Expected a primary HDU and one RT4 spectrum extension")
-            if strict and fits[1].get_info()["data_end"] > staged.stat().st_size:
+            if strict and fits[len(fits) - 1].get_info()["data_end"] > staged.stat().st_size:
                 raise ValueError("Incomplete FITS data or padding")
             for hdu, field in enumerate(("primary", "header")):
                 values = read_cards(fits[hdu], hdu, row["reasons"])
                 if values:
                     row[field] = values
             if upload_limit:
-                if fits[1].get_info()["data_end"] != staged.stat().st_size:
+                if fits[len(fits) - 1].get_info()["data_end"] != staged.stat().st_size:
                     raise UploadFormatError("Unexpected trailing FITS data. Check the original file.")
                 inspect_upload(fits, row)
             record = FitsSpectrum(str(staged)).to_record()

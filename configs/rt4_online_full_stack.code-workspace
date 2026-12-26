@@ -2,6 +2,21 @@
 	"folders": [
 		{
 			"path": ".."
+		},
+		{
+			"path": "../../rt4svpp"
+		},
+		{
+			"path": "../../ncu-salsa-rt4"
+		},
+		{
+			"path": "../../simpleSingleDishDataReductor"
+		},
+		{
+			"path": "../../rt4-docs"
+		},
+		{
+			"path": "../../../fits_tests"
 		}
 	],
 	"settings": {}

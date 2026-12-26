@@ -176,3 +176,47 @@ def test_multidirectory_candidate_does_not_inherit_first_sidecar(tmp_path):
     assert "flag_file" not in entry
     assert any(r.get("dataset_id") == entry["dataset_id"] and "multiple directories" in r["reason"]
                for r in read(output, "review")["flag_files"])
+
+
+def test_tuning_extension_is_bounded_and_never_a_spectrum(tmp_path):
+    import os
+    from rt4_online.archive_pilot import _TUNING_LAYOUT, read_observation
+    from rt4_online.datasets import load_dataset, ViewerError
+
+    with fits.open(SAMPLES[0]) as hdus:
+        original = FitsSpectrum(str(SAMPLES[0]))
+        hdus[1].header["RT4TUNE"] = 1
+        hdus[1].header["SIDE1"] = "LSB"
+        columns = [fits.Column(name=name, format=fmt, unit="Hz" if 7 <= i <= 13 else None)
+                   for i, (name, fmt) in enumerate(_TUNING_LAYOUT, 1)]
+        hdus.append(fits.BinTableHDU.from_columns(columns, nrows=4, name="RT4TUNE"))
+        hdus.writeto(tmp_path / "valid.fits")
+        hdus[-1].columns["FVIDEO"].unit = "MHz"
+        hdus.writeto(tmp_path / "units.fits")
+        hdus[-1].columns["FVIDEO"].unit = "Hz"
+        hdus[-1].name = "UNEXPECTED"
+        hdus.writeto(tmp_path / "wrong.fits")
+        hdus[-1].name = "RT4TUNE"
+        hdus[-1].columns.change_name("FVIDEO", "OTHER")
+        hdus.writeto(tmp_path / "fields.fits")
+        hdus.append(fits.ImageHDU())
+        hdus.writeto(tmp_path / "extra.fits")
+    source = tmp_path / "valid.fits"
+    (tmp_path / "truncated.fits").write_bytes(source.read_bytes()[:-80])
+    fd = os.open(tmp_path, os.O_DIRECTORY)
+    try:
+        def inspect(name):
+            return read_observation(fd, Path(name + ".fits"), tmp_path / "stage", strict=True,
+                                    upload_limit=4 * 1024**2)
+        assert not inspect("valid")["reasons"]
+        for name in ("extra", "wrong", "fields", "units", "truncated"):
+            assert inspect(name)["reasons"]
+    finally:
+        os.close(fd)
+    n = len(original.velocity_table)
+    current = load_dataset([source], max_samples=n)._spectra[0]
+    assert current.viewer_properties["SIDE1"] == "LSB"
+    for key in ("velocity_table", "lhc_tab", "rhc_tab"):
+        assert getattr(current, key).tobytes() == getattr(original, key).tobytes()
+    with pytest.raises(ViewerError):
+        load_dataset([source], max_samples=n-1)

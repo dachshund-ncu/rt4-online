@@ -198,6 +198,15 @@ def original_properties(path, headers=None):
         for hdu, cards in enumerate((primary, header)):
             if key in cards:
                 properties[f"HDU {hdu} {key}"] = str(cards[key])
+    for key in ("RT4TUNE", "ROTVER", "TUNMODE"):
+        if key in header:
+            properties[key] = str(header[key])
+    for n in (1, 2):
+        for name in ("BBC", "TUNREF", "TUNBBC", "TUNVAR", "SIDE", "LO1RAW", "LO1EFF", "BBCFR", "FVIDEO"):
+            key = f"{name}{n}"
+            if key in header:
+                unit = " (Hz)" if name in ("LO1RAW", "LO1EFF", "BBCFR", "FVIDEO") else ""
+                properties[key + unit] = str(header[key])
     properties.update(rest_properties(header))
     return properties
 

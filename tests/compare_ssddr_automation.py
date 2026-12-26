@@ -139,10 +139,10 @@ def live_client(root, astronomy, left, right):
     return client
 
 
-def verify_published(client, archive, mode, limit, endpoint, direct):
+def verify_published(client, archive, mode, limit, endpoint, direct, use_tables):
     with archive.open("rb") as stream:
         item = client.post("/review", data=dict(archive=(stream, archive.name), mode=mode,
-                           table_calibration="off" if mode == "on-off" else "on")).json["entry"]
+                           table_calibration="on" if use_tables else "off")).json["entry"]
     settings = dict(calibration="endpoint" if endpoint else "inherit", max_tsys_k=limit)
     response = client.post("/review/automation", json=dict(id=item["id"], entries=[item], settings=settings))
     assert response.status_code == 202, response.json
@@ -159,17 +159,19 @@ def verify_published(client, archive, mode, limit, endpoint, direct):
     assert client.get(export.json["download"]).data == direct.read_bytes(), "worker publication differs from direct output"
 
 
-def compare(directory, archive, on_off=False, limit=0, endpoint=False, client=None):
+def compare(directory, archive, on_off=False, limit=0, endpoint=False, client=None, *, calibrate=True, calibration_pair=None):
     from rt4_online.ssddr import automation, review, segmentation, workspace
     from rt4_online.ssddr.calibration_tables import TableFiles
 
     directory.mkdir()
     tables = None
-    if not on_off:
+    if not on_off and calibrate:
         tables = directory / "CALTAB_M"
         tables.mkdir()
         left, right = (b"7000 2\n7200 4\n", b"7000 3\n7200 5\n") if endpoint else (
             b"7500 2\n7600 4\n", b"7500 3\n7600 5\n")
+        if calibration_pair is not None:
+            left, right = calibration_pair
         (tables / "CALTAB_L1").write_bytes(left)
         (tables / "CALTAB_R1").write_bytes(right)
     print(archive.name, "max Tsys", limit, "endpoint", endpoint, sha256(archive.read_bytes()).hexdigest())
@@ -178,16 +180,20 @@ def compare(directory, archive, on_off=False, limit=0, endpoint=False, client=No
     review.prepare_review(archive, snapshot, on_off=on_off)
     prepared = pickle.loads((snapshot / "prepared.pickle").read_bytes())
     state = workspace.Workspace.create(json.loads((snapshot / "metadata.json").read_bytes()), (3, 4))
-    state.automatic_calibration = not on_off
+    state.automatic_calibration = bool(tables)
     if tables:
         state.tables["CALTAB_M"] = TableFiles("CALTAB_M", left, right)
     settings = automation.Settings(max_tsys_k=limit, calibration="endpoint" if endpoint else "inherit")
     segmentation.load_factory()
     with observe(segmentation.SegmentationModel) as trace:
         product, _ = automation.reduce_automatic(prepared, state, settings, lambda: None, lambda _: None)
+    stages = []
     for i, ((key, actual), (original, reference)) in enumerate(zip(trace, expected, strict=True)):
         assert key == original, (i, key, original)
         exact((i, key), actual, reference)
+        values = np.asarray(actual)
+        stages.append([key, str(values.dtype), values.shape, sha256(values.tobytes()).hexdigest()])
+    (directory / "stages.json").write_text(json.dumps(stages))
     assert sum(key == "input" for key, _ in trace) == (2 if on_off else 4)
     for name in workspace.POLARIZATIONS:
         desktop = entry.session.polarization_reviews[name]
@@ -225,8 +231,10 @@ def compare(directory, archive, on_off=False, limit=0, endpoint=False, client=No
     review.write_product(product, dest, f"Online {version('rt4-online')}")
     compare_fits(dest, entry.fits_path)
     if client is None:
+        if not tables:
+            raise ValueError("Provide the batch client when running without calibration tables")
         client = live_client(directory, directory.parent / "astronomy", left, right)
-    verify_published(client, archive, "on-off" if on_off else "frequency-switch", limit, endpoint, dest)
+    verify_published(client, archive, "on-off" if on_off else "frequency-switch", limit, endpoint, dest, bool(tables))
     print(len(trace), "stage arrays identical and worker FITS exact")
     return client
 
