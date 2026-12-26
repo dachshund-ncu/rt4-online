@@ -19,12 +19,12 @@ from browser_native_grids import hashes, upload, workspace_state
 from browser_smoke import Browser, SAMPLES, free_port, process, wait_for
 
 
-def fixtures(directory):
+def fixtures(directory, start=datetime(2020, 1, 1)):
     paths = []
     with fits.open(SAMPLES[0]) as source:
         for i, day in enumerate([0, 2, 5, 5, 7, 12, 17, 26, 34, 73, 78, 89]):
             header = source[1].header.copy()
-            header["DATE-OBS"] = (datetime(2020, 1, 1) + timedelta(days=day)).isoformat()
+            header["DATE-OBS"] = (start + timedelta(days=day)).isoformat()
             header["DOPP_VTO"] += 100 if i == 5 else .02 * (i % 3)
             table = fits.BinTableHDU(data=source[1].data.copy(), header=header)
             for column in table.columns.names:
@@ -849,11 +849,48 @@ def verify_integrals(browser, downloads, paths, *, genuine, panels=None):
     print("PASS. Integrated group, visibility, batch removal, periodicity cleanup and delayed replacement.")
 
 
+def verify_epochs(browser, paths):
+    """RT4-016. Compare the native renderer and linked previews with the FITS files."""
+    from ncu_salsa_rt4 import FitsSpectrum
+
+    rows = sorted((FitsSpectrum(str(p)) for p in paths), key=lambda r: r.mjd)
+    upload(browser, paths)
+    actual = browser.js("""
+        const plot = document.querySelector('#dynamic-spectrum-chart').scientificPlot;
+        return [[...plot.x], [...plot.data.observation_ids],
+                [...document.querySelector('#observation-options').options].map(o => [o.value, o.text])];
+    """)
+    assert actual[0] == [r.mjd for r in rows]
+    assert len(set(actual[1])) == len(rows) and actual[1] == [o[0] for o in actual[2]]
+    for i, row in enumerate(rows):
+        stamp = row.isotime.replace("T", " ")
+        assert stamp in actual[2][i][1]
+        if not stamp.startswith("2038-01-19"):
+            continue
+        browser.click("#open-observations")
+        browser.js("""
+            const option = document.querySelector('#observation-options');
+            option.selectedIndex = arguments[0];
+            option.form.requestSubmit();
+        """, i)
+        browser.until("""
+            const chart = id => document.getElementById(id).scientificPlot;
+            const m = chart('dynamic-spectrum-chart'), s = chart('spectrum-chart'), l = chart('light-curve-chart');
+            const i = INDEX, point = m.sample(m.selection);
+            return m.selection.column === i && s.traces[0]?.name.startsWith(`[${i}] `) &&
+                l.marker?.x === m.x[i] && l.marker.y === point && s.marker?.y === point;
+        """.replace("INDEX", str(i)), "Selected UTC and linked native samples differ")
+        assert stamp in browser.js("return document.querySelector('#observation-readout').textContent")
+    print("PASS. Native MJD, IDs, labels and linked selections", len(rows))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--launcher", type=Path, default=Path(sys.executable).with_name("rt4fv"))
     parser.add_argument("--firefox", default="firefox")
+    parser.add_argument("--start-utc", type=datetime.fromisoformat, default=datetime(2020, 1, 1))
     parser.add_argument("--observations", type=Path, help="Run integrated workflow on a monitoring directory")
+    parser.add_argument("--time-series", type=Path, help="Verify RT4-016 boundary FITS and exit")
     parser.add_argument("--screenshots", type=Path)
     parser.add_argument("--panels", type=Path, help="Exercise multi-panel figures and save artifacts here")
     parser.add_argument("--profiles", type=Path, help="Run the Cep A profile workflow and save figures here")
@@ -886,7 +923,8 @@ user_pref("browser.download.useDownloadDir", true);
 user_pref("browser.helperApps.neverAsk.saveToDisk", "application/zip,application/pdf,image/png");
 user_pref("pdfjs.disabled", true);
 """)
-        paths = sorted(args.observations.resolve().glob("*.fits")) if args.observations else fixtures(root)
+        directory = args.time_series or args.observations
+        paths = sorted(directory.resolve().glob("*.fits")) if directory else fixtures(root, args.start_utc)
         before = hashes([*SAMPLES, *paths])
         with process([str(args.launcher.absolute()), "--no-browser", "--port", str(http_port)], root / "server.log", root):
             with process([args.firefox, "--headless", "--no-remote", "--profile", str(profile),
@@ -905,14 +943,16 @@ user_pref("pdfjs.disabled", true);
                     chrome = browser.js("return [outerWidth - innerWidth, outerHeight - innerHeight]")
                     browser.command("WebDriver:SetWindowRect", width=1366 + chrome[0], height=820 + chrome[1])
                     browser.command("WebDriver:Navigate", url=url)
-                    if args.observations:
+                    if args.time_series:
+                        verify_epochs(browser, paths)
+                    elif args.observations:
                         upload(browser, paths)
                     else:
                         verify(browser, downloads, paths, args.screenshots)
                     if args.profiles:
                         from browser_profiles import verify_profiles
                         verify_profiles(browser, downloads, args.profiles)
-                    else:
+                    elif not args.time_series:
                         verify_integrals(browser, downloads, paths, genuine=bool(args.observations), panels=args.panels)
                     browser.command("WebDriver:DeleteSession")
         assert hashes(before) == before

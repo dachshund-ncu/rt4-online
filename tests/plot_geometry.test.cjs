@@ -59,3 +59,17 @@ test("calendar ticks are UTC January 1 boundaries and thin by whole years", () =
     const ancient = Date.parse("0050-01-01T00:00:00Z") / 86400000 + 40587;
     assert.deepEqual(geometry.yearTicks([ancient, ancient + 1], 10), [{label: "50", value: ancient}]);
 });
+
+test("UTC ticks and sample hit testing span both Unix limits", () => {
+    for (const year of [1901, 1969, 1970, 2000, 2038, 2040, 2050, 2100, 2106]) {
+        const value = 40587 + Date.UTC(year, 0, 1) / 86400000;
+        assert.deepEqual(geometry.yearTicks([value - 1, value + 1], 5), [{label: String(year), value}]);
+    }
+    const times = Float64Array.from([2147483646, 2147483647, 2147483648, 2147483649, 2147483650],
+                                    seconds => 40587 + seconds / 86400);
+    const edges = geometry.edges(times);
+    const axis = geometry.axis([edges[0], edges.at(-1)], 38, 804);
+    times.forEach((time, index) => {
+        assert.equal(geometry.bin(edges, axis.fromPixel(axis.toPixel(time))), index);
+    });
+});

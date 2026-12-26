@@ -41,7 +41,7 @@ def decimal_year(utc):
     fields = time.rstrip("Z").split(":") if time else []
     hours, minutes, seconds = (fields + ["0", "0", "0"])[:3]
     # Match the historical desktop convention, including its one-based day.
-    leap = year % 4 == 0 and (year % 100 != 0 or year % 400 != 0)
+    leap = year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
     elapsed = sum((29 if leap else 28) if m == 2 else monthrange(year, m)[1] for m in range(1, month))
     elapsed += day + int(hours) / 24 + int(minutes) / 1440 + float(seconds) / 86400
     return year + elapsed / (366.25 if leap else 365.25)
