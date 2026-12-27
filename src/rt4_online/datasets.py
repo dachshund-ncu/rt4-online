@@ -340,6 +340,8 @@ def _decode_dataset(sources, sizes, max_samples, reservation, directory, noise_e
         if reservation is not None or all(isinstance(s, Path) for s in sources):
             batch = FitsSpectrumBatch(noise_estimator=salsa_estimator)
 
+    noise_workspace = batch.noise_workspace_bytes(len(sources)) if batch and reservation is not None else 0
+
     def check_samples(count):
         if max_samples is not None and total_samples + count > max_samples:
             raise ViewerError("too_many_samples", "The series exceeds the decoded channel limit. Load fewer observations.", 413)
@@ -367,7 +369,7 @@ def _decode_dataset(sources, sizes, max_samples, reservation, directory, noise_e
                     def admit(rows, fields):
                         check_samples(rows)
                         allocation = max(decoded * 4, rows * (2 * fields + 96))
-                        reservation.resize(memory=pending + allocation + 256 * 1024)
+                        reservation.resize(memory=pending + allocation + 256 * 1024 + noise_workspace)
 
                     if reservation is not None:
                         reservation.resize(memory=pending + decoded * 4 + 256 * 1024)
@@ -428,7 +430,11 @@ def _decode_dataset(sources, sizes, max_samples, reservation, directory, noise_e
             transitions.add(None)
     if batch is not None:
         try:
+            if noise_workspace:
+                reservation.resize(memory=pending + 256 * 1024 + noise_workspace)
             spectra = batch.finish()
+            if noise_workspace:
+                reservation.resize(memory=pending + 256 * 1024)
         except FitsLoadError as exc:
             raise _invalid_spectrum(exc, exc.filename) from None
         for spectrum, fields in zip(spectra, properties, strict=True):

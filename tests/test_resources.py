@@ -96,7 +96,7 @@ def test_load_reuses_capacity_but_checks_every_file_reservation(clock, monkeypat
     with admission.begin("load") as ticket:
         dataset = routes.load_dataset(SAMPLES, reservation=ticket)
         assert len(dataset.observation_ids) == len(SAMPLES)
-        assert checks.call_count == 2 + 3 * len(SAMPLES)  # begin, initial estimate, three per file
+        assert checks.call_count == 4 + 3 * len(SAMPLES)  # also reserve and release the final noise block
         assert measure.call_count == 2
         assert (ticket.memory, ticket.temp) == (256 * 1024, 0)
     assert not admission.active

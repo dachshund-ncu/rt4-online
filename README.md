@@ -83,6 +83,13 @@ Once the map loads, switching between I, V, LHC and RHC works locally. The first
 
 Choose **Add flux & profile curves…** in Dynamic Spectrum. Set the velocity window, inclusive epoch range and polarization, then choose any combination of integrated flux density (default), velocity centroid, FWHM and peak velocity. Each becomes a separate Light Curve trace. To reuse a physical interval, choose **Integrate velocity** and use **Add flux & profile curves…** in Diagnostics. Repeat for other windows. [Selection rules, numerical checks and examples](docs/rt4-050-051.md)
 
+For I, LHC and RHC a finite, strictly positive peak must reach twice the
+RMS. At zero RMS a positive peak qualifies, while a maximum of zero in a
+negative spectrum gives `zero_signal`. Invalid noise gives `missing_rms`
+when signal samples exist. In the absence of finite samples, the status is
+`unavailable`. Signed Stokes V retains its own diagnostics. Keep the signed
+area and peak amplitude when using the exported profile status.
+
 For blended lines, centroid and width describe the observed profile within the window. The dominant peak can switch components. A missing half-height crossing leaves FWHM unavailable for that epoch. Select a trace in **Manage traces…** to analyze its period. Velocity diagnostics use unweighted GLS without calibration or error bars. Integrated flux retains propagated uncertainty and optional weighting.
 
 Use **Replace Dataset** to load a different series. If any file fails validation, the active dataset stays open. Use **Close Dataset** to release it immediately. Datasets belong to the current browser session and are held in memory while the server is running.

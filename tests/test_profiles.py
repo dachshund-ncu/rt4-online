@@ -260,3 +260,39 @@ def test_single_channel_integral_is_unavailable():
     for field in ("amplitude", "rms"):
         for values in result[field].values():
             assert len(values) == 4 and np.isnan(values).all()
+
+
+@pytest.mark.parametrize("pol", ["I", "LHC", "RHC", "V"])
+def test_profile_eligibility_and_export(pol):
+    from rt4_online.api.exports import profile_table
+
+    cases = [
+        ([0, 0, 0], 0, "zero_signal"),
+        ([-1, 0, -2], 0, "zero_signal"),
+        ([-1, 0, -2], 1, "below_2sigma"),
+        ([-2, -1, -2], 0, "below_2sigma"),
+        ([0, 1, 0], 0, "detected"),
+        ([0, 2, 0], 1, "detected"),
+        ([0, 1, 0], np.nan, "missing_rms"),
+        ([0, 1, 0], -1, "missing_rms"),
+        ([np.nan]*3, 0, "unavailable"),
+    ]
+    data = native_dataset(SAMPLES[0], [range(3)] * len(cases))
+    for s, (values, rms, _) in zip(data._spectra, cases):
+        setattr(s, SAMPLE_ARRAYS[pol], np.array(values, dtype=float))
+        s.rmsIhc = s.rmsLhc = s.rmsRhc = s.rmsVhc = rms
+    result = physical_integration(data, 0, len(cases), 0., 2., profile=pol)
+    for field in PROFILE_FIELDS:
+        _, csv = profile_table(data, 0, len(cases), result, field, "csv", ",", False)
+        for i, (row, (values, rms, status)) in enumerate(zip(DictReader(StringIO(csv)), cases, strict=True)):
+            if pol == "V" and status in ("zero_signal", "below_2sigma", "detected") and any(values):
+                status = "signed_v"
+            assert row["profile_status"] == result["profile_status"][i] == status
+            assert row["observation_id"] == data.observation_ids[i]
+            np.testing.assert_equal(float(row["peak_flux"]), max(values))
+            np.testing.assert_equal(result["amplitude"][pol][i], np.trapezoid(values))
+            expected = (1., 1., 1.) if values[1] > 0 else (
+                (4/3 if values[1] == 0 else 1.), np.nan, 1.)
+            target = expected[PROFILE_FIELDS.index(field)] if status in ("signed_v", "detected") else np.nan
+            np.testing.assert_equal(result["profile"][field][i], target)
+            np.testing.assert_equal(float(row[field]), target)

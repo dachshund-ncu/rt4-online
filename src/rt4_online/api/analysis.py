@@ -295,7 +295,7 @@ def measured_feature(axis, samples, rms, polarization):
         status = "missing_rms"
     elif polarization != "V" and peak < 2 * rms:
         status = "below_2sigma"
-    elif peak == 0 and not finite.any():
+    elif peak == 0 and (polarization != "V" or not finite.any()):
         status = "zero_signal"
     else:
         status = "signed_v" if polarization == "V" else "detected"
