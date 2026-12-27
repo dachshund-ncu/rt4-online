@@ -5,18 +5,16 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
-from tempfile import NamedTemporaryFile, TemporaryDirectory
+import sys
+from tempfile import TemporaryDirectory
 from time import monotonic
-import tomllib
 
 from . import maintenance_backup as storage, pilot
 from .maintenance_backup import Failure, require
+from .maintenance_config import DEFAULTS as DEFAULTS
+from .maintenance_config import enabled, options, read, save, settings, storage_settings, uses_storage
 
-STORAGE_PATHS = ("mount", "repository", "password_file", "work")
-DEFAULTS = dict(min_free_bytes=10 * 1024**3, max_backup_hours=30, daily=14, weekly=8, monthly=12,
-                prediction_days=30, polar_lag_days=90)
 DEADLINES = {"check-astronomy": 30, "update-astronomy": 8 * 24, "restore-test": 35 * 24,
              "backup": 30, "health": 30}
 JOBS = (*DEADLINES, "verify", "retention", "status", "schedule")
@@ -27,62 +25,6 @@ DEGRADED_EXIT = 65  # RestartPreventExitStatus in the maintenance service.
 
 def now():
     return datetime.now(timezone.utc)
-
-
-def settings():
-    path = Path("configs/maintenance.toml")
-    pilot.private_file(path)
-    cfg = DEFAULTS | tomllib.loads(path.read_text())
-    require(set(cfg) <= {*DEFAULTS, *STORAGE_PATHS, "repository_id", "notify", "recipient"}, "UNKNOWN_SETTING")
-    for key in DEFAULTS:
-        require(type(cfg[key]) is int and cfg[key] > 0, "INVALID_LIMIT")
-    require(bool(cfg.get("notify")) == bool(cfg.get("recipient")), "NOTIFY_CONFIG")
-    if cfg.get("notify"):
-        require(Path(cfg["notify"]).is_absolute() and isinstance(cfg["recipient"], str), "NOTIFY_CONFIG")
-    values = pilot.configuration(quiet=True)
-    root = Path(values["RT4_ARCHIVE_ROOT"]).expanduser()
-    state = Path(values["RT4_ARCHIVE_STATE"]).expanduser()
-    pilot.require_root(root, for_repair=True)
-    pilot.state_directory(state, root, create=False)
-    require(not root.is_relative_to(state), "STATE_OVERLAP")
-    folder = state / "maintenance"
-    pilot.state_directory(folder, root)
-    return dict(cfg, state=state, root=root, folder=folder)
-
-
-def storage_settings(cfg):
-    # Never touch the backup mount on an astronomy job.
-    for key in STORAGE_PATHS:
-        path = Path(cfg[key])
-        require(path.is_absolute() and path.resolve() == path, "INVALID_PATH")
-        cfg[key] = path
-    require(re.fullmatch("[0-9a-f]{64}", cfg["repository_id"]), "REPOSITORY_ID")
-    locations = [cfg[k] for k in ("root", "state", "repository", "work", "password_file")]
-    for i, path in enumerate(locations):
-        for other in locations[:i]:
-            require(not (path.is_relative_to(other) or other.is_relative_to(path)), "PATH_OVERLAP")
-    pilot.state_directory(cfg["work"], cfg["root"], create=False)
-
-
-def read(cfg, job):
-    path = cfg["folder"] / (job + ".json")
-    if not path.exists():
-        return {}
-    pilot.private_file(path)
-    return json.loads(path.read_bytes())
-
-
-def save(cfg, job, record):
-    with NamedTemporaryFile(dir=cfg["folder"], delete=False) as out:
-        out.write(json.dumps(record, allow_nan=False).encode())
-        out.flush()
-        os.fsync(out.fileno())
-    os.replace(out.name, cfg["folder"] / (job + ".json"))
-    fd = os.open(cfg["folder"], os.O_DIRECTORY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
 
 
 def assess(cfg, info):
@@ -146,21 +88,26 @@ def health(cfg, report):
     warnings = report["warnings"]
     jobs = {name: read(cfg, name) for name in (*DEADLINES, "verify")}
     report["jobs"] = {name: item.get("status", "NEVER") for name, item in jobs.items()}
+    for name in jobs:
+        if not enabled(cfg, name):
+            report["jobs"][name] = "DISABLED"
     for name, hours in DEADLINES.items():
+        if not enabled(cfg, name):
+            continue
         last = jobs[name].get("success")
         if name == "backup":
             hours = cfg["max_backup_hours"]
         if not last or not 0 <= age(last) <= hours:
             warnings.append("MISSED_" + name.upper().replace("-", "_"))
     for name, item in jobs.items():
-        if item.get("status") == "ERROR" and name != "health":
+        if enabled(cfg, name) and item.get("status") == "ERROR" and name != "health":
             warnings.append("FAILED_" + name.upper().replace("-", "_"))
-    astro = max((jobs[j] for j in ("check-astronomy", "update-astronomy")),
+    astro = max((jobs[j] for j in ("check-astronomy", "update-astronomy") if enabled(cfg, j)), default={},
                 key=lambda j: j.get("finished", ""))
     report["resources"] = astro.get("resources", {})
     warnings.extend(astro.get("warnings", []))
     record = pilot.running(cfg["state"])
-    if record and read(cfg, "reload").get("birth") == record["birth"]:
+    if astro and record and read(cfg, "reload").get("birth") == record["birth"]:
         report["reload"] = "RELOAD_REQUIRED"
         if "RELOAD_REQUIRED" not in warnings:
             warnings.append("RELOAD_REQUIRED")
@@ -170,24 +117,44 @@ def health(cfg, report):
             warnings.remove("RELOAD_REQUIRED")
     backup = jobs["backup"]
     report.update({key: backup[key] for key in BACKUP_FIELDS if key in backup})
-    if backup.get("history_status") in ("INCOMPLETE", "CORRUPT", "UNSAFE"):
+    if (cfg["backup_enabled"] and report["job"] == "status"
+            and "UNPROTECTED_CHANGES" in jobs["health"].get("warnings", [])
+            and jobs["health"].get("finished", "") > backup.get("success", "")):
+        warnings.append("UNPROTECTED_CHANGES")
+    if cfg["backup_enabled"] and backup.get("history_status") in ("INCOMPLETE", "CORRUPT", "UNSAFE"):
         warnings.append("HISTORY_REVIEW_REQUIRED")
-    last = backup.get("point_utc")
-    if last:
-        report["backup_age_hours"] = round(age(last), 2)
-    if not last or not 0 <= age(last) <= cfg["max_backup_hours"]:
+    created = backup.get("snapshot_utc", backup.get("point_utc"))
+    covered = backup.get("coverage_utc", backup.get("point_utc"))
+    if created:
+        report["backup_age_hours"] = round(age(created), 2)
+    if covered:
+        report["coverage_age_hours"] = round(age(covered), 2)
+    if cfg["backup_enabled"] and (not covered or not 0 <= age(covered) <= cfg["max_backup_hours"]):
         warnings.append("BACKUP_TOO_OLD")
-    report["last_restore"] = jobs["restore-test"].get("tested")
-    storage_settings(cfg)
-    for name in ("root", "state", "work"):
+    checks = [jobs[name].get("verified_utc") for name in ("backup", "restore-test", "verify")]
+    if uses_storage(cfg):
+        checks.append(read(cfg, "manual-check").get("verified_utc"))
+    report.update(snapshot_utc=created, coverage_utc=covered, last_restore=jobs["restore-test"].get("tested"),
+                  restore_utc=jobs["restore-test"].get("success"),
+                  verified_utc=max(filter(None, checks), default=None))
+    for name in ("root", "state"):
         report[name] = storage.usage(cfg[name], cfg["min_free_bytes"])
+    if not uses_storage(cfg):
+        require(not (report["root"]["low"] or report["state"]["low"]), "LOW_SPACE")
+        return
+    storage_settings(cfg)
+    report["work"] = storage.usage(cfg["work"], cfg["min_free_bytes"])
     with storage.repository(cfg) as (restic, target):
         report["target"] = storage.usage(target, cfg["min_free_bytes"])
         if any(report[k]["low"] for k in ("root", "state", "work", "target")):
             raise Failure("LOW_SPACE")
         latest = storage.select_snapshot(restic, None)
         report["snapshot"] = latest["id"]
-        require(latest["id"] == jobs["backup"].get("last_snapshot"), "BACKUP_STATE_MISMATCH")
+        if cfg["backup_enabled"]:
+            require(latest["id"] == backup.get("last_snapshot"), "BACKUP_STATE_MISMATCH")
+            if report["job"] == "health" and not storage.source_matches(cfg, restic, latest):
+                warnings.append("UNPROTECTED_CHANGES")
+                report["action"] = "Refresh the index, run maintenance backup and check health again."
 
 
 def perform(cfg, job, report, selected):
@@ -214,9 +181,9 @@ def perform(cfg, job, report, selected):
             else:
                 report["snapshot"] = storage.select_snapshot(restic, selected)["id"]
                 if job == "verify":
-                    restic("check", "--read-data")
+                    storage.verify_repository(restic, report)
                 else:
-                    report.update(storage.restore(cfg, restic, target, report["snapshot"]))
+                    report.update(storage.restore(cfg, restic, target, report["snapshot"], report))
                     report["tested"] = report["snapshot"]
 
 
@@ -249,11 +216,15 @@ def error_code(exc):
 def run(cfg, job, selected=None):
     started = monotonic()
     report = dict(job=job, started=now().isoformat(), warnings=[], errors=0)
-    group = "storage" if job in ("backup", "restore-test", "verify", "retention") else job
+    if job != "status" and not enabled(cfg, job):
+        return dict(report, status="DISABLED")
+    exclusive = job in ("backup", "restore-test", "verify", "retention") or (job == "health" and uses_storage(cfg))
+    group = "storage" if exclusive else job
     try:
         with pilot.lock(cfg["folder"] / (group + ".lock")):
             prior = read(cfg, job)
-            for key in ("success", "tested", "last_snapshot", "last_degraded_snapshot", "point_utc"):
+            for key in ("success", "tested", "last_snapshot", "last_degraded_snapshot", "point_utc",
+                        "coverage_utc", "snapshot_utc", "verified_utc"):
                 if key == "point_utc" and job != "backup":
                     continue
                 if key in prior:
@@ -288,23 +259,114 @@ def run(cfg, job, selected=None):
     return report
 
 
+def show_schedule(info):
+    print(info["diagnostic"])
+    for name, row in info["timers"].items():
+        print(f"rt4-maintenance@{name:17} {row['calendar']:36} "
+              f"configured={row['configured']} installed={row['installed']} active={row['active']} next={row['next']}")
+
+
+def show_status(report):
+    print("RT4 Observatory Maintenance")
+    for group in ("jobs", "resources"):
+        for name, value in report.get(group, {}).items():
+            print(f"{name:23} {value}")
+    labels = {"backup_age_hours": "Snapshot age (hours)", "coverage_age_hours": "Coverage age (hours)",
+              "verified_utc": "Integrity checked", "history_status": "Replacement history", "restore_utc": "Last trial"}
+    for key, label in labels.items():
+        if report.get(key) is not None:
+            print(f"{label:23} {report[key]}")
+    if "target" in report:
+        print(f"Backup storage          {report['target']['used_percent']}% used")
+    if "schedule" in report:
+        info = report["schedule"]
+        print("Scheduler              ", info["scheduler"])
+        print(info["diagnostic"])
+    for warning in report.get("warnings", []):
+        print("WARNING", warning)
+    if report.get("action") and not report.get("error"):
+        print(report["action"])
+    if report.get("error"):
+        print("ERROR", report["error"], report.get("action", ""))
+
+
+def action(error):
+    return {
+        "TTY_REQUIRED": "Run maintenance setup in an interactive terminal.",
+        "INVALID_BOOLEAN": "Use unquoted true or false in configs/maintenance.toml.",
+        "FOREIGN_UNIT": "Review existing user units and drop-ins. RT4 will not replace them.",
+        "INVALID_PASSWORD": "Use a nonempty password without leading or trailing whitespace.",
+        "KNOWN_REPOSITORY_MISSING": "Check the original mounted volume and pinned repository before retrying.",
+        "WRONG_REPOSITORY": "Stop and check the volume against the escrowed identity record.",
+        "NO_CHECKED_SNAPSHOT": "Review maintenance snapshots and backup errors. Preserve any rescue copies.",
+        "RESTIC_MISSING": "Verify the official Restic release checksum, install in ~/.local/bin and repeat setup. "
+                          "See docs/archive-maintenance.md.",
+        "SYSTEMD_USER_UNAVAILABLE": "Check the user session bus. Manual jobs still work.",
+        "SYSTEM_SCHEDULE_CONFLICT": "Confirm the system timers are inactive and disabled before enabling user timers.",
+        "FUSE_UNAVAILABLE": "Use maintenance restore or ask the host administrator about FUSE access.",
+        "INVENTORY_MISMATCH": "Keep the extraction isolated. Check file hashes, ownership, groups and modes.",
+        "NEW_TARGET_REQUIRED": "Choose a new directory under an existing parent outside the archive.",
+        "WRONG_PASSWORD": "Check the independent password copy. Existing repository keys are unchanged.",
+        "CANCELLED": "Operation cancelled.",
+    }.get(error, "Check access, configuration and docs/archive-maintenance.md. Run ./start_archive.sh maintenance setup.")
+
+
 def main():
+    from . import maintenance_recovery as recovery, maintenance_schedule as scheduler, maintenance_setup
+
     os.umask(0o077)
+    manual = ("mount", "unmount", "restore", "snapshots")
     parser = argparse.ArgumentParser(prog="./start_archive.sh maintenance")
-    parser.add_argument("job", choices=JOBS)
-    parser.add_argument("--snapshot", help="Full checked ID for restore-test (default latest)")
+    parser.add_argument("job", choices=(*JOBS, *manual, "setup", *scheduler.ACTIONS))
+    parser.add_argument("--snapshot", help="Checked snapshot ID (default latest)")
+    parser.add_argument("--target", help="New directory for restore or mount")
+    parser.add_argument("--include", help="Literal file or directory relative to the FITS root")
+    parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
-    if args.snapshot and args.job != "restore-test":
-        parser.error("--snapshot requires restore-test")
-    if args.job == "schedule":
-        for path in sorted(Path("deploy/systemd").glob("*.timer")):
-            print(path.stem, *[line for line in path.read_text().splitlines() if line.startswith("OnCalendar=")])
-        return 0
+    job = args.job
+    if args.snapshot and job not in ("restore-test", "restore"):
+        parser.error("--snapshot requires restore or restore-test")
+    if args.target and job not in ("mount", "restore"):
+        parser.error("--target requires mount or restore")
+    if args.include is not None and job != "restore":
+        parser.error("--include requires restore")
     try:
-        report = run(settings(), args.job, args.snapshot)
-    except Exception as exc:
-        report = dict(job=args.job, status="ERROR", errors=1, error=error_code(exc))
-    print(json.dumps(report, sort_keys=True, indent=2 if args.job == "status" else None))
+        if job == "schedule" or job in scheduler.ACTIONS:
+            cfg = options()
+            if job == "schedule":
+                info = scheduler.schedule(cfg)
+            else:
+                with pilot.lock(Path("configs/.maintenance-schedule.lock")):
+                    info = scheduler.manage(cfg, job)
+            if args.json:
+                print(json.dumps(info))
+            else:
+                show_schedule(info)
+            return 0
+        if job == "setup":
+            maintenance_setup.setup(settings())
+            return 0
+        if job not in ("status", "unmount") and not enabled(options(), job):
+            report = dict(job=job, status="DISABLED", errors=0, warnings=[])
+        elif job in manual:
+            data = recovery.operate(settings(), args)
+            if data is not None:
+                print(json.dumps(data))
+            return 0
+        else:
+            cfg = settings()
+            report = run(cfg, job, args.snapshot)
+            if job == "status":
+                report["schedule"] = scheduler.schedule(cfg)
+    except (Exception, KeyboardInterrupt) as exc:
+        code = "CANCELLED" if isinstance(exc, (KeyboardInterrupt, EOFError)) else error_code(exc)
+        report = dict(job=job, status="ERROR", errors=1, error=code)
+    if report.get("error"):
+        report.setdefault("action", action(report["error"]))
+    if job == "status" and sys.stdout.isatty() and not args.json:
+        show_status(report)
+    else:
+        print(json.dumps(report, sort_keys=True, indent=2 if job == "status" else None))
     if report.get("error") == "HISTORY_REVIEW_REQUIRED" and report.get("notification") != "FAILED":
         return DEGRADED_EXIT
     return int(bool(report["errors"]) or report.get("notification") == "FAILED")
