@@ -961,7 +961,7 @@ user_pref("pdfjs.disabled", true);
                         verify(browser, downloads, paths, args.screenshots, args.mixed_rest)
                     if args.profiles:
                         from browser_profiles import verify_profiles
-                        verify_profiles(browser, downloads, args.profiles)
+                        verify_profiles(browser, downloads, args.profiles, len(paths))
                     elif not args.time_series:
                         verify_integrals(browser, downloads, paths, genuine=bool(args.observations), panels=args.panels)
                     browser.command("WebDriver:DeleteSession")

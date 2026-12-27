@@ -147,20 +147,37 @@ uv run --locked python -m pytest -q
 node --test tests/*.test.cjs
 ```
 
-## Noise estimator
+## Native measurements and noise
 
-New dataset revisions use the pooled standard deviation. Choose **Historical
-RMS** in the upload form or send `noise_estimator=desktop_about_zero_n_minus_1_v1`
-in the multipart request to reproduce historical response and download values.
-The selected mode lasts for the dataset revision. API packets expose
-`noise_estimator`, `noise_region_policy` and `noise_window_reference`. SALSA FITS
-metadata and live nearest-velocity previews use `salsa_fits_edges_25_300_v1`.
-Desktop-compatible color, diagnostics and exports use
-`rt4svpp_native_noise_windows_v1` with their established native or common-width
-domain. Download responses identify the estimator and domain in
-`RT4-Noise-Estimator`, `RT4-Noise-Region-Policy` and
-`RT4-Noise-Window-Reference` headers. These headers preserve existing TXT, CSV
-and ZIP table layouts. Automated clients can persist them with a download.
+This change requires SALSA with RT4-063/064. Until the coordinated release,
+use a local source override in a separate environment. The production lock
+still selects v0.4.4.
+
+FITS ingestion zeros 24 channels on each edge. Channel ranges are one-based
+and inclusive. For 1205–1252 integration includes 48 centers. Physical
+intervals include native centers on each grid with explicit coverage. A
+singleton supports an arithmetic mean and retains the per-epoch RMS, while
+area and propagated error require at least two valid centers.
+
+New revisions use `mad3x5_pooled_within_region_std_v1`. Each polarization
+uses channels 26–300 and N−299 through N−25 at its own native width.
+Below 600 channels the default RMS is unavailable. Within each window,
+discard nonfinite samples and repeat the median and 1.482602218505602 × MAD
+calculation on survivors. Reject only deviations above 3σ. Stop at a stable
+mask or five passes. Pool the squared residuals about the two surviving
+regional means with total count minus two degrees of freedom. Empty regions
+or no degrees of freedom give NaN. Observation Properties and RMS CSV
+show clipping diagnostics. The upload form retains the old pooled and
+historical RMS choices. They reproduce the noise algorithms only.
+
+In I, LHC and RHC, a positive peak at or above 2 RMS passes the emission
+test. Stokes V retains signed diagnostics. With unavailable RMS or a flat
+zero signal, all three velocity diagnostics are unavailable. RT4B carries
+`profile_status`, `profile.peak_flux` and `profile.noise` alongside the
+three quantities in km/s. Profile tables include status and noise. Missing
+values break curves, remain in tables as nan and retain observation IDs.
+Periodograms use eligible measurements. Download headers identify the
+estimator, region policy and window reference.
 
 See the [changelog](CHANGELOG.md) for release history.
 

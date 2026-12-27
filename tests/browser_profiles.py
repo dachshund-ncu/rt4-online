@@ -9,7 +9,7 @@ from browser_periodicity import download, select_trace, wait_fold
 from browser_smoke import PLOTS_READY, SAMPLES, download as table, wait_for
 
 
-def verify_profiles(browser, downloads, captures):
+def verify_profiles(browser, downloads, captures, count):
     captures.mkdir(parents=True, exist_ok=True)
     js, click = browser.js, browser.click
     browser.command("WebDriver:SetWindowRect", width=1920, height=1210)
@@ -79,9 +79,9 @@ def verify_profiles(browser, downloads, captures):
     click("#collect-diagnostics")
     assert js("""
         const f=document.getElementById('velocity-average-form').elements;
-        return f.polarization.value==='V' && +f.first.value===1 && +f.last.value===1868 &&
+        return f.polarization.value==='V' && +f.first.value===1 && +f.last.value===arguments[0] &&
             new FormData(f.lower.form).getAll("quantity").join()==="velocity_integral";
-    """)
+    """, count)
     js("""
         const f=document.getElementById('velocity-average-form');
         for (const q of f.elements.quantity) q.checked=true;
@@ -108,7 +108,7 @@ def verify_profiles(browser, downloads, captures):
         js("""
             const f=document.getElementById('velocity-average-form');
             f.elements.lower.value=arguments[0]; f.elements.upper.value=arguments[1];
-            f.elements.first.value=2; f.elements.last.value=1867;
+            f.elements.first.value=2; f.elements.last.value=Number(f.elements.last.max)-1;
             for (const q of f.elements.quantity) q.checked=false;
             f.requestSubmit();
         """, lo, hi)
@@ -204,7 +204,7 @@ def verify_profiles(browser, downloads, captures):
         assert js("return !document.getElementById('periodicity-fold').scientificPlot.traces[0].error")
         (_, trials), (_, window), (meta, folded) = download(browser, downloads)
         assert meta["source_type"] == op and not meta["weighted"] and not meta["calibration"]
-        assert len(trials) == len(window) and len(folded) == 1866
+        assert len(trials) == len(window) and len(folded) == count - 2
         for item, value in zip(folded, plotted[row-1][3], strict=True):
             assert item["stored_rms"] == item["effective_uncertainty"] == "nan"
             assert float(item["amplitude"]) == value if value is not None else item["amplitude"] == "nan"

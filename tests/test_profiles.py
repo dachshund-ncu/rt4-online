@@ -102,7 +102,7 @@ def test_circular_and_selected_measurement_packets():
                 np.testing.assert_equal(selected["rms"][name], full["rms"][name])
             if opts:
                 assert selected["profile_pol"] == pol and selected["profile_unit"] == "km/s"
-                assert list(selected["profile"]) == list(PROFILE_FIELDS)
+                assert list(selected["profile"]) == [*PROFILE_FIELDS, "peak_flux", "noise"]
                 assert selected["observation_ids"] == full["observation_ids"]
     assert client.get(url, query_string=dict(**span, **interval, profile="I", result_pol="V")).status_code == 400
     assert app.test_client().get(url, query_string=dict(**span, **interval, profile="V")).status_code == 404
@@ -128,6 +128,7 @@ def test_profile_export_shares_calculation(monkeypatch, fmt):
     def export(items):
         with client.post(data["export_urls"]["physical-light"], json=dict(selection=items, format=fmt)) as response:
             assert response.status_code == 200
+            assert response.headers["RT4-Noise-Estimator"] == packet["noise_estimator"]
             return response.data
 
     with ZipFile(BytesIO(export(entries + [dict(span, source_type="velocity_integral")]))) as archive:
@@ -142,6 +143,8 @@ def test_profile_export_shares_calculation(monkeypatch, fmt):
                 assert row["observation_id"] == packet["observation_ids"][i]
                 assert float(row["MJD_UTC"]) == packet["mjd"][i]
                 assert row["value_unit"] == "km/s" and row["uncertainty_model"] == "unavailable"
+                assert row["profile_status"] == packet["profile_status"][i]
+                np.testing.assert_equal(float(row["peak_flux"]), packet["profile"]["peak_flux"][i])
                 np.testing.assert_equal(float(row[op]), packet["profile"][op][i])
 
 
@@ -183,7 +186,7 @@ def test_diagnostic_snapshot_unweighted_only(tmp_path, op):
     assert np.isnan(fold["normalized_effective_uncertainty"]).all()
 
 
-def test_profile_only_skips_flux_and_noise(monkeypatch):
+def test_profile_only_reuses_cached_noise_without_flux(monkeypatch):
     client = create_app(SAMPLES, {"TESTING": True}).test_client()
     data = manifest(client)
     params = dict(bounds(data, 0, 3), velocity_min=-8., velocity_max=3., profile="V")
@@ -193,13 +196,14 @@ def test_profile_only_skips_flux_and_noise(monkeypatch):
     def unexpected(*args):
         pytest.fail("Profile-only request calculated noise or SALSA flux")
 
-    monkeypatch.setattr(Dataset, "desktop_noise", unexpected)
+    monkeypatch.setattr("ncu_salsa_rt4.fits_spectrum.clipped_noise", unexpected)
     from ncu_salsa_rt4 import FitsSpectrum
     monkeypatch.setattr(FitsSpectrum, "get_integrated_flux_density", unexpected)
     with client.get(data["integration_url"], query_string=dict(params, profile_only=1)) as response:
         packet = decode(response)
     assert packet["kind"] == "physical-profile"
-    assert not {"amplitude", "rms", "noise_estimator"}.intersection(packet["data"])
+    assert packet["data"]["noise_estimator"] == original["noise_estimator"]
+    assert not {"amplitude", "rms"}.intersection(packet["data"])
     for op in PROFILE_FIELDS:
         np.testing.assert_equal(packet["data"]["profile"][op], original["profile"][op])
 
@@ -224,3 +228,35 @@ def test_legacy_circle_noise_and_stale_map():
         np.testing.assert_equal(packet["rms"][pol], cut["rms"][pol])
     assert upload(client, SAMPLES[0]).status_code == 303
     assert client.get(data["dynamic_url"], query_string=query).status_code in (404, 409)
+
+
+@pytest.mark.parametrize("pol,peak,rms,status", [
+    ("I", 1.99, 1, "below_2sigma"), ("LHC", 2, 1, "detected"),
+    ("RHC", 2.01, 1, "detected"), ("I", 0, 0, "zero_signal"),
+    ("I", 3, np.nan, "missing_rms"), ("V", -2, 3, "signed_v"),
+])
+def test_detection_with_signed_maximum(pol, peak, rms, status):
+    from rt4_online.api.analysis import measured_feature
+    for direction in (1, -1):
+        axis = np.arange(3.)[::direction]
+        values = np.array([0., peak, 0.])[::direction]
+        result, height, reason = measured_feature(axis, values, rms, pol)
+        assert reason == status and height == max(peak, 0)
+        if status == "signed_v":
+            np.testing.assert_equal(result, [1., np.nan, 0.])
+        elif status == "detected":
+            np.testing.assert_equal(result, [1., 1., 1.])
+        else:
+            assert np.isnan(result).all()
+
+
+def test_single_channel_integral_is_unavailable():
+    client = create_app(SAMPLES, {"TESTING": True}).test_client()
+    data = manifest(client)
+    params = dict(bounds(data, 0, 3), lower=25, upper=25)
+    with client.get(data["integration_url"], query_string=params) as response:
+        result = decode(response)["data"]
+    assert result["sampled_channels"] == [25, 25]
+    for field in ("amplitude", "rms"):
+        for values in result[field].values():
+            assert len(values) == 4 and np.isnan(values).all()

@@ -105,3 +105,20 @@ test("collected disjoint native spectra retain descending samples after removal"
     p.traces[0].y[1] = NaN;
     assert.deepEqual(p.visibleRanges(), {x: null, y: null});
 });
+
+test("connected traces and markers leave consecutive missing epochs blank", () => {
+    const trace = {id: "centroid", x: [1,2,3,4,5,6,7,8], y: [NaN,1,0,NaN,NaN,2,3,NaN],
+        connected: true, points: true};
+    const lines = [], markers = [];
+    const ink = {beginPath() {}, stroke() {}, fill() {}, moveTo() {},
+        lineTo(x) { lines.push(x); }, arc(x) { markers.push(x); }};
+    const axis = {toPixel: x => x};
+    const frame = {ink, x: axis, y: axis, range: {x: [1,8]}};
+    plotWith(trace).drawTrace(frame, trace);
+    assert.deepEqual(lines, [3,7]);
+    assert.deepEqual(markers, [2,3,6,7]);
+    trace.y.fill(NaN);
+    plotWith(trace).drawTrace(frame, trace);
+    assert.equal(markers.length, 4);
+    assert.equal(lines.length, 2);
+});

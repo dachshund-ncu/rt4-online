@@ -81,7 +81,7 @@ function analysisPacket(kind, fields, change = () => {}, values = {}) {
     };
     if (kind === "integrated") {
         data.channel_bounds = [40, 45];
-        data.sampled_channels = [41, 44];
+        data.sampled_channels = [40, 45];
     }
     const header = {kind, version: 1, dataset_id: "dataset", revision: "revision",
         byte_order: "little", layout: "C", missing: "nonfinite", arrays, data};

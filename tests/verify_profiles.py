@@ -118,7 +118,13 @@ def verify(args, work):
                 x = s.velocity_table[mask]
                 y = getattr(s, field)[mask].astype(float)
                 reference(x, y, len(x), row)
-            values = {"integral": result["amplitude"][pol], **result["profile"]}
+                noise = ds.desktop_noise(s, field)
+                if (not np.isfinite(noise) or not np.any(y)
+                        or (pol != "V" and np.nanmax(y, initial=-np.inf) < 2*noise)):
+                    row[1:] = np.nan
+            values = {"integral": result["amplitude"][pol]}
+            for key in ("velocity_centroid", "fwhm", "peak_velocity"):
+                values[key] = result["profile"][key]
             for (name, column), truth in zip(values.items(), rows.T, strict=True):
                 compare(name, column, truth)
 

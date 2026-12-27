@@ -101,7 +101,7 @@ def trace_snapshot(dataset, body):
                 axis = spectrum.velocity_table[first:end]
                 if (len(axis) < required or
                     operation == "peak_velocity" and values[i] not in axis or
-                    operation == "fwhm" and not 0 <= values[i] <= axis[-1] - axis[0]):
+                    operation == "fwhm" and not 0 <= values[i] <= abs(axis[-1] - axis[0])):
                     raise ViewerError("invalid_periodicity", "Profile measurement outside native coverage.", 400)
             elif end - first < 2 and (isfinite(values[i]) or isfinite(errors[i])):
                 raise ViewerError("invalid_periodicity", "An integral and its uncertainty must be unavailable "
@@ -118,7 +118,8 @@ def trace_snapshot(dataset, body):
         "uncertainty_model": source.uncertainty_model,
         **({"observation_range": interval, "first_epoch": start + 1, "last_epoch": stop,
             "velocity_bounds_convention": PHYSICAL_INTEGRATION["velocity_bounds_convention"],
-            "spectral_amplitude_unit": amplitude, "profile_method": "Desktop featureDiagnostics"}
+            "spectral_amplitude_unit": amplitude, "profile_method": "signed V" if pol == "V" else "emission peak >= 2 RMS",
+            **dataset.noise_provenance()}
            if profile else dataset.noise_provenance(salsa=single)),
     })
 

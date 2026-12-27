@@ -96,7 +96,13 @@ const scienceArrays = (() => {
                 values => Number.isFinite(values[i]))) throw invalid();
             if (data.profile) {
                 const {velocity_centroid, peak_velocity, fwhm} = data.profile;
-                if ((count < 2 && Number.isFinite(velocity_centroid[i])) ||
+                const status = data.profile_status?.[i];
+                const valid = status === "detected" || status === "signed_v";
+                if (data.profile_status?.length !== data.mjd.length ||
+                    !["detected", "signed_v", "below_2sigma", "missing_rms", "zero_signal", "unavailable"].includes(status) ||
+                    (!valid && [velocity_centroid[i], peak_velocity[i], fwhm[i]].some(Number.isFinite)) ||
+                    (valid && !Number.isFinite(data.profile.noise[i])) ||
+                    (count < 2 && Number.isFinite(velocity_centroid[i])) ||
                     (Number.isFinite(peak_velocity[i]) && !(start <= peak_velocity[i] && peak_velocity[i] <= end)) ||
                     (Number.isFinite(fwhm[i]) && (count < 3 || fwhm[i] < 0 || fwhm[i] > end - start))) throw invalid();
             }
@@ -196,7 +202,7 @@ const scienceArrays = (() => {
                 : names.filter(name => !["amplitude.I", "amplitude.V"].includes(name));
         }
         if (resultPol) names = names.filter(name => !amplitudes.includes(name) || name === `amplitude.${resultPol}`);
-        if (profile) names = names.concat(Object.keys(profileLabels).map(key => `profile.${key}`));
+        if (profile) names = names.concat([...Object.keys(profileLabels), "peak_flux", "noise"].map(key => `profile.${key}`));
         if (!names || !object(packet) || packet.version !== 1 || packet.kind !== expected.kind ||
             packet.byte_order !== "little" || packet.layout !== "C" || packet.missing !== "nonfinite" ||
             !object(packet.data) || !Array.isArray(packet.arrays) || packet.arrays.length !== names.length) throw invalid();
@@ -256,7 +262,7 @@ const scienceArrays = (() => {
             if (plans.some(plan => plan.length !== epochs.length)) throw invalid();
         } else if (packet.kind === "integrated") {
             if (data.channel_bounds?.[0] !== expected.lower || data.channel_bounds?.[1] !== expected.upper ||
-                data.sampled_channels?.[0] !== expected.lower + 1 || data.sampled_channels?.[1] !== expected.upper - 1 ||
+                data.sampled_channels?.[0] !== expected.lower || data.sampled_channels?.[1] !== expected.upper ||
                 plans.some(plan => plan.length !== epochs.length)) throw invalid();
         } else if (["physical-integrated", "physical-profile", "velocity-average"].includes(packet.kind)) {
             if (!Array.isArray(data.velocity_bounds) || data.velocity_bounds.length !== 2 ||

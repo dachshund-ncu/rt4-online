@@ -247,7 +247,7 @@
                     <label><input name="quantity" type="checkbox" value="fwhm"> FWHM</label>
                     <label><input name="quantity" type="checkbox" value="peak_velocity"> Peak velocity</label>
                 </div>
-                <p class="muted mt-3">Uses native channel centers within the window. Flux and centroid require at least two centers. Blended components can shift the centroid and width, and the dominant peak can switch components.</p>
+                <p class="muted mt-3">Uses native channel centers within the window. Flux and centroid require at least two centers. Emission requires a positive peak ≥ 2 RMS. Stokes V retains signed diagnostics. Missing RMS leaves profile velocities and widths undefined. Blended components can shift the centroid and width, and the dominant peak can switch components.</p>
             </fieldset>
             <p id="velocity-average-status" class="plot-status" role="status"></p>
             <div class="flex justify-end gap-2 mt-3">

@@ -55,6 +55,12 @@ def spectrum_data(dataset, observation_id):
     spectrum = dataset.spectrum(observation_id)
     axis = getattr(spectrum, "input_axis", None)
     properties = {"Velocity axis": axis.convention} if axis else {}
+    for pol, estimate in zip(POLARIZATIONS, getattr(spectrum, "noise_diagnostics", ())):
+        regions = [f"ch {r.start+1}–{r.stop}, {r.retained}/{r.initial} retained, "
+                   f"{r.rejected} rejected ({r.nonfinite} nonfinite), {r.iterations} passes"
+                   for r in estimate.regions]
+        properties[f"Noise {pol}"] = (f"{estimate.estimator}, {estimate.threshold}σ, RMS {estimate.noise_std} · "
+                                     + (" · ".join(regions) or "invalid or overlapping windows"))
     decision = dataset.resolution(spectrum)
     if decision.issues:
         properties["Transition warning"] = " ".join(decision.issues)
@@ -195,7 +201,7 @@ def light_curve_data(dataset, velocity):
         raise ViewerError("invalid_velocity", "Enter a finite velocity in km/s.", 400)
     cube, warnings = series(dataset)
     axis = cube.get_vel_array()
-    if not axis[0] <= velocity <= axis[-1]:
+    if not min(axis[0], axis[-1]) <= velocity <= max(axis[0], axis[-1]):
         raise ViewerError("velocity_out_of_range", f"Select a velocity from {axis[0]:.6g} to {axis[-1]:.6g} km/s.")
     frame = native_light_curve(cube, velocity)
     # SALSA returns the samples without reporting the nearest channel index.
@@ -255,6 +261,11 @@ def native_map_data(dataset, polarization=None):
 
 
 def covered_channel(axis, velocity):
+    if len(axis) < 2:
+        return 0 if len(axis) and abs(velocity-axis[0]) <= .5 else None
+    if axis[0] > axis[-1]:
+        reverse = covered_channel(axis[::-1], velocity)
+        return len(axis)-1-reverse if reverse is not None else None
     lower = axis[0] - (axis[1] - axis[0]) / 2
     upper = axis[-1] + (axis[-1] - axis[-2]) / 2
     if not lower <= velocity <= upper:

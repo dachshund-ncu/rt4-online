@@ -92,6 +92,7 @@ def velocity_average(dataset, lower, upper):
     start = np.full(count, np.nan)
     end = np.full(count, np.nan)
     channels = np.zeros(count, dtype=np.float64)
+    coverage = ["unavailable"] * count
     for index, spectrum in enumerate(spectra):
         identity = ObservationIdentity(dataset.observation_ids[index], index, spectrum.fits_original_fname)
         record = spectrum.to_record(identity=identity)
@@ -99,6 +100,7 @@ def velocity_average(dataset, lower, upper):
         selected = row.selected
         if not selected.count:
             continue
+        coverage[index] = selected.coverage.value
         start[index], end[index], channels[index] = selected.minimum, selected.maximum, selected.count
         for (pol, field), value in zip(SAMPLE_ARRAYS.items(), row.flux):
             amplitude[pol][index] = value
@@ -114,7 +116,7 @@ def velocity_average(dataset, lower, upper):
         "velocity_bounds_convention": "inclusive native channel centers",
         "velocity_start": start,
         "velocity_end": end,
-        "channel_count": channels,
+        "channel_count": channels, "coverage": coverage,
         "weighting": "equal native channel weights",
         "rms_scope": "per_observation",
         "amplitude": amplitude,
@@ -159,13 +161,26 @@ def integration_estimate(width, count):
 
 
 def trapezoid_noise_weight(axis):
+    if len(axis) < 2:
+        return np.nan
     half_widths = np.diff(axis) / 2
     return hypot(half_widths[0], half_widths[-1], np.linalg.norm(half_widths[:-1] + half_widths[1:]))
 
 
+def propagated_errors(dataset, spectra, weights, areas, bounds):
+    errors = rms_columns(dataset, spectra)
+    for j, (pol, field) in enumerate(SAMPLE_ARRAYS.items()):
+        errors[pol] *= weights
+        for i in np.flatnonzero(~np.isfinite(areas[:, j]) & np.isfinite(errors[pol])):
+            row = getattr(spectra[i], field)[bounds(i)]
+            if np.isfinite(row).sum() < 2:
+                errors[pol][i] = np.nan
+    return errors
+
+
 def integrated_light_curve(dataset, start, stop, lower, upper):
-    if type(lower) is not int or type(upper) is not int or lower < 1 or upper - lower < 3:
-        raise ViewerError("invalid_integration", "Choose channel bounds with at least two channels strictly between them.", 400)
+    if type(lower) is not int or type(upper) is not int or lower < 1 or upper < lower:
+        raise ViewerError("invalid_integration", "Choose ordered one-based channel bounds.", 400)
     cube, warnings = series(dataset, start, stop)
     if upper > min(len(spectrum.velocity_table) for spectrum in cube.spectra):
         raise ViewerError("invalid_integration", "Integration bounds must exist in every selected observation.", 400)
@@ -179,8 +194,8 @@ def integrated_light_curve(dataset, start, stop, lower, upper):
     sampled_spans = np.empty((count, 2), dtype=np.float64)
     weights = np.empty(count, dtype=np.float64)
     for index, spectrum in enumerate(cube.spectra):
-        # Translate SALSA's exclusive one-based bounds to the corresponding NumPy slice.
-        axis = spectrum.velocity_table[lower:upper - 1]
+        # Translate SALSA's inclusive one-based bounds to the corresponding NumPy slice.
+        axis = spectrum.velocity_table[lower - 1:upper]
         sampled_spans[index] = axis[0], axis[-1]
         # The two endpoints have one half-width each, interior samples belong to two trapezoids.
         weights[index] = trapezoid_noise_weight(axis)
@@ -191,8 +206,8 @@ def integrated_light_curve(dataset, start, stop, lower, upper):
         "epoch_range": epoch_range(dataset, start, stop),
         "observation_ids": list(dataset.observation_ids[start:stop]),
         "channel_bounds": [lower, upper],
-        "channel_bounds_convention": "exclusive one-based channel numbers",
-        "sampled_channels": [lower + 1, upper - 1],
+        "channel_bounds_convention": "inclusive one-based channel numbers",
+        "sampled_channels": [lower, upper],
         "velocity_bounds": [float(axis[lower - 1]), float(axis[upper - 1])],
         "velocity_start": sampled_spans[:, 0],
         "velocity_end": sampled_spans[:, 1],
@@ -201,7 +216,7 @@ def integrated_light_curve(dataset, start, stop, lower, upper):
         "uncertainty_propagation": "independent sample noise propagated through trapezoid weights",
         "mjd": table[:, 0],
         "amplitude": {pol: table[:, i] for i, pol in enumerate(POLARIZATIONS, 1)},
-        "rms": {pol: values * weights for pol, values in rms_columns(dataset, cube.spectra).items()},
+        "rms": propagated_errors(dataset, cube.spectra, weights, table[:, 1:], lambda _: slice(lower-1, upper)),
         "amplitude_unit": amplitude,
         "integrated_unit": f'{amplitude["unit"]} km/s' if amplitude["unit"] else None,
         "warnings": warnings,
@@ -222,6 +237,9 @@ def integrated_unit(amplitude):
 
 def native_interval(axis, lower, upper):
     """Half-open array indices of all channel centers in the closed velocity interval."""
+    if len(axis) > 1 and axis[0] > axis[-1]:
+        first, end = native_interval(axis[::-1], lower, upper)
+        return len(axis) - end, len(axis) - first
     return int(np.searchsorted(axis, lower, side="left")), int(np.searchsorted(axis, upper, side="right"))
 
 
@@ -231,8 +249,7 @@ PROFILE_FIELDS = ("velocity_centroid", "fwhm", "peak_velocity")
 def feature_diagnostics(axis, samples):
     """Desktop featureDiagnostics on a native slice, including descending axes.
 
-    Accumulate both moments in Desktop order and double precision. SALSA's
-    separately exported integral can round adjacent sums in float32.
+    Accumulate both moments in Desktop order and double precision.
     """
     peak = None
     area = moment = 0.
@@ -268,6 +285,24 @@ def feature_diagnostics(axis, samples):
     return centroid, width if isfinite(width) else np.nan, center if peak is not None else np.nan
 
 
+def measured_feature(axis, samples, rms, polarization):
+    """Apply the emission decision to signed native diagnostics."""
+    finite = samples[np.isfinite(samples)]
+    peak = float(finite.max()) if finite.size else np.nan
+    if not finite.size:
+        status = "unavailable"
+    elif not isfinite(rms) or rms < 0:
+        status = "missing_rms"
+    elif polarization != "V" and peak < 2 * rms:
+        status = "below_2sigma"
+    elif peak == 0 and not finite.any():
+        status = "zero_signal"
+    else:
+        status = "signed_v" if polarization == "V" else "detected"
+        return feature_diagnostics(axis, samples), peak, status
+    return (np.nan,) * 3, peak, status
+
+
 def physical_integration(dataset, start, stop, lower, upper, *, profile=None, include_flux=True):
     if lower is None or upper is None or not isfinite(lower) or not isfinite(upper) or lower > upper:
         raise ViewerError("invalid_integration", "Choose finite radio velocity bounds in order from low to high.", 400)
@@ -276,23 +311,30 @@ def physical_integration(dataset, start, stop, lower, upper, *, profile=None, in
     if profile is not None:
         if profile not in POLARIZATIONS:
             raise ViewerError("invalid_polarization", "Choose I, V, LHC or RHC.", 400)
+        peaks = np.full(count, np.nan)
+        status = ["unavailable"] * count
+        noise = np.asarray([dataset.desktop_noise(s, SAMPLE_ARRAYS[profile]) for s in spectra])
         features = np.full((count, len(PROFILE_FIELDS)), np.nan)
     if include_flux:
         samples = np.full((count, 4), np.nan)
         weights = np.full(count, np.nan)
     spans = np.full((count, 2), np.nan)
     channels = np.zeros(count, dtype=np.float64)
+    coverage = ["unavailable"] * count
     for index, spectrum in enumerate(spectra):
         axis = spectrum.velocity_table
         first, end = native_interval(axis, lower, upper)
         channels[index] = end - first
         if first < end:
-            spans[index] = axis[first], axis[end - 1]
+            low, high = sorted((axis[0], axis[-1]))
+            coverage[index] = "partial" if lower < low or upper > high else "covered"
+            spans[index] = sorted((axis[first], axis[end - 1]))
             if profile is not None:
                 values = getattr(spectrum, SAMPLE_ARRAYS[profile])
-                features[index] = feature_diagnostics(axis[first:end], values[first:end])
+                features[index], peaks[index], status[index] = measured_feature(
+                    axis[first:end], values[first:end], noise[index], profile)
         if include_flux and end - first >= 2:
-            samples[index] = spectrum.get_integrated_flux_density(first, end + 1)[1:]
+            samples[index] = spectrum.get_integrated_flux_density(first + 1, end)[1:]
             weights[index] = trapezoid_noise_weight(axis[first:end])
     amplitude = unit_contract(series_units(spectra))
     result = {
@@ -303,18 +345,21 @@ def physical_integration(dataset, start, stop, lower, upper, *, profile=None, in
         "velocity_bounds_convention": PHYSICAL_INTEGRATION["velocity_bounds_convention"],
         "velocity_start": spans[:, 0],
         "velocity_end": spans[:, 1],
-        "channel_count": channels,
+        "channel_count": channels, "coverage": coverage,
         "mjd": np.asarray([s.mjd for s in spectra], dtype=np.float64),
         "amplitude_unit": amplitude,
         "warnings": warnings,
         "axes": {"time": TIME, "velocity": velocity_metadata(spectra, native=True)},
     }
     if profile is not None:
-        result.update(profile_pol=profile, profile_unit="km/s", profile=dict(zip(PROFILE_FIELDS, features.T)))
+        result.update(dataset.noise_provenance())
+        result.update(profile_pol=profile, profile_unit="km/s", profile_status=status,
+                      profile=dict(zip(PROFILE_FIELDS, features.T), peak_flux=peaks, noise=noise))
     if include_flux:
         result.update(
             **PHYSICAL_INTEGRATION, **dataset.noise_provenance(), integrated_unit=integrated_unit(amplitude),
             amplitude={pol: samples[:, index] for index, pol in enumerate(POLARIZATIONS)},
-            rms={pol: values * weights for pol, values in rms_columns(dataset, spectra).items()},
+            rms=propagated_errors(dataset, spectra, weights, samples,
+                                  lambda i: slice(*native_interval(spectra[i].velocity_table, lower, upper))),
         )
     return result
