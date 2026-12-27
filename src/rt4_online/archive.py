@@ -124,6 +124,7 @@ class ArchiveMember(ArchiveFile):
     mjd_utc: float
     differing_label: str | None = None
     transition: ArchiveTransition | None = None
+    date_obs: str | None = None
 
     def stage(self, target):
         target.write_bytes(self.verified_bytes())
@@ -420,8 +421,10 @@ def approved_dataset(root, entry, approval, *, excluded_count=None, registry=Non
                 raise ArchiveConfigError("Observation disagrees with the archive transition.")
             if registry is not None:
                 registry.verify_member(row, Path(row["path"]).parts[1])
+        cards = row.get("header")
+        date_obs = cards.get("DATE-OBS") if isinstance(cards, dict) else None
         return ArchiveMember(root, Path(row["path"]), row["size_bytes"], row["sha256"], row["mjd_utc"],
-                             label, transition)
+                             label, transition, date_obs)
 
     members = tuple(member(row) for row in entry["observations"])
     flag = entry.get("flag_file")

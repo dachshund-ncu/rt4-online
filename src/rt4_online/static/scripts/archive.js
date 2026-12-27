@@ -181,6 +181,7 @@ function bindCatalogue(page) {
         return {radio, directory: radio.dataset.directory, entries};
     });
     let selectedIds = [];
+    const downloadFits = bindArchiveDownload(page, () => selectedIds);
     let active;
     let group;
 
@@ -188,7 +189,7 @@ function bindCatalogue(page) {
         const selected = group.length === 1 ? group : group.filter((item, i) => aliases.children[i].firstChild.checked);
         selectedIds = selected.map(item => item.id);
         form.elements.dataset_id.value = selectedIds[0] || "";
-        submit.disabled = !selected.length;
+        downloadFits.disabled = submit.disabled = !selected.length;
         status.textContent = selected.length ? "" : "Select at least one OBJECT alias to open observations.";
         if (!popup.hidden) {
             const count = selected.reduce((sum, item) => sum + item.count, 0);

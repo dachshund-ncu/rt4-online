@@ -1,0 +1,13 @@
+.archive-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+#download-fits { min-height: 36px; }
+#fits-chooser { width: min(840px, 96vw); max-height: 94dvh; font-variant-numeric: tabular-nums; }
+#fits-chooser .archive-actions { margin-block: 10px; }
+#fits-chooser .fits-scroll { max-height: 49dvh; overflow: auto; margin-bottom: 10px; }
+#archive #fits-chooser table { margin: 0; min-width: 580px; table-layout: auto; }
+#fits-chooser thead { position: sticky; top: 0; z-index: 1; }
+#fits-chooser td:first-child { white-space: nowrap; }
+#fits-chooser tbody tr:hover { background: var(--panel); }
+#fits-chooser tr:has(:checked) { background: var(--selected); }
+#fits-chooser label, #fits-chooser button { cursor: pointer; }
+#fits-chooser input { accent-color: var(--accent); }
+#fits-chooser [data-message]:not(:empty) { margin-top: 8px; color: var(--warning); }
