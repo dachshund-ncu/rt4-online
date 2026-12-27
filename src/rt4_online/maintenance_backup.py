@@ -18,6 +18,7 @@ from uuid import uuid4
 from zipfile import ZipFile
 
 from . import create_app, pilot
+from .archive import SHA256, unique_fields
 from .archive_live import LiveArchive, metadata, publication_lock, refresh, refresh_lock
 from .datasets import load_dataset
 from .flags import ArchiveFlags, FITS_NAME
@@ -186,10 +187,11 @@ def catalogue(index, root, entries, policy):
 
 def snapshots(restic):
     items = restic("snapshots", "--tag", "rt4-checked", json_output=True) or []
-    return sorted(items, key=lambda s: s["time"], reverse=True)
+    return sorted((s for s in items if "rt4-degraded" not in s.get("tags", [])),
+                  key=lambda s: s["time"], reverse=True)
 
 
-def backup(cfg, restic, target):
+def backup(cfg, restic, target, report):
     space(cfg["root"], cfg)
     space(cfg["state"], cfg)
     space(target, cfg)
@@ -199,67 +201,186 @@ def backup(cfg, restic, target):
         data.mkdir()
         manifest = capture(cfg, data)
         entries = manifest["entries"]
+        report["lock_seconds"] = manifest["lock_seconds"]
+        # The source locks are closed. Never include SALSA scratch files in the snapshot.
+        with TemporaryDirectory(dir=cfg["work"]) as scratch:
+            history = verify_history(data, manifest["root"], Path(scratch))
+        report.update(history)
+        degraded = "history_error" in history
         policy = load_registry(data / "transitions.yaml").digest
         summary = catalogue(data / "index.zip", cfg["root"], entries, policy)
         size = sum(item.get("size", 0) for item in entries.values())
-        manifest.update(summary=summary, bytes=size)
+        manifest.update(summary=summary, bytes=size, history=history)
         (stage / "manifest.json").write_text(json.dumps(manifest, sort_keys=True))
-        space(target, cfg, size)
         content = sha256(json.dumps([entries, manifest["effective"], manifest["revision"],
                                      manifest["packages"]], sort_keys=True).encode()).hexdigest()
-        previous = snapshots(restic)
-        unchanged = bool(previous and content in previous[0]["tags"])
+        report.update(bytes=size, **summary)
+        if degraded:
+            # Also survives a lost local result or notification retry after tagging.
+            prior = restic("snapshots", "--tag", "rt4-degraded," + content, json_output=True) or []
+            if prior:
+                restic("check", "--read-data")
+                report.update(last_degraded_snapshot=prior[-1]["id"], reused=True, technical_status="OK")
+                return
+        else:
+            previous = snapshots(restic)
+            report["unchanged"] = bool(previous and content in previous[0]["tags"])
+        space(target, cfg, size)
         run = uuid4().hex
         restic("backup", "--tag", run, "--tag", content, "--host", "rt4", ".", cwd=stage)
         restic("check", "--read-data")
         # A partial backup (including Restic exit 3) is never selected by restore.
         pending, = restic("snapshots", "--tag", run, json_output=True)
-        restic("tag", "--add", "rt4-checked", pending["id"])
+        tag = "rt4-degraded" if degraded else "rt4-checked"
+        restic("tag", "--add", tag, pending["id"])
         current, = restic("snapshots", "--tag", run, json_output=True)
-        return dict(snapshot=current["id"], unchanged=unchanged, bytes=size, point_utc=manifest["point_utc"],
-                    lock_seconds=manifest["lock_seconds"], **summary)
+        require(tag in current["tags"], "RESTIC_TAG_FAILED")
+        report["technical_status"] = "OK"
+        if degraded:
+            report.update(last_degraded_snapshot=current["id"], reused=False)
+        else:
+            report.update(snapshot=current["id"], last_snapshot=current["id"], point_utc=manifest["point_utc"])
+
+
+class HistoryProblem(Failure):
+    """A logical defect in otherwise safe, captured data."""
+
+
+def history_check(condition, code):
+    if not condition:
+        raise HistoryProblem(code)
+
+
+def history_document(path):
+    try:
+        doc = json.loads(path.read_bytes(), object_pairs_hook=unique_fields)
+    except FileNotFoundError:
+        raise HistoryProblem("HISTORY_INCOMPLETE") from None
+    except (ValueError, RecursionError):
+        raise HistoryProblem("HISTORY_JSON") from None
+    history_check(isinstance(doc, dict), "HISTORY_JSON")
+    return doc
+
+
+def history_time(doc):
+    value = doc.get("utc")
+    try:
+        stamp = datetime.fromisoformat(value)
+    except (ValueError, TypeError):
+        raise HistoryProblem("HISTORY_TIME") from None
+    history_check(stamp.tzinfo is not None, "HISTORY_TIME")
+    return stamp
+
+
+def history_paths(manifest):
+    rows = manifest.get("observations")
+    history_check(isinstance(rows, list) and rows, "HISTORY_MANIFEST")
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        name, dest = row.get("backup"), row.get("destination")
+        if isinstance(name, str):
+            require(re.fullmatch("[0-9a-f]{32}[.]fits", name), "HISTORY_PATH")
+        if isinstance(dest, str):
+            path = Path(dest)
+            require(not path.is_absolute() and ".." not in path.parts and str(path) == dest
+                    and "\x00" not in dest and "\\" not in dest and len(path.parts) >= 3
+                    and FITS_NAME.search(path.name), "HISTORY_PATH")
+    return rows
+
+
+def verify_transaction(folder, source_root, scratch, changes, result):
+    from .archive_pilot import read_observation
+
+    manifest = history_document(folder / "manifest.json")
+    rows = history_paths(manifest)
+    outcome = history_document(folder / "outcome.json")
+    history_check(folder.name == manifest.get("transaction") == outcome.get("transaction")
+                  and outcome.get("outcome") in ("committed", "rolled_back")
+                  and manifest.get("root") == source_root, "HISTORY_OUTCOME")
+    stamp = history_time(manifest)
+    history_time(outcome)
+    operation = manifest.get("operation", "replace")
+    history_check(operation in ("replace", "normalize-molecule", "restore-molecule"), "HISTORY_MANIFEST")
+    restore = manifest.get("restore")
+    if operation == "restore-molecule":
+        history_check(isinstance(restore, str) and re.fullmatch("[0-9a-f]{32}", restore), "HISTORY_MANIFEST")
+    originals, destinations = set(), set()
+    for row in rows:
+        history_check(isinstance(row, dict), "HISTORY_MANIFEST")
+        name, dest = row.get("backup"), row.get("destination")
+        history_check(isinstance(name, str) and name[:-5] == row.get("id") and name not in originals
+                      and isinstance(dest, str) and dest not in destinations, "HISTORY_MANIFEST")
+        originals.add(name)
+        destinations.add(dest)
+        previous, new = row.get("previous"), row.get("new")
+        for product in (previous, new):
+            history_check(isinstance(product, dict) and isinstance(product.get("sha256"), str)
+                          and SHA256.fullmatch(product["sha256"]), "HISTORY_DIGEST")
+            history_check(type(product.get("size_bytes")) is int and product["size_bytes"] > 0
+                          and type(product.get("mjd_utc")) in (float, int), "HISTORY_MANIFEST")
+        history_check((folder / name).is_file(), "HISTORY_INCOMPLETE")
+        fd = os.open(folder, os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            old = read_observation(fd, Path(name), scratch / "previous.fits", strict=True)
+        finally:
+            os.close(fd)
+        history_check(not old["reasons"] and all(key in old and old[key] == previous.get(key)
+                      for key in ("sha256", "size_bytes", "mjd_utc")), "PREVIOUS_FITS")
+        result["history_products"] += 1
+        # A rollback verifies the pre-image without advancing the product's head.
+        head = new if outcome["outcome"] == "committed" else previous
+        changes.setdefault(dest, []).append((stamp, previous["sha256"], head["sha256"],
+                                             folder.name, operation, restore, outcome["outcome"]))
+    history_check(originals == {p.name for p in folder.glob("*.fits")}, "HISTORY_INCOMPLETE")
+
+
+def check_chain(active, records):
+    normalizations = {}
+    last_time = head = None
+    for stamp, previous, current, transaction, operation, restore, outcome in sorted(records, key=lambda row: row[0]):
+        if last_time is not None:
+            history_check(stamp > last_time and previous == head, "HISTORY_CHAIN")
+        if outcome == "committed":
+            if operation == "normalize-molecule":
+                normalizations[transaction] = (current, previous)
+            elif operation == "restore-molecule":
+                history_check(restore in normalizations, "HISTORY_INCOMPLETE")
+                history_check(normalizations[restore] == (previous, current), "HISTORY_CHAIN")
+        last_time, head = stamp, current
+    history_check(active.is_file() and digest(active) == head, "HISTORY_HEAD")
 
 
 def verify_history(data, source_root, scratch):
-    from .archive_pilot import read_observation
-
+    """Both callers first inventory the private tree and reject links and special files."""
+    started = monotonic()
     versions = data / "index.zip.versions"
-    count = 0
+    result = dict(history_status="EMPTY", history_transactions=0, history_products=0)
     changes = {}
-    if not versions.exists():
-        return count
-    for folder in versions.iterdir():
-        require(re.fullmatch("[0-9a-f]{32}", folder.name), "HISTORY_ID")
-        manifest = json.loads((folder / "manifest.json").read_bytes())
-        outcome = json.loads((folder / "outcome.json").read_bytes())
-        require(folder.name == manifest["transaction"] == outcome["transaction"]
-                and outcome["outcome"] in ("committed", "rolled_back")
-                and manifest["root"] == source_root and manifest["observations"], "HISTORY_OUTCOME")
-        originals = set()
-        for row in manifest["observations"]:
-            name = row["backup"]
-            dest = Path(row["destination"])
-            require(re.fullmatch("[0-9a-f]{32}", row["id"]) and name == row["id"] + ".fits"
-                    and name not in originals and not dest.is_absolute() and ".." not in dest.parts,
-                    "HISTORY_PATH")
-            originals.add(name)
-            if outcome["outcome"] == "committed":
-                changes.setdefault(dest, []).append((manifest["utc"], row["previous"]["sha256"], row["new"]["sha256"]))
-            fd = os.open(folder, os.O_DIRECTORY)
+    if versions.exists():
+        require(versions.is_dir(), "HISTORY_PATH")
+        for folder in sorted(versions.iterdir()):
+            require(folder.is_dir() and re.fullmatch("[0-9a-f]{32}", folder.name), "HISTORY_ID")
+            require(all(p.is_file() for p in folder.iterdir()), "HISTORY_PATH")
+            result["history_transactions"] += 1
             try:
-                old = read_observation(fd, Path(name), scratch / "previous.fits", strict=True)
-            finally:
-                os.close(fd)
-            for key in ("sha256", "size_bytes", "mjd_utc"):
-                require(old[key] == row["previous"][key], "PREVIOUS_FITS")
-            count += 1
-        require(originals == {p.name for p in folder.glob("*.fits")}, "HISTORY_INCOMPLETE")
-    for dest, records in changes.items():
-        ordered = sorted(records)
-        for before, after in zip(ordered, ordered[1:]):
-            require(before[2] == after[1], "HISTORY_CHAIN")
-        require(digest(data / "fits" / dest) == ordered[-1][2], "HISTORY_HEAD")
-    return count
+                verify_transaction(folder, source_root, scratch, changes, result)
+            except HistoryProblem as exc:
+                # Continue checking other folders for unsafe paths. Only logical defects
+                # qualify for a rescue snapshot. I/O and structural errors propagate.
+                if result.get("history_error") in (None, "HISTORY_INCOMPLETE"):
+                    result["history_error"] = str(exc)
+    if "history_error" not in result:
+        try:
+            for dest, records in changes.items():
+                check_chain(data / "fits" / dest, records)
+        except HistoryProblem as exc:
+            result["history_error"] = str(exc)
+    if "history_error" in result:
+        result["history_status"] = "INCOMPLETE" if result["history_error"] == "HISTORY_INCOMPLETE" else "CORRUPT"
+    elif changes:
+        result["history_status"] = "VALID"
+    return dict(result, history_seconds=round(monotonic() - started, 4))
 
 
 def producer_groups(index):
@@ -317,7 +438,10 @@ def validate_restore(stage, scratch):
     require(values == manifest["effective"] and str(Path(values["RT4_ARCHIVE_ROOT"]).expanduser()) == manifest["root"]
             and (data / "uv.lock").stat().st_size, "ARCHIVE_CONFIG")
     pilot.listener_for(values)
-    previous = verify_history(data, manifest["root"], scratch)
+    history = verify_history(data, manifest["root"], scratch)
+    if "history_error" in history:
+        raise HistoryProblem(history["history_error"])
+    previous = history["history_products"]
     registry = data / "transitions.yaml"
     policy = load_registry(registry).digest
     root = data / "fits"
@@ -338,7 +462,7 @@ def validate_restore(stage, scratch):
             os.environ[key] = before
     return dict(point_utc=manifest["point_utc"], files=sum("sha256" in i for i in entries.values()),
                 previous=previous, history_mode="EVIDENCE_ONLY" if previous else "EMPTY",
-                **actual, **samples)
+                **actual, **samples, **history)
 
 
 def select_snapshot(restic, selected):

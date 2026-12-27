@@ -1,13 +1,16 @@
 """RT4-053. All state, repositories and products are disposable."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+from tempfile import TemporaryDirectory
+from time import monotonic
 from types import SimpleNamespace
 
+from astropy.io import fits
 import pytest
 
 from rt4_online import archive_live, astronomy, maintenance as jobs, maintenance_backup as storage, pilot
@@ -55,18 +58,24 @@ def local(tmp_path, monkeypatch):
     return SimpleNamespace(**locals())
 
 
-@pytest.fixture
-def backend(local, monkeypatch):
+def init_repository(local, monkeypatch):
     if not shutil.which("restic"):
         pytest.skip("Install Restic 0.18.1 for storage integration tests")
     cmd = ["restic", "--no-cache", "-r", local.repo, "-p", local.key]
     env = {"PATH": os.environ["PATH"], "TMPDIR": str(local.work)}
     subprocess.run([*cmd, "init"], env=env, check=True)
     local.cfg["repository_id"] = json.loads(subprocess.check_output([*cmd, "cat", "config"], env=env))["id"]
+    if local.mount.is_mount() and local.mount.stat().st_dev != local.root.stat().st_dev:
+        return local
     # Unit runners may have only one writable filesystem. Exercise the guards separately.
     monkeypatch.setattr(os.path, "ismount", lambda path: path == local.mount)
     monkeypatch.setattr(storage, "check_device", lambda *_: None)
     return local
+
+
+@pytest.fixture
+def backend(local, monkeypatch):
+    return init_repository(local, monkeypatch)
 
 
 def good(cfg, job, selected=None):
@@ -80,6 +89,7 @@ def test_restic_full_incremental_history_and_corruption(backend):
     cfg = b.cfg
     old = good(cfg, "backup")
     assert old["products"] == old["flags"] == 1
+    assert old["history_status"] == "EMPTY" and old["history_transactions"] == 0
     assert good(cfg, "backup")["status"] == "UNCHANGED"
     initial = set(b.repo.glob("data/*/*"))
     pilot.run("molecule-report")
@@ -89,6 +99,7 @@ def test_restic_full_incremental_history_and_corruption(backend):
     flags.write_text("added.fits\n")
     archive_live.refresh(b.root, b.index)
     second = good(cfg, "backup")
+    assert second["history_status"] == "VALID" and second["history_products"] == 1
     assert second["products"] == 2 and second["snapshot"] != old["snapshot"]
     restored = good(cfg, "restore-test")
     assert restored["opened"] == restored["previous"] == 1
@@ -125,7 +136,8 @@ def test_wrong_repository_and_partial_backup(backend, monkeypatch):
         return result
 
     monkeypatch.setattr(subprocess, "run", incomplete)
-    assert jobs.run(cfg, "backup")["error"] == "RESTIC_BACKUP_FAILED"
+    partial = jobs.run(cfg, "backup")
+    assert partial["error"] == "RESTIC_BACKUP_FAILED" and partial["technical_status"] == "FAILED"
     assert jobs.run(cfg, "restore-test")["error"] == "NO_CHECKED_SNAPSHOT"
 
 
@@ -291,7 +303,255 @@ def test_history_requires_continuity(local):
     stage = local.work / "data"
     stage.mkdir()
     storage.capture(local.cfg, stage)
-    assert storage.verify_history(stage, str(local.root), local.work) == 1
+    assert storage.verify_history(stage, str(local.root), local.work)["history_products"] == 1
     (stage / "fits" / local.band.relative_to(local.root) / "sample.fits").write_bytes(b"untracked")
-    with pytest.raises(storage.Failure, match="HISTORY_HEAD"):
-        storage.verify_history(stage, str(local.root), local.work)
+    assert storage.verify_history(stage, str(local.root), local.work)["history_error"] == "HISTORY_HEAD"
+
+
+def test_molecule_batch_659(local, monkeypatch):
+    """Run with -s and TMPDIR on a different device from /tmp to measure a real mount."""
+    def size(directory):
+        return sum(p.stat().st_size for p in directory.rglob("*") if p.is_file())
+
+    with TemporaryDirectory(dir="/tmp") as target:
+        local.mount = Path("/tmp")
+        local.repo = Path(target) / "repo"
+        local.cfg.update(mount=local.mount, repository=local.repo)
+        cfg = init_repository(local, monkeypatch).cfg
+        # The fixture already contains one distinct observation.
+        with fits.open(SAMPLES[0]) as hdus:
+            for i in range(658):
+                epoch = (datetime(2020, 1, 1) + timedelta(minutes=i)).isoformat()
+                hdus[1].header.update({"DATE-OBS": epoch, "TIME": epoch, "MOLECULE": "ch3oh 6668"})
+                hdus.writeto(local.band / f"epoch-{i}.fits", checksum=True)
+        started = monotonic()
+        pilot.run("molecule-report")
+        execute(local.state)
+        versions = local.state / "index.zip.versions"
+        transaction, = versions.iterdir()
+        rows = json.loads((transaction / "manifest.json").read_bytes())["observations"]
+        assert len({r["previous"]["mjd_utc"] for r in rows}) == len(rows) == 659
+        metrics = dict(normalization_seconds=round(monotonic() - started, 3), fits_bytes=size(local.root),
+                       versions_bytes=size(versions), separate_device=local.mount.stat().st_dev != local.root.stat().st_dev)
+        checked = good(cfg, "backup")
+        assert checked["history_status"] == "VALID" and checked["history_transactions"] == 1
+        assert checked["history_products"] == checked["products"] == 659
+        metrics.update(checked_repo_bytes=size(local.repo))
+        restored = good(cfg, "restore-test")
+        assert restored["snapshot"] == checked["snapshot"]
+        assert restored["previous"] == restored["products"] == restored["history_products"] == 659
+        assert restored["opened"] == 1
+        # Only the disposable transaction is damaged.
+        (transaction / "outcome.json").rename(local.work / "held-outcome")
+        rescue = jobs.run(cfg, "backup")
+        assert rescue["status"] == "ERROR" and rescue["history_status"] == "INCOMPLETE"
+        assert rescue["last_snapshot"] == checked["snapshot"] and rescue["technical_status"] == "OK"
+        with storage.repository(cfg) as (restic, _):
+            degraded, = restic("snapshots", "--tag", "rt4-degraded", json_output=True)
+            assert degraded["id"] == rescue["last_degraded_snapshot"]
+            assert "rt4-checked" not in degraded["tags"]
+            assert storage.select_snapshot(restic, None)["id"] == checked["snapshot"]
+        metrics.update(rescue_repo_bytes=size(local.repo), checked=checked, restore=restored, degraded=rescue)
+        print("RT4-053 batch", json.dumps(metrics, sort_keys=True))
+
+
+def normalize(local):
+    pilot.run("molecule-report")
+    execute(local.state)
+    return next((local.state / "index.zip.versions").iterdir())
+
+
+def verify_capture(local):
+    with TemporaryDirectory(dir=local.work) as temp:
+        data = Path(temp) / "data"
+        data.mkdir()
+        storage.capture(local.cfg, data)
+        return storage.verify_history(data, str(local.root), Path(temp))
+
+
+@pytest.mark.parametrize("damage, expected", [
+    ("manifest.json", "INCOMPLETE"), ("outcome.json", "INCOMPLETE"), ("original", "INCOMPLETE"),
+    ("orphan", "INCOMPLETE"), ("staging", "INCOMPLETE"), ("json", "CORRUPT"),
+    ("mismatched-id", "CORRUPT"), ("outcome", "CORRUPT"), ("original-bytes", "CORRUPT"),
+    ("sha256", "CORRUPT"), ("duplicate", "CORRUPT"), ("head", "CORRUPT"),
+])
+def test_history_defects(local, damage, expected):
+    folder = normalize(local)
+    manifest = folder / "manifest.json"
+    original = next(folder.glob("*.fits"))
+    if damage.endswith(".json"):
+        (folder / damage).unlink()
+    elif damage == "original":
+        original.unlink()
+    elif damage == "orphan":
+        shutil.copy(original, folder / "extra.fits")
+    elif damage == "staging":
+        (folder.parent / ("b" * 32)).mkdir()
+    elif damage == "json":
+        manifest.write_bytes(b'{"transaction":')
+    elif damage == "original-bytes":
+        original.write_bytes(b"truncated")
+    elif damage == "outcome":
+        path = folder / "outcome.json"
+        path.write_text(json.dumps(dict(json.loads(path.read_bytes()), outcome="unknown")))
+    else:
+        doc = json.loads(manifest.read_bytes())
+        row = doc["observations"][0]
+        if damage == "mismatched-id":
+            doc["transaction"] = "0" * 32
+        elif damage == "duplicate":
+            doc["observations"].append(row)
+        else:
+            row["previous" if damage == "sha256" else "new"]["sha256"] = "a" * 64
+        manifest.write_text(json.dumps(doc))
+    before = storage.inventory(folder.parent)
+    assert verify_capture(local)["history_status"] == expected
+    assert storage.inventory(folder.parent) == before
+
+
+def test_normalization_restore_chain(local):
+    original = (local.band / "sample.fits").read_bytes()
+    first = normalize(local)
+    execute(local.state, restore=first.name)
+    assert (local.band / "sample.fits").read_bytes() == original
+    execute(local.state)
+    history = verify_capture(local)
+    assert history["history_status"] == "VALID"
+    assert history["history_transactions"] == history["history_products"] == 3
+    manifest = first / "manifest.json"
+    doc = json.loads(manifest.read_bytes())
+    doc["observations"][0]["new"]["sha256"] = "0" * 64
+    manifest.write_text(json.dumps(doc))
+    assert verify_capture(local)["history_error"] == "HISTORY_CHAIN"
+
+
+def test_rollback_does_not_advance_history(local, monkeypatch):
+    from rt4_online import archive_replacement
+
+    pilot.run("molecule-report")
+    with monkeypatch.context() as patch:
+        def fail(*args):
+            raise OSError("failed after installation")
+
+        patch.setattr(archive_replacement, "validate_generation", fail)
+        with pytest.raises(OSError, match="failed after installation"):
+            execute(local.state)
+    result = verify_capture(local)
+    assert result["history_status"] == "VALID" and result["history_products"] == 1
+    pilot.run("molecule-report")
+    execute(local.state)
+    result = verify_capture(local)
+    assert result["history_status"] == "VALID" and result["history_products"] == 2
+
+
+@pytest.mark.parametrize("field", ["backup", "destination"])
+def test_unsafe_history_stops_before_transfer(local, field):
+    folder = normalize(local)
+    (folder.parent / ("0" * 32)).mkdir()  # Earlier incomplete staging must not mask a hazard.
+    path = folder / "manifest.json"
+    doc = json.loads(path.read_bytes())
+    doc["observations"][0][field] = "../../../secret.fits"
+    path.write_text(json.dumps(doc))
+    with pytest.raises(storage.Failure, match="HISTORY_PATH"):
+        storage.backup(local.cfg, lambda *_: pytest.fail("unsafe transfer"), local.work, {})
+
+
+def test_rescue_retry_repair_and_default_restore(backend, monkeypatch, capsys):
+    b = backend
+    folder = normalize(b)
+    cfg = b.cfg
+    valid = good(cfg, "backup")
+    tested = good(cfg, "restore-test")
+    outcome = folder / "outcome.json"
+    original = outcome.read_bytes()
+    outcome.unlink()
+    hook = b.tmp_path / "notify"
+    hook.write_text("#!/bin/sh\ncat > alert.json\n")
+    hook.chmod(0o700)
+    cfg.update(notify=str(hook), recipient="file")
+    failed = jobs.run(cfg, "backup")
+    assert failed["error"] == "HISTORY_REVIEW_REQUIRED" and failed["technical_status"] == "OK"
+    assert failed["history_status"] == "INCOMPLETE" and not failed["reused"]
+    degraded = failed["last_degraded_snapshot"]
+    assert degraded != valid["snapshot"] and not outcome.exists()
+    for key in ("success", "point_utc", "last_snapshot"):
+        assert failed[key] == valid[key]
+    assert jobs.read(cfg, "restore-test") == tested
+    status = jobs.run(cfg, "status")
+    assert "HISTORY_REVIEW_REQUIRED" in status["warnings"]
+    assert status["last_degraded_snapshot"] == degraded
+    assert status["last_snapshot"] == status["last_restore"] == valid["snapshot"]
+    alert = Path("alert.json").read_text()
+    assert json.loads(alert)["last_degraded_snapshot"] == degraded
+    assert "sample.fits" not in alert and "test-only-password" not in alert and str(b.root) not in alert
+    monkeypatch.setattr(jobs, "settings", lambda: cfg)
+    monkeypatch.setattr(pilot.sys, "argv", ["maintenance", "backup"])
+    capsys.readouterr()
+    assert jobs.main() == jobs.DEGRADED_EXIT
+    retry = json.loads(capsys.readouterr().out)
+    assert retry["reused"] and retry["last_degraded_snapshot"] == degraded
+    unit = (b.base / "deploy/systemd/rt4-maintenance@.service").read_text()
+    assert f"RestartPreventExitStatus={jobs.DEGRADED_EXIT}" in unit.splitlines()
+    with storage.repository(cfg) as (restic, _):
+        rescue, = restic("snapshots", "--tag", "rt4-degraded", json_output=True)
+        assert rescue["id"] == degraded
+        with pytest.raises(storage.Failure, match="NO_CHECKED_SNAPSHOT"):
+            storage.select_snapshot(restic, degraded)
+    assert good(cfg, "restore-test")["snapshot"] == valid["snapshot"]
+    outcome.write_bytes(original)
+    repaired = good(cfg, "backup")
+    assert repaired["history_status"] == "VALID" and repaired["last_snapshot"] != valid["snapshot"]
+    assert repaired["last_degraded_snapshot"] == degraded
+    assert good(cfg, "restore-test")["snapshot"] == repaired["snapshot"]
+
+
+def test_repeated_archive_replacement(local):
+    from test_archive_import import Client
+    from test_archive_replacement import change
+    from test_archive_write import pilot_app
+
+    app = pilot_app((local.root, local.index, local.band), ARCHIVE_ALLOW_UPLOADS=True,
+                    ARCHIVE_ALLOW_REPLACEMENTS=True)
+    try:
+        for i in range(3):
+            user = Client(app)
+            key = user.add(change(local.tmp_path, number=i))
+            user.review()
+            assert user.confirm(key, confirm="replace").status_code == 200
+    finally:
+        app.extensions["imports"].close()
+    result = verify_capture(local)
+    assert result["history_status"] == "VALID"
+    assert result["history_products"] == result["history_transactions"] == 3
+
+
+def test_history_and_transfer_outside_both_locks(local, monkeypatch):
+    folder = normalize(local)
+    original = storage.verify_history
+    checked = []
+
+    def validate(data, root, scratch):
+        with archive_live.refresh_lock(local.index), archive_live.publication_lock(local.root, local.index, readonly=True):
+            assert (data / "index.zip.versions" / folder.name).is_dir()
+            assert not scratch.is_relative_to(data.parent)
+            checked.append("history")
+            return original(data, root, scratch)
+
+    def transfer(*args, **kwargs):
+        with archive_live.refresh_lock(local.index), archive_live.publication_lock(local.root, local.index, readonly=True):
+            if args[0] == "snapshots":
+                return []
+            checked.append(args[0])
+            raise storage.Failure("RESTIC_BACKUP_FAILED")
+
+    monkeypatch.setattr(storage, "verify_history", validate)
+    with pytest.raises(storage.Failure, match="RESTIC_BACKUP_FAILED"):
+        storage.backup(local.cfg, transfer, local.work, {})
+    assert checked == ["history", "backup"]
+
+
+def test_restore_needs_original_transaction(local):
+    first = normalize(local)
+    execute(local.state, restore=first.name)
+    first.rename(local.tmp_path / "held-transaction")
+    assert verify_capture(local)["history_status"] == "INCOMPLETE"

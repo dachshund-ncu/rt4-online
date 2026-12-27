@@ -14,6 +14,7 @@ UMask=0077
 TimeoutStartSec=3h
 TimeoutStopSec=90s
 Restart=on-failure
+RestartPreventExitStatus=65
 RestartSec=15min
 NoNewPrivileges=yes
 ProtectSystem=full

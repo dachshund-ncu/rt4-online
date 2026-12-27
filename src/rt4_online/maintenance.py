@@ -20,6 +20,9 @@ DEFAULTS = dict(min_free_bytes=10 * 1024**3, max_backup_hours=30, daily=14, week
 DEADLINES = {"check-astronomy": 30, "update-astronomy": 8 * 24, "restore-test": 35 * 24,
              "backup": 30, "health": 30}
 JOBS = (*DEADLINES, "verify", "retention", "status", "schedule")
+HISTORY_FIELDS = ("history_status", "history_transactions", "history_products", "history_seconds", "history_error")
+BACKUP_FIELDS = (*HISTORY_FIELDS, "last_snapshot", "last_degraded_snapshot", "technical_status")
+DEGRADED_EXIT = 65  # RestartPreventExitStatus in the maintenance service.
 
 
 def now():
@@ -165,7 +168,11 @@ def health(cfg, report):
         report["reload"] = "NOT_REQUIRED"
         if "RELOAD_REQUIRED" in warnings:
             warnings.remove("RELOAD_REQUIRED")
-    last = jobs["backup"].get("point_utc")
+    backup = jobs["backup"]
+    report.update({key: backup[key] for key in BACKUP_FIELDS if key in backup})
+    if backup.get("history_status") in ("INCOMPLETE", "CORRUPT", "UNSAFE"):
+        warnings.append("HISTORY_REVIEW_REQUIRED")
+    last = backup.get("point_utc")
     if last:
         report["backup_age_hours"] = round(age(last), 2)
     if not last or not 0 <= age(last) <= cfg["max_backup_hours"]:
@@ -192,8 +199,16 @@ def perform(cfg, job, report, selected):
         storage_settings(cfg)
         with storage.repository(cfg) as (restic, target):
             if job == "backup":
-                report.update(storage.backup(cfg, restic, target))
-                report["last_snapshot"] = report["snapshot"]
+                storage.backup(cfg, restic, target, report)
+                if "history_error" in report:
+                    outcome = "Reused" if report["reused"] else "Created"
+                    report["action"] = (
+                        f"{outcome} rt4-degraded rescue snapshot. Preserve history, inspect transactions "
+                        "offline and repeat backup and restore-test after reconciliation. "
+                        + ("Use last_snapshot for recovery." if report.get("last_snapshot")
+                           else "No checked snapshot recorded locally.")
+                    )
+                    raise Failure("HISTORY_REVIEW_REQUIRED")
             elif job == "retention":
                 report.update(storage.retention(cfg, restic, read(cfg, "restore-test").get("tested")))
             else:
@@ -208,7 +223,8 @@ def perform(cfg, job, report, selected):
 def notify(cfg, report):
     if not cfg.get("notify"):
         return "JOURNAL_ONLY"
-    payload = {key: report[key] for key in ("job", "status", "finished", "warnings", "error", "action") if key in report}
+    fields = ("job", "status", "finished", "warnings", "error", "action", *BACKUP_FIELDS)
+    payload = {key: report[key] for key in fields if key in report}
     payload["recipient"] = cfg["recipient"]
     try:
         subprocess.run([cfg["notify"]], input=json.dumps(payload).encode(), timeout=20, check=True,
@@ -237,13 +253,14 @@ def run(cfg, job, selected=None):
     try:
         with pilot.lock(cfg["folder"] / (group + ".lock")):
             prior = read(cfg, job)
-            for key in ("success", "tested", "last_snapshot", "point_utc"):
+            for key in ("success", "tested", "last_snapshot", "last_degraded_snapshot", "point_utc"):
                 if key == "point_utc" and job != "backup":
                     continue
                 if key in prior:
                     report[key] = prior[key]
             if job != "status":
-                save(cfg, job, dict(report, status="RUNNING"))
+                saved = {k: prior[k] for k in HISTORY_FIELDS if job == "backup" and k in prior}
+                save(cfg, job, dict(report, **saved, status="RUNNING"))
             try:
                 perform(cfg, job, report, selected)
                 report["status"] = "WARNING" if report["warnings"] else (
@@ -251,6 +268,12 @@ def run(cfg, job, selected=None):
                 report["success"] = now().isoformat()
             except Exception as exc:
                 report.update(error=error_code(exc), errors=1, status="ERROR")
+                if job == "backup":
+                    report.setdefault("technical_status", "FAILED")
+                    if report["error"] in ("HISTORY_PATH", "HISTORY_ID", "UNSAFE_ENTRY"):
+                        report.update(history_status="UNSAFE", technical_status="ABORTED")
+                    elif "history_status" not in report:
+                        report.update({k: prior[k] for k in HISTORY_FIELDS if k in prior})
             report.update(seconds=round(monotonic() - started, 3), finished=now().isoformat())
             if "RELOAD_REQUIRED" in report["warnings"]:
                 report["action"] = "Save sessions, wait for reductions, then schedule ./start_archive.sh restart"
@@ -282,6 +305,8 @@ def main():
     except Exception as exc:
         report = dict(job=args.job, status="ERROR", errors=1, error=error_code(exc))
     print(json.dumps(report, sort_keys=True, indent=2 if args.job == "status" else None))
+    if report.get("error") == "HISTORY_REVIEW_REQUIRED" and report.get("notification") != "FAILED":
+        return DEGRADED_EXIT
     return int(bool(report["errors"]) or report.get("notification") == "FAILED")
 
 
