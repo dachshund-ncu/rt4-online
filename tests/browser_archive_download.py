@@ -56,7 +56,10 @@ def exercise(browser, url, downloads, paths, raw):
         return wait_for(finished, "Download failed")
 
     with ZipFile(download("zip")) as z:
-        assert [z.read(n) for n in z.namelist()] == [p.read_bytes() for p in paths]
+        prefix = "109.871+2.114/m_band/"
+        assert z.namelist() == [prefix + n for n in ("a.fits", "b.fits", "b__2.fits", "flagged_obs.dat")]
+        assert z.read(prefix + "flagged_obs.dat") == b"a.fits\n"
+        assert [z.read(n) for n in z.namelist()[:-1]] == [p.read_bytes() for p in paths]
     browser.click(dialog + "[data-clear]")
     assert browser.js("return document.querySelector('#fits-chooser [data-save]').disabled")
     browser.click(dialog + "tbody input")
@@ -108,6 +111,7 @@ def main():
         band = directory / "input/109.871+2.114/m_band"
         paths = [variant(band / "a.fits", "cepa"), variant(band / "b.fits", "cepa", 1),
                  variant(band / "run/b.fits", "CepA", 1, short=True)]
+        (band / "flagged_obs.dat").write_text("a.fits\nabsent.fits\n")
         refresh(directory / "input", directory / "index.zip")
         downloads = directory / "downloads"
         downloads.mkdir()

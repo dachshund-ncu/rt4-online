@@ -291,7 +291,8 @@ def download_archive(listing):
             if current is not choices or published != generation:
                 raise downloads.stale()
 
-        return downloads.attachment(current_app.extensions["resources"], selection, members, size, revalidate)
+        return downloads.attachment(current_app.extensions["resources"], selection, members, size, revalidate,
+                                    live=generation is not None, max_bytes=current_app.config["ARCHIVE_DOWNLOAD_MAX_BYTES"])
     except (OSError, ArchiveMemberError, ViewerError, RequestEntityTooLarge) as exc:
         if isinstance(exc, RequestEntityTooLarge):
             error = ViewerError("download_limit", "Selection too large. Select fewer observations.", 413)

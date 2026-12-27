@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
 from time import monotonic
@@ -22,7 +23,19 @@ from rt4_online import create_app
 from rt4_online.archive import select_archive
 
 
-def measure(app, url, directory, source, band):
+def check_desktop(archive, desktop, files, flags):
+    with TemporaryDirectory() as work:
+        archive.extractall(work)
+        result = subprocess.run([Path(desktop).resolve(), *files], cwd=work, capture_output=True, text=True)
+        expected = [Path(f).name for f in files if Path(f).name not in flags]
+        if expected:
+            assert result.returncode == 0, result.stderr[:500]
+            assert sorted(Path(line).name for line in result.stdout.splitlines()) == sorted(expected)
+        else:
+            assert result.returncode == 1 and "All selected observations are flagged" in result.stderr
+
+
+def measure(app, url, directory, source, band, desktop):
     choices, _ = app.extensions["archive"].snapshot()
     ids = [k for k, item in choices.items() if item.location == (source, band)]
     selection = select_archive(choices, ids)
@@ -68,14 +81,33 @@ def measure(app, url, directory, source, band):
     finally:
         done.set()
         monitor.join()
+    excluded = set()
+    for part in selection.datasets:
+        if part.flag_file:
+            lines = part.flag_file.verified_bytes().decode().split("\n")
+            names = {line.removesuffix("\r").split("/")[-1] for line in lines}
+            excluded.update(m.path for m in part.members if m.filename in names)
     with ZipFile(target) as archive:
-        for info, member in zip(archive.infolist(), selection.members, strict=True):
+        sidecar = f"{source}/{band}/flagged_obs.dat"
+        assert len(set(archive.namelist())) == len(archive.namelist())
+        files = [n for n in archive.namelist() if n != sidecar]
+        flags = []
+        for info, member in zip(files, selection.members, strict=True):
+            assert info.split("/") == [source, band, Path(info).name]
+            if member.path in excluded:
+                flags.append(Path(info).name)
             with archive.open(info) as file:
                 digest = sha256()
                 while chunk := file.read(256 * 1024):
                     digest.update(chunk)
                 assert digest.hexdigest() == member.sha256
-    print(source, band, dict(count=len(selection.members), size=sum(m.size_bytes for m in selection.members),
+        if flags:
+            assert archive.read(sidecar) == "".join(f"{name}\n" for name in flags).encode()
+        else:
+            assert sidecar not in archive.namelist()
+        if desktop:
+            check_desktop(archive, desktop, files, set(flags))
+    print(source, band, dict(flags=len(flags), desktop=bool(desktop), count=len(selection.members), size=sum(m.size_bytes for m in selection.members),
                              rest=sorted({m.transition.rest_frequency_hz for m in selection.members}), zip=target.stat().st_size,
                              first=first, total=duration, rss=peak, scratch=disk), flush=True)
 
@@ -84,6 +116,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--index", type=Path, required=True)
+    parser.add_argument("--desktop", type=Path, help="Compiled Desktop verification executable")
     args = parser.parse_args()
     app = create_app(config=dict(ARCHIVE_ROOT=args.root, ARCHIVE_INDEX=args.index, ARCHIVE_ENABLE_ALL=True))
     server = create_server(app, host="127.0.0.1", port=0)
@@ -91,6 +124,6 @@ if __name__ == "__main__":
     try:
         with TemporaryDirectory() as work:
             for source, band in (("107.29+5.64", "m_band"), ("108.184+5.519", "m_band"), ("107.29+5.64", "x_band")):
-                measure(app, f"http://127.0.0.1:{server.effective_port}/archive", Path(work), source, band)
+                measure(app, f"http://127.0.0.1:{server.effective_port}/archive", Path(work), source, band, args.desktop)
     finally:
         server.close()
