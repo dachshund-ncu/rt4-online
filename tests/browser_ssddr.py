@@ -64,7 +64,9 @@ def compare_frozen_header(current, previous):
             assert current[key] == value, key
 
 
-def compare(download, reference, *, table_imports=False, frozen=False):
+def compare(download, reference, *, table_imports=False, frozen_orders=None):
+    frozen = frozen_orders is not None
+
     def exact(label, left, right):
         assert left.dtype == right.dtype and left.shape == right.shape, label
         np.testing.assert_array_equal(~np.isfinite(left), ~np.isfinite(right), err_msg=label)
@@ -76,11 +78,29 @@ def compare(download, reference, *, table_imports=False, frozen=False):
     changed = {}
     with fits.open(download, memmap=False) as actual, fits.open(reference, memmap=False) as desktop:
         actual.verify("exception")
-        assert [type(hdu) for hdu in actual] == [type(hdu) for hdu in desktop] == [fits.PrimaryHDU, fits.BinTableHDU]
+        current = [fits.PrimaryHDU, fits.BinTableHDU, fits.BinTableHDU]
+        assert [type(hdu) for hdu in actual] == current
+        assert [type(hdu) for hdu in desktop] == (current[:2] if frozen else current)
+        assert actual[1].header["RT4TUNE"] == 1 and actual[2].name == "RT4TUNE"
+        if frozen:
+            # The frozen two-HDU product predates RT4TUNE. Check the new rows
+            # against the independent, checksum-pinned scan decisions.
+            tuning = actual[2].data
+            expected = [(hand, slot, 2 * pair + phase, pair + 1, phase)
+                        for hand, slot in enumerate((3, 2), 1)
+                        for pair in frozen_orders[hand - 1] for phase in (1, 2)]
+            assert list(zip(*(tuning[k] for k in ("HAND", "SLOT", "SCAN", "PAIR", "PHASE")))) == expected
+            for hand in (1, 2):
+                first = tuning[tuning["HAND"] == hand][0]
+                assert actual[1].header[f"TUNREF{hand}"] == first["SCAN"]
+                assert actual[1].header[f"TUNBBC{hand}"] == first["BBCID"]
+        else:
+            assert desktop[2].name == "RT4TUNE"
+            assert actual[2].data.tobytes() == desktop[2].data.tobytes()
         assert len(actual[1].data) == len(desktop[1].data) and len(actual[1].data) in (2048, 4096)
         assert actual[1].columns.names == desktop[1].columns.names == ["Pol 1", "Pol 2"]
         assert actual[1].columns.units == desktop[1].columns.units == ["Jy", "Jy"]
-        for index, (candidate, golden) in enumerate(zip(actual, desktop, strict=True)):
+        for index, (candidate, golden) in enumerate(zip(actual[:len(desktop)], desktop, strict=True)):
             if frozen and index == 1:
                 compare_frozen_header(candidate.header, golden.header)
                 continue

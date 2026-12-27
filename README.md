@@ -36,7 +36,7 @@ cd rt4-online
 uv sync --locked --python 3.13
 ```
 
-The lock pins NCU-SALSA v0.4.4 at `53fd21143ddc7f586a82804366ae5ea1ea683a55`. The initial sync needs the dependencies or a populated cache. Reduced FITS viewing works offline. RAW reduction requires the [astronomy resources](docs/dachstud-pilot.md). The [S.T3 report](docs/salsa-0-3-0-integration.md) covers REST provenance, transition validation and compatibility checks. Individual observations can have different native grids. Operations sharing channels still require compatible grids.
+The lock pins NCU-SALSA v0.5.0 at `4417ed7c77b80c987002cd9e65f8da6b0fc64d6d`. The initial sync needs the dependencies or a populated cache. Reduced FITS viewing works offline. RAW reduction requires the [astronomy resources](docs/dachstud-pilot.md). The [S.T3 report](docs/salsa-0-3-0-integration.md) covers REST provenance, transition validation and compatibility checks. Individual observations can have different native grids. Operations sharing channels still require compatible grids.
 
 ## Start the integrated pilot
 
@@ -156,9 +156,10 @@ node --test tests/*.test.cjs
 
 ## Native measurements and noise
 
-This change requires SALSA with RT4-063/064. Until the coordinated release,
-use a local source override in a separate environment. The production lock
-still selects v0.4.4.
+Use the locked [SALSA v0.5.0](https://github.com/dachshund-ncu/ncu-salsa-rt4/releases/tag/v0.5.0)
+dependency with Git LFS disabled for SALSA. Remove any development source
+override before syncing. Start a fresh viewer process and reload the original
+FITS selection when comparing measurements across versions.
 
 FITS ingestion zeros 24 channels on each edge. Channel ranges are one-based
 and inclusive. For 1205–1252 integration includes 48 centers. Physical
