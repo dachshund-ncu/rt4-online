@@ -69,6 +69,10 @@ def configuration_file():
 
 def configuration(*, quiet=False):
     path, contents = configuration_file()
+    return parse_configuration(path, contents, os.environ, quiet=quiet)
+
+
+def parse_configuration(path, contents, environment, *, quiet=True):
     values = DEFAULTS.copy()
     for number, line in enumerate(contents.split("\n"), 1):
         line = line.lstrip()
@@ -81,11 +85,11 @@ def configuration(*, quiet=False):
         if not sep or key not in DEFAULTS or not value or any(token in value for token in ("$(", "`", "\x00")):
             raise ValueError(f"Invalid RT4 setting on line {number} of {path}. Use literal KEY=value.")
         values[key] = value
-    overrides = [key for key in values if key in os.environ]
+    overrides = [key for key in values if key in environment]
     for key in overrides:
-        if not os.environ[key]:
+        if not environment[key]:
             raise ValueError(f"Empty {key}. Set a value or unset it.")
-        values[key] = os.environ[key]
+        values[key] = environment[key]
     upload_file_limit(values["RT4_ARCHIVE_MAX_UPLOAD_FILES"])
     interval = values["RT4_ARCHIVE_REFRESH_INTERVAL"]
     if not interval.isascii() or not interval.isdecimal():
@@ -328,7 +332,7 @@ def report(record, state):
     print(f"Index: {state / 'index.zip'}\nLogs: {state / 'rt4fv.log'} and {state / 'refresh.log'}", flush=True)
 
 
-def astronomy(record=None, *, repair_root=None, state=None, update_tables=False):
+def astronomy(record=None, *, repair_root=None, state=None, update_tables=False, result=None):
     command = [sys.executable, "-I", "-B", "-m", "rt4_online.astronomy"]
     environment = os.environ.copy()
     if record and "astronomy_env" in record:
@@ -342,7 +346,15 @@ def astronomy(record=None, *, repair_root=None, state=None, update_tables=False)
                 # The controller owns the scratch space even if the downloader exits abruptly.
                 environment["TMPDIR"] = stack.enter_context(TemporaryDirectory(dir=state))
                 mode = "--update" if update_tables else "--repair"
-                command.extend([mode, str(repair_root), "--log", str(state / "refresh.log")])
+                command.extend([mode, str(repair_root)])
+                if result is None:
+                    command.extend(["--log", str(state / "refresh.log")])
+            else:
+                command.append("--reader")
+            if result is not None:
+                command.extend(["--result", str(result)])
+                return subprocess.run(command, env=environment, stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.DEVNULL).returncode == 0
             if subprocess.run(command, env=environment).returncode == 0:
                 return True
     except OSError as exc:

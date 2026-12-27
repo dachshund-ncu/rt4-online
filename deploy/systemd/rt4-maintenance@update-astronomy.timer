@@ -1,0 +1,11 @@
+[Unit]
+Description=Schedule RT4 update-astronomy
+
+[Timer]
+OnCalendar=Sun *-*-* 00:30:00 UTC
+Persistent=true
+RandomizedDelaySec=120
+Unit=rt4-maintenance@update-astronomy.service
+
+[Install]
+WantedBy=timers.target

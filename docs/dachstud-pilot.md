@@ -1,5 +1,7 @@
 # Integrated RT4 archive pilot on Linux
 
+See [scheduled maintenance and disaster recovery](archive-maintenance.md) for the optional RT4-053 services.
+
 ## Quick start
 
 Every successful pilot scan publishes a [private MOLECULE audit](molecule.md). The same guide covers standalone reports, dry runs, selective approval and restoration.

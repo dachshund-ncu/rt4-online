@@ -67,7 +67,15 @@ def prepare(directory, astronomy_dir):
                 ("de430", "de430.bsp"),
             )
         }
-        initialize_astronomy(**resources)
+        if resources:
+            initialize_astronomy(**resources)
+        else:
+            from ..astronomy import Unavailable, get_cache_dir_path, publication
+            try:
+                with publication(get_cache_dir_path(ensure_exists=False)):
+                    initialize_astronomy()
+            except (OSError, Unavailable) as exc:
+                raise AstronomyInitializationError("Astropy cache", "Publication incomplete") from exc
         tuning = json.loads((directory / "tuning.json").read_bytes())
         prepare_review(directory / "observation.tar.bz2", directory / "review",
                        on_off=tuning["mode"] == "on-off", rest_policy=tuning["rest_policy"])

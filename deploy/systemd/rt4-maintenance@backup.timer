@@ -1,0 +1,11 @@
+[Unit]
+Description=Schedule RT4 backup
+
+[Timer]
+OnCalendar=*-*-* 01:00:00 UTC
+Persistent=true
+RandomizedDelaySec=120
+Unit=rt4-maintenance@backup.service
+
+[Install]
+WantedBy=timers.target

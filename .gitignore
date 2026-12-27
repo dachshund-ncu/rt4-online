@@ -150,6 +150,7 @@ activemq-data/
 # Local archive pilot settings
 /archive.conf
 /configs/archive.conf
+/configs/maintenance.toml
 
 # Environments
 .env

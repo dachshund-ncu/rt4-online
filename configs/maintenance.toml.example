@@ -1,0 +1,20 @@
+# Copy to configs/maintenance.toml (0600). Literal absolute paths, no shell expansion.
+# Existing dedicated Restic repository on a separate mounted device.
+mount = "/mnt/rt4-backup"
+repository = "/mnt/rt4-backup/rt4"
+repository_id = "replace-with-the-full-id-from-restic-cat-config"
+password_file = "/var/lib/rt4-keys/restic-password"
+work = "/var/lib/rt4-maintenance/work"
+
+# Proposals only. "retention" always runs in dry-run mode.
+daily = 14
+weekly = 8
+monthly = 12
+min_free_bytes = 10737418240
+max_backup_hours = 30
+prediction_days = 30
+polar_lag_days = 90
+
+# Optional local adapter. Receives JSON on stdin. Keep credentials outside this file.
+# notify = "/usr/local/libexec/rt4-alert"
+# recipient = "test-sink"
