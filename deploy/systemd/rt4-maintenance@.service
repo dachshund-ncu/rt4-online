@@ -1,0 +1,26 @@
+[Unit]
+Description=RT4 Observatory maintenance (%i)
+After=local-fs.target remote-fs.target network-online.target
+StartLimitIntervalSec=12h
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+User=rt4
+WorkingDirectory=/opt/rt4-online
+EnvironmentFile=-/etc/rt4/pilot.env
+ExecStart=/usr/bin/bash ./start_archive.sh maintenance %i
+UMask=0077
+TimeoutStartSec=3h
+TimeoutStopSec=90s
+Restart=on-failure
+RestartPreventExitStatus=65
+RestartSec=15min
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7

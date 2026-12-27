@@ -152,7 +152,10 @@ def old_tables(cache, tmp_path, monkeypatch):
         assert not data.conf.allow_internet and not iers.conf.auto_download
         ends = []
         for label, (name, url) in astronomy.resources().items():
-            value = paths.get(name, files[url]).read_text()
+            path = paths.get(name, files[url])
+            if not path.is_file():
+                raise AstronomyInitializationError(label, "missing")
+            value = path.read_text()
             if value not in (url, "old") or (paths and case.failure == label):
                 raise AstronomyInitializationError(label, "invalid")
             end = 99998 if value == "old" else 99999
@@ -262,3 +265,51 @@ def test_update_failure_preserves_both(old_tables, failure, monkeypatch, capsys)
     if failure in ("busy", "archive", "disabled"):
         assert not case.downloads
     assert case.original == {path: path.read_bytes() for path in case.folder.rglob("*") if path.is_file()}
+
+
+def test_worker_waits_only_for_publication(cache, tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    folder, _ = cache
+    astronomy.prepare(True, tmp_path / "fits")
+    initialized = Event()
+    reducing = Event()
+    release = Event()
+    monkeypatch.setattr(worker, "initialize_astronomy", lambda: initialized.set())
+    (tmp_path / "tuning.json").write_text('{"mode":"on-off","rest_policy":"native"}')
+
+    def reduce(*args, **kwargs):
+        reducing.set()
+        assert release.wait(5)
+
+    monkeypatch.setattr(worker, "prepare_review", reduce)
+    with ThreadPoolExecutor() as pool:
+        with astronomy.publication(folder, writer=True):
+            task = pool.submit(worker.prepare, tmp_path, None)
+            assert not initialized.wait(0.1)
+        assert reducing.wait(5)
+        with astronomy.publication(folder, writer=True):
+            assert not task.done()
+            release.set()
+        assert task.result() == 0
+    (folder / ".rt4-iers-pending").mkdir()
+    initialized.clear()
+    assert worker.prepare(tmp_path, None) == 3 and not initialized.is_set()
+
+
+def test_machine_result_and_failed_update(old_tables, tmp_path, monkeypatch):
+    import json
+    from rt4_online import maintenance
+
+    case = old_tables
+    output = tmp_path / "result"
+    astronomy.prepare(False, None, output)
+    info = json.loads(output.read_bytes())
+    assert maintenance.assess(maintenance.DEFAULTS, info) == ["STALE_PREDICTIONS"]
+    astronomy.update(case.root, None, output)
+    assert json.loads(output.read_bytes())["changed"] == ["IERS A", "IERS B"]
+    case.files[astronomy._DE430_URL].unlink()
+    monkeypatch.setattr(sys, "argv", ["astronomy", "--result", str(output), "--reader"])
+    assert astronomy.main() == 1
+    assert json.loads(output.read_bytes())["resources"]["DE430"] == "ERROR"

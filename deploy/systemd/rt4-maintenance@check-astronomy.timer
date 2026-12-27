@@ -1,0 +1,11 @@
+[Unit]
+Description=Schedule RT4 check-astronomy
+
+[Timer]
+OnCalendar=*-*-* 00:15:00 UTC
+Persistent=true
+RandomizedDelaySec=120
+Unit=rt4-maintenance@check-astronomy.service
+
+[Install]
+WantedBy=timers.target

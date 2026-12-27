@@ -1,0 +1,11 @@
+[Unit]
+Description=Schedule RT4 restore-test
+
+[Timer]
+OnCalendar=*-*-01 07:00:00 UTC
+Persistent=true
+RandomizedDelaySec=120
+Unit=rt4-maintenance@restore-test.service
+
+[Install]
+WantedBy=timers.target

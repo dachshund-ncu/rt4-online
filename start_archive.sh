@@ -24,4 +24,8 @@ if sys.version_info[:2] != (3, 13) or not callable(getattr(tarfile.TarInfo, "rep
     sys.exit(f"Found Python {sys.version.split()[0]}. The pilot requires Python 3.13 with TarInfo.replace. "
              "Run uv python install 3.13 and uv sync --locked --python 3.13.")
 '
+if [[ ${1-} == maintenance ]]; then
+    shift
+    exec "$VIRTUAL_ENV/bin/python" -I -B -m rt4_online.maintenance "$@"
+fi
 exec "$VIRTUAL_ENV/bin/python" -I -B -m rt4_online.pilot "$@"
