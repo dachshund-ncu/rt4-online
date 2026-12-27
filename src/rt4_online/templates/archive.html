@@ -57,16 +57,20 @@
         </div>
         <div class="archive-heading">
             <h2 aria-live="polite"></h2>
-            <form id="archive-form" method="post" action="{{ url_for('main.open_archive') }}">
-                <input type="hidden" name="csrf" value="{{ csrf }}">
-                <input type="hidden" name="revision" value="{{ revision }}">
-                <input type="hidden" name="dataset_id">
-                <button type="submit" disabled class="control primary">Open in RT4SV++ Online</button>
-            </form>
+            <div class="archive-actions">
+                <button type="button" class="control" id="download-fits" disabled>Download FITS</button>
+                <form id="archive-form" method="post" action="{{ url_for('main.open_archive') }}">
+                    <input type="hidden" name="csrf" value="{{ csrf }}">
+                    <input type="hidden" name="revision" value="{{ revision }}">
+                    <input type="hidden" name="dataset_id">
+                    <button type="submit" disabled class="control primary">Open in RT4SV++ Online</button>
+                </form>
+            </div>
         </div>
         {% if generated %}<p class="muted">Opening uses the latest published index.</p>{% endif %}
         {% if revision %}<p class="muted">Opening this dataset will replace your current workspace.</p>{% endif %}
         <p id="archive-status" role="status"></p>
+        {% include "_archive_download.html" %}
         <div id="archive-panel" role="tabpanel" tabindex="0" data-kind="{{ source }}">
         <script type="application/json" id="archive-filters">{{ filters|tojson }}</script>
         <article id="archive-union" hidden aria-live="polite">

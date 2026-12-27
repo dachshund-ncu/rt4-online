@@ -1,5 +1,7 @@
 # Configuring the RT4 archive
 
+Review [original FITS download access and temporary storage](archive-download.md#access-and-limits) before enabling datasets.
+
 ## Upgrading an existing pilot
 
 [MOLECULE reports](molecule.md) use the active transitions YAML and the existing pilot state. No additional settings are required. The upgrade populates the new header cache once. Reserve space for reports, temporary index generations and versioned originals. The audit never enables uploads or replacements.

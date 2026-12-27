@@ -194,6 +194,7 @@ class Admission:
         self.limits = {key: config[name] for key, name in (
             ("upload", "UPLOAD_CONCURRENCY"), ("load", "FITS_CONCURRENT_LOADS"),
             ("science", "SCIENCE_CONCURRENCY"), ("export", "EXPORT_CONCURRENCY"),
+            ("download", "ARCHIVE_DOWNLOAD_CONCURRENCY"),
         )}
         amounts = (self.memory_reserve, self.temp_reserve, self.memory_budget, self.temp_budget, *self.limits.values())
         if not (0 <= self.memory_fraction < 1 and 1 <= self.factor < float("inf")) or any(

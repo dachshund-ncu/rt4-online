@@ -9,6 +9,8 @@
     <link rel="stylesheet" href="{{ url_for('topbar.static', filename='topbar.css') }}">
     <link rel="icon" href="{{ url_for('static', filename=brand.icon) }}" type="image/svg+xml">
     {% if archive_enabled %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/archive_download.css') }}">
+    <script defer src="{{ url_for('static', filename='scripts/archive_download.js') }}"></script>
     <script defer src="{{ url_for('static', filename='scripts/archive.js') }}"></script>
     {% endif %}
     {% if not archive_page %}

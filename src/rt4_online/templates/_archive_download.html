@@ -1,0 +1,31 @@
+<dialog id="fits-chooser" aria-labelledby="fits-title"
+        data-list="{{ url_for('main.download_archive', listing=true) }}"
+        data-download="{{ url_for('main.download_archive', listing=false) }}">
+    <div class="archive-heading">
+        <h2 id="fits-title">Download FITS</h2>
+        <button type="button" class="control" data-close>Close</button>
+    </div>
+    <p class="muted">A single FITS downloads without a flag list. ZIPs keep all selected FITS under source/band.
+      If any have permanent archive flags, Desktop reads the separate flagged_obs.dat there to skip those epochs.
+      Session exclusions stay private.</p>
+    <div class="archive-actions">
+        <button type="button" class="control" data-all>Select all</button>
+        <button type="button" class="control" data-clear>Clear selection</button>
+        <label>From <input class="control" type="date" data-from></label>
+        <label>Through <input class="control" type="date" data-through></label>
+        <button type="button" class="control" data-range>Select range</button>
+    </div>
+    <div class="fits-scroll">
+        <table>
+            <thead><tr><th><button type="button" data-sort>Date (UTC) ↑</button></th><th>MJD</th><th>Filename</th></tr></thead>
+            <tbody></tbody>
+        </table>
+    </div>
+    <div class="archive-heading">
+        <div><button class="control" data-prev>Previous</button> <span data-page></span> <button class="control" data-next>Next</button></div>
+        <output></output>
+        <button type="button" class="control primary" data-save disabled>Download</button>
+    </div>
+    <p role="status" data-message></p>
+    <button type="button" class="control" data-reload hidden>Refresh selection</button>
+</dialog>

@@ -254,3 +254,50 @@ def close_dataset():
 @bp.app_errorhandler(RequestEntityTooLarge)
 def request_limit(_error):
     return upload_error("The upload exceeds the request limit. Choose fewer or smaller FITS files.", 413)
+
+
+@bp.post("/archive/download/list", defaults={"listing": True})
+@bp.post("/archive/download", defaults={"listing": False})
+def download_archive(listing):
+    from .. import archive_download as downloads
+
+    if "archive" not in current_app.extensions:
+        abort(404)
+    if request.mimetype != "application/x-www-form-urlencoded":
+        abort(415)
+    if request.max_content_length is None or request.max_content_length > 512 * 1024:
+        request.max_content_length = 512 * 1024
+    try:
+        form = request.form
+        token = session.get("csrf")
+        if not token or not compare_digest(token.encode(), form.get("csrf", "").encode()):
+            raise ViewerError("invalid_session", "Session expired. Refresh Archive.", 403)
+        allowed = {"csrf", "dataset_id"}
+        if not listing:
+            allowed.update(("selection", "observation"))
+        if set(form) - allowed or len(form.getlist("csrf")) != 1:
+            raise ViewerError("archive_selection", "Invalid archive selection.", 400)
+        ids = form.getlist("dataset_id")
+        choices, generation = archive_snapshot()
+        selection, stamp = downloads.resolve(choices, generation, ids)
+        if listing:
+            return jsonify(downloads.listing(selection, stamp))
+        if form.getlist("selection") != [stamp]:
+            raise downloads.stale()
+        members, size = downloads.subset(selection, form.getlist("observation"), current_app.config)
+
+        def revalidate():
+            current, published = archive_snapshot()
+            if current is not choices or published != generation:
+                raise downloads.stale()
+
+        return downloads.attachment(current_app.extensions["resources"], selection, members, size, revalidate,
+                                    live=generation is not None, max_bytes=current_app.config["ARCHIVE_DOWNLOAD_MAX_BYTES"])
+    except (OSError, ArchiveMemberError, ViewerError, RequestEntityTooLarge) as exc:
+        if isinstance(exc, RequestEntityTooLarge):
+            error = ViewerError("download_limit", "Selection too large. Select fewer observations.", 413)
+        else:
+            error = exc if isinstance(exc, ViewerError) else downloads.stale()
+        if listing:
+            return jsonify(error={"code": error.code, "message": str(error)}), error.status
+        return current_app.response_class(str(error), status=error.status, mimetype="text/plain")

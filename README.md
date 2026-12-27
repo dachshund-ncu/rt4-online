@@ -4,6 +4,8 @@ RT4 Online is an integrated platform for managing, reducing and analyzing spectr
 
 ### Archive
 
+Use [Download FITS](docs/archive-download.md) to retrieve original observations by epoch or UTC date range directly from Archive. ZIPs preserve the archive source and band folders and include persistent flags for the selected files when applicable.
+
 [Operator maintenance](docs/archive-maintenance.md) covers offline astronomy checks, Restic snapshots, restore trials and optional Linux timers.
 
 The pilot automatically [audits MOLECULE against effective REST](docs/molecule.md). Run `./start_archive.sh molecule-report` for a private report without HTTP. Use `./start_archive.sh normalize-molecule` to preview. [Interactive application](docs/molecule.md#review-and-apply) uses `--apply` and asks before writing.
