@@ -1,6 +1,6 @@
 # Integrated RT4 archive pilot on Linux
 
-See [scheduled maintenance and disaster recovery](archive-maintenance.md) for the optional RT4-053 services.
+For optional [maintenance and disaster recovery](archive-maintenance.md), use `./start_archive.sh maintenance setup` as the pilot user. No timers or backups are enabled by startup. The astronomy-only profile needs no backup storage.
 
 ## Quick start
 

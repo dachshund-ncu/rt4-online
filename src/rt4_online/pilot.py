@@ -445,6 +445,9 @@ def run(action, options=None):
     os.environ.pop("PYTHONHOME", None)
     os.environ.pop("PYTHONPATH", None)
     os.environ["PYTHONSAFEPATH"] = "1"
+    if action in ("start", "restart"):
+        from .maintenance_config import startup_hint
+        startup_hint()
     values = configuration()
     root = Path(values["RT4_ARCHIVE_ROOT"]).expanduser() if values["RT4_ARCHIVE_ROOT"] else None
     state_path = Path(values["RT4_ARCHIVE_STATE"]).expanduser()
