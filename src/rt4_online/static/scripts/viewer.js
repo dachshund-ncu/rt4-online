@@ -464,6 +464,12 @@ async function startViewer(url, previous = null) {
         plot.chart.setData([trace], {x, y: {title: label}}, true);
     }
 
+    function noiseLabel(data) {
+        if (data.noise_estimator === "mad3x5_pooled_within_region_std_v1") return "3σ clipped noise";
+        if (data.noise_estimator === "pooled_within_region_std_v1") return "Pooled noise";
+        return "Legacy RMS";
+    }
+
     function drawDiagnostics() {
         const pol = diagnosticPol.value;
         const colors = traceColors();
@@ -472,8 +478,7 @@ async function startViewer(url, previous = null) {
         if (data) {
             const rmsUnit = amplitudeLabel(data).replace("Amplitude", "RMS");
             const temperature = diagnosticTrace(data, data.tsys, "Tsys", colors.I, "Tsys (K)", connect);
-            const noiseLabel = data.noise_estimator === "pooled_within_region_std_v1" ? "Pooled noise" : "Legacy RMS";
-            const rms = diagnosticTrace(data, data.rms[pol], `${noiseLabel} · ${pol}`, colors[pol], rmsUnit, connect && !data.mixed_units);
+            const rms = diagnosticTrace(data, data.rms[pol], `${noiseLabel(data)} · ${pol}`, colors[pol], rmsUnit, connect && !data.mixed_units);
             drawDiagnostic(diagnostics.rms, rms, rmsUnit);
             drawDiagnostic(diagnostics.tsys, temperature, "Tsys (K)");
         }
@@ -541,8 +546,8 @@ async function startViewer(url, previous = null) {
             const bounds = state.selectionBounds?.y;
             lower = bounds ? plotGeometry.bin(axis.edges, bounds[0]) + 1 : 1;
             upper = bounds ? plotGeometry.bin(axis.edges, bounds[1]) + 1 : axis.centers.length;
-            if (lower < 1 || upper - lower < 3) {
-                actionStatus.textContent = "Choose reference channel bounds with at least two channels strictly between them.";
+            if (lower < 1 || upper < lower) {
+                actionStatus.textContent = "Choose ordered channel bounds.";
                 return;
             }
         }
@@ -574,7 +579,7 @@ async function startViewer(url, previous = null) {
                 const [a, b] = data.sampled_channels;
                 const span = [data.velocity_start[0], data.velocity_end[0]].map(value => value.toFixed(4)).join(" to ");
                 byId("integration-range").textContent =
-                    `${epochsLabel} · Bounds ${lower}–${upper} (exclusive) · Sampled channels ${a}–${b} · ${span} km/s`;
+                    `${epochsLabel} · Bounds ${lower}–${upper} (inclusive) · Sampled channels ${a}–${b} · ${span} km/s`;
             }
             selectView(byId("tab-diagnostics"));
             drawDiagnostics();
@@ -1038,6 +1043,12 @@ async function startViewer(url, previous = null) {
                 const values = scienceArrays.values(source, polarization, operation);
                 counts.push(`${label} ${values.reduce((n, v) => n + Number.isFinite(v), 0)}/${values.length}`);
             }
+            if (data.profile_status) {
+                const rejected = data.profile_status.filter(status => status === "below_5sigma").length;
+                const unknown = data.profile_status.filter(status => status === "missing_rms").length;
+                if (rejected) counts.push(`${rejected} below 5σ`);
+                if (unknown) counts.push(`${unknown} missing RMS`);
+            }
             actionStatus.textContent = integral
                 ? `Valid epochs · ${counts.join(" · ")} ${data.warnings.join(" ")}`
                 : data.warnings.join(" ") || "Averaged light curve added.";
@@ -1170,7 +1181,7 @@ async function startViewer(url, previous = null) {
             const label = document.createElement("th");
             label.scope = "row";
             label.textContent = key.startsWith("RMS ")
-                ? (data.noise_estimator === "pooled_within_region_std_v1" ? "Pooled noise " : "Legacy RMS ") + key.slice(4)
+                ? `${noiseLabel(data)} ${key.slice(4)}`
                 : key;
             row.append(label);
             const cell = row.insertCell();

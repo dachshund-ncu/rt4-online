@@ -190,7 +190,7 @@ def integrated_table(dataset, start, stop, lower, upper, extension, separator, i
     comments = (
         f"integrated from channel {first} to {last}",
         f"velocity range: {result['velocity_start'][0]:.6g} to {result['velocity_end'][0]:.6g} km/s (first epoch)",
-        f"SALSA exclusive channel bounds: {lower} to {upper}",
+        f"SALSA inclusive channel bounds: {lower} to {upper}",
         f"epochs: {start + 1} to {stop}",
         f"integrated intensity unit: {unit}",
     )
@@ -213,10 +213,10 @@ def physical_table(dataset, start, stop, result, extension, separator, include_i
               "noise_estimator", "noise_region_policy", "rms_scope" if averaged else "uncertainty_propagation"]
     if integrated or averaged:
         labels.extend(("velocity_min_km_s", "velocity_max_km_s", "sampled_min_km_s", "sampled_max_km_s",
-                       "native_channel_count"))
+                       "native_channel_count", "coverage"))
         lower, upper = result["velocity_bounds"]
-        details = ((lower, upper, first, last, int(count)) for first, last, count in zip(
-            result["velocity_start"], result["velocity_end"], result["channel_count"]))
+        details = ((lower, upper, first, last, int(count), coverage) for first, last, count, coverage in zip(
+            result["velocity_start"], result["velocity_end"], result["channel_count"], result["coverage"]))
         if integrated:
             operation = "integrate inclusive native channel centers, with at least two centers for a trapezoid"
             rule = "inclusive_native_centers"
@@ -283,6 +283,12 @@ def diagnostic_table(dataset, start, stop, result, kind, extension, separator, i
         text_headings.append(("FITS amplitude unit ", 24))
         widths.append(24)
         columns.append([observation_unit(s) for s in dataset._spectra[start:stop]])
+    clipped = (kind == "rms" and extension == "csv"
+               and bool(getattr(dataset._spectra[start], "noise_diagnostics", ())))
+    if clipped:
+        headings.extend(("noise_estimator", "sigma_threshold"))
+        headings.extend(f"{pol}_{window}_{key}" for pol in POLARIZATIONS for window in (1, 2)
+                        for key in ("first", "last", "initial", "nonfinite", "retained", "rejected", "passes"))
     unit = "K" if kind == "tsys" else (result["amplitude_unit"]["unit"] or
                                      ("per observation" if result["mixed_units"] else "undeclared"))
     output = StringIO()
@@ -291,6 +297,16 @@ def diagnostic_table(dataset, start, stop, result, kind, extension, separator, i
                         text_headings, flux_columns=())
     for spectrum, row in zip(dataset._spectra[start:stop], zip(*columns)):
         iso = (spectrum.isotime,) if include_iso else ()
+        if clipped:
+            values = [repr(float(v)) for v in row[:4]]
+            diagnostics = spectrum.noise_diagnostics
+            values.extend((*row[4:], diagnostics[0].estimator, diagnostics[0].threshold))
+            for estimate in diagnostics:
+                for r in estimate.regions:
+                    values.extend((r.start+1, r.stop, r.initial, r.nonfinite, r.retained, r.rejected, r.iterations))
+                if not estimate.regions:
+                    values.extend([0] * 14)
+            row = values
         table.row((*iso, table.time_coordinate(spectrum.mjd), *row))
     return f"{prefix}_{kind}_vs_time{range_suffix(dataset, start, stop)}.{extension}", output.getvalue()
 
@@ -307,14 +323,17 @@ def profile_table(dataset, start, stop, result, operation, extension, separator,
     table.writerow((*(["time_in_isoformat"] if include_iso else []), "observation_id", "FITS_filename", "MJD_UTC",
                     "rest_frequency_hz", "first_epoch", "last_epoch", "quantity", "polarization", "velocity_convention", "selection_rule",
                     "velocity_min_km_s", "velocity_max_km_s", "sampled_min_km_s", "sampled_max_km_s",
-                    "native_channel_count", "value_unit", "valid", "uncertainty", "uncertainty_model", operation))
+                    "native_channel_count", "coverage", "value_unit", "valid", "uncertainty", "uncertainty_model", "profile_status",
+                    "peak_flux", "rms", "noise_estimator", "profile_method", operation))
     for i, spectrum in enumerate(dataset._spectra[start:stop]):
         value = result["profile"][operation][i]
         iso = (spectrum.isotime,) if include_iso else ()
         table.writerow((*iso, result["observation_ids"][i], spectrum.fits_original_fname, float(result["mjd"][i]),
                         spectrum._rest_frequency_hz, start + 1, stop, operation, pol, "radio_LSRK_SALSA_RT4", "inclusive_native_centers", low, high,
                         float(result["velocity_start"][i]), float(result["velocity_end"][i]),
-                        int(result["channel_count"][i]), "km/s", int(isfinite(value)), "nan", "unavailable", float(value)))
+                        int(result["channel_count"][i]), result["coverage"][i], "km/s", int(isfinite(value)), "nan", "unavailable",
+                        result["profile_status"][i], float(result["profile"]["peak_flux"][i]),
+                        float(result["profile"]["noise"][i]), result["noise_estimator"], result["profile_method"], float(value)))
     return f"{prefix}_{suffix}.{extension}", output.getvalue()
 
 

@@ -36,7 +36,7 @@ cd rt4-online
 uv sync --locked --python 3.13
 ```
 
-The lock pins NCU-SALSA v0.4.4 at `53fd21143ddc7f586a82804366ae5ea1ea683a55`. The initial sync needs the dependencies or a populated cache. Reduced FITS viewing works offline. RAW reduction requires the [astronomy resources](docs/dachstud-pilot.md). The [S.T3 report](docs/salsa-0-3-0-integration.md) covers REST provenance, transition validation and compatibility checks. Individual observations can have different native grids. Operations sharing channels still require compatible grids.
+The lock pins NCU-SALSA v0.5.0 at `4417ed7c77b80c987002cd9e65f8da6b0fc64d6d`. The initial sync needs the dependencies or a populated cache. Reduced FITS viewing works offline. RAW reduction requires the [astronomy resources](docs/dachstud-pilot.md). The [S.T3 report](docs/salsa-0-3-0-integration.md) covers REST provenance, transition validation and compatibility checks. Individual observations can have different native grids. Operations sharing channels still require compatible grids.
 
 ## Start the integrated pilot
 
@@ -82,6 +82,13 @@ Select an observation with **Choose observation…**, the dynamic spectrum, or t
 Once the map loads, switching between I, V, LHC and RHC works locally. The first map includes both circular polarizations and may take longer to load. Stokes V uses (RHC − LHC) / 2.
 
 Choose **Add flux & profile curves…** in Dynamic Spectrum. Set the velocity window, inclusive epoch range and polarization, then choose any combination of integrated flux density (default), velocity centroid, FWHM and peak velocity. Each becomes a separate Light Curve trace. To reuse a physical interval, choose **Integrate velocity** and use **Add flux & profile curves…** in Diagnostics. Repeat for other windows. [Selection rules, numerical checks and examples](docs/rt4-050-051.md)
+
+For I, LHC and RHC a finite, strictly positive native peak must reach five times the
+RMS. At zero RMS a positive peak qualifies, while a maximum of zero in a
+negative spectrum gives `zero_signal`. Invalid noise gives `missing_rms`
+when signal samples exist. In the absence of finite samples, the status is
+`unavailable`. Signed Stokes V retains its own diagnostics. Keep the signed
+area and peak amplitude when using the exported profile status.
 
 For blended lines, centroid and width describe the observed profile within the window. The dominant peak can switch components. A missing half-height crossing leaves FWHM unavailable for that epoch. Select a trace in **Manage traces…** to analyze its period. Velocity diagnostics use unweighted GLS without calibration or error bars. Integrated flux retains propagated uncertainty and optional weighting.
 
@@ -147,20 +154,41 @@ uv run --locked python -m pytest -q
 node --test tests/*.test.cjs
 ```
 
-## Noise estimator
+## Native measurements and noise
 
-New dataset revisions use the pooled standard deviation. Choose **Historical
-RMS** in the upload form or send `noise_estimator=desktop_about_zero_n_minus_1_v1`
-in the multipart request to reproduce historical response and download values.
-The selected mode lasts for the dataset revision. API packets expose
-`noise_estimator`, `noise_region_policy` and `noise_window_reference`. SALSA FITS
-metadata and live nearest-velocity previews use `salsa_fits_edges_25_300_v1`.
-Desktop-compatible color, diagnostics and exports use
-`rt4svpp_native_noise_windows_v1` with their established native or common-width
-domain. Download responses identify the estimator and domain in
-`RT4-Noise-Estimator`, `RT4-Noise-Region-Policy` and
-`RT4-Noise-Window-Reference` headers. These headers preserve existing TXT, CSV
-and ZIP table layouts. Automated clients can persist them with a download.
+Use the locked [SALSA v0.5.0](https://github.com/dachshund-ncu/ncu-salsa-rt4/releases/tag/v0.5.0)
+dependency with Git LFS disabled for SALSA. Remove any development source
+override before syncing. Start a fresh viewer process and reload the original
+FITS selection when comparing measurements across versions.
+
+FITS ingestion zeros 24 channels on each edge. Channel ranges are one-based
+and inclusive. For 1205–1252 integration includes 48 centers. Physical
+intervals include native centers on each grid with explicit coverage. A
+singleton supports an arithmetic mean and retains the per-epoch RMS, while
+area and propagated error require at least two valid centers.
+
+New revisions use `mad3x5_pooled_within_region_std_v1`. Each polarization
+uses channels 26–300 and N−299 through N−25 at its own native width.
+Below 600 channels the default RMS is unavailable. Within each window,
+discard nonfinite samples and repeat the median and 1.482602218505602 × MAD
+calculation on survivors. Reject only deviations above 3σ. Stop at a stable
+mask or five passes. Pool the squared residuals about the two surviving
+regional means with total count minus two degrees of freedom. Empty regions
+or no degrees of freedom give NaN. Observation Properties and RMS CSV
+show clipping diagnostics. The upload form retains the old pooled and
+historical RMS choices. They reproduce the noise algorithms only.
+
+In I, LHC and RHC, a positive peak at or above 5 RMS passes the emission
+test. Stokes V retains signed diagnostics. With unavailable RMS or a flat
+zero signal, all three velocity diagnostics are unavailable. RT4B carries
+`profile_status`, `profile.peak_flux` and `profile.noise` alongside the
+three quantities in km/s. Profile tables include status, noise and the
+`profile_method` identifier. An emission peak below 5 RMS yields
+`below_5sigma`. A single channel can meet the test independently of FWHM,
+resolution or adjacent samples. Missing
+values break curves, remain in tables as nan and retain observation IDs.
+Periodograms use eligible measurements. Download headers identify the
+estimator, region policy and window reference.
 
 See the [changelog](CHANGELOG.md) for release history.
 

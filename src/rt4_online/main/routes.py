@@ -6,7 +6,7 @@ from time import monotonic
 
 from flask import Blueprint, abort, current_app, jsonify, redirect, render_template, request, session, url_for
 from werkzeug.exceptions import RequestEntityTooLarge
-from ncu_salsa_rt4.noise import POOLED_NOISE
+from ncu_salsa_rt4.noise import CLIPPED_NOISE
 
 from ..archive import (ApprovedDataset, ArchiveCollection, ArchiveConfigError, ArchiveMemberError,
                        catalogue_sources, collection_filters, select_archive)
@@ -47,7 +47,7 @@ def replace_revision(expected, dataset, *, flags=None, expected_entry=None):
     )
 
 
-def admit(expected, sources, noise_estimator=POOLED_NOISE, *, publish_guard=nullcontext):
+def admit(expected, sources, noise_estimator=CLIPPED_NOISE, *, publish_guard=nullcontext):
     with current_app.extensions["resources"].begin("load") as reservation:
         archive_source = sources if isinstance(sources, (ApprovedDataset, ArchiveCollection)) else None
         if archive_source:
@@ -169,7 +169,7 @@ def load_fits_file():
                     reservation.resize(memory=40 * size + 64 * 1024)
                 uploads, excluded = filter_uploads(uploads, flags[0] if flags else None)
                 reservation.materialized()
-                admit(expected, uploads, request.form.get("noise_estimator", POOLED_NOISE))
+                admit(expected, uploads, request.form.get("noise_estimator", CLIPPED_NOISE))
             finally:
                 spool = request.environ.pop("rt4.upload_spool", None)
                 if spool is not None:

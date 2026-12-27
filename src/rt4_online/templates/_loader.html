@@ -18,6 +18,7 @@
         <button id="choose-flags" type="button" class="control" hidden>Choose flag file…</button>
         <label for="noise-estimator">Noise estimator</label>
         <select id="noise-estimator" class="control" name="noise_estimator">
+            <option value="mad3x5_pooled_within_region_std_v1">3σ clipped pooled noise · native FITS windows</option>
             <option value="pooled_within_region_std_v1">Pooled standard deviation</option>
             <option value="desktop_about_zero_n_minus_1_v1">Historical RMS</option>
         </select>

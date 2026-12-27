@@ -15,7 +15,7 @@ from zipfile import ZipFile
 
 from astropy.io import fits
 from ncu_salsa_rt4 import FitsSpectrum
-from ncu_salsa_rt4.noise import POOLED_NOISE, desktop_noise
+from ncu_salsa_rt4.noise import CLIPPED_NOISE, fits_noise
 import numpy as np
 
 from browser_analysis import verify as compatible_analysis
@@ -438,7 +438,7 @@ def verify_velocity_average(browser, downloads, spectra, observation_ids):
                 samples = getattr(spectrum, field)
                 if len(selected):
                     mean = float(np.mean(samples[mask], dtype=np.float64))
-                    rms = desktop_noise(samples)
+                    rms = fits_noise(samples)
                     assert float(row[pol]) == mean and float(row[f"{pol}_rms"]) == rms
                     if pol == "I":
                         assert trace["y"][index] == mean and trace["rms"][index] == rms
@@ -504,7 +504,7 @@ def verify_clamped_pan(browser):
 def verify_native(browser, downloads, paths):
     upload(browser, paths)
     verify_clamped_pan(browser)
-    spectra = [FitsSpectrum(str(path), noise_estimator=POOLED_NOISE) for path in paths]
+    spectra = [FitsSpectrum(str(path), noise_estimator=CLIPPED_NOISE) for path in paths]
     timing = browser.js("""
         const p = document.getElementById('dynamic-spectrum-chart').scientificPlot;
         const {x, y} = p.frame;

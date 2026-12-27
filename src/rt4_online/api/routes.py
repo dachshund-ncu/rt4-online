@@ -478,7 +478,7 @@ def export_data(dataset_id, revision, kind):
             response = send_file(body, mimetype=mime, as_attachment=True, download_name=name, conditional=False)
             response.content_length = stream.getbuffer().nbytes
             response.headers["RT4-Dataset-Velocity-Axes"] = ",".join(axis_conventions(dataset._spectra))
-            noise_sizes = {len(entry) for entry in ids if len(entry) < 6} if kind == "physical-light" else None
+            noise_sizes = {len(entry) for entry in ids} if kind == "physical-light" else None
             if kind != "tsys" and (noise_sizes is None or noise_sizes):
                 common = kind in ("light", "spectrum-preview") or (
                     kind == "spectrum" and any(isinstance(entry, str) for entry in ids))
@@ -489,7 +489,8 @@ def export_data(dataset_id, revision, kind):
                 for header, key in (("RT4-Noise-Estimator", "noise_estimator"), ("RT4-Noise-Region-Policy", "noise_region_policy")):
                     response.headers[header] = ",".join(dict.fromkeys(policy[key] for policy in policies))
                 response.headers["RT4-Noise-Window-Reference"] = (
-                    "common_width,native_width" if common and native else policies[0]["noise_window_reference"])
+                    "common_width,native_width" if common and native and policies[0]["noise_window_reference"] == "common_width"
+                    else policies[0]["noise_window_reference"])
             return response
         except BaseException:
             body.close()

@@ -103,27 +103,27 @@ def test_integration_matches_salsa_and_uses_native_trapezoid_weights(tmp_path):
     dataset = manifest(client)
     cube = FitsCube(str(tmp_path), [], strict=True)
     cube.spectra = [FitsSpectrum(str(path)) for path in SAMPLES[1:4]]
-    for lower, upper in [(1, 2048), (1243, 1246), (1205, 1252)]:
+    for lower, upper in [(1, 2048), (1243, 1244), (1205, 1252)]:
         query = dict(bounds(dataset, 1, 3), lower=lower, upper=upper)
         with client.get(dataset["integration_url"], query_string=query) as response:
             packet = decode(response)
         result = packet["data"]
         assert packet["kind"] == "integrated"
-        assert result["sampled_channels"] == [lower + 1, upper - 1]
+        assert result["sampled_channels"] == [lower, upper]
         assert result["channel_bounds"] == [lower, upper]
         expected = cube.get_integrated_flux_density(lower, upper, df=True)
         np.testing.assert_array_equal(result["mjd"], expected["MJD"])
         for pol, field in SAMPLE_ARRAYS.items():
             np.testing.assert_array_equal(result["amplitude"][pol], expected[pol])
             for i, spectrum in enumerate(cube.spectra):
-                axis = spectrum.velocity_table[lower:upper - 1]
+                axis = spectrum.velocity_table[lower - 1:upper]
                 dx = np.diff(axis)
                 weights = (np.r_[0, dx] + np.r_[dx, 0]) / 2
                 assert result["velocity_start"][i] == axis[0]
                 assert result["velocity_end"][i] == axis[-1]
                 np.testing.assert_allclose(result["rms"][pol][i],
                                            spectral_rms(getattr(spectrum, field)) * np.sqrt(sum(weights ** 2)))
-    for lower, upper in [(0, 40), (10, 10), (40, 30), (10, 12), (10, 2049)]:
+    for lower, upper in [(0, 40), (40, 30), (10, 2049)]:
         query = dict(bounds(dataset, 0, 0), lower=lower, upper=upper)
         assert client.get(dataset["integration_url"], query_string=query).status_code == 400
 
@@ -191,16 +191,19 @@ def test_new_exports_retain_selection_values_and_desktop_layout():
     with ZipFile(BytesIO(diagnostics)) as archive:
         assert archive.namelist() == ["cepa_rms_vs_time_epochs_2_to_4.csv", "cepa_tsys_vs_time_epochs_2_to_4.csv"]
         rms, tsys = (archive.read(name).decode().splitlines() for name in archive.namelist())
-        assert rms[0] == "time_in_isoformat;MJD;RMS_I;RMS_V;RMS_LHC;RMS_RHC"
+        assert rms[0].startswith("time_in_isoformat;MJD;RMS_I;RMS_V;RMS_LHC;RMS_RHC;noise_estimator;")
+        record = dict(zip(rms[0].split(";"), rms[1].split(";"), strict=True))
+        assert record["I_1_first"] == "26" and record["I_2_last"] == "2023"
+        assert int(record["I_1_retained"]) + int(record["I_1_rejected"]) == 275
         assert tsys[0] == "time_in_isoformat;MJD;Tsys"
         assert len(rms) == len(tsys) == 4
         assert tsys[1].startswith(dataset["observations"][1]["utc"] + ";")
 
     integral = dict(span, lower=1205, upper=1252)
     name, text = download("integrated", [integral], "txt", True)
-    assert name.endswith("cepa_integrated_from_1206_to_1251_epochs_2_to_4.txt")
-    assert b"# SALSA exclusive channel bounds: 1205 to 1252\n" in text
-    assert b"# integrated from channel 1206 to 1251\n" in text
+    assert name.endswith("cepa_integrated_from_1205_to_1252_epochs_2_to_4.txt")
+    assert b"# SALSA inclusive channel bounds: 1205 to 1252\n" in text
+    assert b"# integrated from channel 1205 to 1252\n" in text
     _, csv = download("integrated", [integral], include_iso=True)
     with client.get(dataset["integration_url"], query_string=integral) as response:
         native = decode(response)["data"]

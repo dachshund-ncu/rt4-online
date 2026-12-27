@@ -11,7 +11,7 @@ from astropy.io import fits
 from astropy.time import Time
 import numpy as np
 from ncu_salsa_rt4 import FitsSpectrum
-from ncu_salsa_rt4.noise import LEGACY_DESKTOP_RMS, POOLED_NOISE
+from ncu_salsa_rt4.noise import LEGACY_DESKTOP_RMS, CLIPPED_NOISE
 import pytest
 
 from rt4_online import create_app
@@ -100,7 +100,7 @@ def test_science_matches_salsa_and_uses_explicit_units(app):
     url = dataset_url(client)
     dataset = client.get(url).json
     first = read_science(client, dataset["observations"][0]["spectrum_url"])
-    expected = FitsSpectrum(str(SAMPLES[0]), noise_estimator=POOLED_NOISE)
+    expected = FitsSpectrum(str(SAMPLES[0]), noise_estimator=CLIPPED_NOISE)
     assert first["dataset_id"] == dataset["dataset_id"]
     assert first["revision"] == dataset["revision"]
     assert first["amplitude"]["LHC"] == expected.lhc_tab.tolist()
@@ -156,12 +156,12 @@ def test_desktop_export_tables_keep_salsa_samples(app):
     row = lines[7 + channel - 1].split()
     assert row[:2] == [str(channel), f'{science["velocity"][channel - 1]:.7f}']
     assert row[2::2] == [f'{science["amplitude"][pol][channel - 1]:.7f}' for pol in ("I", "V", "LHC", "RHC")]
-    assert txt.headers["RT4-Noise-Estimator"] == POOLED_NOISE
-    assert txt.headers["RT4-Noise-Window-Reference"] == "common_width"
+    assert txt.headers["RT4-Noise-Estimator"] == CLIPPED_NOISE
+    assert txt.headers["RT4-Noise-Window-Reference"] == "native_width"
     for pol, error in zip(("I", "V", "LHC", "RHC"), row[3::2]):
         samples = np.asarray(science["amplitude"][pol], dtype=np.float64)
-        residual_variance = sum(np.var(window, ddof=1) for window in (samples[99:400], samples[1647:1948])) / 2
-        assert error == f"{np.sqrt(residual_variance):.7f}"
+        from ncu_salsa_rt4.noise import fits_noise
+        assert error == f"{fits_noise(samples):.7f}"
     assert lines[7].split()[2::2] == ["0.0000000"] * 4
 
     csv = download("spectrum", [item["id"]], "csv", separator=";")
@@ -249,20 +249,21 @@ def test_exports_match_phase_1e_bytes(app):
             "cepa_5934189_AVR_ascii.csv": "18a45129537ef111416a17af44404e8e0845498481ebf2dda580b2895613e59b",
         }),
     )
+    # RT4-063 restores channels 25 and N-24 in spectra even with legacy RMS.
     # RT4-054 updates light-curve timestamps. RT4-014 changes only
     # tables that serialize the velocity column or the velocity comment.
     policies = {item.get("input_axis", {}).get("convention") for item in dataset["observations"]}
     new_bytes = {
         "f43b0ea502564921eaa8acde6aa9782cb5d325100eb6b3b995e7f6398db544fc":
-            "661bd501c37ce7ad8e02fc4fe3b0f7837391ef710c1a53cbff84f353240e4eb6",
+            "221533c5629a52002affdedde4c25aa8fcbd62192a5abaa26de333414fc14149",
         "88b77a145524cdea835a3b3ee66dc06b849e0b6d1090e8cce35718ef590fe1bc":
-            "5c73a7e22bd15136e46c9c66851ef008a2b6a82859771fdb21a81e4f7afacc03",
+            "d0098a7fd519a0da8ef8ab697cb5e11bfffdd976ed2e9f18d1ab47aba6d18cf2",
         "53555fe4611bb4678bb077d989e52e3fe05b3d28c2f624f8e1fe06d09868caa9":
             "b3fa94f73c2ffefad9f8ffd7f3ea5bd72854bdad885a6facf02940e228c4495b",
         "64159fe83debc1447eba95aa8bf15d0fdddbb06528b2379796918c0428fcf5c5":
-            "d621ca74c713f91f6ee0b051638391ed3ad2c2d76c2a9020d45b96e0a76c16f3",
+            "344af66fc67a6f9ffa8a9cc94456404e6c07463ba40a39aacd0c2b40064d6167",
         "18a45129537ef111416a17af44404e8e0845498481ebf2dda580b2895613e59b":
-            "beba7d6088fce905a74f76c5cd0de5ff725216af7b2cc7cd319fca1cda39e7f2",
+            "d2dfebd12c3eb29b856da7b79424d86cedc24599998d71d79f5f87e32fd6857b",
     } if policies == {"rt4-full-band-v2"} else {}
     for kind, selection, extension, options, filename, digests in cases:
         with client.post(dataset["export_urls"][kind],

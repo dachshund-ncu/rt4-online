@@ -15,7 +15,7 @@ import ncu_salsa_rt4 as salsa
 from fitsio import FITS
 from ncu_salsa_rt4 import FitsCube, FitsLoadError, FitsSpectrum
 from ncu_salsa_rt4.noise import (
-    DESKTOP_WINDOW_POLICY, LEGACY_DESKTOP_RMS, LEGACY_SALSA_FITS_RMS, POOLED_NOISE,
+    CLIPPED_NOISE, DESKTOP_WINDOW_POLICY, LEGACY_DESKTOP_RMS, LEGACY_SALSA_FITS_RMS, POOLED_NOISE,
     SALSA_FITS_POLICY, desktop_noise,
 )
 
@@ -50,7 +50,7 @@ class Dataset:
     observation_ids: tuple[str, ...]
     _spectra: tuple[FitsSpectrum, ...]
     export_source_label: str
-    noise_estimator: str = POOLED_NOISE
+    noise_estimator: str = CLIPPED_NOISE
     archive_transition: str | None = None
     registry: Registry | None = field(default_factory=local_registry, repr=False)
     _resolutions: dict = field(init=False, repr=False, compare=False)
@@ -100,6 +100,10 @@ class Dataset:
         return decision
 
     def noise_provenance(self, *, salsa=False, common_width=False):
+        if self.noise_estimator == CLIPPED_NOISE:
+            return {"noise_estimator": CLIPPED_NOISE, "noise_region_policy": SALSA_FITS_POLICY,
+                    "noise_window_reference": "native_width",
+                    "rms_method": "Pooled noise after regional 3σ median/MAD clipping (up to 5 passes), native FITS windows"}
         estimator, policy = (self.noise_estimator, DESKTOP_WINDOW_POLICY)
         if salsa:
             estimator = POOLED_NOISE if estimator == POOLED_NOISE else LEGACY_SALSA_FITS_RMS
@@ -113,6 +117,9 @@ class Dataset:
                 "rms_method": f"{label}, {domain}"}
 
     def desktop_noise(self, spectrum, field, *, common_width=False):
+        if self.noise_estimator == CLIPPED_NOISE:
+            return getattr(spectrum, {"i_tab": "rmsIhc", "v_tab": "rmsVhc",
+                                      "lhc_tab": "rmsLhc", "rhc_tab": "rmsRhc"}[field])
         samples = getattr(spectrum, field)
         width = self.common_channel_count if common_width else len(samples)
         key = (spectrum, field, width)
@@ -264,10 +271,10 @@ def original_properties(path, headers=None):
 
 
 def load_dataset(sources, *, max_files=None, max_bytes=None, max_samples=None, reservation=None,
-                 noise_estimator=POOLED_NOISE):
+                 noise_estimator=CLIPPED_NOISE):
     """Eagerly read paths or named uploads without retaining input handles."""
-    if noise_estimator not in (POOLED_NOISE, LEGACY_DESKTOP_RMS):
-        raise ViewerError("invalid_noise_estimator", "Choose pooled noise or the historical viewer estimates.", 400)
+    if noise_estimator not in (CLIPPED_NOISE, POOLED_NOISE, LEGACY_DESKTOP_RMS):
+        raise ViewerError("invalid_noise_estimator", "Choose clipped, pooled noise or the historical viewer estimates.", 400)
     if not sources:
         raise ViewerError("no_files", "Choose one or more reduced RT4 FITS files.", 400)
     if max_files is not None and len(sources) > max_files:
@@ -321,7 +328,7 @@ def _legacy_decode(path, estimator, admit):
 
 
 def _decode_dataset(sources, sizes, max_samples, reservation, directory, noise_estimator, pending=0):
-    salsa_estimator = POOLED_NOISE if noise_estimator == POOLED_NOISE else LEGACY_SALSA_FITS_RMS
+    salsa_estimator = LEGACY_SALSA_FITS_RMS if noise_estimator == LEGACY_DESKTOP_RMS else noise_estimator
     total_samples = 0
     spectra = []
     transitions = set()
@@ -332,6 +339,8 @@ def _decode_dataset(sources, sizes, max_samples, reservation, directory, noise_e
     if FitsSpectrumBatch is not None and not any(isinstance(s, ArchiveMember) for s in sources):
         if reservation is not None or all(isinstance(s, Path) for s in sources):
             batch = FitsSpectrumBatch(noise_estimator=salsa_estimator)
+
+    noise_workspace = batch.noise_workspace_bytes(len(sources)) if batch and reservation is not None else 0
 
     def check_samples(count):
         if max_samples is not None and total_samples + count > max_samples:
@@ -360,7 +369,7 @@ def _decode_dataset(sources, sizes, max_samples, reservation, directory, noise_e
                     def admit(rows, fields):
                         check_samples(rows)
                         allocation = max(decoded * 4, rows * (2 * fields + 96))
-                        reservation.resize(memory=pending + allocation + 256 * 1024)
+                        reservation.resize(memory=pending + allocation + 256 * 1024 + noise_workspace)
 
                     if reservation is not None:
                         reservation.resize(memory=pending + decoded * 4 + 256 * 1024)
@@ -421,7 +430,11 @@ def _decode_dataset(sources, sizes, max_samples, reservation, directory, noise_e
             transitions.add(None)
     if batch is not None:
         try:
+            if noise_workspace:
+                reservation.resize(memory=pending + 256 * 1024 + noise_workspace)
             spectra = batch.finish()
+            if noise_workspace:
+                reservation.resize(memory=pending + 256 * 1024)
         except FitsLoadError as exc:
             raise _invalid_spectrum(exc, exc.filename) from None
         for spectrum, fields in zip(spectra, properties, strict=True):

@@ -107,8 +107,8 @@ def verify(browser, url, screenshots, downloads, ratio=None):
             title:plot.frame.labels.y.title, selected:chart.selection.channel};
     """)
     assert integrated["points"] == 2 and integrated["selected"] == 1252, integrated
-    assert "Bounds 1238–1253 (exclusive)" in integrated["range"], integrated
-    assert "Sampled channels 1239–1252" in integrated["range"], integrated
+    assert "Bounds 1238–1253 (inclusive)" in integrated["range"], integrated
+    assert "Sampled channels 1238–1253" in integrated["range"], integrated
     assert integrated["title"].endswith("× km/s)") and all(value > 0 for value in integrated["error"]), integrated
     assert all(np.isfinite(integrated["values"]))
     browser.click("#connect-diagnostics")
@@ -116,8 +116,8 @@ def verify(browser, url, screenshots, downloads, ratio=None):
     if screenshots:
         browser.screenshot(screenshots / "integrated-light-curve.png")
     file = download(browser, downloads, "integrated", "txt", include_iso=True)
-    assert file.name == "cepa_integrated_from_1239_to_1252_epochs_2_to_3.txt"
-    assert "# SALSA exclusive channel bounds: 1238 to 1253\n" in file.read_text()
+    assert file.name == "cepa_integrated_from_1238_to_1253_epochs_2_to_3.txt"
+    assert "# SALSA inclusive channel bounds: 1238 to 1253\n" in file.read_text()
     print("Firefox passed explicit integration bounds, integrated samples, uncertainty and connected points.")
     if ratio is not None:
         assert browser.js("return devicePixelRatio") == ratio
@@ -167,7 +167,7 @@ def verify_late_integration(browser):
     current = """
         const plot = document.querySelector('#diagnostic-integrated-chart').scientificPlot;
         const range = document.querySelector('#integration-range').textContent;
-        return plot?.traces[0]?.y.length === 5 && range.includes('Bounds 1–2048 (exclusive)');
+        return plot?.traces[0]?.y.length === 5 && range.includes('Bounds 1–2048 (inclusive)');
     """
     browser.until(current, "The newer full-range integration did not render")
     browser.js("window.releaseIntegration()")
