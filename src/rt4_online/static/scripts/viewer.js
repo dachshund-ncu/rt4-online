@@ -1518,6 +1518,7 @@ async function startViewer(url, previous = null) {
         for (const key of Object.keys(workspaces)) renderWorkspace(key);
         for (const key of Object.keys(plots)) setPlotControls(key, false);
         reset.disabled = true;
+        byId("mixed-rest").hidden = true;
         byId("dataset-status").textContent = "Updating observations…";
     }
     try {
@@ -1541,6 +1542,23 @@ async function startViewer(url, previous = null) {
         summary.textContent = `${observations.length} observation${observations.length === 1 ? "" : "s"}`;
         byId("observation-series").textContent = `${source} · ${start === end ? start : `${start} – ${end}`}` +
             ` · Amplitude units: ${state.dataset.unit_distribution}`;
+        const notice = byId("mixed-rest");
+        const line = observations[0].identified_transition;
+        const frequencies = new Set(observations.map(item => item.rest_frequency_hz));
+        if (frequencies.size > 1 && line && observations.every(item => item.identified_transition === line)) {
+            let low = Infinity, high = 0;
+            for (const hz of frequencies) {
+                low = Math.min(low, hz);
+                high = Math.max(high, hz);
+            }
+            const delta = high - low;
+            const scale = 299792458 * delta / high;
+            notice.textContent = `${line} · ${frequencies.size} REST values · Δ${Number(delta.toPrecision(8))} Hz` +
+                ` (~${scale.toFixed(2)} m/s equivalent) · Native grids preserved`;
+            notice.hidden = false;
+        } else {
+            notice.hidden = true;
+        }
         state.polarization = byId("polarization").value;
         on(byId("polarization"), "change", event => {
             state.polarization = event.target.value;

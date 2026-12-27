@@ -12,14 +12,27 @@ import sys
 from types import MappingProxyType
 from typing import Mapping
 
+from ncu_salsa_rt4.fits_spectrum import REST_TOLERANCE_HZ
+from ncu_salsa_rt4.transitions import load_transition_registry
 import yaml
 
 from .archive import ArchiveConfigError
 
 
+REST_KEYS = ("FREQ", "RESTFRQ", "RESTFREQ", "FREQ1", "FREQ2")
+REFERENCE = load_transition_registry()
 IDENTIFICATION_POLICY = "fits-rest-frequency-v1"
 METHOD = "FITS rest frequency"
 MOLECULE_MISMATCH = "Historical MOLECULE declaration differs"
+
+
+def rest_conflicts(header, hdu, hz):
+    """Compare cards within one product, independently of any transition window."""
+    for key in REST_KEYS:
+        if key in header:
+            value = header[key]
+            if type(value) not in (int, float) or not 0 < value <= sys.float_info.max or abs(value - hz) > REST_TOLERANCE_HZ:
+                yield f"HDU {hdu} {key} disagrees with RT4 FREQ"
 
 
 class RegistryError(ArchiveConfigError):
@@ -85,7 +98,9 @@ class Registry:
 
     def resolve(self, header, band=None):
         """Identify by effective Hz only. Check polarization restrictions and location afterwards."""
-        hz = header.get("FREQ")
+        return self.resolve_frequency(header.get("FREQ"), "FREQ1" in header or "FREQ2" in header, band)
+
+    def resolve_frequency(self, hz, polarization_cards, band=None):
         if type(hz) not in (int, float) or not 0 < hz <= sys.float_info.max:
             return Resolution(None, ("HDU 1 FREQ must be finite and positive in Hz.",))
         matches = [name for name, line in self.lines.items() if line.matches(hz)]
@@ -102,7 +117,7 @@ class Registry:
         name, = matches
         rule = self.lines[name]
         issues = []
-        if hz in rule.legacy_frequencies and ("FREQ1" in header or "FREQ2" in header):
+        if hz in rule.legacy_frequencies and polarization_cards:
             issues.append(f"Unsupported legacy FREQ {hz} Hz with polarization rest cards for {name}.")
         if band is not None and band != rule.sub_cat:
             issues.append(f"Incorrect archive subdirectory {band} for {name}. Expected {rule.sub_cat}.")

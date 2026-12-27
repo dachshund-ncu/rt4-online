@@ -266,7 +266,7 @@ def test_bulk_checks_native_series_before_replacement(ready):
 
 
 @pytest.mark.parametrize(("cards", "kind"), [
-    ({"MOLECULE": "another transition"}, "transition_mismatch"),
+    ({"FREQ": 12178595000, "RESTFRQ": 12178595000}, "transition_mismatch"),
     ({"SPECSYS": "BARYCENT"}, "velocity_frame_mismatch"),
     ({"HIERARCH GRIDMATCH": False}, "incompatible_grid"),
 ])

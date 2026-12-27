@@ -165,7 +165,7 @@ def browse(browser, entry, cep, log, screenshots=None):
     print("Catalogue browsing: zero FITS opens, zero sidecar opens and zero revision changes.", flush=True)
 
 
-def open_selected(browser, entry, log, *, integrated=False, rest_conflict=False):
+def open_selected(browser, entry, log, *, integrated=False):
     before = log.read_text()
     browser.js("""
         const posts = [];
@@ -188,12 +188,8 @@ def open_selected(browser, entry, log, *, integrated=False, rest_conflict=False)
     if integrated:
         browser.until("return location.hash === '#viewer'", "The viewer tab did not open")
         switch_frame(browser, "viewer")
-    if rest_conflict:
-        browser.until("return document.querySelector('#dynamic-status')?.textContent.includes('compatible FITS rest')",
-                      "Missing REST conflict")
-    else:
-        wait_for(lambda: browser.js("if (!['/', '/viewer'].includes(location.pathname)) return false;" + PLOTS_READY),
-                 "Archive dataset did not render", timeout=90)
+    wait_for(lambda: browser.js("if (!['/', '/viewer'].includes(location.pathname)) return false;" + PLOTS_READY),
+             "Archive dataset did not render", timeout=90)
     assert browser.js("return JSON.parse(sessionStorage.getItem('archive-posts'))") == [
         ["/archive/open", True, ["csrf", "dataset_id", "revision"], entry["dataset_id"]]]
     assert not browser.js("return sessionStorage.getItem('archive-xhr')")
@@ -651,7 +647,10 @@ def all_live_datasets(browser, args, log):
         assert summary()[:4] == ["188.946+0.886", "MX", "M", "s252"]
         browser.click("#band-X")
         assert summary()[2:4] == ["X", "s252"]
-        assert "Historical MOLECULE" in browser.js("return document.querySelector('#archive article:not([hidden])').innerText")
+        entry = json.loads(generation.read(f"datasets/{summary()[4]}.json"))
+        mismatch = any(r["header"]["MOLECULE"] != entry["transition"] for r in entry["observations"])
+        assert mismatch == ("Historical MOLECULE" in browser.js(
+            "return document.querySelector('#archive article:not([hidden])').innerText"))
         search("27.365-0.166")
         assert browser.js("return document.querySelector('#archive-dataset').parentNode.hidden")
         assert browser.js("return !document.querySelector('#archive-union').hidden")
@@ -682,18 +681,30 @@ def all_live_datasets(browser, args, log):
                 browser.click("#band-M")
                 if "cepa_l" in keys:
                     choose_alias("cepa")
-            elif label in ("g27p365", "g27p36", *recovered):
-                search(label)
-                choose_alias(label)
             else:
                 search(label)
+                if browser.js("return !document.querySelector('#archive-union').hidden"):
+                    choose_alias(label)
             assert summary()[3:] == [label, keys[label]]
             assert log.read_text() == before
             entry = json.loads(generation.read(f"datasets/{keys[label]}.json"))
             mixed = label == "xcepa"
-            open_selected(browser, entry, log, integrated=True, rest_conflict=mixed)
+            open_selected(browser, entry, log, integrated=True)
             check_archived_flags(browser, entry, args.live_root or args.root)
             if mixed:
+                assert browser.js("return document.querySelector('#mixed-rest').innerText.includes('Δ270 Hz')")
+                assert browser.js("return document.querySelector('#dynamic-spectrum-chart').scientificPlot.rows.length") == (
+                    entry["observation_count"] - listing[keys[label]]["excluded_count"])
+                browser.click("#open-velocity-integral")
+                browser.js("""
+                    const f = document.getElementById("velocity-average-form");
+                    f.elements.lower.value = -8;
+                    f.elements.upper.value = 3;
+                    for (const q of f.elements.quantity) q.checked = true;
+                    f.requestSubmit();
+                """)
+                browser.until("return document.querySelector('#light-workspace-tools [data-count]').textContent === '4 curves'",
+                              "Mixed X integral and profile curves did not arrive")
                 browser.click("#open-archive-flags")
                 browser.until("return document.querySelectorAll('#archive-flags label').length > 0", "Missing flags")
                 browser.js("""
@@ -703,13 +714,15 @@ def all_live_datasets(browser, args, log):
                     }
                 """)
                 browser.click("#archive-flags button[type=submit]")
+                browser.until("return document.querySelector('#mixed-rest').hidden", "REST notice did not clear")
                 browser.until(PLOTS_READY, "Historical X-band subset did not render")
                 assert browser.js("return document.querySelector('#observation-options').length") == 133
                 browser.click("#open-properties")
                 text = browser.js("return document.querySelector('#header-table-container').innerText")
-                for value in ("CH3OH 12178", "CH3OH 6668", "12178594730 Hz", "FITS rest frequency",
-                              "Historical MOLECULE declaration differs"):
+                original = entry["observations"][0]["header"]["MOLECULE"]
+                for value in ("CH3OH 12178", original, "12178594730 Hz", "FITS rest frequency"):
                     assert value in text, value
+                assert ("Historical MOLECULE declaration differs" in text) == (original != entry["transition"])
                 browser.key("Escape")
             assert browser.js("return document.querySelector('#spectrum-chart').scientificPlot.frame.colors.surface === '#fff'")
             if label in recovered:
@@ -758,8 +771,8 @@ def all_live_datasets(browser, args, log):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
-    parser.add_argument("--manifest", type=Path, required=True)
-    parser.add_argument("--approvals", type=Path, required=True)
+    parser.add_argument("--manifest", type=Path)
+    parser.add_argument("--approvals", type=Path)
     parser.add_argument("--live-root", type=Path, help="Separate read-only root for the optional live index")
     parser.add_argument("--live-index", type=Path, help="Also test --archive-enable-all with the full local index")
     parser.add_argument("--raw", type=Path, help="Frequency-switch RAW fixture for SSDDR navigation and standalone tests")
@@ -768,6 +781,8 @@ def main():
     parser.add_argument("--firefox", default="firefox")
     parser.add_argument("--launcher", type=Path, default=Path(sys.executable).with_name("rt4fv"))
     args = parser.parse_args()
+    if not (args.manifest and args.approvals) and not (args.live_index and not args.manifest and not args.approvals):
+        parser.error("Provide --manifest and --approvals, or --live-index for the live catalogue alone")
     if args.screenshots:
         args.screenshots.mkdir(parents=True, exist_ok=True)
     browser_port = free_port()
@@ -806,7 +821,7 @@ user_pref("network.trr.mode", 5);
                 missing = directory / "empty-root"
                 missing.mkdir()
                 pilot = ["--archive-manifest", str(args.manifest.absolute()),
-                         "--archive-approvals", str(args.approvals.absolute())]
+                         "--archive-approvals", str(args.approvals.absolute())] if args.manifest else []
                 pattern = str(SAMPLES[0].parent / "*.fits")
                 root = directory / "live"
                 band = root / "109.871+2.114" / "m_band"
@@ -826,6 +841,8 @@ user_pref("network.trr.mode", 5);
                     ("failure", ["--archive-root", str(missing), *pilot, pattern]),
                     ("upload", []), ("glob", [pattern]),
                 ]
+                if not pilot:
+                    cases = []
                 if args.live_index:
                     cases.insert(0, ("all", ["--archive-root", (args.live_root or args.root).absolute(), "--archive-index",
                                              args.live_index.absolute(), "--archive-enable-all", "--integrated"]))

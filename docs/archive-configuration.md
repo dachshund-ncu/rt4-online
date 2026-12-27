@@ -38,7 +38,7 @@ Before enabling, check free space and backup policy for the private state direct
 
 ## Transition registry
 
-[configs/transitions.yaml](../configs/transitions.yaml) is the single source for the default registry. A source checkout and an editable installation read it from the checkout. The wheel build includes that file as `rt4_online/configs/transitions.yaml`. The initializer, refresh command and direct viewer resolve it independently of the caller's working directory. Standalone viewer and reducer startup do not depend on reading it.
+[configs/transitions.yaml](../configs/transitions.yaml) is the single source for the default registry. A source checkout and an editable installation read it from the checkout. The wheel build includes that file as `rt4_online/configs/transitions.yaml`. The initializer, refresh command and direct viewer resolve it independently of the caller's working directory. Standalone viewer startup and individual spectra remain available if the registry is invalid. Joint analyses require a valid registry.
 
 For a separate deployment copy, such as a wheel installation with local rules, set the optional environment variable `RT4_ARCHIVE_TRANSITIONS_FILE` to its absolute path for **every** launcher and refresh process. This variable is environment-only. No registry setting is needed in `archive.conf`. Use the same path for the lifetime of the process. Changing its contents takes effect on refresh.
 
@@ -93,6 +93,12 @@ The following historical example demonstrates the optional lists for an operator
 ```
 
 Only this example excludes intermediate settings and limits the higher value to observations without polarization rest cards.
+
+## Joint analysis in RT4SV++ Online
+
+For [mixed REST observations](rt4svpp-online-native-grids.md#mixed-rest-frequencies), keep the stored frequencies and check that each effective Hz value resolves uniquely to the same canonical label in the active YAML and the pinned SALSA identification registry. An alternative label, a gap, a disabled setting or a collision can prevent joint analysis. Review the diagnostic in Observation Properties. Keep the per-product REST and polarization checks enabled. The standard windows already cover both historical methanol settings in each band.
+
+Live archive members use their verified index generation. Local files and inputs without a verified generation use a snapshot of the viewer's configured registry at load time. Session flag edits keep that snapshot. After changing YAML, refresh the archive and reopen the observations. No reindexing or FITS rewrite is needed just to install RT4-060. The viewer performs no RAW correction. SALSA still enforces the shared-channel contract for dense matrices, mean spectra and reference channels. For three or more observations the viewer also checks the full REST and channel-center spans against the same tolerances, so a middle reference cannot hide incompatible endpoints.
 
 ## Adding a transition
 

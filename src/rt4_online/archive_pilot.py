@@ -20,16 +20,14 @@ from zlib import error as ZlibError
 import numpy as np
 from fitsio import FITS
 from ncu_salsa_rt4 import FitsLoadError, FitsSpectrum
-from ncu_salsa_rt4.fits_spectrum import REST_TOLERANCE_HZ
 
 from .archive import FILENAME_MISMATCH, FLAG_FILENAME
 from .datasets import ViewerError
-from .transitions import IDENTIFICATION_POLICY, load_registry
+from .transitions import IDENTIFICATION_POLICY, REST_KEYS, load_registry, rest_conflicts
 from .flags import FITS_NAME, MAX_FLAG_BYTES, exclusions
 
 
 NAME = re.compile(r"([^_]+)_(?:[0-9]{6,8}(?:_AVR)?|[0-9]{5}noedt)\.fits", re.IGNORECASE)
-REST_KEYS = ("FREQ", "RESTFRQ", "RESTFREQ", "FREQ1", "FREQ2")
 CARDS = (*REST_KEYS, "OBJECT", "MOLECULE", "DATE-OBS", "TIME", "TIMESYS", "MJD-OBS",
          "SRC_RA", "SRC_DEC", "EQUINOX", "AZ", "Z", "FRQ_MID", "FRQ_RANG")
 PROVENANCE = {
@@ -181,10 +179,7 @@ def header_issues(cards, primary, metadata, prefix):
     for issue in metadata.polarization_grid_mismatches:
         yield f"Polarization grid conflict ({issue})"
     for hdu, header in enumerate((primary, cards)):
-        for key in REST_KEYS:
-            if key in header and (not numeric(header[key]) or header[key] <= 0
-                                  or abs(header[key] - hz) > REST_TOLERANCE_HZ):
-                yield f"HDU {hdu} {key} disagrees with RT4 FREQ"
+        yield from rest_conflicts(header, hdu, hz)
         for key in ("OBJECT", "DATE-OBS", "MOLECULE"):
             if key in header and header[key] != cards[key]:
                 yield f"HDU {hdu} {key} disagrees with HDU 1"

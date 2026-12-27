@@ -20,7 +20,8 @@ from ncu_salsa_rt4.noise import (
 )
 
 from .archive import ArchiveMember, ArchiveMemberError, FILENAME_MISMATCH
-from .transitions import MOLECULE_MISMATCH
+from .transitions import (MOLECULE_MISMATCH, REFERENCE, Registry, RegistryError, Resolution,
+                          load_registry, rest_conflicts)
 
 # Keep the locked SALSA release usable until the batch API ships.
 FitsSpectrumBatch = getattr(salsa, "FitsSpectrumBatch", None)
@@ -35,6 +36,14 @@ class ViewerError(ValueError):
         self.status = status
 
 
+def local_registry():
+    try:
+        return load_registry()
+    except RegistryError:
+        # Keep individual spectra inspectable. Joint operations fail closed.
+        return None
+
+
 @dataclass(frozen=True)
 class Dataset:
     id: str
@@ -43,6 +52,8 @@ class Dataset:
     export_source_label: str
     noise_estimator: str = POOLED_NOISE
     archive_transition: str | None = None
+    registry: Registry | None = field(default_factory=local_registry, repr=False)
+    _resolutions: dict = field(init=False, repr=False, compare=False)
     _desktop_noise_cache: dict = field(default_factory=dict, init=False, repr=False, compare=False)
 
     common_channel_count: int = field(init=False)
@@ -56,6 +67,37 @@ class Dataset:
         object.__setattr__(self, "max_channel_count", max(widths))
         object.__setattr__(self, "sample_count", sum(widths))
         object.__setattr__(self, "_index", dict(zip(self.observation_ids, range(len(widths)))))
+
+        # Flag edits retain this immutable policy. Archive members already carry
+        # the verified decision of their index generation, even after a refresh.
+        settings = {(s._rest_frequency_hz, s._has_polarization_rest) for s in self._spectra}
+        decisions = {key: self._resolve(*key) for key in settings}
+        object.__setattr__(self, "_resolutions", {
+            s: (s._rest_frequency_hz, decisions[s._rest_frequency_hz, s._has_polarization_rest])
+            for s in self._spectra
+        })
+
+    def _resolve(self, hz, explicit):
+        if self.archive_transition is not None:
+            decision = Resolution(self.archive_transition)
+        elif self.registry is None:
+            return Resolution(None, ("Cannot identify the transition. Check transitions.yaml and reopen the files.",))
+        else:
+            decision = self.registry.resolve_frequency(hz, explicit)
+            if decision.issues:
+                return decision
+        line = REFERENCE.identify(hz).transition
+        if not line or line.fits_label != decision.transition:
+            return Resolution(None, (f"Archive and SALSA cannot confirm the same transition at {hz} Hz.",))
+        return decision
+
+    def resolution(self, spectrum):
+        hz, decision = self._resolutions[spectrum]
+        if hz != spectrum._rest_frequency_hz:
+            raise ViewerError("transition_mismatch", "FITS rest frequencies changed after admission. Reload the dataset.")
+        if conflict := getattr(spectrum, "viewer_properties", {}).get("REST conflict"):
+            return Resolution(None, (conflict,))
+        return decision
 
     def noise_provenance(self, *, salsa=False, common_width=False):
         estimator, policy = (self.noise_estimator, DESKTOP_WINDOW_POLICY)
@@ -207,6 +249,16 @@ def original_properties(path, headers=None):
             if key in header:
                 unit = " (Hz)" if name in ("LO1RAW", "LO1EFF", "BBCFR", "FVIDEO") else ""
                 properties[key + unit] = str(header[key])
+    conflicts = []
+    for hdu, cards in enumerate(headers):
+        if ("FREQ1" in cards) != ("FREQ2" in cards):
+            conflicts.append(f"Incomplete HDU {hdu} FREQ1/FREQ2 pair")
+        conflicts.extend(rest_conflicts(cards, hdu, header["FREQ"]))
+        for key in ("RESTFRQ", "RESTFREQ"):
+            if key in cards:
+                properties[f"HDU {hdu} {key} (Hz)"] = str(cards[key])
+    if conflicts:
+        properties["REST conflict"] = " · ".join(conflicts)
     properties.update(rest_properties(header))
     return properties
 
@@ -291,7 +343,13 @@ def _decode_dataset(sources, sizes, max_samples, reservation, directory, noise_e
         name = filename if isinstance(source, ArchiveMember) else PureWindowsPath(filename).name
         try:
             if reservation is None and not local:
-                spectrum = FitsSpectrum(source, noise_estimator=salsa_estimator)
+                # Give programmatic uploads the same two-HDU checks as local files.
+                with TemporaryDirectory() as scratch:
+                    path = Path(scratch) / "spectrum.fits"
+                    source.stream.seek(0)
+                    with path.open("wb") as target:
+                        copyfileobj(source.stream, target)
+                    spectrum = _legacy_decode(path, salsa_estimator, None)
             else:
                 if reservation is None:
                     staged = nullcontext((source, size))
@@ -379,4 +437,5 @@ def _decode_dataset(sources, sizes, max_samples, reservation, directory, noise_e
         raise ViewerError("transition_mismatch", "Select one archive transition and registry generation.")
     verified = transitions.pop()
     return Dataset(uuid4().hex, tuple(uuid4().hex for _ in spectra), tuple(spectra), export_source_label,
-                   noise_estimator, archive_transition=verified[0] if verified else None)
+                   noise_estimator, archive_transition=verified[0] if verified else None,
+                   registry=None if verified else local_registry())

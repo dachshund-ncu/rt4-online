@@ -209,7 +209,7 @@ def integrated_table(dataset, start, stop, lower, upper, extension, separator, i
 def physical_table(dataset, start, stop, result, extension, separator, include_iso):
     integrated = "integrated_unit" in result
     averaged = "rms_scope" in result
-    labels = ["observation_id", "FITS_filename", "MJD_UTC", "velocity_convention", "selection_rule", "value_unit",
+    labels = ["observation_id", "FITS_filename", "MJD_UTC", "rest_frequency_hz", "velocity_convention", "selection_rule", "value_unit",
               "noise_estimator", "noise_region_policy", "rms_scope" if averaged else "uncertainty_propagation"]
     if integrated or averaged:
         labels.extend(("velocity_min_km_s", "velocity_max_km_s", "sampled_min_km_s", "sampled_max_km_s",
@@ -261,7 +261,7 @@ def physical_table(dataset, start, stop, result, extension, separator, include_i
             unit = "undeclared_amplitude_unit*km/s" if unit == "undeclared" else f"{unit} km/s"
         values = (value for pol in POLARIZATIONS for value in (result["amplitude"][pol][row], result["rms"][pol][row]))
         table.writerow(map(exact, (*iso, result["observation_ids"][row], spectrum.fits_original_fname, result["mjd"][row],
-                                   convention, rule, unit, result["noise_estimator"], result["noise_region_policy"],
+                                   spectrum._rest_frequency_hz, convention, rule, unit, result["noise_estimator"], result["noise_region_policy"],
                                    propagation, *native, *values)))
     prefix = filename_label(dataset.export_source_label.replace(" ", ""))
     return f"{prefix}_{suffix}.{extension}", output.getvalue()
@@ -305,14 +305,14 @@ def profile_table(dataset, start, stop, result, operation, extension, separator,
     if extension == "txt":
         output.write("# Desktop featureDiagnostics on inclusive native channel centers. nan marks unavailable values.\n# ")
     table.writerow((*(["time_in_isoformat"] if include_iso else []), "observation_id", "FITS_filename", "MJD_UTC",
-                    "first_epoch", "last_epoch", "quantity", "polarization", "velocity_convention", "selection_rule",
+                    "rest_frequency_hz", "first_epoch", "last_epoch", "quantity", "polarization", "velocity_convention", "selection_rule",
                     "velocity_min_km_s", "velocity_max_km_s", "sampled_min_km_s", "sampled_max_km_s",
                     "native_channel_count", "value_unit", "valid", "uncertainty", "uncertainty_model", operation))
     for i, spectrum in enumerate(dataset._spectra[start:stop]):
         value = result["profile"][operation][i]
         iso = (spectrum.isotime,) if include_iso else ()
         table.writerow((*iso, result["observation_ids"][i], spectrum.fits_original_fname, float(result["mjd"][i]),
-                        start + 1, stop, operation, pol, "radio_LSRK_SALSA_RT4", "inclusive_native_centers", low, high,
+                        spectrum._rest_frequency_hz, start + 1, stop, operation, pol, "radio_LSRK_SALSA_RT4", "inclusive_native_centers", low, high,
                         float(result["velocity_start"][i]), float(result["velocity_end"][i]),
                         int(result["channel_count"][i]), "km/s", int(isfinite(value)), "nan", "unavailable", float(value)))
     return f"{prefix}_{suffix}.{extension}", output.getvalue()

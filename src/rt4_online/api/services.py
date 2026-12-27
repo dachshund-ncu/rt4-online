@@ -5,10 +5,11 @@ from math import isfinite
 
 from ncu_salsa_rt4 import SpectralGridError
 from ncu_salsa_rt4.fits_cube import LEGACY_REST_TOLERANCE_HZ
-from ncu_salsa_rt4.fits_spectrum import REST_TOLERANCE_HZ
+from ncu_salsa_rt4.fits_spectrum import REST_TOLERANCE_HZ, VELOCITY_TOLERANCE_KMS
 import numpy as np
 
 from ..datasets import ViewerError
+from ..transitions import IDENTIFICATION_POLICY, METHOD, MOLECULE_MISMATCH
 from .units import series_units, unit_contract, unit_properties, unit_warnings
 
 POLARIZATIONS = ("I", "V", "LHC", "RHC")
@@ -43,8 +44,10 @@ def observation(dataset, observation_id):
         item["input_axis"] = asdict(spectrum.input_axis)
         if spectrum.axis_warning:
             item["axis_warning"] = spectrum.axis_warning
-    if dataset.archive_transition is not None:
-        item.update(identified_transition=dataset.archive_transition, rest_frequency_hz=spectrum._rest_frequency_hz)
+    decision = dataset.resolution(spectrum)
+    item["rest_frequency_hz"] = spectrum._rest_frequency_hz
+    if not decision.issues and not spectrum._polarization_grid_mismatches:
+        item["identified_transition"] = decision.transition
     return item
 
 
@@ -52,6 +55,14 @@ def spectrum_data(dataset, observation_id):
     spectrum = dataset.spectrum(observation_id)
     axis = getattr(spectrum, "input_axis", None)
     properties = {"Velocity axis": axis.convention} if axis else {}
+    decision = dataset.resolution(spectrum)
+    if decision.issues:
+        properties["Transition warning"] = " ".join(decision.issues)
+    elif dataset.archive_transition is None:
+        properties.update({"Identified transition": decision.transition, "Identification": METHOD,
+                           "Identification policy": IDENTIFICATION_POLICY, "Registry SHA-256": dataset.registry.digest})
+        if spectrum.get_header_data()["Molecule"] != decision.transition:
+            properties["Diagnostic"] = MOLECULE_MISMATCH
     if getattr(spectrum, "axis_warning", None):
         properties["Calibration warning"] = spectrum.axis_warning
     return {
@@ -67,10 +78,16 @@ def spectrum_data(dataset, observation_id):
     }
 
 
-def series_warnings(spectra, archive_transition=None):
-    # Archive identity has been verified against every staged member. Standalone inputs retain
-    # the original label check. Native and shared-channel REST and grid guards still run below.
-    if archive_transition is None and len({s.get_header_data()["Molecule"].strip().casefold() for s in spectra}) != 1:
+def series_warnings(dataset, spectra):
+    transitions = set()
+    for spectrum in spectra:
+        if spectrum._polarization_grid_mismatches:
+            raise ViewerError("incompatible_grid", "Circular polarizations must share a native velocity grid within each observation.")
+        decision = dataset.resolution(spectrum)
+        if decision.issues:
+            raise ViewerError("transition_mismatch", " ".join(decision.issues))
+        transitions.add(decision.transition)
+    if len(transitions) != 1:
         raise ViewerError("transition_mismatch", "Select observations from the same spectral transition for joint analysis.")
     warnings = unit_warnings(spectra, joint=True)
     for spectrum in spectra:
@@ -96,26 +113,38 @@ def series_warnings(spectra, archive_transition=None):
     return warnings
 
 
+def check_grid_span(spectra):
+    """For three or more rows a middle reference can hide incompatible extremes.
+
+    Bound the pairwise spread without forming pairs. SALSA still validates each
+    operation, including unequal dimensions and the two-observation case.
+    """
+    if len(spectra) < 3 or len({len(s.velocity_table) for s in spectra}) != 1:
+        return
+    rest = [s._rest_frequency_hz for s in spectra]
+    explicit = [s._rest_frequency_hz for s in spectra if s._has_polarization_rest]
+    if (max(rest) - min(rest) > LEGACY_REST_TOLERANCE_HZ or
+            explicit and max(explicit) - min(explicit) > REST_TOLERANCE_HZ):
+        raise ViewerError("incompatible_grid", "Shared channels require compatible REST settings. Use a velocity interval.")
+    low = spectra[0].velocity_table.copy()
+    high = low.copy()
+    for spectrum in spectra[1:]:
+        np.minimum(low, spectrum.velocity_table, out=low)
+        np.maximum(high, spectrum.velocity_table, out=high)
+    if np.max(high - low) > VELOCITY_TOLERANCE_KMS:
+        raise ViewerError("incompatible_grid", "Shared channels require compatible velocity grids. Use a velocity interval.")
+
+
 def series(dataset, start=0, stop=None):
     cube = dataset.cube(start, stop)
-    return cube, series_warnings(cube.spectra, dataset.archive_transition)
+    warnings = series_warnings(dataset, cube.spectra)
+    check_grid_span(cube.spectra)
+    return cube, warnings
 
 
 def physical_series(dataset, start=0, stop=None):
     spectra = dataset._spectra[start:stop]
-    warnings = series_warnings(spectra, dataset.archive_transition)
-    reference = spectra[0]
-    modern = next((s for s in spectra if s._has_polarization_rest), None)
-    for spectrum in spectra:
-        # Match the pinned SALSA transition tolerances without requiring shared channels.
-        if (abs(spectrum._rest_frequency_hz - reference._rest_frequency_hz) > LEGACY_REST_TOLERANCE_HZ or
-            spectrum._has_polarization_rest and
-                abs(spectrum._rest_frequency_hz - modern._rest_frequency_hz) > REST_TOLERANCE_HZ):
-            raise ViewerError("transition_mismatch", "Joint analysis requires compatible FITS rest frequencies. "
-                              "Check the Hz values in Flags and select a compatible subset.")
-        if spectrum._polarization_grid_mismatches:
-            raise ViewerError("incompatible_grid", "Circular polarizations must share a native velocity grid within each observation.")
-    return spectra, warnings
+    return spectra, series_warnings(dataset, spectra)
 
 
 def shared_result(dataset, cube, warnings, mjd):

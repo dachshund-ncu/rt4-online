@@ -71,7 +71,7 @@ def test_spectrum_and_light_binary_native_equivalence(client, tmp_path):
 
 
 @pytest.mark.parametrize(("cards", "code"), [
-    ({"MOLECULE": "another transition"}, "transition_mismatch"),
+    ({"FREQ": 12178595000, "RESTFRQ": 12178595000}, "transition_mismatch"),
     ({"FREQ": 6668520000.0}, "transition_mismatch"),
     ({"TUNIT1": "Jy", "TUNIT2": "K"}, "unit_mismatch"),
     ({"SPECSYS": "BARYCENT"}, "velocity_frame_mismatch"),
@@ -193,21 +193,21 @@ def test_binary_reservation_admission_and_response_lifetime():
     assert client.get(url, headers=ARRAYS).status_code == 404
 
 
-@pytest.mark.parametrize("explicit,first,second,native_error", [
+@pytest.mark.parametrize("explicit,first,second,matrix_error", [
     (False, 6668518000, 6668518070, None),
-    (False, 6668518000, 6668519000, "transition_mismatch"),
-    (False, 6668518070, 6668519000, "transition_mismatch"),
-    (True, 6668518000, 6668518070, "transition_mismatch"),
-    (True, 6668518000, 6668519000, "transition_mismatch"),
-    (True, 6668518070, 6668519000, "transition_mismatch"),
+    (False, 6668518000, 6668519000, "incompatible_grid"),
+    (False, 6668518070, 6668519000, "incompatible_grid"),
+    (True, 6668518000, 6668518070, "incompatible_grid"),
+    (True, 6668518000, 6668519000, "incompatible_grid"),
+    (True, 6668518070, 6668519000, "incompatible_grid"),
 ])
-def test_rest_compatibility_for_one_molecule(tmp_path, explicit, first, second, native_error):
+def test_rest_compatibility_for_one_molecule(tmp_path, explicit, first, second, matrix_error):
     def observation(hz):
         hands = dict(FREQ1=hz, FREQ2=hz) if explicit else {}
         return amended(tmp_path, f"{hz}.fits", MOLECULE="CH3OH 6668", FREQ=hz, RESTFRQ=hz, **hands)
 
-    check_layouts([observation(first), observation(second)], native_error,
-                  "incompatible_grid" if native_error else None)
+    # All settings lie inside the same registry window. SALSA's matrix limits still apply.
+    check_layouts([observation(first), observation(second)], None, matrix_error)
 
 
 def check_layouts(paths, native_error, matrix_error):

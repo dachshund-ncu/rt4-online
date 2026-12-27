@@ -42,7 +42,7 @@ def averaged_spectrum(dataset, start, stop):
     try:
         frame = cube.get_mean_spectrum()
     except SpectralGridError:
-        raise ViewerError("incompatible_grid", "Averaging requires compatible FITS spectral grids.") from None
+        raise ViewerError("incompatible_grid", "Averaging requires compatible FITS spectral grids. Select compatible epochs.") from None
     count = stop - start
     errors = {}
     for pol in POLARIZATIONS:
@@ -173,7 +173,7 @@ def integrated_light_curve(dataset, start, stop, lower, upper):
         # The pinned integration API works on each native grid. Validate comparability first.
         cube._check_channel_compatibility("spectral integration")
     except SpectralGridError:
-        raise ViewerError("incompatible_grid", "Integration requires compatible FITS spectral grids.") from None
+        raise ViewerError("incompatible_grid", "Integration requires compatible FITS spectral grids. Use Integrate velocity instead.") from None
     table = cube.get_integrated_flux_density(lower, upper)
     count = stop - start
     sampled_spans = np.empty((count, 2), dtype=np.float64)

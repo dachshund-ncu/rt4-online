@@ -15,17 +15,14 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 from uuid import uuid4
 
-from ncu_salsa_rt4.transitions import load_transition_registry
-
 from .archive_live import fingerprint, publication_lock
-from .archive_pilot import REST_KEYS, REST_TOLERANCE_HZ, numeric
+from .archive_pilot import numeric
 from .archive_replacement import sync_directory, write_record
 from .flags import FITS_NAME
-from .transitions import IDENTIFICATION_POLICY, load_registry, registry_path
+from .transitions import IDENTIFICATION_POLICY, REFERENCE, REST_KEYS, REST_TOLERANCE_HZ, load_registry, registry_path
 
 
 SCHEMA = "rt4-molecule-2"
-REFERENCE = load_transition_registry()
 UNITS = re.compile(r"\b([a-z]*hz|[a-z]*hertz|ghz|mhz|khz|m/s|km/s)\b", re.I)
 
 

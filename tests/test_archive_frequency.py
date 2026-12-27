@@ -95,17 +95,16 @@ def test_archive_viewer_uses_verified_identity_and_keeps_literal_labels(tree):
     np.testing.assert_array_equal(samples, np.column_stack([s.i_tab for s in loaded._spectra]))
     local = load_dataset(files)
     assert local.archive_transition is None
-    with pytest.raises(ViewerError, match="same spectral transition"):
-        matrix_data(local, "I")
+    np.testing.assert_array_equal(matrix_data(local, "I")["amplitude"], samples)
 
     # Admission is unchanged at the modern setting, but a 270 Hz difference is real.
     amended(folder, "modern.fits", **X_CARDS, FREQ1=X_CARDS["FREQ"], FREQ2=X_CARDS["FREQ"])
     assert refresh(root, index)["candidate_files"] == len(files) + 3
     mixed = Session(operator(tree), X_KEY).dataset
-    for operation, error in ((native_map_data, "transition_mismatch"), (matrix_data, "incompatible_grid")):
-        with pytest.raises(ViewerError) as failure:
-            operation(mixed, "I")
-        assert failure.value.code == error
+    assert len(native_map_data(mixed, "I")["observation_ids"]) == len(files) + 1
+    with pytest.raises(ViewerError) as failure:
+        matrix_data(mixed, "I")
+    assert failure.value.code == "incompatible_grid"
 
 
 def test_no_fallback_or_choice_between_cards(tree):

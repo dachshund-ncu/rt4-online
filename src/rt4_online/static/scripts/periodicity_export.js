@@ -1,6 +1,6 @@
 "use strict";
 
-function periodicityCsv(kind, {search, fold, source, sampled}, weightedWindow) {
+function periodicityCsv(kind, {search, fold, source, sampled, observations}, weightedWindow) {
     const metadata = {
         dataset_id: search.dataset_id, revision: search.revision, search_id: search.search_id,
         ...search.provenance, ...search.grid,
@@ -34,7 +34,7 @@ function periodicityCsv(kind, {search, fold, source, sampled}, weightedWindow) {
             "normalized_value", "normalized_stored_uncertainty", "normalized_effective_uncertainty"];
         const extra = normalized ? ",source_index,observation_number," + fields.join(",") +
             ",normalization_status,normalization_reason" : "";
-        rows.push("observation_id,mjd_utc,status,exclusion_reason,retained_observation_id,phase,amplitude,stored_rms,effective_uncertainty,weight,sampled_velocity_min_km_s,sampled_velocity_max_km_s,channel_count,native_channel" + extra + "\n");
+        rows.push("observation_id,mjd_utc,status,exclusion_reason,retained_observation_id,phase,amplitude,stored_rms,effective_uncertainty,weight,sampled_velocity_min_km_s,sampled_velocity_max_km_s,channel_count,native_channel,rest_frequency_hz" + extra + "\n");
         source.observation_ids.forEach((id, i) => {
             const index = positions.get(i);
             const exclusion = exclusions.get(i);
@@ -48,7 +48,8 @@ function periodicityCsv(kind, {search, fold, source, sampled}, weightedWindow) {
                 number(fold.phase[index]), number(source.amplitude[i]), number(source.rms[i]),
                 number(search.effective_uncertainty[index]), number(search.weight[index]),
                 number(sampled.velocity_start?.[i] ?? native), number(sampled.velocity_end?.[i] ?? native),
-                sampled.channel_count?.[i] ?? Number(Number.isFinite(native)), number(sampled.native_channel?.[i]), ...cycle]));
+                sampled.channel_count?.[i] ?? Number(Number.isFinite(native)), number(sampled.native_channel?.[i]),
+                number(observations?.[i]?.rest_frequency_hz), ...cycle]));
         });
     }
     const comments = Object.entries(metadata).map(([key, value]) => `# ${key}: ${JSON.stringify(value)}\n`);

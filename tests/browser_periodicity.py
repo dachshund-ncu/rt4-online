@@ -19,12 +19,15 @@ from browser_native_grids import hashes, upload, workspace_state
 from browser_smoke import Browser, SAMPLES, free_port, process, wait_for
 
 
-def fixtures(directory, start=datetime(2020, 1, 1)):
+def fixtures(directory, start=datetime(2020, 1, 1), mixed_rest=False):
     paths = []
     with fits.open(SAMPLES[0]) as source:
         for i, day in enumerate([0, 2, 5, 5, 7, 12, 17, 26, 34, 73, 78, 89]):
             header = source[1].header.copy()
             header["DATE-OBS"] = (start + timedelta(days=day)).isoformat()
+            if mixed_rest:
+                hz = 12178594730 if i % 2 else 12178595000
+                header.update(FREQ=hz, RESTFRQ=hz, MOLECULE="CH3OH 6668" if i % 2 else "CH3OH 12178")
             header["DOPP_VTO"] += 100 if i == 5 else .02 * (i % 3)
             table = fits.BinTableHDU(data=source[1].data.copy(), header=header)
             for column in table.columns.names:
@@ -291,8 +294,11 @@ def verify_normalization(browser, downloads, kind, original, trials, window, scr
     print(kind, "normalized plot, offset, cycles, anchor, errors, empty state, cancelled fold and ZIP passed")
 
 
-def verify(browser, downloads, paths, screenshots):
+def verify(browser, downloads, paths, screenshots, mixed_rest=False):
     upload(browser, paths)
+    if mixed_rest:
+        notice = browser.js("return document.getElementById('mixed-rest').innerText")
+        assert "CH3OH 12178 · 2 REST values · Δ270 Hz (~6.65 m/s equivalent)" in notice
     assert browser.js("return document.getElementById('mask-gaps').checked")
     browser.zoom_channel(1245)
     browser.heatmap_click(0, 1245, exact=True)
@@ -754,11 +760,14 @@ def verify_integrals(browser, downloads, paths, *, genuine, panels=None):
     for row, orig in zip(folded, tables[0], strict=True):
         assert row["observation_id"] == orig["observation_id"]
         assert row["channel_count"] == orig["native_channel_count"]
+        assert float(row["rest_frequency_hz"]) == float(orig["rest_frequency_hz"])
         for a, b in [("amplitude", "I"), ("stored_rms", "I_error"), ("sampled_velocity_min_km_s", "sampled_min_km_s"),
                      ("sampled_velocity_max_km_s", "sampled_max_km_s")]:
             np.testing.assert_equal(float(row[a]), float(orig[b]))
-    used = sorted((float(row["phase"]), float(row["amplitude"]), float(row["effective_uncertainty"]))
-                  for row in folded if row["status"] == "used")
+    # Equal phases retain chronological order, even when their fluxes differ.
+    used = [(float(row["phase"]), float(row["amplitude"]), float(row["effective_uncertainty"]))
+            for row in folded if row["status"] == "used"]
+    used.sort(key=lambda point: point[0])
     chart = folded_plot(browser)
     assert used == list(zip(chart["phase"], chart["flux"], chart["rms"], strict=True))
     print(len(trials), "integral GLS trials,", len(used), "folded epochs, matching source identities")
@@ -888,6 +897,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--launcher", type=Path, default=Path(sys.executable).with_name("rt4fv"))
     parser.add_argument("--firefox", default="firefox")
+    parser.add_argument("--mixed-rest", action="store_true", help="Alternate historical X settings on synthetic epochs")
     parser.add_argument("--start-utc", type=datetime.fromisoformat, default=datetime(2020, 1, 1))
     parser.add_argument("--observations", type=Path, help="Run integrated workflow on a monitoring directory")
     parser.add_argument("--time-series", type=Path, help="Verify RT4-016 boundary FITS and exit")
@@ -924,7 +934,7 @@ user_pref("browser.helperApps.neverAsk.saveToDisk", "application/zip,application
 user_pref("pdfjs.disabled", true);
 """)
         directory = args.time_series or args.observations
-        paths = sorted(directory.resolve().glob("*.fits")) if directory else fixtures(root, args.start_utc)
+        paths = sorted(directory.resolve().glob("*.fits")) if directory else fixtures(root, args.start_utc, args.mixed_rest)
         before = hashes([*SAMPLES, *paths])
         with process([str(args.launcher.absolute()), "--no-browser", "--port", str(http_port)], root / "server.log", root):
             with process([args.firefox, "--headless", "--no-remote", "--profile", str(profile),
@@ -948,7 +958,7 @@ user_pref("pdfjs.disabled", true);
                     elif args.observations:
                         upload(browser, paths)
                     else:
-                        verify(browser, downloads, paths, args.screenshots)
+                        verify(browser, downloads, paths, args.screenshots, args.mixed_rest)
                     if args.profiles:
                         from browser_profiles import verify_profiles
                         verify_profiles(browser, downloads, args.profiles)

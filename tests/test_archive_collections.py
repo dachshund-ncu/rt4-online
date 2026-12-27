@@ -211,7 +211,7 @@ def test_separate_lists_same_basename(tree, monkeypatch, interrupt):
 
 
 @pytest.mark.parametrize("problem", ["units", "frame", "frequency", "limit", "missing"])
-def test_failed_union_retains_previous(tree, problem):
+def test_union_compatibility_and_atomic_replacement(tree, problem):
     root, index, band = tree
     extra = {}
     if problem == "units":
@@ -230,6 +230,14 @@ def test_failed_union_retains_previous(tree, problem):
     if problem == "missing":
         path.unlink()
     response = open_request(user.client, [KEY, OTHER], revision=before["revision"])
+    if problem == "frequency":
+        # Both OBJECT aliases resolve to one transition despite different REST.
+        assert response.status_code == 200
+        active = app.extensions["workspaces"].current(user.owner, None)
+        after = user.client.get(f"/api/datasets/{active.dataset.id}/revisions/{active.revision}").json
+        assert {o["rest_frequency_hz"] for o in after["observations"]} == {6668518070, 6668520000}
+        assert len(read_science(user.client, after["dynamic_url"] + "?layout=native")["mjd"]) == 2
+        return
     assert response.status_code == {"limit": 413, "missing": 409}.get(problem, 422)
     assert user.client.get(user.url).json == before
     if problem == "units":
