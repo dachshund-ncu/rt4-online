@@ -324,7 +324,7 @@ def profile_table(dataset, start, stop, result, operation, extension, separator,
                     "rest_frequency_hz", "first_epoch", "last_epoch", "quantity", "polarization", "velocity_convention", "selection_rule",
                     "velocity_min_km_s", "velocity_max_km_s", "sampled_min_km_s", "sampled_max_km_s",
                     "native_channel_count", "coverage", "value_unit", "valid", "uncertainty", "uncertainty_model", "profile_status",
-                    "peak_flux", "rms", "noise_estimator", operation))
+                    "peak_flux", "rms", "noise_estimator", "profile_method", operation))
     for i, spectrum in enumerate(dataset._spectra[start:stop]):
         value = result["profile"][operation][i]
         iso = (spectrum.isotime,) if include_iso else ()
@@ -333,7 +333,7 @@ def profile_table(dataset, start, stop, result, operation, extension, separator,
                         float(result["velocity_start"][i]), float(result["velocity_end"][i]),
                         int(result["channel_count"][i]), result["coverage"][i], "km/s", int(isfinite(value)), "nan", "unavailable",
                         result["profile_status"][i], float(result["profile"]["peak_flux"][i]),
-                        float(result["profile"]["noise"][i]), result["noise_estimator"], float(value)))
+                        float(result["profile"]["noise"][i]), result["noise_estimator"], result["profile_method"], float(value)))
     return f"{prefix}_{suffix}.{extension}", output.getvalue()
 
 

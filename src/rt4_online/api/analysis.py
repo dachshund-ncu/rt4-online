@@ -243,6 +243,13 @@ def native_interval(axis, lower, upper):
     return int(np.searchsorted(axis, lower, side="left")), int(np.searchsorted(axis, upper, side="right"))
 
 
+EMISSION_THRESHOLD_SIGMA = 5
+
+
+def profile_method(polarization):
+    return "signed_v" if polarization == "V" else f"native_positive_peak_ge_{EMISSION_THRESHOLD_SIGMA}sigma"
+
+
 PROFILE_FIELDS = ("velocity_centroid", "fwhm", "peak_velocity")
 
 
@@ -293,8 +300,8 @@ def measured_feature(axis, samples, rms, polarization):
         status = "unavailable"
     elif not isfinite(rms) or rms < 0:
         status = "missing_rms"
-    elif polarization != "V" and peak < 2 * rms:
-        status = "below_2sigma"
+    elif polarization != "V" and peak < EMISSION_THRESHOLD_SIGMA * rms:
+        status = f"below_{EMISSION_THRESHOLD_SIGMA}sigma"
     elif peak == 0 and (polarization != "V" or not finite.any()):
         status = "zero_signal"
     else:
@@ -354,6 +361,7 @@ def physical_integration(dataset, start, stop, lower, upper, *, profile=None, in
     if profile is not None:
         result.update(dataset.noise_provenance())
         result.update(profile_pol=profile, profile_unit="km/s", profile_status=status,
+                      profile_method=profile_method(profile),
                       profile=dict(zip(PROFILE_FIELDS, features.T), peak_flux=peaks, noise=noise))
     if include_flux:
         result.update(

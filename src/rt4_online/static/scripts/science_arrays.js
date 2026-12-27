@@ -99,7 +99,7 @@ const scienceArrays = (() => {
                 const status = data.profile_status?.[i];
                 const valid = status === "detected" || status === "signed_v";
                 if (data.profile_status?.length !== data.mjd.length ||
-                    !["detected", "signed_v", "below_2sigma", "missing_rms", "zero_signal", "unavailable"].includes(status) ||
+                    !["detected", "signed_v", "below_5sigma", "missing_rms", "zero_signal", "unavailable"].includes(status) ||
                     (!valid && [velocity_centroid[i], peak_velocity[i], fwhm[i]].some(Number.isFinite)) ||
                     (valid && !Number.isFinite(data.profile.noise[i])) ||
                     (count < 2 && Number.isFinite(velocity_centroid[i])) ||

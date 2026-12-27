@@ -120,7 +120,8 @@ def verify(args, work):
                 reference(x, y, len(x), row)
                 noise = ds.desktop_noise(s, field)
                 if (not np.isfinite(noise) or not np.any(y)
-                        or (pol != "V" and np.nanmax(y, initial=-np.inf) < 2*noise)):
+                        or (pol != "V" and (np.nanmax(y, initial=-np.inf) <= 0
+                                         or np.nanmax(y, initial=-np.inf) < 5*noise))):
                     row[1:] = np.nan
             values = {"integral": result["amplitude"][pol]}
             for key in ("velocity_centroid", "fwhm", "peak_velocity"):

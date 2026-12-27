@@ -170,17 +170,18 @@ def test_subset_unit_contract(tmp_path):
         physical_integration(data, 0, 3, -5., -3.)
 
 
-def test_descending_coverage_and_valid_support(monkeypatch):
+@pytest.mark.parametrize("noise,expected_peak_velocity", [(0.4, 1.), (1., np.nan)])
+def test_descending_coverage_and_valid_support(monkeypatch, noise, expected_peak_velocity):
     data = native_dataset(SAMPLES[0], [[3, 2, 1, 0], [2, 1], [6, 5]])
-    monkeypatch.setattr(Dataset, "desktop_noise", lambda *_: 1.)
+    monkeypatch.setattr(Dataset, "desktop_noise", lambda *_: noise)
     data._spectra[1].i_tab[0] = np.nan
     result = physical_integration(data, 0, 3, 1., 3., profile="I")
     assert result["coverage"] == ["covered", "partial", "unavailable"]
     np.testing.assert_equal(result["velocity_start"], [1., 1., np.nan])
     np.testing.assert_equal(result["channel_count"], [3, 2, 0])
     np.testing.assert_equal(result["amplitude"]["I"], [4., np.nan, np.nan])
-    np.testing.assert_allclose(result["rms"]["I"], [sqrt(1.5), np.nan, np.nan])
-    assert result["profile"]["peak_velocity"][0] == 1.
+    np.testing.assert_allclose(result["rms"]["I"], [noise * sqrt(1.5), np.nan, np.nan])
+    np.testing.assert_equal(result["profile"]["peak_velocity"][0], expected_peak_velocity)
     mean = velocity_average(data, 1., 3.)
     assert mean["coverage"] == result["coverage"]
     assert mean["amplitude"]["I"][0] == 2.

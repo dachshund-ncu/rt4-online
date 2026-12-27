@@ -12,7 +12,7 @@ from ncu_salsa_rt4.time_series_analysis import (
 )
 
 from ..datasets import ViewerError
-from .analysis import PHYSICAL_INTEGRATION, PROFILE_FIELDS, epoch_slice, integrated_unit, native_interval
+from .analysis import PHYSICAL_INTEGRATION, PROFILE_FIELDS, epoch_slice, integrated_unit, native_interval, profile_method
 from .services import POLARIZATIONS, physical_series
 from .units import series_units, unit_contract
 
@@ -118,7 +118,7 @@ def trace_snapshot(dataset, body):
         "uncertainty_model": source.uncertainty_model,
         **({"observation_range": interval, "first_epoch": start + 1, "last_epoch": stop,
             "velocity_bounds_convention": PHYSICAL_INTEGRATION["velocity_bounds_convention"],
-            "spectral_amplitude_unit": amplitude, "profile_method": "signed V" if pol == "V" else "emission peak >= 2 RMS",
+            "spectral_amplitude_unit": amplitude, "profile_method": profile_method(pol),
             **dataset.noise_provenance()}
            if profile else dataset.noise_provenance(salsa=single)),
     })

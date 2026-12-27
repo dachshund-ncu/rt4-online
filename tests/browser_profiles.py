@@ -9,7 +9,7 @@ from browser_periodicity import download, select_trace, wait_fold
 from browser_smoke import PLOTS_READY, SAMPLES, download as table, wait_for
 
 
-def verify_profiles(browser, downloads, captures, count):
+def verify_profiles(browser, downloads, captures, count, profile_window=None):
     captures.mkdir(parents=True, exist_ok=True)
     js, click = browser.js, browser.click
     browser.command("WebDriver:SetWindowRect", width=1920, height=1210)
@@ -122,7 +122,7 @@ def verify_profiles(browser, downloads, captures, count):
                 .textContent==='{count} curves'""", "Profile collection missing")
 
     add(-4.25, -3.9, 5)
-    add(-2.70, -2.25, 9)
+    add(*(profile_window or (-2.70, -2.25)), 9)
     click("#tab-light")
     change("light-layout", "stacked")
     browser.until(charts + "return plots.length===4 && plots.every(p=>p.frame.rect)", "Missing panels")
@@ -156,15 +156,23 @@ def verify_profiles(browser, downloads, captures, count):
     """)
     plotted.sort(key=lambda t: int(t[0]))
     assert len(set(t[0] for t in plotted)) == 9
+    exports = []
     with ZipFile(table(browser, downloads, "light", "csv", include_iso=True)) as bundle:
         assert len(set(bundle.namelist())) == 9
         for name, (_, op, times, values) in zip(bundle.namelist(), plotted, strict=True):
             rows = list(DictReader(StringIO(bundle.read(name).decode())))
+            exports.append(rows)
             for row, t, value in zip(rows, times, values, strict=True):
                 key = op if "quantity" in row else "I"
                 assert float(row["MJD_UTC"]) == t
                 assert float(row[key]) == value if value is not None else row[key] == "nan"
                 if key == op:
+                    assert row["profile_method"] == "native_positive_peak_ge_5sigma"
+                    if row["profile_status"] in ("detected", "below_5sigma"):
+                        peak = float(row["peak_flux"])
+                        assert (row["profile_status"] == "detected") == (peak > 0 and peak >= 5*float(row["rms"]))
+                        if row["profile_status"] == "below_5sigma":
+                            assert value is None
                     assert int(row["valid"]) == (value is not None) and row["uncertainty"] == "nan"
     print("PASS four panels, grid, shared cursor and all nine collection tables")
     click("#manage-panels")
@@ -204,8 +212,18 @@ def verify_profiles(browser, downloads, captures, count):
         assert js("return !document.getElementById('periodicity-fold').scientificPlot.traces[0].error")
         (_, trials), (_, window), (meta, folded) = download(browser, downloads)
         assert meta["source_type"] == op and not meta["weighted"] and not meta["calibration"]
+        assert meta["profile_method"] == "native_positive_peak_ge_5sigma"
+        if profile_window:
+            status = [entry["profile_status"] for entry in exports[row-1]]
+            values = plotted[row-1][3]
+            assert any(status[i] == "below_5sigma" and values[i] is None
+                       and values[i-1] is not None and values[i+1] is not None
+                       for i in range(1, len(status)-1))
         assert len(trials) == len(window) and len(folded) == count - 2
-        for item, value in zip(folded, plotted[row-1][3], strict=True):
+        for item, value, entry in zip(folded, plotted[row-1][3], exports[row-1], strict=True):
+            assert item["observation_id"] == entry["observation_id"]
+            if value is None:
+                assert item["status"] == "excluded" and item["normalized_value"] == "nan"
             assert item["stored_rms"] == item["effective_uncertainty"] == "nan"
             assert float(item["amplitude"]) == value if value is not None else item["amplitude"] == "nan"
         print(op, len(trials), "trials", meta["cycle_summary"])

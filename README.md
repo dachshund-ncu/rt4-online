@@ -83,7 +83,7 @@ Once the map loads, switching between I, V, LHC and RHC works locally. The first
 
 Choose **Add flux & profile curves…** in Dynamic Spectrum. Set the velocity window, inclusive epoch range and polarization, then choose any combination of integrated flux density (default), velocity centroid, FWHM and peak velocity. Each becomes a separate Light Curve trace. To reuse a physical interval, choose **Integrate velocity** and use **Add flux & profile curves…** in Diagnostics. Repeat for other windows. [Selection rules, numerical checks and examples](docs/rt4-050-051.md)
 
-For I, LHC and RHC a finite, strictly positive peak must reach twice the
+For I, LHC and RHC a finite, strictly positive native peak must reach five times the
 RMS. At zero RMS a positive peak qualifies, while a maximum of zero in a
 negative spectrum gives `zero_signal`. Invalid noise gives `missing_rms`
 when signal samples exist. In the absence of finite samples, the status is
@@ -177,11 +177,14 @@ or no degrees of freedom give NaN. Observation Properties and RMS CSV
 show clipping diagnostics. The upload form retains the old pooled and
 historical RMS choices. They reproduce the noise algorithms only.
 
-In I, LHC and RHC, a positive peak at or above 2 RMS passes the emission
+In I, LHC and RHC, a positive peak at or above 5 RMS passes the emission
 test. Stokes V retains signed diagnostics. With unavailable RMS or a flat
 zero signal, all three velocity diagnostics are unavailable. RT4B carries
 `profile_status`, `profile.peak_flux` and `profile.noise` alongside the
-three quantities in km/s. Profile tables include status and noise. Missing
+three quantities in km/s. Profile tables include status, noise and the
+`profile_method` identifier. An emission peak below 5 RMS yields
+`below_5sigma`. A single channel can meet the test independently of FWHM,
+resolution or adjacent samples. Missing
 values break curves, remain in tables as nan and retain observation IDs.
 Periodograms use eligible measurements. Download headers identify the
 estimator, region policy and window reference.

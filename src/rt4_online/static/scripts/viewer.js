@@ -1044,9 +1044,9 @@ async function startViewer(url, previous = null) {
                 counts.push(`${label} ${values.reduce((n, v) => n + Number.isFinite(v), 0)}/${values.length}`);
             }
             if (data.profile_status) {
-                const rejected = data.profile_status.filter(status => status === "below_2sigma").length;
+                const rejected = data.profile_status.filter(status => status === "below_5sigma").length;
                 const unknown = data.profile_status.filter(status => status === "missing_rms").length;
-                if (rejected) counts.push(`${rejected} below 2σ`);
+                if (rejected) counts.push(`${rejected} below 5σ`);
                 if (unknown) counts.push(`${unknown} missing RMS`);
             }
             actionStatus.textContent = integral
