@@ -522,7 +522,7 @@ def check_header(browser, title=None):
             bar.querySelector('#theme-select').value === document.documentElement.dataset.theme &&
             [...bar.querySelectorAll('img')].every(img => img.naturalWidth && img.clientWidth) &&
             (title ? bar.querySelector('.app-name').textContent === title && !!bar.querySelector('.app-name img')
-                   : bar.querySelectorAll('#applications a > :is(img,svg)').length === 3) &&
+                   : bar.querySelectorAll('#applications a > :is(img,svg)').length === 4) &&
             [...document.querySelectorAll('iframe[src]')].every(frame =>
                 !frame.contentDocument.querySelector('body > header, #theme-select, .brand, .affiliation, [data-theme-choice]'));
     """, title)
@@ -618,7 +618,7 @@ def all_live_datasets(browser, args, log):
         return location.pathname === '/' && !location.hash &&
             document.querySelector('#applications [aria-current]').textContent === 'Archive' &&
             [...document.querySelectorAll('#applications a')].map(a => a.textContent).join('|') ===
-                'Archive|RT4SV++ Online|SSDDR Online' &&
+                'Archive|RT4SV++ Online|SSDDR Online|Tools' &&
             [...document.querySelectorAll('iframe')].every(frame => !frame.src);
     """)
     with ZipFile(args.live_index) as generation:

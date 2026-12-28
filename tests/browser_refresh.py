@@ -209,7 +209,7 @@ def exercise(browser, url, root, state):
 
 
 @contextmanager
-def browser_session(tmp):
+def browser_session(tmp, *, downloads=None):
     fx = free_port()
     profile = tmp / "profile"
     profile.mkdir()
@@ -222,6 +222,14 @@ user_pref("network.proxy.ssl", "127.0.0.1");
 user_pref("network.proxy.ssl_port", 1);
 user_pref("network.proxy.no_proxies_on", "localhost, 127.0.0.1");
 user_pref("network.trr.mode", 5);
+""")
+    if downloads:
+        with (profile / "user.js").open("a") as prefs:
+            prefs.write(f"""
+user_pref("browser.download.folderList", 2);
+user_pref("browser.download.dir", {json.dumps(str(downloads))});
+user_pref("browser.download.useDownloadDir", true);
+user_pref("browser.helperApps.neverAsk.saveToDisk", "application/fits,application/zip");
 """)
     firefox = ["firefox", "--headless", "--no-remote", "--profile", profile, "--marionette", "about:blank"]
 

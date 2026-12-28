@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Tools · RT4 Online</title>
+    <script src="{{ url_for('topbar.static', filename='theme.js') }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/viewer.css') }}">
+    <link rel="stylesheet" href="{{ url_for('topbar.static', filename='topbar.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/tools.css') }}">
+    <script defer src="{{ url_for('static', filename='scripts/tools.js') }}"></script>
+</head>
+<body>
+{% from "_loader.html" import icon %}
+{% from "_topbar.html" import topbar %}
+{% if not config.INTEGRATED %}
+    {% call topbar("Tools", url_for('static', filename=brand.icon)) %}
+        <a href="{{ url_for('main.index') }}" class="control">{{ brand.name }}</a>
+    {% endcall %}
+{% endif %}
+<main id="avr" data-csrf="{{ csrf }}" data-limit="{{ max_files }}" data-bytes="{{ max_bytes }}"
+      data-inspect="{{ url_for('tools.avr', operation='inspect') }}" data-convert="{{ url_for('tools.avr', operation='convert') }}">
+    <h1>AVR → FITS</h1>
+    <p class="muted">Convert reduced RT4 observations. LHC, RHC and historical REST are preserved. Nothing is added to Archive.</p>
+    <div id="drop-zone">
+        <input id="avr-input" type="file" multiple hidden>
+        <button id="choose" class="control">{{ icon('files') }} Choose AVR files…</button>
+        <span>or drop files here</span>
+        <small class="muted">Up to {{ max_files }} files · 128 KiB each</small>
+    </div>
+    <div class="avr-actions">
+        <button class="control primary" id="convert" disabled>Convert</button>
+        <a id="download" class="control primary" hidden>Download</a>
+        <button class="control" id="clear" disabled>Clear</button>
+        <progress aria-label="Conversion progress" hidden></progress>
+        <span id="status" role="status">Choose one observation for FITS or several for a ZIP with a report.</span>
+    </div>
+    <p id="warnings" hidden></p>
+    <section hidden aria-label="Observations">
+        <div class="avr-scroll" tabindex="0" role="region" aria-label="File details">
+            <table>
+                <thead><tr><th>Input</th><th>Source</th><th>UTC</th><th>REST (MHz)</th><th>BW (MHz)</th>
+                <th>Tracking (km/s)</th><th>Status</th><th>Output</th></tr></thead>
+                <tbody></tbody>
+            </table>
+        </div>
+        <div id="pages" hidden>
+            <button id="prev" class="control">Previous</button>
+            <span></span>
+            <button id="next" class="control">Next</button>
+        </div>
+    </section>
+</main>
+</body>
+</html>

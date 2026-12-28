@@ -1,6 +1,6 @@
 # RT4 Online
 
-RT4 Online is an integrated platform for managing, reducing and analyzing spectral observations from the Nicolaus Copernicus University 32-m radio telescope. Three independent workspaces share a browser window and theme.
+RT4 Online is an integrated platform for managing, reducing and analyzing spectral observations from the Nicolaus Copernicus University 32-m radio telescope. Archive, RT4SV++ Online, SSDDR Online and Tools share a browser window and theme.
 
 ### Archive
 
@@ -26,6 +26,10 @@ Historical observations with missing amplitude units can accompany one declared 
 
 Reduce RAW archives with interactive scan stacking, baseline fitting and calibration. Choose manual review, automatic processing or **Reduce all** for a batch. Select a REST handling policy before preparation. Export FITS products individually or as a ZIP, open them in the viewer or submit them for archive review when ingestion is enabled. See the [reducer guide](docs/ssddr-online.md) and [automatic workflow](docs/ssddr-online-automation.md).
 
+### Tools
+
+[AVR → FITS](docs/avr.md) converts one or more historical reduced spectra. Preview observation metadata and download a verified FITS file or a ZIP with a per-file report. No archive or viewer selection is required.
+
 ## Install with uv
 
 For a new installation use Git with Git LFS and uv. Python 3.11+ is supported by the package. The managed Linux pilot requires Python 3.13. Existing installations should follow the [0.5.0 migration guide](docs/rt4-online-0-5-0-migration.md).
@@ -36,7 +40,7 @@ cd rt4-online
 uv sync --locked --python 3.13
 ```
 
-The lock pins NCU-SALSA v0.5.0 at `4417ed7c77b80c987002cd9e65f8da6b0fc64d6d`. The initial sync needs the dependencies or a populated cache. Reduced FITS viewing works offline. RAW reduction requires the [astronomy resources](docs/dachstud-pilot.md). The [S.T3 report](docs/salsa-0-3-0-integration.md) covers REST provenance, transition validation and compatibility checks. Individual observations can have different native grids. Operations sharing channels still require compatible grids.
+The RT4-070 integration lock pins NCU-SALSA at [`842ef9b3c9eb938f1bea5ce74d0f94e9cb66f52c`](https://github.com/dachshund-ncu/ncu-salsa-rt4/commit/842ef9b3c9eb938f1bea5ce74d0f94e9cb66f52c) for its new AVR API. See the [coordinated dependency update](docs/avr.md#coordinated-dependency-update). The initial sync needs the dependencies or a populated cache. Reduced FITS viewing works offline. RAW reduction requires the [astronomy resources](docs/dachstud-pilot.md). The [S.T3 report](docs/salsa-0-3-0-integration.md) covers REST provenance, transition validation and compatibility checks. Individual observations can have different native grids. Operations sharing channels still require compatible grids.
 
 ## Start the integrated pilot
 
@@ -158,7 +162,7 @@ node --test tests/*.test.cjs
 
 ## Native measurements and noise
 
-Use the locked [SALSA v0.5.0](https://github.com/dachshund-ncu/ncu-salsa-rt4/releases/tag/v0.5.0)
+Use the locked [SALSA integration revision](https://github.com/dachshund-ncu/ncu-salsa-rt4/commit/842ef9b3c9eb938f1bea5ce74d0f94e9cb66f52c)
 dependency with Git LFS disabled for SALSA. Remove any development source
 override before syncing. Start a fresh viewer process and reload the original
 FITS selection when comparing measurements across versions.

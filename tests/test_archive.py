@@ -23,6 +23,10 @@ def entries(config):
 
 @pytest.fixture
 def pilot(tmp_path):
+    return pinned_archive(tmp_path)
+
+
+def pinned_archive(tmp_path):
     root = tmp_path / "readonly"
     band = root / "example" / "m_band"
     other = root / "another" / "x_band"

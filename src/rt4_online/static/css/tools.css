@@ -1,0 +1,29 @@
+#avr { max-width: 1200px; margin: auto; padding: clamp(14px, 3vw, 36px); }
+#avr h1 { font-size: 21px; font-weight: 650; margin-bottom: 4px; }
+#avr #drop-zone {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    margin: 20px 0 14px;
+    padding: 24px 12px;
+    border: 1px dashed var(--focus);
+    border-radius: 9px;
+    background: var(--surface);
+}
+#avr #drop-zone.over { background: var(--selected); }
+#avr small { width: 100%; text-align: center; font-size: 13px; }
+.avr-actions, #pages { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+#status, #warnings { font-size: 13px; }
+#warnings { color: var(--warning); margin-top: 12px; }
+.avr-scroll { margin-top: 14px; border: 1px solid var(--outline); border-radius: 8px; overflow: auto; max-height: 60vh; }
+#avr table { width: 100%; background: var(--surface); font-size: 13px; font-variant-numeric: tabular-nums; }
+#avr th, #avr td { padding: 8px 10px; text-align: left; vertical-align: top; }
+#avr th { background: var(--panel); position: sticky; top: 0; white-space: nowrap; }
+#avr td { border-top: 1px solid var(--outline); overflow-wrap: anywhere; min-width: 72px; }
+#avr td:nth-child(3), #avr td:nth-child(4) { white-space: nowrap; }
+#avr td:first-child, #avr td:last-child { min-width: 145px; }
+#avr td:nth-child(7) { min-width: 165px; }
+#avr tr[data-state=failed] td:nth-child(7) { color: var(--warning); }
+#pages { margin-top: 10px; justify-content: flex-end; }
