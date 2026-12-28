@@ -81,6 +81,8 @@ Select an observation with **Choose observation…**, the dynamic spectrum, or t
 
 Once the map loads, switching between I, V, LHC and RHC works locally. The first map includes both circular polarizations and may take longer to load. Stokes V uses (RHC − LHC) / 2.
 
+Use **Export native table…** in Dynamic Spectrum to download all active epochs or the current **Analysis bounds** as CSV tables in a ZIP. In **Single Spectrum**, use **Compare** to type a reference velocity or click the plot. Each visible trace reports its own channel, actual velocity, amplitude and unit. [Instructions, screenshots and column definitions](docs/rt4-066-067/README.md)
+
 Choose **Add flux & profile curves…** in Dynamic Spectrum. Set the velocity window, inclusive epoch range and polarization, then choose any combination of integrated flux density (default), velocity centroid, FWHM and peak velocity. Each becomes a separate Light Curve trace. To reuse a physical interval, choose **Integrate velocity** and use **Add flux & profile curves…** in Diagnostics. Repeat for other windows. [Selection rules, numerical checks and examples](docs/rt4-050-051.md)
 
 For I, LHC and RHC a finite, strictly positive native peak must reach five times the

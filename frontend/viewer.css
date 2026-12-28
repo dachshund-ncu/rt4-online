@@ -276,6 +276,18 @@
   #trace-manager-list label { display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
   #trace-manager-list input { flex: none; accent-color: var(--accent); }
   .trace-swatch { flex: none; width: 12px; height: 8px; border-radius: 3px; }
+  #native-range { margin: 12px 0; white-space: pre-line; font-variant-numeric: tabular-nums; }
+  #native-error, #compare-status { color: var(--warning); }
+  #native-error { margin-block: 10px; }
+  #comparison { border-top: 1px solid var(--outline); }
+  #compare-velocity { width: 14rem; }
+  #compare-scroll { overflow: auto; max-height: min(24vh, 220px); }
+  #compare-scroll table { width: 100%; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #compare-scroll th, #compare-scroll td { text-align: right; padding: 3px 7px; }
+  #compare-scroll :is(th,td):nth-child(-n+2) { text-align: left; }
+  #compare-scroll th { position: sticky; top: 0; background: var(--panel); }
+  #compare-scroll tr:nth-child(even) { background: var(--selected); }
+  #compare-scroll .trace-swatch { display: inline-block; margin-right: 5px; }
   #flag-dialog { width: min(460px, calc(100vw - 24px)); }
   #flag-dialog select { width: 100%; margin: 10px 0; }
   .integrated {

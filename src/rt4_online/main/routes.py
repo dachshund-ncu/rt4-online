@@ -6,6 +6,7 @@ from time import monotonic
 
 from flask import Blueprint, abort, current_app, jsonify, redirect, render_template, request, session, url_for
 from werkzeug.exceptions import RequestEntityTooLarge
+from ncu_salsa_rt4.fits_spectrum import EDGE_CHANNELS
 from ncu_salsa_rt4.noise import CLIPPED_NOISE
 
 from ..archive import (ApprovedDataset, ArchiveCollection, ArchiveConfigError, ArchiveMemberError,
@@ -80,7 +81,7 @@ def render_view(revision=None, message=None, status=200):
     if revision:
         dataset_url = url_for("api.dataset", dataset_id=revision.dataset.id, revision=revision.revision)
     return render_template(
-        "index.html", brand=BRAND, dataset_url=dataset_url,
+        "index.html", brand=BRAND, dataset_url=dataset_url, edge_channels=EDGE_CHANNELS,
         archive_enabled="archive" in current_app.extensions,
         flag_count=len(revision.flags.excluded) if revision and revision.flags else 0,
         archive_flags=revision and revision.flags and revision.flags.source is not None,

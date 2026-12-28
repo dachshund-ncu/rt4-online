@@ -382,7 +382,7 @@ async function startViewer(url, previous = null) {
 
     function setPlotControls(key, enabled) {
         if (key === "dynamic") {
-            for (const control of [logColors, colorPalette, maskGaps, byId("average-epochs"), byId("integrate-interval"),
+            for (const control of [logColors, colorPalette, maskGaps, byId("native-export"), byId("average-epochs"), byId("integrate-interval"),
                 byId("integrate-velocity"), byId("open-velocity-integral"),
                 ...rangeMenu.querySelectorAll("button")]) {
                 control.disabled = !enabled;
@@ -677,7 +677,7 @@ async function startViewer(url, previous = null) {
 
     function renderTraceManager(workspace) {
         const focused = traceList.contains(document.activeElement) ? document.activeElement : null;
-        const rows = workspace.curves.map(({uid, name, color}) => {
+        const rows = workspace.curves.map(({uid, name, color, operation, polarization}) => {
             const row = document.createElement("li");
             const description = `${name} (trace ${uid})`;
             const trace = document.createElement("label");
@@ -710,6 +710,15 @@ async function startViewer(url, previous = null) {
             removal.append(mark, "Remove");
             const controls = document.createElement("div");
             controls.className = "preview-toolbar";
+            if (operation === "spectrum") {
+                const pol = document.createElement("select");
+                pol.className = "control";
+                pol.setAttribute("aria-label", `Polarization of ${description}`);
+                pol.dataset.trace = uid;
+                for (const value of ["I", "V", "LHC", "RHC"]) pol.add(new Option(value, value));
+                pol.value = polarization;
+                controls.append(pol);
+            }
             controls.append(visibility, removal);
             row.append(trace, controls);
             return row;
@@ -718,8 +727,10 @@ async function startViewer(url, previous = null) {
         byId("trace-manager-heading").textContent = rows.length ? "Active trace" : "No curves added";
         updateRemovalControl(workspace);
         if (focused) {
-            const replacement = [...traceList.querySelectorAll("input")].find(input =>
-                input.value === focused.value && input.name === focused.name);
+            const replacement = focused.dataset.trace
+                ? traceList.querySelector(`select[data-trace="${focused.dataset.trace}"]`)
+                : [...traceList.querySelectorAll("input")].find(input =>
+                    input.value === focused.value && input.name === focused.name);
             (replacement ?? traceManager.querySelector("[popovertargetaction=hide]")).focus({preventScroll: true});
         }
     }
@@ -727,6 +738,16 @@ async function startViewer(url, previous = null) {
     on(traceList, "change", event => {
         const workspace = workspaces[panels.dataset.view];
         const {type, name, value, checked} = event.target;
+        if (event.target.dataset.trace) {
+            const curve = workspace.curves.find(item => item.uid === event.target.dataset.trace);
+            const {ordinal} = state.observations.get(curve.data.observation.id);
+            curve.data.amplitude = {[value]: nativeMap.samples.row(value, ordinal - 1)};
+            curve.name = curve.name.slice(0, -curve.polarization.length) + value;
+            curve.polarization = value;
+            workspace.dirty = true;
+            renderWorkspace("spectrum", {preserveRange: true});
+            return;
+        }
         if (name === "remove-trace") {
             if (checked) workspace.marked.add(value);
             else workspace.marked.delete(value);
@@ -752,6 +773,7 @@ async function startViewer(url, previous = null) {
         }
         workspace.chart?.frame.schedule();
         if (workspace === workspaces.light) figure.refresh();
+        else updateComparison();
     });
 
     function updatePeriodicityControl() {
@@ -779,6 +801,99 @@ async function startViewer(url, previous = null) {
         }
     });
 
+    const compare = byId("compare");
+    const comparison = byId("comparison");
+    const reference = byId("compare-velocity");
+    const edgeChannels = Number(comparison.dataset.edgeChannels);
+    const comparisonRows = byId("compare-rows");
+    comparison.hidden = true;
+    compare.setAttribute("aria-expanded", "false");
+    reference.value = "";
+    comparisonRows.replaceChildren();
+
+    function updateComparison() {
+        const {chart, curves, hidden} = workspaces.spectrum;
+        if (!comparison.hidden) chart?.frame.schedule(false);
+        if (!curves.length) {
+            comparison.hidden = true;
+            compare.setAttribute("aria-expanded", "false");
+        }
+        if (comparison.hidden) {
+            comparisonRows.replaceChildren();
+            return;
+        }
+        const requested = reference.valueAsNumber;
+        const visible = curves.filter(curve => !hidden.has(curve.uid));
+        const units = new Set(visible.map(curve => curve.data.amplitude_unit.unit));
+        const valid = Number.isFinite(requested);
+        byId("compare-status").textContent = !valid ? "Enter a finite velocity." :
+            !visible.length ? "No visible spectra." :
+            units.has(null) || units.size > 1 ? "Units differ or are unknown. Compare only like units." :
+            `${visible.length} visible`;
+        const rows = valid ? visible.map(({data, polarization, uid, color}) => {
+            const row = document.createElement("tr");
+            const cell = value => {
+                const td = row.insertCell();
+                td.textContent = value;
+                return td;
+            };
+            const swatch = document.createElement("span");
+            swatch.className = "trace-swatch";
+            swatch.style.backgroundColor = color;
+            cell(uid).prepend(swatch);
+            const {observation, epoch_range: range} = data;
+            const identity = cell(observation ? observation.utc : `Mean · epochs ${range.first_epoch}–${range.last_epoch}`);
+            const detail = document.createElement("div");
+            detail.className = "muted";
+            detail.textContent = observation?.id ?? `${range.first.id} … ${range.last.id}`;
+            identity.append(detail);
+            cell(polarization);
+            const sample = scienceArrays.compareNative(data, polarization, requested, edgeChannels);
+            cell(sample.channel ?? "—");
+            cell(reference.value);
+            cell(sample.actual ?? "—");
+            cell(sample.delta ?? "—");
+            cell(sample.reason ?? sample.amplitude);
+            cell(sample.unit);
+            return row;
+        }) : [];
+        comparisonRows.replaceChildren(...rows);
+    }
+
+    on(compare, "click", () => {
+        comparison.hidden = !comparison.hidden;
+        compare.setAttribute("aria-expanded", String(!comparison.hidden));
+        workspaces.spectrum.chart?.frame.schedule(false);
+        if (!comparison.hidden) {
+            if (!reference.value) reference.value = state.velocity ?? workspaces.spectrum.curves[0].data.velocity[0];
+            reference.focus();
+            reference.select();
+        }
+        updateComparison();
+    });
+    on(reference, "input", updateComparison);
+
+    const comparisonOptions = {
+        clickX(velocity) {
+            if (comparison.hidden) return;
+            reference.value = velocity;
+            updateComparison();
+        },
+        overlay(frame, ink) {
+            if (comparison.hidden || !Number.isFinite(reference.valueAsNumber)) return;
+            const x = frame.x.toPixel(reference.valueAsNumber);
+            if (x < frame.rect.left || x > frame.rect.right) return;
+            ink.save();
+            ink.strokeStyle = frame.colors.foreground;
+            ink.setLineDash([5, 3]);
+            ink.beginPath();
+            ink.moveTo(x, frame.rect.top);
+            ink.lineTo(x, frame.rect.bottom);
+            ink.stroke();
+            ink.restore();
+        },
+    };
+
     function renderWorkspace(key, {preserveRange = false} = {}) {
         const workspace = workspaces[key];
         const {tools, curves} = workspace;
@@ -803,6 +918,7 @@ async function startViewer(url, previous = null) {
             ? `${curves.length} curve${curves.length === 1 ? "" : "s"}` : "No curves added";
         if (panels.dataset.view === key && traceManager.matches(":popover-open")) renderTraceManager(workspace);
         else if (!traceManager.matches(":popover-open")) traceList.replaceChildren();
+        if (key === "spectrum") updateComparison();
         if (!workspace.dirty || panels.dataset.view !== key) return;
         workspace.dirty = false;
         try {
@@ -814,7 +930,7 @@ async function startViewer(url, previous = null) {
                 name, id: uid, operation,
             }));
             const chart = workspace.chart ??= new LinePlot(workspace.node, {
-                ...(scatter ? lightPlotOptions(error => failWorkspace(workspace, error), signal) : {}),
+                ...(scatter ? lightPlotOptions(error => failWorkspace(workspace, error), signal) : comparisonOptions),
                 hidden: workspace.hidden, fitValidPairs: true, error: error => failWorkspace(workspace, error),
                 resetRanges: () => {
                     const ranges = chart.visibleRanges();
@@ -843,7 +959,7 @@ async function startViewer(url, previous = null) {
                 if (camera?.defaults) frame.setDefaults(camera.defaults, frame.labels);
                 else chart.fit();
                 frame.setRange({x: null, y: null, ...camera?.manual});
-            } else if (!preserveRange) chart.fit();
+            } else if (!preserveRange && (scatter || comparison.hidden)) chart.fit();
             if (!curves.length) chart.frame.setRange({x: null, y: null});
             chart.frame.draw();
             workspace.ready = true;
@@ -973,7 +1089,7 @@ async function startViewer(url, previous = null) {
         const spectrum = plots.spectrum.data;
         const axis = spectrum?.observation.id === state.id ? spectrum.velocity
             : plots.dynamic.chart?.rows[activeIndex()]?.centers;
-        const channel = axis && state.velocity !== null ? plotGeometry.bin(plotGeometry.edges(axis), state.velocity) : -1;
+        const channel = axis && state.velocity !== null ? plotGeometry.nativeChannel(axis, state.velocity) : -1;
         if (channel >= 0) {
             intervalFrom.value = axis[Math.max(0, channel - 1)];
             intervalTo.value = axis[Math.min(axis.length - 1, channel + 1)];
@@ -1204,7 +1320,7 @@ async function startViewer(url, previous = null) {
     }
 
     function resolveSelection(axis = plots.dynamic.chart?.rows[activeIndex()]?.centers) {
-        const index = axis && state.velocity !== null ? plotGeometry.bin(plotGeometry.edges(axis), state.velocity) : -1;
+        const index = axis && state.velocity !== null ? plotGeometry.nativeChannel(axis, state.velocity) : -1;
         state.channel = index >= 0 ? index : null;
     }
 
@@ -1381,6 +1497,51 @@ async function startViewer(url, previous = null) {
             plot.loading = false;
         }
     }
+
+    const nativeDialog = byId("native-dialog");
+    const nativeForm = byId("native-form");
+    let nativeTarget;
+    function previewNativeExport() {
+        const mode = nativeForm.elements.mode.value;
+        const {x, y} = mode === "range" && state.selectionBounds ? state.selectionBounds : fullSelectionBounds();
+        const [first, last] = x.map(index => state.dataset.observations[index]);
+        const velocities = mode === "full" ? "All native channels" : "Inclusive channel centers";
+        byId("native-range").textContent = `Epochs ${x[0] + 1}–${x[1] + 1} · ${first.utc} to ${last.utc} UTC\n` +
+            `${velocities} · ${y[0]} to ${y[1]} km/s`;
+        nativeTarget = new URL(url + "/native-table", location.href);
+        nativeTarget.search = new URLSearchParams(mode === "full" ? {mode} :
+            {mode, first: first.id, last: last.id, velocity_min: y[0], velocity_max: y[1]});
+        byId("native-error").textContent = "";
+    }
+    on(byId("native-export"), "click", () => {
+        nativeForm.elements.mode.value = state.selectionBounds ? "range" : "full";
+        previewNativeExport();
+        nativeDialog.showModal();
+    });
+    on(nativeForm, "change", previewNativeExport);
+    on(byId("native-cancel"), "click", () => nativeDialog.close());
+    on(nativeForm, "submit", async event => {
+        event.preventDefault();
+        const target = nativeTarget;
+        const submit = nativeForm.querySelector("[type=submit]");
+        submit.disabled = true;
+        try {
+            // Validate before handing the stream to the browser's download manager.
+            const response = await fetch(target, {method: "HEAD", signal});
+            if (!nativeDialog.open || nativeTarget !== target) return;
+            if (!response.ok) throw new Error(response.status === 404 ?
+                "This selection is stale. Reload the dataset." : `Export unavailable (HTTP ${response.status}).`);
+            const link = document.createElement("a");
+            link.href = target;
+            link.download = "";
+            link.click();
+            nativeDialog.close();
+        } catch (error) {
+            if (!signal.aborted) byId("native-error").textContent = failureText(error);
+        } finally {
+            submit.disabled = false;
+        }
+    });
 
     function fullSelectionBounds() {
         const {rows} = plots.dynamic.chart;

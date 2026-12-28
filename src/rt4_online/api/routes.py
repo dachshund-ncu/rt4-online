@@ -22,6 +22,7 @@ from .analysis import (average_estimate, averaged_spectrum, diagnostic_data, dia
                        velocity_average_estimate)
 from .binary import ARRAY_MEDIA_TYPE, array_packet
 from .exports import EXPORT_KINDS, export_estimate, scientific_export, validate_selection
+from .native_export import native_zip, selection as native_selection
 from .periodicity import defaults, fold_data, search_data, search_grid, trace_snapshot
 from .services import (POLARIZATIONS, axis_conventions, circular_samples, light_curve_data, matrix_data, native_map_data, observation, physical_series,
                        physical_light_curve, spectrum_data)
@@ -259,6 +260,30 @@ def spectrum(dataset_id, revision, observation_id):
         return circular_samples(result, [spectrum]) if circular else result
 
     return array_response(dataset_id, revision, "spectrum", BASE + width * (3 if circular else 5) * 8, produce)
+
+
+@bp.get("/native-table")
+def native_table(dataset_id, revision):
+    active = owned_revision(dataset_id, revision)
+    data = active.dataset
+    if any(len(values) != 1 for _, values in request.args.lists()):
+        raise ViewerError("invalid_export", "Specify each export option once.", 400)
+    start, stop, bounds = native_selection(data, request.args.to_dict())
+    # Keep the reservation through iteration, including early disconnects and HEAD.
+    memory = 2 * 1024 * 1024 + (stop - start) * 512
+    ticket = current_app.extensions["resources"].begin("export", memory=memory)
+    try:
+        physical_series(data, start, stop)
+        archived = active.flags.archived if active.flags else frozenset()
+        body = native_zip(data, revision, start, stop, bounds, archived)
+        response = current_app.response_class(body, mimetype="application/zip")
+        response.headers.set("Content-Disposition", "attachment",
+                             filename=f"dynamic_spectrum_epochs_{start + 1}_to_{stop}.zip")
+        response.call_on_close(ticket.close)
+        return response
+    except BaseException:
+        ticket.close()
+        raise
 
 
 @bp.get("/dynamic-spectrum")

@@ -711,6 +711,121 @@ def verify_native(browser, downloads, paths):
     print("Shared-channel guards passed.")
 
 
+def verify_tables(browser, downloads, paths, screenshots):
+    upload(browser, paths)
+    spectra = [FitsSpectrum(str(path)) for path in paths]
+    browser.zoom_channel(400, half_width=24)
+    browser.heatmap_click(0, 390, exact=True)
+    browser.key("d")
+    browser.key("Up", repeat=20)
+    browser.key("g")
+    browser.click("#native-export")
+    assert browser.js("return document.querySelector('#native-form select').value") == "range"
+    if screenshots:
+        screenshots.mkdir(parents=True, exist_ok=True)
+        browser.screenshot(screenshots / "native-export.png")
+    for mode in ("range", "full"):
+        if mode == "full":
+            browser.click("#native-export")
+            browser.click("#native-form option[value=full]")
+        before = set(downloads.iterdir())
+        browser.click("#native-form [type=submit]")
+        path = wait_for(lambda: next((p for p in set(downloads.iterdir()) - before
+                                     if p.suffix == ".zip" and p.stat().st_size), None), "No native table download")
+        with ZipFile(path) as archive:
+            selection = json.loads(archive.read("selection.json"))
+            rows = list(DictReader(StringIO(archive.read("samples.csv").decode())))
+            if mode == "full":
+                assert selection["inclusive_centers_kms"] is None and len(rows) == 3963
+            else:
+                assert selection["inclusive_centers_kms"] == spectra[0].velocity_table[[390, 410]].tolist()
+                assert [int(r["channel"]) for r in rows if r["nr"] == "1"] == list(range(391, 412))
+    browser.click("#reset-zoom")
+    for i in range(3):
+        browser.choose_observation(i + 1)
+        browser.until("return !document.querySelector('#open-properties').disabled", "Observation did not load")
+        browser.heatmap_click(0, 400, button=2)
+        browser.click("#dynamic-menu [data-add=spectrum]")
+        browser.until(f"return parseInt(document.querySelector('#spectrum-workspace-tools [data-count]').textContent) === {i+1}",
+                      "Spectrum missing")
+    browser.click("#tab-spectrum")
+    plot = "const p=document.querySelector('#spectrum-workspace-chart').scientificPlot;"
+    browser.js(plot + """
+        p.frame.setRange({x:[-12, 6]}, true);
+        window.comparisonRequests = [];
+        const original = window.fetch;
+        window.fetch = (...args) => {comparisonRequests.push(String(args[0])); return original(...args);};
+    """)
+    camera = browser.js(plot + "return p.frame.range")
+    browser.click("#compare")
+    browser.key("a", modifiers=["Control"])
+    browser.command("WebDriver:ElementSendKeys", id=browser.element("#compare-velocity"), text="-5.000")
+    read_rows = "return [...document.querySelectorAll('#compare-rows tr')].map(r=>[...r.cells].map(c=>c.textContent))"
+    rows = browser.js(read_rows)
+    assert len(rows) == 3 and rows[0][1] != rows[1][1] and rows[2][7] == "Outside coverage", rows
+    for row, s in zip(rows[:2], spectra):
+        index = int(np.argmin(abs(s.velocity_table + 5)))
+        assert int(row[3]) == index + 1 and float(row[4]) == -5
+        assert float(row[5]) == s.velocity_table[index] and float(row[7]) == s.i_tab[index]
+    browser.click("#spectrum-workspace-tools [popovertarget]")
+    control = "#trace-manager-list li:nth-child(2)"
+    browser.click(control + " input[type=checkbox]")
+    assert len(browser.js(read_rows)) == 2
+    browser.click(control + " input[type=checkbox]")
+    browser.click(control + " select option[value=RHC]")
+    browser.key("Escape")
+    rows = browser.js(read_rows)
+    assert len(rows) == 3 and rows[1][2] == "RHC"
+    assert float(rows[1][7]) == spectra[1].rhc_tab[int(rows[1][3])-1]
+    if screenshots:
+        browser.screenshot(screenshots / "compare.png")
+    x, y = browser.js(plot + """
+        const r=p.frame.node.getBoundingClientRect();
+        return [Math.round(r.left+p.frame.x.toPixel(-3)),Math.round(r.top+p.frame.rect.top+40)];
+    """)
+    browser.pointer([{"type": "pointerMove", "duration": 100, "x": x, "y": y, "origin": "viewport"},
+                     {"type": "pointerDown", "button": 0}, {"type": "pointerUp", "button": 0}])
+    rows = browser.js(read_rows)
+    assert len({r[4] for r in rows}) == 1 and abs(float(rows[0][4]) + 3) < 0.02
+    assert browser.js(plot + "return p.frame.range") == camera
+    browser.js(plot + """
+        const input = document.getElementById("compare-velocity");
+        input.value = p.traces[0].x[23];
+        input.dispatchEvent(new Event('input'));
+    """)
+    edge = browser.js(read_rows)[0]
+    assert edge[3] == "24" and edge[7] == "Edge zeroed", edge
+    latency = browser.js("""
+        const input = document.getElementById("compare-velocity"), times=[];
+        for (let i=0;i<101;i++) {
+            const start=performance.now();
+            input.value = -5+i/100;
+            input.dispatchEvent(new Event('input'));
+            document.getElementById("compare-rows").getBoundingClientRect();
+            times.push(performance.now()-start);
+        }
+        times.sort((a,b)=>a-b);
+        return [times[50],times[95]];
+    """)
+    print("Three-trace input through layout, median/p95 ms", latency)
+    browser.click("#spectrum-workspace-tools [data-remove]")
+    assert len(browser.js(read_rows)) == 2
+    assert browser.js("return comparisonRequests") == []
+    browser.click("#tab-dynamic")
+    browser.heatmap_click(0, 400, button=2)
+    browser.click("#dynamic-menu [data-add=spectrum]")
+    browser.until("return document.querySelectorAll('#compare-rows tr').length === 3", "Added trace missing")
+    browser.click("#tab-spectrum")
+    browser.click("#compare")
+    assert browser.js(plot + "return p.frame.range") == camera
+    browser.click("#tab-dynamic")
+    browser.js("document.getElementById('dynamic-spectrum-chart').focus()")
+    browser.key("Left")
+    browser.until("return document.querySelector('#dynamic-spectrum-chart').scientificPlot.selection.column === 1",
+                  "Epoch navigation was lost")
+    browser.click("form[action$='/close_dataset'] button")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--launcher", type=Path, default=Path(sys.executable).with_name("rt4fv"))
@@ -778,6 +893,7 @@ user_pref("browser.helperApps.neverAsk.saveToDisk", "text/plain,text/csv,applica
                             chrome = browser.js("return [outerWidth - innerWidth, outerHeight - innerHeight]")
                             browser.command("WebDriver:SetWindowRect", width=1366 + chrome[0], height=820 + chrome[1])
                             browser.command("WebDriver:Navigate", url=url)
+                            verify_tables(browser, downloads, paths, args.screenshots)
                             verify_native(browser, downloads, paths)
                         browser.command("WebDriver:DeleteSession")
         assert hashes(before) == before

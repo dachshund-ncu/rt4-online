@@ -74,7 +74,10 @@
             </div>
             <div id="view-panels" class="plot-grid" data-view="dynamic" role="tabpanel" aria-labelledby="tab-dynamic">
                 <section class="plot-panel" data-panel="dynamic">
-                    <h2 class="section-bar">Dynamic Spectrum</h2>
+                    <div class="section-bar preview-toolbar">
+                        <h2>Dynamic Spectrum</h2>
+                        <button class="control" id="native-export" type="button" aria-haspopup="dialog" disabled>Export native table…</button>
+                    </div>
                     <div class="toolbar scientific-tools">
                         <label><input id="log-colors" type="checkbox" disabled> Log colors</label>
                         <label><input id="mask-gaps" type="checkbox" checked disabled> Mask gaps &gt; 30 d</label>
@@ -126,7 +129,9 @@
                         <button class="control" type="button" data-remove disabled>Remove Last</button>
                         <button class="control" type="button" data-clear disabled>Clear</button>
                         <label><input type="checkbox" data-legend checked disabled> Show legend</label>
-                        {% if key == 'light' %}
+                        {% if key == 'spectrum' %}
+                        <button class="control" type="button" id="compare" aria-expanded="false" aria-controls="comparison" disabled>Compare</button>
+                        {% else %}
                         <label hidden id="light-group-label">Plot
                             <select class="control" id="light-group"></select>
                         </label>
@@ -143,6 +148,26 @@
                     {% include "_light_panels.html" %}
                     {% endif %}
                     <div id="{{ key }}-workspace-chart" class="scientific-plot"></div>
+                    {% if key == 'spectrum' %}
+                    <section id="comparison" aria-label="Amplitude comparison" data-edge-channels="{{ edge_channels }}" hidden>
+                        <div class="toolbar flex flex-wrap items-center gap-2">
+                            <label>Reference (km/s)
+                                <input class="control" type="number" step="any" id="compare-velocity" required>
+                            </label>
+                            <span class="muted">Click the plot to move the reference.</span>
+                            <span id="compare-status" role="status"></span>
+                        </div>
+                        <div id="compare-scroll" tabindex="0" role="region" aria-label="Visible spectra">
+                            <table>
+                                <thead><tr>
+                                    <th>Trace</th><th>UTC · Observation ID</th><th>Pol.</th><th>Channel</th>
+                                    <th>Requested (km/s)</th><th>Native (km/s)</th><th>Δv (km/s)</th><th>Amplitude</th><th>Unit</th>
+                                </tr></thead>
+                                <tbody id="compare-rows"></tbody>
+                            </table>
+                        </div>
+                    </section>
+                    {% endif %}
                 </section>
                 {% endfor %}
                 <section class="plot-panel" data-panel="diagnostics">
@@ -258,6 +283,25 @@
         </form>
     </dialog>
     {% include "_periodicity.html" %}
+    <dialog id="native-dialog" aria-labelledby="native-heading">
+        <h2 id="native-heading">Export native dynamic spectrum</h2>
+        <form id="native-form">
+            <label>Export
+                <select class="control" name="mode">
+                    <option value="full">Entire active dataset</option>
+                    <option value="range">Selected analysis bounds</option>
+                </select>
+            </label>
+            <p id="native-range" role="status"></p>
+            <p class="muted">Includes all four polarizations, RMS and coverage. Session exclusions apply.
+                Velocity bounds include both endpoints. Zoom and gap masking do not change the selection.</p>
+            <p id="native-error" role="alert"></p>
+            <div class="flex justify-end gap-2">
+                <button class="control" type="button" id="native-cancel">Cancel</button>
+                <button class="control" type="submit">Download CSV tables (.zip)</button>
+            </div>
+        </form>
+    </dialog>
     <dialog id="export-dialog" aria-labelledby="export-heading">
         <h2 id="export-heading">Export Scientific Data</h2>
         <form id="export-form">

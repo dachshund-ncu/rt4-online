@@ -229,3 +229,25 @@ test("circular map validates per-row precision, noise, counts and ownership", ()
         assert.throws(()=>decode(make(change),check));
     }
 });
+
+test("comparison preserves physical coordinates, missing samples, edges, units and signed amplitudes", () => {
+    const geometry = readFileSync(resolve(__dirname, "../src/rt4_online/static/scripts/plot_geometry.js"), "utf8");
+    const lookup = runInThisContext(`(() => { ${geometry}\n${readFileSync(source, "utf8")}\nreturn scienceArrays.compareNative; })()`);
+    const spectrum = (velocity, unit) => ({
+        velocity, amplitude_unit: {unit, declared: unit ? [unit] : []},
+        amplitude: {V: [0, -0.000001, NaN, 0, 0], I: [0, 0, 3, 5, 0]},
+    });
+    const first = spectrum([-6, -5.012, -4, -3, -2], "K");
+    const second = spectrum([-2, -3, -4, -4.987, -6], "Jy");
+    const third = spectrum([2, 3, 4, 5, 6], null);
+    const requested = -5;
+    assert.deepEqual(lookup(first, "V", requested, 1),
+        {channel: 2, actual: -5.012, delta: -5.012 - requested, amplitude: -0.000001, unit: "K"});
+    assert.deepEqual(lookup(second, "I", requested, 1),
+        {channel: 4, actual: -4.987, delta: -4.987 - requested, amplitude: 5, unit: "Jy"});
+    assert.deepEqual(lookup(third, "I", requested, 1), {reason: "Outside coverage", unit: "Unknown"});
+    assert.equal(lookup(first, "V", -3, 1).amplitude, 0);
+    assert.deepEqual(lookup(first, "V", -4, 1),
+        {channel: 3, actual: -4, delta: 0, reason: "Non-finite sample", unit: "K"});
+    for (const v of [-6, -2]) assert.equal(lookup(first, "I", v, 1).reason, "Edge zeroed");
+});

@@ -340,5 +340,19 @@ const scienceArrays = (() => {
         return data.samples ? data.samples.values(pol) : data.amplitude[pol];
     }
 
-    return {read, decode, values, circularSamples, profileLabels};
+    function compareNative(data, pol, requested, edgeChannels) {
+        const {velocity, amplitude_unit: label} = data;
+        const unit = label.unit ?? [label.status ?? "Unknown", ...label.declared].join(" ");
+        const index = plotGeometry.nativeChannel(velocity, requested);
+        if (index < 0) return {unit, reason: "Outside coverage"};
+        const actual = velocity[index];
+        const sample = {unit, actual, channel: index + 1, delta: actual - requested};
+        if (index < edgeChannels || index >= velocity.length - edgeChannels) {
+            return {...sample, reason: "Edge zeroed"};
+        }
+        const amplitude = values(data, pol)[index];
+        return Number.isFinite(amplitude) ? {...sample, amplitude} : {...sample, reason: "Non-finite sample"};
+    }
+
+    return {read, decode, values, circularSamples, profileLabels, compareNative};
 })();
