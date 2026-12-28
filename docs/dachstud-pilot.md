@@ -115,9 +115,11 @@ Use the serving account and the same pilot state directory. A running pilot supp
 
 The operator and cache locks serialize participating writers through final verification. The updater keeps private copies of both original tables, stages downloads in private temporary storage and checks the pair offline with SALSA against cached leap seconds and DE430 in a separate interpreter. It rejects a shorter end date for either range. After importing changed entries separately through Astropy, a fresh interpreter verifies the actual cache with the worker's default SALSA call.
 
-**Failures return nonzero.** A busy lock, transfer error or rejected candidate leaves the old pair in place. Retry a busy operation later. Check `refresh.log`, connectivity, permissions and disk space for other failures. On a publication or final verification error the updater attempts to restore every entry it tried to write, including a failed second write. Look for the rollback result and run `check-astronomy`. If rollback fails or the process is killed during publication, pause RAW work, inspect both entries and restore a known good pair or repair invalid inputs with `setup-astronomy` before retrying the update.
+**Failures return nonzero.** Participating workers and offline checks take a shared lock while initializing. The updater holds the exclusive lock for publication, verification and rollback. Other cache writers and disk failures remain outside that protection. For transfer errors, failed verification or a pending recovery marker, follow [publication and recovery](archive-maintenance.md#publication-and-recovery).
 
-The pair has **no atomic snapshot guarantee**. Readers such as new workers and `check-astronomy` do not take the writer lock. They may observe a mixture of versions or a temporarily missing entry during publication or rollback. The locks cannot protect against unrelated cache writers, power loss or a failed disk.
+#### Updating leap seconds
+
+For an expired readable table run `./start_archive.sh update-leap-seconds`, then `./start_archive.sh check-astronomy`. This on-demand operation downloads only the leap-second file. It accepts a later expiry with identical historical offsets. The weekly IERS job leaves it alone. Compare expiry dates, check the offline result and save work before any requested reload. See the [resource lifecycle and monitoring guide](archive-maintenance.md#astronomy-resource-lifecycle).
 
 ### SSDDR automatic reduction
 
@@ -285,6 +287,7 @@ For external transfers, stage a complete file under an unrecognized extension su
 | `./start_archive.sh status` | Verify process identity, listener and integrated HTTP response. Report refresh status and offline astronomy separately. Exit status tracks HTTP readiness |
 | `./start_archive.sh setup-astronomy` | Repair missing or invalid cache inputs and verify offline. Exit nonzero on failure |
 | `./start_archive.sh update-astronomy` | Force IERS A and B downloads, check coverage and verify offline. Requires a valid cache |
+| `./start_archive.sh update-leap-seconds` | Refresh only the leap-second table on demand and verify offline. A readable expired table is accepted as the starting point |
 | `./start_archive.sh check-astronomy` | Read-only offline SALSA check. Exit 0 on success, nonzero if unavailable |
 | `./start_archive.sh refresh` | Scan immediately and publish changes without restarting |
 | `./start_archive.sh logs` | Follow both logs across rotations. Ctrl+C stops following |

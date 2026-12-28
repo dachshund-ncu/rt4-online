@@ -136,6 +136,51 @@ Run from the checkout as the pilot user. Each command runs a single job. On the 
 
 The private state subdirectory `maintenance/` contains one atomically replaced JSON result per job. stdout provides structured journal history. OK and UNCHANGED mean success. WARNING is a completed job requiring review, including stale predictions even on exit 0. ERROR or failed notification exits nonzero. A previous successful backup time and last tested ID survive a failed attempt. Count errors as failed validation stages, stopping at the first failure. A killed job can leave RUNNING. Use systemd supervision and independent monitoring for a missing health heartbeat, service timeout, unreadable configuration, failed adapter or host outage.
 
+### Astronomy resource lifecycle
+
+Run these commands from the Online checkout as the pilot user. With a running pilot, the launcher reuses its Astropy environment. With a stopped pilot, keep the same account, cache and configuration overrides. Manual commands work without a maintenance configuration, scheduler, sudo or backup credentials.
+
+| Command after `./start_archive.sh` | Downloads | When it runs |
+|---|---|---|
+| `setup-astronomy` | Only missing or invalid IERS A, IERS B, leap seconds or DE430 | Manual. Managed start and restart use the same initialization. A warm cache is checked offline. |
+| `check-astronomy` | None. Offline SALSA verification and coverage report | Manual. The optional daily `maintenance check-astronomy` also assesses health. |
+| `update-astronomy` | IERS A and B only | Manual, even for readable tables |
+| `maintenance update-astronomy` | IERS A and B only | When enabled, by hand or via the existing weekly timer |
+| `update-leap-seconds` | Only the configured IERS leap-second file | Manual only. No timer. |
+
+#### Expiration and worker reload
+
+An expired but readable table can pass SALSA initialization. Setup keeps it. For `LEAPS_EXPIRED`, first check the host UTC clock. Run the following with the pilot running or stopped.
+
+```sh
+./start_archive.sh update-leap-seconds
+./start_archive.sh check-astronomy
+```
+
+Compare the cache path and UTC expiry before and after. The updater uses Astropy's `iers.conf.iers_leap_second_auto_url` and the same cache key as SALSA. It checks finite entries, calendar dates against MJD, chronological order, ERFA compatibility and the cached and bundled TAI−UTC history. Expiry must be in the future and must not regress. Extending the validity of the same entries is sufficient. Byte-identical valid data returns `UNCHANGED` without replacing the file. An identical expired file fails.
+
+If a running pilot reports `RELOAD_REQUIRED`, save active sessions and results, wait for reductions to finish and coordinate `./start_archive.sh restart`. Restart clears sessions. Recheck offline. A repeated unchanged download does not clear an outstanding reload for the same pilot. No update interrupts sessions or restarts workers.
+
+#### Job results and resource health
+
+* A verified A/B job advances its `success` timestamp and retains `changed`, coverage and age. If only the leap table has expired, the job completes with `WARNING`, zero errors and exit 0 under normal notification handling. The leap resource remains `ERROR` with `LEAPS_EXPIRED` and the repair command. Failed initialization, missing UT1 coverage and transfer failures still fail the job.
+* The direct offline check warns on expiration. The enabled maintenance check continues to report `ASTRONOMY_INVALID` and exit nonzero for expiry. Health and status show `expires` in UTC. A successful manual refresh records the verified expiry separately in private `maintenance/leap-seconds.json`. It supersedes older leap diagnostics without advancing the A/B job or clearing unrelated warnings. A later maintenance observation takes precedence.
+* Job history still shows the last actual run. After repair, repeat `./start_archive.sh maintenance check-astronomy` if enabled to replace a previous failed check, then inspect `./start_archive.sh maintenance status --json`. Disabled jobs remain disabled.
+
+#### Publication and recovery
+
+The pilot operation lock and cache lock serialize writers. Each operation stages only its own inputs and validates them in a fresh offline SALSA process against the remaining cached resources. The A/B transaction also rejects shorter coverage. Fresh worker initialization and offline checks use a shared publication lock. An exclusive lock protects the Astropy imports, fresh offline check and any rollback. These locks cover cooperating processes. External cache tools must stay idle.
+
+1. For a transfer or candidate rejection, the existing entries remain in place. Check `refresh.log`, connectivity, TLS, UTC and available space. Retry the affected command. If the offline check reports missing or invalid inputs, run `./start_archive.sh setup-astronomy` and check again. Avoid clearing the cache.
+2. On write or verification failure the updater restores attempted entries from private copies and checks offline again. Look for `[ROLLBACK]` and run `./start_archive.sh check-astronomy`. A rollback may restore a readable but expired table. A leap failure leaves published A/B data intact.
+3. After a hard interruption or failed rollback, pause new RAW work. Preserve the cache, logs and the indicated directory, `.rt4-leaps-pending` (previous leap table) or `.rt4-iers-pending` (both previous IERS tables). Readers and writers refuse an unresolved marker. Under exclusive maintenance, have the scientific maintainer validate the saved files with the locked SALSA environment and reconcile the affected cache keys only. Archive the marker outside the cache only after reconciliation. Verify offline before resuming work.
+
+#### Historical time and continuous UTC
+
+[28th CGPM Resolution 5](https://www.bipm.org/en/cgpm-2026/resolution-5) makes UTC continuous from 20 May 2027 and raises the limit on |UT1−UTC| to 3,600 seconds. Earth orientation and polar motion still require IERS A/B. Historical UTC, TAI and TT conversions still need the offsets across every past boundary. The [IERS file](https://hpiers.obspm.fr/iers/bul/bulc/Leap_Second.dat) observed on 28 December 2026 cited Bulletin 72 and listed an expiry of 28 June 2027. That date belongs to that publication.
+
+Expiration checks continue across the transition. If future publications change format or cease extending validity, review the upstream guidance and locked libraries with the scientific maintainer. The current ERFA validator used by SALSA accepts positive unit steps in the modern series. Any unsupported adjustment, including a negative step, requires a compatibility review. Keep the historical table and the normal time-scale conversions.
+
 ### Storage and publication
 
 The backup takes the existing scan lock, then the read-only publication guard. Conflicting writes or pending journals stop the run. The guard prevents recovery in the backup process. Only local staging and its preflight occur under the locks. Cooperating external writers must use the same lock order and index, or the administrator must suspend transfers and configuration changes from before the pilot refresh through capture. This includes rsync. Never transfer into an active tree during a snapshot. A reflink-capable filesystem reduces copying. Measure contention on the real device.
@@ -201,8 +246,7 @@ Configure `notify` as an absolute local executable and `recipient` as a routing 
 
 * Check `journalctl -u 'rt4-maintenance@*' --since yesterday` and `maintenance status`. For UNPROTECTED_CHANGES check recent transfers and configuration changes, refresh the index, run backup, then repeat health. For MISSED, FAILED, RUNNING or BACKUP_TOO_OLD check host time, mount, journal, service rate limit, previous errors and locks. Wait for active operations. After remediation run the missed job, then health. Use `systemctl reset-failed` on the specific instance only when warranted.
 * For LOW_SPACE, TARGET_DEVICE, MOUNT_MISSING, WRONG_REPOSITORY or permissions failures, suspend backup retries, confirm volume identity, capacity, quotas and account. Never initialize on a fallback path. For RESTIC errors preserve evidence, check the trusted repository and independent replica. Coordinate stale-lock removal only after proving no writers remain. For INDEX_OUT_OF_SYNC or archive transaction failures follow the pilot's recovery procedures, then retry.
-* For stale IERS A, coverage or expired leap seconds check UTC, SALSA limits and the observation dates. Check connectivity, run the manual update and check offline. IERS B commonly trails UTC. Its configurable lag threshold is operational only. Retain the scientific coverage checks for each scan. Setup repairs missing or invalid objects, including DE430 when necessary. Escalate an expired but parseable leap table for supervised replacement with verified data.
-* Weekly updates stage and validate A/B together. Publication is two Astropy imports with rollback. A shared lock covers fresh worker initialization, an exclusive lock covers swaps and offline verification. Existing reductions proceed. A hard interruption can leave `.rt4-iers-pending` in the cache. Block new RAW work, preserve that directory and the cache, verify both pre-images with the approved environment, repair both entries under exclusive maintenance and archive the marker outside the cache only after reconciliation. Recheck offline. For RELOAD_REQUIRED save results, let sessions and reductions finish, coordinate a manual `./start_archive.sh restart`, then repeat the check. No job restarts the server.
+* For stale IERS A or coverage warnings, check UTC, SALSA limits and observation dates. Use `./start_archive.sh update-astronomy` for A/B. IERS B commonly trails UTC. Its lag threshold is operational only. Retain the scientific coverage checks for each scan. For `LEAPS_EXPIRED`, use [the independent leap-second procedure](#expiration-and-worker-reload).
 * `retention` computes a [Restic dry-run](https://restic.readthedocs.io/en/stable/060_forget.html) with the configured calendar counts. No candidates without a successfully tested point. The latest and last tested IDs are protected. Never automate deletion from a saved plan. A separately authorized operator must repeat verification, validate the independent replica, review explicit eligible IDs and use Restic for any expiration and pruning. Never delete packs or shared data by hand.
 
 ## Emergency recovery
