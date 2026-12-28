@@ -2,7 +2,7 @@
 
 ## RT4-068 (unreleased)
 
-- Integrated curves use confirmed Hanning provenance in Auto. Diagnostics switches models locally. Exports append the alternatives and decision per epoch. New RAW products carry the SALSA smoothing card.
+- Integrated curves in Auto use confirmed Hanning provenance, including the PI-confirmed historical native RT4 and AVR convention. Diagnostics switches models locally. Exports append the alternatives and decision per epoch. New RAW products carry the SALSA smoothing card.
 
 ## 0.5.0 — Unreleased
 

@@ -40,7 +40,7 @@ cd rt4-online
 uv sync --locked --python 3.13
 ```
 
-The lock pins NCU-SALSA development commit `f686174007e22e7e444e20c49b6011771cd6fbed` for RT4-068. The initial sync needs the dependencies or a populated cache. Reduced FITS viewing works offline. RAW reduction requires the [astronomy resources](docs/dachstud-pilot.md). The [S.T3 report](docs/salsa-0-3-0-integration.md) covers REST provenance, transition validation and compatibility checks. Individual observations can have different native grids. Operations sharing channels still require compatible grids.
+The lock pins NCU-SALSA development commit `1e419530bc1b72324f8e1373d5fe41bba1e15203` for RT4-068. The initial sync needs the dependencies or a populated cache. Reduced FITS viewing works offline. RAW reduction requires the [astronomy resources](docs/dachstud-pilot.md). The [S.T3 report](docs/salsa-0-3-0-integration.md) covers REST provenance, transition validation and compatibility checks. Individual observations can have different native grids. Operations sharing channels still require compatible grids.
 
 ## Start the integrated pilot
 
@@ -193,10 +193,16 @@ scalar errors in memory. Reopen periodicity on an affected trace for new
 weights and folds. A new workspace starts in Auto.
 
 * **Auto** accepts a unique HDU 1 `RT4SMTH=HANN1FULL` card, written by SALSA
-  for new full-rate single-pass RAW reductions. Missing provenance gives
+  for new full-rate single-pass RAW reductions. It also recognizes the
+  PI-confirmed historical RT4 convention, including AVR conversions,
+  on original 2048-row Pol 1/Pol 2 tables with TELESCOP=RT4, MYLOVE if
+  specified and full-band coordinates. No file edits or settings are needed.
+  Exports report `rt4_native_pi_hanning_v1` and `pi_confirmed_rt4_history`.
+  Unverified geometry and other observatories without a declaration give
   `fallback_unknown` and independent errors.
-* **Hanning ×1** explicitly assumes this history for unmarked observations.
-  Duplicate or unsupported cards always block Hanning. The historical
+* **Hanning ×1** explicitly assumes this history for unknown history.
+  Conflicts and incompatible smoothing, decimation or resampling in either
+  header block Hanning. The historical
   **Independent** option retains all weights including the zeroed edges.
 * Only the analytical model drops noise weights for the 24 deterministic
   channels on each edge. Both use native trapezoids and the existing RMS.
@@ -207,7 +213,7 @@ The integration GET and export POST accept `integration_model` as `auto`,
 retains `rms` as effective error. Look up `model_choices[integration_model][smoothing[i]]`
 for each epoch. Request `models=1` for extra binary `independent`, `hanning`
 and `channel_rms` arrays. Integration tables append model, smoothing, reason
-and all three quantities. The Hanning column for unmarked spectra is a
+and all three quantities. The Hanning column for unknown history is a
 conditional comparison. RMS is in native amplitude units, integrated errors
 in amplitude times km/s. Model-bearing periodicity snapshots are checked
 against the dataset. Legacy snapshots retain their submitted errors.

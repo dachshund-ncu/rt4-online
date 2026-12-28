@@ -23,6 +23,8 @@ def native_dataset(path, axes):
     for i, axis in enumerate(axes):
         s = FitsSpectrum(str(path))
         s.mjd += i
+        s.taper_provenance = "unknown"  # Handmade axes replace the entire native table.
+        s.zeroed_edges = 0
         s.velocity_table = v = np.array(axis, dtype=float)
         s.i_tab = np.full_like(v, 2.)
         s.v_tab = v - 2
@@ -188,11 +190,12 @@ def test_descending_coverage_and_valid_support(monkeypatch, noise, expected_peak
 
 
 def test_integral_models_and_export(tmp_path):
-    files = [amended(tmp_path, name=f"{day}.fits", BUNIT="Jy", **{"DATE-OBS": f"2020-01-0{day}",
-             **({"RT4SMTH": value} if value else {})}) for day, value in enumerate([None, "HANN1FULL", "DECIM"], 1)]
+    cards = [{}, {"RT4SMTH": "HANN1FULL"}, {"RT4SMTH": "DECIM"}, {"TELESCOP": "Other"}]
+    files = [amended(tmp_path, name=f"{day}.fits", BUNIT="Jy", **{"DATE-OBS": f"2020-01-0{day}", **extra})
+             for day, extra in enumerate(cards, 1)]
     client = create_app(files, {"TESTING": True}).test_client()
     data = manifest(client)
-    span = dict(bounds(data, 0, 2), lower=1010, upper=1019)
+    span = dict(bounds(data, 0, 3), lower=1010, upper=1019)
     url = data["integration_url"]
     for bad in (dict(integration_model="x"), dict(declared="true"), dict(assumption="yes")):
         assert client.get(url, query_string={**span, **bad}).status_code == 400
@@ -201,13 +204,16 @@ def test_integral_models_and_export(tmp_path):
         auto = decode(response)["data"]
     with client.get(url, query_string=dict(span, integration_model=mode)) as response:
         forced = decode(response)["data"]
-    assert auto["smoothing"] == ["unknown", "hanning_single_full_rate", "unsupported"]
+    assert auto["smoothing"] == ["rt4_native_pi_hanning_v1", "hanning_single_full_rate", "unsupported", "unknown"]
     for p in ("I", "V", "LHC", "RHC"):
         np.testing.assert_array_equal(auto["amplitude"][p], forced["amplitude"][p])
         a, b = auto["independent"][p], auto["hanning"][p]
-        np.testing.assert_allclose(auto["rms"][p], [a[0], b[1], a[2]])
-        np.testing.assert_allclose(forced["rms"][p], [b[0], b[1], a[2]])
+        np.testing.assert_allclose(auto["rms"][p], [b[0], b[1], a[2], a[3]])
+        np.testing.assert_allclose(forced["rms"][p], [b[0], b[1], a[2], b[3]])
         assert np.isnan(b[2])
     with client.post(data["export_urls"]["integrated"], json=dict(
             selection=[span], format="csv", integration_model=mode)) as response:
         assert b"explicit_assumption" in response.data and b"fallback_unsupported" in response.data
+        assert b"rt4_native_pi_hanning_v1" in response.data and b"pi_confirmed_rt4_history" in response.data
+    with client.post(data["export_urls"]["integrated"], json=dict(selection=[span], format="csv")) as response:
+        assert b"pi_confirmed_rt4_history" in response.data and b"fallback_unknown" in response.data

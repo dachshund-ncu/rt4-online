@@ -121,8 +121,12 @@ def test_integration_matches_salsa_and_uses_native_trapezoid_weights(tmp_path):
                 weights = (np.r_[0, dx] + np.r_[dx, 0]) / 2
                 assert result["velocity_start"][i] == axis[0]
                 assert result["velocity_end"][i] == axis[-1]
+                indices = np.arange(lower - 1, upper)
+                weights[(indices < 24) | (indices >= len(spectrum.velocity_table) - 24)] = 0
+                # Independent reference via the white-noise driving weights.
+                expected_noise = np.linalg.norm(np.convolve(weights, [1., 2., 1.])) / np.sqrt(6)
                 np.testing.assert_allclose(result["rms"][pol][i],
-                                           spectral_rms(getattr(spectrum, field)) * np.sqrt(sum(weights ** 2)))
+                                           spectral_rms(getattr(spectrum, field)) * expected_noise)
     for lower, upper in [(0, 40), (40, 30), (10, 2049)]:
         query = dict(bounds(dataset, 0, 0), lower=lower, upper=upper)
         assert client.get(dataset["integration_url"], query_string=query).status_code == 400
