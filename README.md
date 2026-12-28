@@ -40,7 +40,7 @@ cd rt4-online
 uv sync --locked --python 3.13
 ```
 
-The RT4-070 integration lock pins NCU-SALSA at [`842ef9b3c9eb938f1bea5ce74d0f94e9cb66f52c`](https://github.com/dachshund-ncu/ncu-salsa-rt4/commit/842ef9b3c9eb938f1bea5ce74d0f94e9cb66f52c) for its new AVR API. See the [coordinated dependency update](docs/avr.md#coordinated-dependency-update). The initial sync needs the dependencies or a populated cache. Reduced FITS viewing works offline. RAW reduction requires the [astronomy resources](docs/dachstud-pilot.md). The [S.T3 report](docs/salsa-0-3-0-integration.md) covers REST provenance, transition validation and compatibility checks. Individual observations can have different native grids. Operations sharing channels still require compatible grids.
+The lock pins [NCU-SALSA v0.6.0](https://github.com/dachshund-ncu/ncu-salsa-rt4/releases/tag/v0.6.0) at `67112f0c2462779a39b99503dd3f355cbad1242d`. The initial sync needs the dependencies or a populated cache. Reduced FITS viewing works offline. RAW reduction requires the [astronomy resources](docs/dachstud-pilot.md). The [S.T3 report](docs/salsa-0-3-0-integration.md) covers REST provenance, transition validation and compatibility checks. Individual observations can have different native grids. Operations sharing channels still require compatible grids.
 
 ## Start the integrated pilot
 
@@ -162,7 +162,7 @@ node --test tests/*.test.cjs
 
 ## Native measurements and noise
 
-Use the locked [SALSA integration revision](https://github.com/dachshund-ncu/ncu-salsa-rt4/commit/842ef9b3c9eb938f1bea5ce74d0f94e9cb66f52c)
+Use the locked [SALSA v0.6.0](https://github.com/dachshund-ncu/ncu-salsa-rt4/releases/tag/v0.6.0)
 dependency with Git LFS disabled for SALSA. Remove any development source
 override before syncing. Start a fresh viewer process and reload the original
 FITS selection when comparing measurements across versions.

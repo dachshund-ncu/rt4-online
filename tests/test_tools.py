@@ -1,5 +1,6 @@
 """Private AVR conversion with a synthetic four-block observation."""
 
+from importlib.metadata import version
 from io import BytesIO
 import json
 from zipfile import ZipFile
@@ -52,6 +53,7 @@ def test_preview_single_and_session():
     response = post(client, token, source)
     assert response.mimetype == "application/fits" and "noextension.fits" in response.headers["Content-Disposition"]
     with fits.open(BytesIO(response.data)) as hdus:
+        assert hdus[1].header["SALSA"] == version("ncu-salsa-rt4")
         assert hdus[1].data["Pol 1"][1023] == 1.024
         assert hdus[1].data["Pol 2"][1023] == -2.048
     assert not client.application.extensions["resources"].active

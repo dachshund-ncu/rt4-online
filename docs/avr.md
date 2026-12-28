@@ -23,7 +23,7 @@ on a 2048-channel grid. Each end has 24 zeros. Original masked fields
 remain in header provenance. Historical I and V values are discarded,
 even when invalid. The viewer derives both from the circular spectra.
 Conversion preserves historical REST. It performs no smoothing, calibration
-or additional Doppler correction. See the [SALSA format and API](https://github.com/dachshund-ncu/ncu-salsa-rt4/blob/842ef9b3c9eb938f1bea5ce74d0f94e9cb66f52c/docs/avr.md)
+or additional Doppler correction. See the [SALSA format and API](https://github.com/dachshund-ncu/ncu-salsa-rt4/blob/v0.6.0/docs/avr.md)
 and [RT4-070](https://github.com/dachshund-ncu/rt4-docs/issues/64).
 
 The amplitude unit is unknown. Equinox 2000 follows Desktop convention.
@@ -80,22 +80,16 @@ release resources at response close. A buffering server may only notice
 disconnect on the next write. Existing HTTP server request limits still
 apply before Flask receives a request.
 
-## Coordinated dependency update
+## Stable dependency and verification
 
-This branch uses the pushed [SALSA integration commit](https://github.com/dachshund-ncu/ncu-salsa-rt4/pull/3)
-`842ef9b3c9eb938f1bea5ce74d0f94e9cb66f52c`. Its distribution still reports 0.5.0.
-The existing v0.5.0 tag lacks the AVR module. No local override is required.
+Online uses [NCU-SALSA v0.6.0](https://github.com/dachshund-ncu/ncu-salsa-rt4/releases/tag/v0.6.0).
+The lockfile resolves the tag to `67112f0c2462779a39b99503dd3f355cbad1242d`.
+Git LFS remains disabled for this dependency. No local override is required.
+The spectrum header of each new FITS records the installed package version
+in `SALSA` and the converter revision in `CREATOR`.
 
 ```sh
 uv sync --locked
 uv run --locked python -m pytest -q
 uv run --locked python tests/browser_tools.py --screenshots /tmp/rt4-tools
 ```
-
-Review SALSA first. Keep the immutable integration commit reachable until
-the next approved stable SALSA release includes AVR. Replace the Git hash
-in the PEP 508 requirement with that release tag, replace `rev` with
-`tag` in the uv source, keep LFS disabled, regenerate `uv.lock` with
-`uv lock` and review the dependency diff. Repeat the checks above, wheel
-installation with pip and uv and the [cross-reader validation](https://github.com/dachshund-ncu/rt4-docs/issues/64)
-before promoting Online. No SSDDR dependency change is required.
