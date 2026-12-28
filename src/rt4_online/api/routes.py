@@ -18,7 +18,7 @@ from ..datasets import ViewerError
 from ..main.routes import check_mutation, current_revision, replace_revision
 from ..operations import events
 from .analysis import (average_estimate, averaged_spectrum, diagnostic_data, diagnostic_estimate, epoch_slice,
-                       integrated_light_curve, integration_estimate, physical_integration, velocity_average,
+                       integrated_light_curve, integration_estimate, integration_model, physical_integration, velocity_average,
                        velocity_average_estimate)
 from .binary import ARRAY_MEDIA_TYPE, array_packet
 from .exports import EXPORT_KINDS, export_estimate, scientific_export, validate_selection
@@ -457,6 +457,8 @@ def diagnostics(dataset_id, revision):
 def integration(dataset_id, revision):
     data = owned_dataset(dataset_id, revision)
     start, stop = epoch_slice(data, request.args.get("first"), request.args.get("last"))
+    model = integration_model(request.args)
+    audit = request.args.get("models") == "1"
     estimate = BASE + integration_estimate(data.max_channel_count, stop - start)
     if "velocity_min" in request.args or "velocity_max" in request.args:
         if "lower" in request.args or "upper" in request.args:
@@ -473,13 +475,13 @@ def integration(dataset_id, revision):
                                   lambda: physical_integration(data, start, stop, lower, upper,
                                                                profile=profile, include_flux=False))
         return aggregate_response(dataset_id, revision, "physical-integrated", estimate,
-                                  lambda: physical_integration(data, start, stop, lower, upper, profile=profile))
+                                  lambda: physical_integration(data, start, stop, lower, upper, profile=profile, model=model, audit=audit))
     if "profile" in request.args or "profile_only" in request.args:
         raise ViewerError("invalid_integration", "Profile diagnostics require physical velocity bounds.", 400)
     lower = request.args.get("lower", type=int)
     upper = request.args.get("upper", type=int)
     return array_response(dataset_id, revision, "integrated", estimate,
-                          lambda: integrated_light_curve(data, start, stop, lower, upper))
+                          lambda: integrated_light_curve(data, start, stop, lower, upper, model=model, audit=audit))
 
 
 @bp.post("/exports/<kind>")
@@ -497,7 +499,8 @@ def export_data(dataset_id, revision, kind):
         # Fixed decimal formatting may expand finite doubles. One table is formatted
         # at a time; the final attachment/archive and its directory remain resident.
         ticket.resize(memory=request_memory + export_estimate(dataset, kind, ids))
-        stream, name, mime = scientific_export(dataset, kind, selection, extension, separator, include_iso)
+        stream, name, mime = scientific_export(dataset, kind, selection, extension, separator, include_iso,
+                                               model=integration_model(options))
         body = ReservedBody(stream, ticket)
         try:
             response = send_file(body, mimetype=mime, as_attachment=True, download_name=name, conditional=False)

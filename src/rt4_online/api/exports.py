@@ -140,7 +140,7 @@ def average_table(dataset, start, stop, extension, separator):
     return spectrum_rows(name, comments, result["velocity"], result["amplitude"], rms, extension, separator)
 
 
-def time_table(output, extension, separator, include_iso, comments):
+def time_table(output, extension, separator, include_iso, comments, extra=()):
     headings = ["MJD", "year"]
     widths = [15, 13] + [13] * 8
     text_headings = [("MJD  ", 14), ("year ", 17)] + [
@@ -150,7 +150,8 @@ def time_table(output, extension, separator, include_iso, comments):
         headings.insert(0, "time_in_isoformat")
         widths.insert(0, 0)
         text_headings.insert(0, ("time_in_isoformat ", 28))
-    return ExportTable(output, extension, separator, headings, widths, comments, text_headings)
+    return ExportTable(output, extension, separator, headings, widths + [14]*len(extra), comments,
+                       text_headings + [(label + " ", 14) for label in extra], (*FLUX_FIELDS, *extra))
 
 
 def light_curve_table(dataset, cube, channel, extension, separator, include_iso, rms, years):
@@ -180,8 +181,19 @@ def range_suffix(dataset, start, stop):
     return "" if start == 0 and stop == len(dataset.observation_ids) else f"_epochs_{start + 1}_to_{stop}"
 
 
-def integrated_table(dataset, start, stop, lower, upper, extension, separator, include_iso):
-    result = integrated_light_curve(dataset, start, stop, lower, upper)
+AUDIT = ("requested_model", "effective_model", "smoothing", "model_reason",
+         *(f"{pol}_{key}" for key in ("channel_rms", "independent_error", "hanning_error") for pol in POLARIZATIONS))
+
+
+def integral_audit(result, i):
+    mode, provenance = result["integration_model"], result["smoothing"][i]
+    choice = result["model_choices"][mode][provenance]
+    return (mode, choice["effective"], provenance, choice["reason"],
+            *(result[key][pol][i] for key in ("channel_rms", "independent", "hanning") for pol in POLARIZATIONS))
+
+
+def integrated_table(dataset, start, stop, lower, upper, extension, separator, include_iso, model):
+    result = integrated_light_curve(dataset, start, stop, lower, upper, model=model, audit=True)
     first, last = result["sampled_channels"]
     prefix = filename_label(dataset.export_source_label.replace(" ", ""))
     name = f"{prefix}_integrated_from_{first}_to_{last}{range_suffix(dataset, start, stop)}"
@@ -195,14 +207,18 @@ def integrated_table(dataset, start, stop, lower, upper, extension, separator, i
         f"integrated intensity unit: {unit}",
     )
     output = StringIO()
-    table = time_table(output, extension, separator, include_iso, comments)
+    table = time_table(output, extension, separator, include_iso, comments, (*AUDIT, "native_first", "native_last",
+                       "native_channel_count", "sampled_min_km_s", "sampled_max_km_s", "value_unit"))
     samples = zip(*(result["amplitude"][pol] for pol in POLARIZATIONS))
     errors = zip(*(result["rms"][pol] for pol in POLARIZATIONS))
     spectra = dataset._spectra[start:stop]
     years = decimal_year([s.isotime for s in spectra])
-    for spectrum, year, row, rms in zip(spectra, years, samples, errors):
+    for i, (spectrum, year, row, rms) in enumerate(zip(spectra, years, samples, errors)):
         iso = (spectrum.isotime,) if include_iso else ()
-        table.row((*iso, table.time_coordinate(spectrum.mjd), table.time_coordinate(year), *flux_fields(row, rms)))
+        table.row((*iso, table.time_coordinate(spectrum.mjd), table.time_coordinate(year), *flux_fields(row, rms),
+                   *(repr(float(v)) if not isinstance(v, str) else v for v in integral_audit(result, i)),
+                   first, last, last-first+1, repr(float(result["velocity_start"][i])),
+                   repr(float(result["velocity_end"][i])), observation_unit(spectrum) + "*km/s"))
     return f"{name}.{extension}", output.getvalue()
 
 
@@ -220,7 +236,6 @@ def physical_table(dataset, start, stop, result, extension, separator, include_i
         if integrated:
             operation = "integrate inclusive native channel centers, with at least two centers for a trapezoid"
             rule = "inclusive_native_centers"
-            propagation = "independent_sample_noise_trapezoid_weights"
             suffix = f"integrated_velocity_{lower!r}_to_{upper!r}{range_suffix(dataset, start, stop)}"
         else:
             operation = "arithmetic mean of inclusive native channel centers, with per-observation RMS"
@@ -241,7 +256,7 @@ def physical_table(dataset, start, stop, result, extension, separator, include_i
     convention = "radio_LSRK_SALSA_RT4"
     output = StringIO()
     flux_columns = tuple(field for pol in POLARIZATIONS for field in (pol, f"{pol}_rms")) if averaged else FLUX_FIELDS
-    fields = (*labels, *flux_columns)
+    fields = (*labels, *flux_columns, *(AUDIT if integrated else ()))
     if extension == "txt":
         output.writelines(f"# {line}\n" for line in (operation, result["rms_method"], "nan marks unavailable numeric values"))
         output.write("# " + "\t".join(fields) + "\n")
@@ -259,10 +274,15 @@ def physical_table(dataset, start, stop, result, extension, separator, include_i
         unit = observation_unit(spectrum)
         if integrated:
             unit = "undeclared_amplitude_unit*km/s" if unit == "undeclared" else f"{unit} km/s"
+        audit = integral_audit(result, row) if integrated else ()
+        if integrated and audit[1] == "hanning_single_pass_trapezoid_v1":
+            propagation = audit[1]
+        elif integrated:
+            propagation = "independent_sample_noise_trapezoid_weights"
         values = (value for pol in POLARIZATIONS for value in (result["amplitude"][pol][row], result["rms"][pol][row]))
         table.writerow(map(exact, (*iso, result["observation_ids"][row], spectrum.fits_original_fname, result["mjd"][row],
                                    spectrum._rest_frequency_hz, convention, rule, unit, result["noise_estimator"], result["noise_region_policy"],
-                                   propagation, *native, *values)))
+                                   propagation, *native, *values, *audit)))
     prefix = filename_label(dataset.export_source_label.replace(" ", ""))
     return f"{prefix}_{suffix}.{extension}", output.getvalue()
 
@@ -433,10 +453,10 @@ def export_estimate(dataset, kind, ids):
                 rows.extend([count] * (2 if kind == "diagnostics" else 1))
                 cost = diagnostic_estimate(count)
             compute = max(compute, cost)
-    return compute + (sum(rows) + 4 * max(rows)) * 3320 + len(rows) * 4096
+    return compute + (sum(rows) + 4 * max(rows)) * (5000 if kind in ("integrated", "physical-integrated", "physical-light") else 3320) + len(rows) * 4096
 
 
-def scientific_export(dataset, kind, selection, extension, separator=",", include_iso=False):
+def scientific_export(dataset, kind, selection, extension, separator=",", include_iso=False, *, model="auto"):
     """Format the selected observations or channels, independent of plot state."""
     ids = validate_selection(kind, selection, extension, separator, include_iso)
 
@@ -480,12 +500,12 @@ def scientific_export(dataset, kind, selection, extension, separator=",", includ
             if kind in ("average", "spectrum"):
                 yield entry, average_table(dataset, start, stop, extension, separator)
             elif kind == "integrated":
-                yield entry, integrated_table(dataset, start, stop, *entry[2:], extension, separator, include_iso)
+                yield entry, integrated_table(dataset, start, stop, *entry[2:], extension, separator, include_iso, model)
             elif kind in ("physical-integrated", "physical-light"):
                 key = window_key(entry)
                 result = pending.pop(key, None)
                 if result is None:
-                    result = physical_integration(dataset, start, stop, *entry[2:4], profile=key[4],
+                    result = physical_integration(dataset, start, stop, *entry[2:4], profile=key[4], model=model, audit=True,
                                                   include_flux=key[4] is None or key in flux_windows)
                 if last_use.get(key, i) > i:
                     pending[key] = result

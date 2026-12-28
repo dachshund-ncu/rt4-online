@@ -32,6 +32,7 @@ function bindDownloads(selectionFor, signal) {
                 method: "POST",
                 headers: {"Content-Type": "application/json"},
                 body: JSON.stringify({
+                    integration_model: selection.integrationModel,
                     format: format.value, separator: separator.value,
                     include_iso: selection.timeSeries && iso.checked, selection: selection.values,
                 }),

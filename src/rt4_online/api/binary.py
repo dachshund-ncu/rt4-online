@@ -87,6 +87,8 @@ def array_packet(dataset_id, revision, kind, data):
     if "result_pol" in data:
         selected = "amplitude." + data["result_pol"]
         fields = tuple(name for name in fields if name not in AMPLITUDE or name == selected)
+    if "hanning" in data:
+        fields += tuple(f"{key}.{pol}" for key in ("independent", "hanning", "channel_rms") for pol in POLARIZATIONS)
     if "profile" in data:
         fields += tuple(f"profile.{key}" for key in data["profile"])
     if kind == "periodicity-fold" and "cycle_summary" in data:

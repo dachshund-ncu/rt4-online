@@ -37,7 +37,7 @@ def velocity_metadata(spectra, *, native=False):
 def observation(dataset, observation_id):
     spectrum = dataset.spectrum(observation_id)
     item = {
-        "id": observation_id, "filename": spectrum.fits_original_fname,
+        "id": observation_id, "filename": spectrum.fits_original_fname, "smoothing": spectrum.taper_provenance,
         "mjd": float(spectrum.mjd), "utc": spectrum.isotime, "source": spectrum.sourcename,
     }
     if getattr(spectrum, "input_axis", None):

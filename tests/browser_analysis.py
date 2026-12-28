@@ -111,6 +111,20 @@ def verify(browser, url, screenshots, downloads, ratio=None):
     assert "Sampled channels 1238–1253" in integrated["range"], integrated
     assert integrated["title"].endswith("× km/s)") and all(value > 0 for value in integrated["error"]), integrated
     assert all(np.isfinite(integrated["values"]))
+    assert "fallback unknown" in integrated["range"]
+    corrected = browser.js("""
+        const model = document.querySelector('#integral-model');
+        const plot = () => document.querySelector('#diagnostic-integrated-chart').scientificPlot.traces[0];
+        const change = value => {model.value = value; model.dispatchEvent(new Event('change'));};
+        const before = performance.getEntriesByType('resource').length;
+        change('hanning_single_pass_trapezoid_v1');
+        const result = {values: [...plot().y], error: [...plot().error]};
+        change('auto');
+        result.requests = performance.getEntriesByType('resource').length - before;
+        return result;
+    """)
+    assert corrected["values"] == integrated["values"] and not corrected["requests"]
+    np.testing.assert_allclose(np.array(corrected["error"]) / integrated["error"], np.sqrt(225 / 87))
     browser.click("#connect-diagnostics")
     assert browser.js("return document.querySelector('#diagnostic-integrated-chart').scientificPlot.traces[0].connected")
     if screenshots:

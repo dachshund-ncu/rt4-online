@@ -117,7 +117,7 @@ const scienceArrays = (() => {
             Object.keys(p.velocity_selection).length !== Object.keys(source.velocity_selection).length ||
             Object.entries(source.velocity_selection).some(([key, value]) => p.velocity_selection[key] !== value)) throw invalid();
         if (source.source_type === "velocity_integral" &&
-            (p.integrated_unit !== source.unit || p.integration_method !== integrationMethod ||
+            (p.integration_model !== source.integration_model || p.integrated_unit !== source.unit || p.integration_method !== integrationMethod ||
              p.observation_range?.first !== source.observation_range.first ||
              p.observation_range?.last !== source.observation_range.last)) throw invalid();
 
@@ -202,6 +202,8 @@ const scienceArrays = (() => {
                 : names.filter(name => !["amplitude.I", "amplitude.V"].includes(name));
         }
         if (resultPol) names = names.filter(name => !amplitudes.includes(name) || name === `amplitude.${resultPol}`);
+        if (expected.models) names = names.concat(["independent", "hanning", "channel_rms"]
+            .flatMap(key => polarizations.map(pol => `${key}.${pol}`)));
         if (profile) names = names.concat([...Object.keys(profileLabels), "peak_flux", "noise"].map(key => `profile.${key}`));
         if (!names || !object(packet) || packet.version !== 1 || packet.kind !== expected.kind ||
             packet.byte_order !== "little" || packet.layout !== "C" || packet.missing !== "nonfinite" ||

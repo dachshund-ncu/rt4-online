@@ -40,7 +40,7 @@ cd rt4-online
 uv sync --locked --python 3.13
 ```
 
-The lock pins [NCU-SALSA v0.6.0](https://github.com/dachshund-ncu/ncu-salsa-rt4/releases/tag/v0.6.0) at `67112f0c2462779a39b99503dd3f355cbad1242d`. The initial sync needs the dependencies or a populated cache. Reduced FITS viewing works offline. RAW reduction requires the [astronomy resources](docs/dachstud-pilot.md). The [S.T3 report](docs/salsa-0-3-0-integration.md) covers REST provenance, transition validation and compatibility checks. Individual observations can have different native grids. Operations sharing channels still require compatible grids.
+The lock pins NCU-SALSA development commit `f686174007e22e7e444e20c49b6011771cd6fbed` for RT4-068. The initial sync needs the dependencies or a populated cache. Reduced FITS viewing works offline. RAW reduction requires the [astronomy resources](docs/dachstud-pilot.md). The [S.T3 report](docs/salsa-0-3-0-integration.md) covers REST provenance, transition validation and compatibility checks. Individual observations can have different native grids. Operations sharing channels still require compatible grids.
 
 ## Start the integrated pilot
 
@@ -162,7 +162,7 @@ node --test tests/*.test.cjs
 
 ## Native measurements and noise
 
-Use the locked [SALSA v0.6.0](https://github.com/dachshund-ncu/ncu-salsa-rt4/releases/tag/v0.6.0)
+Use the locked SALSA development
 dependency with Git LFS disabled for SALSA. Remove any development source
 override before syncing. Start a fresh viewer process and reload the original
 FITS selection when comparing measurements across versions.
@@ -183,6 +183,34 @@ regional means with total count minus two degrees of freedom. Empty regions
 or no degrees of freedom give NaN. Observation Properties and RMS CSV
 show clipping diagnostics. The upload form retains the old pooled and
 historical RMS choices. They reproduce the noise algorithms only.
+
+### Integrated errors (RT4-068)
+
+In standalone and archive workspaces choose **Diagnostics → Integrated Light
+Curve → Errors**. The choice applies to collected integrals too. Hover a point
+for its model, reason and signed S/N. Model changes reuse the two sets of
+scalar errors in memory. Reopen periodicity on an affected trace for new
+weights and folds. A new workspace starts in Auto.
+
+* **Auto** accepts a unique HDU 1 `RT4SMTH=HANN1FULL` card, written by SALSA
+  for new full-rate single-pass RAW reductions. Missing provenance gives
+  `fallback_unknown` and independent errors.
+* **Hanning ×1** explicitly assumes this history for unmarked observations.
+  Duplicate or unsupported cards always block Hanning. The historical
+  **Independent** option retains all weights including the zeroed edges.
+* Only the analytical model drops noise weights for the 24 deterministic
+  channels on each edge. Both use native trapezoids and the existing RMS.
+  Errors are conditional on the fitted baseline and exclude flux calibration.
+
+The integration GET and export POST accept `integration_model` as `auto`,
+`independent_trapezoid_v1` or `hanning_single_pass_trapezoid_v1`. RT4B v1
+retains `rms` as effective error. Look up `model_choices[integration_model][smoothing[i]]`
+for each epoch. Request `models=1` for extra binary `independent`, `hanning`
+and `channel_rms` arrays. Integration tables append model, smoothing, reason
+and all three quantities. The Hanning column for unmarked spectra is a
+conditional comparison. RMS is in native amplitude units, integrated errors
+in amplitude times km/s. Model-bearing periodicity snapshots are checked
+against the dataset. Legacy snapshots retain their submitted errors.
 
 In I, LHC and RHC, a positive peak at or above 5 RMS passes the emission
 test. Stokes V retains signed diagnostics. With unavailable RMS or a flat

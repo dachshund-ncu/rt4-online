@@ -89,6 +89,7 @@ function bindPeriodicity(signal) {
         const range = data.epoch_range;
         const source = {
             label: name, polarization, source_type: operation,
+            ...(integral ? {integration_model: data.integration_model} : {}),
             unit: diagnostic ? "km/s" : integral ? data.integrated_unit : data.amplitude_unit.unit,
             ...(ranged ? {observation_range: {first: range.first.id, last: range.last.id}} : {}),
             velocity_selection: operation === "single_velocity" ? {velocity: data.requested_velocity} :

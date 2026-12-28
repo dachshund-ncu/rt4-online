@@ -1,5 +1,9 @@
 # Changelog
 
+## RT4-068 (unreleased)
+
+- Integrated curves use confirmed Hanning provenance in Auto. Diagnostics switches models locally. Exports append the alternatives and decision per epoch. New RAW products carry the SALSA smoothing card.
+
 ## 0.5.0 — Unreleased
 
 - [RT4-044](docs/rt4-044-integrated-light-curves.md) adds integrated flux density curves for editable radio velocity and epoch ranges. Light Curve separates dimensions, exports mixed collections and supports periodicity on the selected integral with propagated uncertainty.

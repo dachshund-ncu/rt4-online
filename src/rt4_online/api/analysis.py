@@ -1,8 +1,10 @@
 """Range-based scientific workflows over the admitted SALSA spectra."""
 
+from functools import lru_cache
 from math import hypot, isfinite
 
 from ncu_salsa_rt4 import SpectralGridError
+from ncu_salsa_rt4.integration_noise import IntegrationModel, noise_factors, select_model
 from ncu_salsa_rt4.dataset import SpectralDataset
 from ncu_salsa_rt4.observation import ObservationIdentity
 from ncu_salsa_rt4.spectral_analysis import VelocityInterval, average_over_velocity
@@ -157,28 +159,69 @@ def diagnostic_data(dataset, start, stop):
 
 def integration_estimate(width, count):
     # One spectrum's selected arrays and weights at a time, then the per-epoch result and provenance.
-    return width * 96 + count * 896
+    return width * 240 + count * 2048
 
 
 def trapezoid_noise_weight(axis):
-    if len(axis) < 2:
-        return np.nan
-    half_widths = np.diff(axis) / 2
-    return hypot(half_widths[0], half_widths[-1], np.linalg.norm(half_widths[:-1] + half_widths[1:]))
+    """Compatibility entry point used by the original RT4-068 experiment."""
+    return noise_factors(np.abs(np.diff(np.asarray(axis, dtype=np.float64)))).independent
 
 
-def propagated_errors(dataset, spectra, weights, areas, bounds):
-    errors = rms_columns(dataset, spectra)
-    for j, (pol, field) in enumerate(SAMPLE_ARRAYS.items()):
-        errors[pol] *= weights
-        for i in np.flatnonzero(~np.isfinite(areas[:, j]) & np.isfinite(errors[pol])):
-            row = getattr(spectra[i], field)[bounds(i)]
-            if np.isfinite(row).sum() < 2:
-                errors[pol][i] = np.nan
-    return errors
+def integration_model(options):
+    value = options.get("integration_model", "auto")
+    if (not isinstance(value, str) or value not in tuple(IntegrationModel)
+            or "declared" in options or "assumption" in options
+            or (hasattr(options, "getlist") and len(options.getlist("integration_model")) > 1)):
+        raise ViewerError("invalid_model", "Choose Auto, Independent or single-pass Hanning.", 400)
+    return IntegrationModel(value)
 
 
-def integrated_light_curve(dataset, start, stop, lower, upper):
+def model_metadata(spectra, model):
+    smoothing = [s.taper_provenance for s in spectra]
+    policies = {}
+    for mode in IntegrationModel:
+        policies[mode.value] = {}
+        for taper in set(smoothing):
+            choice = select_model(mode, taper)
+            policies[mode.value][taper] = dict(effective=choice.effective, reason=choice.reason)
+    return dict(integration_model=model, smoothing=smoothing, model_choices=policies,
+                uncertainty_propagation="RT4-068 per observation (see integration_model, smoothing and model_choices)")
+
+
+def propagated_errors(dataset, spectra, areas, bounds, model, audit, *, pol_only=None):
+    # Bounded per operation. Exact selected float64 bytes allow equal but
+    # separately decoded grids to share both factors without tolerance grouping.
+    @lru_cache(maxsize=16)
+    def factors(raw, first, count, edges):
+        return noise_factors(np.abs(np.diff(np.frombuffer(raw, np.float64))), first=first,
+                             count=count, zeroed_edges=edges)
+
+    fields = SAMPLE_ARRAYS if pol_only is None else {pol_only: SAMPLE_ARRAYS[pol_only]}
+    channel = rms_columns(dataset, spectra) if pol_only is None else {
+        pol_only: np.array([dataset.desktop_noise(s, fields[pol_only]) for s in spectra])}
+    outputs = [{p: np.full(len(spectra), np.nan) for p in fields} for _ in range(3)]
+    for i, spectrum in enumerate(spectra):
+        span = bounds(i)
+        if span.stop - span.start < 2:
+            continue
+        axis = spectrum.velocity_table
+        geometry = factors(np.asarray(axis[span], np.float64).tobytes(), span.start, len(axis), spectrum.zeroed_edges)
+        choice = select_model(model, spectrum.taper_provenance)
+        for j, (pol, field) in enumerate(fields.items()):
+            area = areas[i, j]
+            enough = isfinite(area) or np.isfinite(getattr(spectrum, field)[span]).sum() >= 2
+            errors = geometry.errors(channel[pol][i], area, choice, enough=enough)
+            for column, value in zip(outputs, errors):
+                column[pol][i] = value
+    old, corrected, effective = outputs
+    result = model_metadata(spectra, model)
+    result["rms"] = effective
+    if audit:
+        result.update(independent=old, hanning=corrected, channel_rms=channel)
+    return result
+
+
+def integrated_light_curve(dataset, start, stop, lower, upper, *, model=IntegrationModel.AUTO, audit=False):
     if type(lower) is not int or type(upper) is not int or lower < 1 or upper < lower:
         raise ViewerError("invalid_integration", "Choose ordered one-based channel bounds.", 400)
     cube, warnings = series(dataset, start, stop)
@@ -192,13 +235,10 @@ def integrated_light_curve(dataset, start, stop, lower, upper):
     table = cube.get_integrated_flux_density(lower, upper)
     count = stop - start
     sampled_spans = np.empty((count, 2), dtype=np.float64)
-    weights = np.empty(count, dtype=np.float64)
     for index, spectrum in enumerate(cube.spectra):
         # Translate SALSA's inclusive one-based bounds to the corresponding NumPy slice.
         axis = spectrum.velocity_table[lower - 1:upper]
         sampled_spans[index] = axis[0], axis[-1]
-        # The two endpoints have one half-width each, interior samples belong to two trapezoids.
-        weights[index] = trapezoid_noise_weight(axis)
     axis = cube.get_vel_array()
     amplitude = unit_contract(cube.unit_diagnostics)
     return {
@@ -213,10 +253,9 @@ def integrated_light_curve(dataset, start, stop, lower, upper):
         "velocity_end": sampled_spans[:, 1],
         "integration_method": "SALSA trapezoidal integration on each observation's native radio velocity grid",
         **dataset.noise_provenance(),
-        "uncertainty_propagation": "independent sample noise propagated through trapezoid weights",
         "mjd": table[:, 0],
         "amplitude": {pol: table[:, i] for i, pol in enumerate(POLARIZATIONS, 1)},
-        "rms": propagated_errors(dataset, cube.spectra, weights, table[:, 1:], lambda _: slice(lower-1, upper)),
+        **propagated_errors(dataset, cube.spectra, table[:, 1:], lambda _: slice(lower-1, upper), model, audit),
         "amplitude_unit": amplitude,
         "integrated_unit": f'{amplitude["unit"]} km/s' if amplitude["unit"] else None,
         "warnings": warnings,
@@ -227,7 +266,6 @@ def integrated_light_curve(dataset, start, stop, lower, upper):
 PHYSICAL_INTEGRATION = {
     "velocity_bounds_convention": "inclusive native channel centers",
     "integration_method": "SALSA trapezoidal integration on each observation's native radio velocity grid",
-    "uncertainty_propagation": "independent sample noise propagated through trapezoid weights",
 }
 
 
@@ -310,7 +348,8 @@ def measured_feature(axis, samples, rms, polarization):
     return (np.nan,) * 3, peak, status
 
 
-def physical_integration(dataset, start, stop, lower, upper, *, profile=None, include_flux=True):
+def physical_integration(dataset, start, stop, lower, upper, *, profile=None, include_flux=True,
+                         model=IntegrationModel.AUTO, audit=False):
     if lower is None or upper is None or not isfinite(lower) or not isfinite(upper) or lower > upper:
         raise ViewerError("invalid_integration", "Choose finite radio velocity bounds in order from low to high.", 400)
     spectra, warnings = physical_series(dataset, start, stop)
@@ -324,13 +363,15 @@ def physical_integration(dataset, start, stop, lower, upper, *, profile=None, in
         features = np.full((count, len(PROFILE_FIELDS)), np.nan)
     if include_flux:
         samples = np.full((count, 4), np.nan)
-        weights = np.full(count, np.nan)
+        spans_native = []
     spans = np.full((count, 2), np.nan)
     channels = np.zeros(count, dtype=np.float64)
     coverage = ["unavailable"] * count
     for index, spectrum in enumerate(spectra):
         axis = spectrum.velocity_table
         first, end = native_interval(axis, lower, upper)
+        if include_flux:
+            spans_native.append(slice(first, end))
         channels[index] = end - first
         if first < end:
             low, high = sorted((axis[0], axis[-1]))
@@ -342,7 +383,6 @@ def physical_integration(dataset, start, stop, lower, upper, *, profile=None, in
                     axis[first:end], values[first:end], noise[index], profile)
         if include_flux and end - first >= 2:
             samples[index] = spectrum.get_integrated_flux_density(first + 1, end)[1:]
-            weights[index] = trapezoid_noise_weight(axis[first:end])
     amplitude = unit_contract(series_units(spectra))
     result = {
         "operation": "physical velocity integration" if include_flux else "profile diagnostics",
@@ -367,7 +407,6 @@ def physical_integration(dataset, start, stop, lower, upper, *, profile=None, in
         result.update(
             **PHYSICAL_INTEGRATION, **dataset.noise_provenance(), integrated_unit=integrated_unit(amplitude),
             amplitude={pol: samples[:, index] for index, pol in enumerate(POLARIZATIONS)},
-            rms=propagated_errors(dataset, spectra, weights, samples,
-                                  lambda i: slice(*native_interval(spectra[i].velocity_table, lower, upper))),
         )
+        result.update(propagated_errors(dataset, spectra, samples, spans_native.__getitem__, model, audit))
     return result

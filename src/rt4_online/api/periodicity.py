@@ -12,7 +12,8 @@ from ncu_salsa_rt4.time_series_analysis import (
 )
 
 from ..datasets import ViewerError
-from .analysis import PHYSICAL_INTEGRATION, PROFILE_FIELDS, epoch_slice, integrated_unit, native_interval, profile_method
+from .analysis import (integration_model, PHYSICAL_INTEGRATION, PROFILE_FIELDS, epoch_slice,
+                       integrated_unit, native_interval, profile_method, propagated_errors)
 from .services import POLARIZATIONS, physical_series
 from .units import series_units, unit_contract
 
@@ -46,6 +47,7 @@ class TraceSnapshot:
 
 def trace_snapshot(dataset, body):
     """Use the submitted scalar samples and RMS, checking membership against the revision."""
+    model = integration_model(body)
     operation = body.get("source_type")
     integral = operation == "velocity_integral"
     profile = operation in PROFILE_FIELDS
@@ -90,10 +92,12 @@ def trace_snapshot(dataset, body):
     errors = scalar_array(body.get("rms"), len(ids))
     if profile and (np.isfinite(errors).any() or body.get("weighted") or body.get("calibration")):
         raise ViewerError("invalid_periodicity", "Profile diagnostics require unavailable errors and unweighted analysis.", 400)
+    policy = {"uncertainty_propagation": "legacy stored trace errors"}
     if ranged:
-        # Check coverage without recomputing the collected values or their uncertainties.
+        spans = []
         for i, spectrum in enumerate(spectra):
             first, end = native_interval(spectrum.velocity_table, selection["velocity_min"], selection["velocity_max"])
+            spans.append(slice(first, end))
             if profile:
                 if not isfinite(values[i]):
                     continue
@@ -106,13 +110,20 @@ def trace_snapshot(dataset, body):
             elif end - first < 2 and (isfinite(values[i]) or isfinite(errors[i])):
                 raise ViewerError("invalid_periodicity", "An integral and its uncertainty must be unavailable "
                                   "where fewer than two native channel centers were selected.", 400)
+    if integral and "integration_model" in body:
+        # Validate a model claim against the admitted revision without recomputing flux.
+        policy = propagated_errors(dataset, spectra, values[:, None], spans.__getitem__,
+                                   model, False, pol_only=pol)
+        expected = policy.pop("rms")[pol]
+        if not np.allclose(expected, errors, rtol=2e-12, atol=0, equal_nan=True):
+            raise ViewerError("invalid_periodicity", "Trace errors differ from the selected integration model.", 400)
     source = TimeSeries.from_arrays(times, values, errors, polarization=pol, unit=unit,
                                     label=label, uncertainty_model="unavailable" if profile else "stored_trace_rms")
     return TraceSnapshot(source, ids, {
         "curve_label": label, "polarization": pol, "amplitude_unit": unit,
         "unit_warnings": warnings,
         "source_type": operation, "velocity_selection": selection,
-        **({**PHYSICAL_INTEGRATION, "observation_range": interval, "first_epoch": start + 1,
+        **({**PHYSICAL_INTEGRATION, **policy, "observation_range": interval, "first_epoch": start + 1,
             "last_epoch": stop, "spectral_amplitude_unit": amplitude, "integrated_unit": unit} if integral else {}),
         "velocity_unit": "km/s", "velocity_convention": "radio LSRK", "time_scale": "UTC MJD",
         "uncertainty_model": source.uncertainty_model,

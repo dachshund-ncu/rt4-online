@@ -109,7 +109,7 @@ def test_subset_validation_and_periodicity(tmp_path):
     def submit(**changes):
         return client.post(url, json={**body, **changes}, headers=headers)
 
-    for change in (dict(unit="Jy"), dict(unit=None), dict(source_type="velocity_average"), dict(source_type="unknown"),
+    for change in (dict(integration_model="auto"), dict(integration_model="bad"), dict(unit="Jy"), dict(unit=None), dict(source_type="velocity_average"), dict(source_type="unknown"),
                    dict(polarization="Q"), dict(velocity_selection={"velocity": -4}),
                    dict(velocity_selection=dict(velocity_min=1., velocity_max=-1.)),
                    dict(observation_range=bounds(data, 1, 6)), dict(observation_range=bounds(data, 7, 1)),
@@ -185,3 +185,29 @@ def test_descending_coverage_and_valid_support(monkeypatch, noise, expected_peak
     mean = velocity_average(data, 1., 3.)
     assert mean["coverage"] == result["coverage"]
     assert mean["amplitude"]["I"][0] == 2.
+
+
+def test_integral_models_and_export(tmp_path):
+    files = [amended(tmp_path, name=f"{day}.fits", BUNIT="Jy", **{"DATE-OBS": f"2020-01-0{day}",
+             **({"RT4SMTH": value} if value else {})}) for day, value in enumerate([None, "HANN1FULL", "DECIM"], 1)]
+    client = create_app(files, {"TESTING": True}).test_client()
+    data = manifest(client)
+    span = dict(bounds(data, 0, 2), lower=1010, upper=1019)
+    url = data["integration_url"]
+    for bad in (dict(integration_model="x"), dict(declared="true"), dict(assumption="yes")):
+        assert client.get(url, query_string={**span, **bad}).status_code == 400
+    mode = "hanning_single_pass_trapezoid_v1"
+    with client.get(url, query_string=dict(span, models=1)) as response:
+        auto = decode(response)["data"]
+    with client.get(url, query_string=dict(span, integration_model=mode)) as response:
+        forced = decode(response)["data"]
+    assert auto["smoothing"] == ["unknown", "hanning_single_full_rate", "unsupported"]
+    for p in ("I", "V", "LHC", "RHC"):
+        np.testing.assert_array_equal(auto["amplitude"][p], forced["amplitude"][p])
+        a, b = auto["independent"][p], auto["hanning"][p]
+        np.testing.assert_allclose(auto["rms"][p], [a[0], b[1], a[2]])
+        np.testing.assert_allclose(forced["rms"][p], [b[0], b[1], a[2]])
+        assert np.isnan(b[2])
+    with client.post(data["export_urls"]["integrated"], json=dict(
+            selection=[span], format="csv", integration_model=mode)) as response:
+        assert b"explicit_assumption" in response.data and b"fallback_unsupported" in response.data
