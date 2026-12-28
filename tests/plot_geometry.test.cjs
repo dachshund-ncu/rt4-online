@@ -73,3 +73,24 @@ test("UTC ticks and sample hit testing span both Unix limits", () => {
         assert.equal(geometry.bin(edges, axis.fromPixel(axis.toPixel(time))), index);
     });
 });
+
+test("native comparison uses closed outer edges and breaks midpoint ties toward higher velocity", () => {
+    for (const axis of [[-6, -4, 0], [0, -4, -6]]) {
+        for (const [requested, actual] of [[-7, -6], [-6, -6], [-5.01, -6], [-5, -4], [-2, 0], [2, 0]]) {
+            assert.equal(geometry.nativeChannel(axis, requested), axis.indexOf(actual));
+        }
+        for (const v of [-7.000001, 2.000001, NaN]) assert.equal(geometry.nativeChannel(axis, v), -1);
+    }
+    assert.equal(geometry.nativeChannel([3], 3.5), 0);
+    assert.equal(geometry.nativeChannel([3], 2.49), -1);
+    assert.equal(geometry.nativeChannel([], 0), -1);
+    for (const offset of [0, 0.06, -0.07]) {
+        const axis = Float64Array.from({length: 801}, (_, i) => -20 + i * 0.13 + offset);
+        const edges = geometry.edges(axis);
+        const reversed = axis.slice().reverse();
+        for (const v of [...axis, ...edges]) {
+            assert.equal(geometry.nativeChannel(axis, v), geometry.bin(edges, v));
+            assert.equal(geometry.nativeChannel(reversed, v), axis.length - 1 - geometry.bin(edges, v));
+        }
+    }
+});

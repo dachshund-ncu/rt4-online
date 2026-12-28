@@ -43,6 +43,28 @@ const plotGeometry = (() => {
         return Math.min(edges.length - 2, boundary(edges, coordinate, true) - 1);
     }
 
+    // Desktop VelocityGrid.nearest, with midpoints evaluated from the lower
+    // physical center even when native channel numbers run the other way.
+    function nativeChannel(axis, velocity) {
+        const n = axis.length;
+        if (!n || !Number.isFinite(velocity)) return -1;
+        if (n === 1) return Math.abs(velocity - axis[0]) <= 0.5 ? 0 : -1;
+        const reversed = axis[0] > axis[n - 1];
+        const channel = row => reversed ? n - 1 - row : row;
+        const at = row => axis[channel(row)];
+        const low = at(0) - (at(1) - at(0)) / 2;
+        const high = at(n - 1) + (at(n - 1) - at(n - 2)) / 2;
+        if (!(velocity >= low && velocity <= high)) return -1;
+        let left = 0, right = n;
+        while (left + 1 < right) {
+            const middle = Math.floor((left + right) / 2);
+            const edge = at(middle - 1) + (at(middle) - at(middle - 1)) / 2;
+            if (velocity < edge) right = middle;
+            else left = middle;
+        }
+        return channel(left);
+    }
+
     function temporalCoverage(mjd, maximumGap) {
         const centers = [];
         const representatives = [];
@@ -141,5 +163,5 @@ const plotGeometry = (() => {
         return Number.isFinite(digits) ? value.toFixed(digits) : String(value);
     }
 
-    return {axis, boundary, edges, bin, temporalCoverage, visibleBins, fitRange, expand, ticks, yearTicks, label};
+    return {axis, boundary, edges, bin, nativeChannel, temporalCoverage, visibleBins, fitRange, expand, ticks, yearTicks, label};
 })();
