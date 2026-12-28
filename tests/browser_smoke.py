@@ -28,7 +28,8 @@ from rt4_online import create_app
 from rt4_online.main import routes
 
 constrained = argv[2:3] == ["--constrained"]
-config = {"RESOURCE_MEMORY_BUDGET": 1750 * 1024, "RESOURCE_TEMP_BUDGET": 1024 * 1024} if constrained else {}
+# Admit the five-file replacement before constraining the map request.
+config = {"RESOURCE_MEMORY_BUDGET": 2350 * 1024, "RESOURCE_TEMP_BUDGET": 1024 * 1024} if constrained else {}
 app = create_app([Path(path) for path in argv[2:] if path != "--constrained"], config)
 
 load_dataset = routes.load_dataset
@@ -45,8 +46,8 @@ if constrained:
     def compete_for_matrix_memory():
         if request.endpoint == "api.dynamic_spectrum" and len(routes.current_revision().dataset.observation_ids) > 1:
             # With the 1.2 safety factor this leaves 550 KiB, below the five-file
-            # native map's 598.2 KiB even when the spectrum has already finished.
-            g.competing_science = app.extensions["resources"].begin("science", memory=1000 * 1024)
+            # circular map's 697.2 KiB even when the spectrum has already finished.
+            g.competing_science = app.extensions["resources"].begin("science", memory=1500 * 1024)
 
     @app.teardown_request
     def release_competing_memory(_error):

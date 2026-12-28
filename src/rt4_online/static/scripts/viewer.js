@@ -29,6 +29,8 @@ async function startViewer(url, previous = null) {
         tsys: {node: byId("diagnostic-tsys-chart")},
         integrated: {node: byId("diagnostic-integrated-chart")},
     };
+    const model = byId("integral-model");
+    model.value = "auto";
     const diagnosticPol = byId("diagnostic-polarization");
     const connectDiagnostics = byId("connect-diagnostics");
     const diagnosticsStatus = byId("diagnostics-status");
@@ -218,7 +220,7 @@ async function startViewer(url, previous = null) {
         let kind = key;
         if (key === "light-preview" || key === "light") kind = "physical-light";
         if (key === "integrated" && !diagnostics.integrated.data.channel_bounds) kind = "physical-integrated";
-        return {url: state.dataset.export_urls[kind], timeSeries: !kind.startsWith("spectrum"), values};
+        return {url: state.dataset.export_urls[kind], integrationModel: model.value, timeSeries: !kind.startsWith("spectrum"), values};
     }, signal);
 
     function failureText(error) {
@@ -408,6 +410,41 @@ async function startViewer(url, previous = null) {
         return data.integrated_unit ?? `${data.amplitude_unit.status || "undeclared"} units × km/s`;
     }
 
+    function applyIntegralModel(data) {
+        if (!data?.hanning) return;
+        data.integration_model = model.value;
+        const choices = data.model_choices[model.value];
+        const summary = new Set();
+        for (const [i, provenance] of data.smoothing.entries()) {
+            const {effective, reason} = choices[provenance];
+            const corrected = effective === "hanning_single_pass_trapezoid_v1";
+            summary.add(`${corrected ? "Hanning" : "Independent"} · ${reason.replaceAll("_", " ")}`);
+            const values = corrected ? data.hanning : data.independent;
+            for (const pol of Object.keys(data.rms)) data.rms[pol][i] = values[pol][i];
+        }
+        data.errorSummary = [...summary].join(" / ");
+    }
+
+    function integralDetail(data, pol, i) {
+        const {effective, reason} = data.model_choices[data.integration_model][data.smoothing[i]];
+        const sigma = data.rms[pol][i];
+        const snr = sigma > 0 ? scienceArrays.values(data, pol)[i] / sigma : NaN;
+        return ` · ${effective} · ${reason.replaceAll("_", " ")}` +
+            (Number.isFinite(snr) ? ` · S/N ${snr.toFixed(2)}` : "");
+    }
+
+    on(model, "change", () => {
+        const integrated = diagnostics.integrated.data;
+        const affected = workspaces.light.curves.filter(curve => curve.operation === "velocity_integral");
+        periodicity.invalidate(new Set(affected.map(curve => curve.uid)));
+        for (const data of new Set([integrated, ...affected.map(curve => curve.data)])) applyIntegralModel(data);
+        if (integrated) drawDiagnostics();
+        if (affected.length) {
+            workspaces.light.dirty = true;
+            renderWorkspace("light", {preserveRange: true});
+        }
+    });
+
     function canvasTrace(data, polarization, scatter, color, connected, operation) {
         const integral = operation === "velocity_integral";
         const averaged = operation === "velocity_average";
@@ -417,7 +454,7 @@ async function startViewer(url, previous = null) {
                 const count = data.channel_count[index];
                 const from = data.velocity_start[index].toFixed(6);
                 const to = data.velocity_end[index].toFixed(6);
-                return `${count} native channel${count === 1 ? "" : "s"} · ${from} to ${to} km/s`;
+                return `${count} native channel${count === 1 ? "" : "s"} · ${from} to ${to} km/s` + (integral ? integralDetail(data, polarization, index) : "");
             };
         } else if (scatter) {
             sampleDetails = index => `Native channel ${data.native_channel[index]} · ${data.native_velocity[index].toFixed(6)} km/s`;
@@ -487,8 +524,11 @@ async function startViewer(url, previous = null) {
             const unit = integralUnit(integrated);
             const label = `Integrated intensity (${unit})`;
             const trace = diagnosticTrace(integrated, scienceArrays.values(integrated, pol), `Integrated · ${pol}`, colors[pol], label, connect);
+            const status = byId("integration-range");
+            status.textContent = status.textContent.split(" • ")[0] + " • " + integrated.errorSummary;
+            trace.sampleDetails = index => integralDetail(integrated, pol, index);
             if (integrated.channel_count) trace.sampleDetails = index =>
-                `${integrated.channel_count[index]} native channels · ${integrated.velocity_start[index].toFixed(6)} to ${integrated.velocity_end[index].toFixed(6)} km/s`;
+                `${integrated.channel_count[index]} native channels · ${integrated.velocity_start[index].toFixed(6)} to ${integrated.velocity_end[index].toFixed(6)} km/s` + integralDetail(integrated, pol, index);
             drawDiagnostic(diagnostics.integrated, {...trace, error: integrated.rms[pol], errorLabel: "Integrated uncertainty"}, label);
         }
         updateDiagnosticMarkers();
@@ -556,15 +596,16 @@ async function startViewer(url, previous = null) {
         const requestSignal = AbortSignal.any([signal, controller.signal]);
         const target = new URL(state.dataset.integration_url, location.href);
         const bounds = physical ? {velocity_min: velocityMin, velocity_max: velocityMax} : {lower, upper};
-        target.search = new URLSearchParams({...endpoint, ...bounds});
+        target.search = new URLSearchParams({...endpoint, ...bounds, models: 1, integration_model: model.value});
         actionStatus.textContent = "Integrating selected epochs…";
         try {
             const data = await scienceArrays.read(target, {
-                kind: physical ? "physical-integrated" : "integrated",
+                kind: physical ? "physical-integrated" : "integrated", models: true,
                 datasetId: state.dataset.dataset_id, revision: state.dataset.revision,
                 ...epochs, lower, upper, velocityMin, velocityMax,
             }, requestSignal);
             if (requestSignal.aborted) return;
+            applyIntegralModel(data);
             plot.data = data;
             byId("collect-diagnostics").disabled = !physical;
             byId("collect-diagnostics").title = physical ? "Use this velocity window and epoch range" :
@@ -1131,6 +1172,7 @@ async function startViewer(url, previous = null) {
         const profileOnly = profile && (reuse || !quantities.includes("velocity_integral"));
         const resultPol = profileOnly ? undefined : polarization;
         target.search = new URLSearchParams({...endpoint, ...bounds, ...(profile ? {profile} : {}),
+            ...(integral && !profileOnly ? {models: 1, integration_model: model.value} : {}),
             ...(profileOnly ? {profile_only: 1} : {result_pol: polarization})});
         const workspace = workspaces.light;
         const generation = workspace.generation;
@@ -1143,7 +1185,7 @@ async function startViewer(url, previous = null) {
         try {
             const data = reuse && !profile ? existing : await scienceArrays.read(target, {
                 kind: profileOnly ? "physical-profile" : integral ? "physical-integrated" : "velocity-average",
-                resultPol, profile,
+                resultPol, profile, models: integral && !profileOnly,
                 datasetId: state.dataset.dataset_id, revision: state.dataset.revision,
                 ...epochs, velocityMin, velocityMax,
             }, requestSignal);
@@ -1155,9 +1197,10 @@ async function startViewer(url, previous = null) {
                     ? `${label} · ${polarization} · [${velocityMin}, ${velocityMax}] km/s · Epochs ${first}–${last}`
                     : `Mean · ${velocityMin} to ${velocityMax} km/s · ${polarization}`;
                 const source = reuse && operation === "velocity_integral" ? existing : data;
+                if (operation === "velocity_integral") applyIntegralModel(source);
                 collectCurve(workspace, source, polarization, name, operation);
                 const values = scienceArrays.values(source, polarization, operation);
-                counts.push(`${label} ${values.reduce((n, v) => n + Number.isFinite(v), 0)}/${values.length}`);
+                counts.push(`${label}${operation === "velocity_integral" ? " · " + source.errorSummary : ""} ${values.reduce((n, v) => n + Number.isFinite(v), 0)}/${values.length}`);
             }
             if (data.profile_status) {
                 const rejected = data.profile_status.filter(status => status === "below_5sigma").length;

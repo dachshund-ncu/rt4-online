@@ -200,6 +200,14 @@
                         <section class="plot-panel">
                             <div class="section-bar preview-toolbar">
                                 <h3>Integrated Light Curve</h3>
+                                <label title="Auto uses confirmed full-rate Hanning, including native historical RT4 and AVR. Hanning assumes one pass for missing history. Conflicting or unsupported declarations use independent errors. Applies to collected integrals too.">
+                                    Errors
+                                    <select id="integral-model" class="control">
+                                        <option value="auto" selected>Auto</option>
+                                        <option value="independent_trapezoid_v1">Independent</option>
+                                        <option value="hanning_single_pass_trapezoid_v1">Hanning ×1</option>
+                                    </select>
+                                </label>
                                 <button id="collect-diagnostics" class="control" type="button" aria-haspopup="dialog" disabled>Add flux &amp; profile curves…</button>
                                 <button class="control" data-export="integrated" type="button" disabled>Export…</button>
                             </div>
