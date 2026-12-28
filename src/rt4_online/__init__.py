@@ -27,6 +27,7 @@ def create_app(initial_fits=None, config=None) -> Flask:
         FITS_MAX_SAMPLES=None,
         FITS_CONCURRENT_LOADS=None,
         UPLOAD_CONCURRENCY=None,
+        AVR_CONCURRENCY=2,
         SCIENCE_CONCURRENCY=None,
         EXPORT_CONCURRENCY=None,
         RESOURCE_MEMORY_RESERVE=128 * MiB,
@@ -75,10 +76,12 @@ def create_app(initial_fits=None, config=None) -> Flask:
 
     from .main.routes import archive_catalogue, bp as main_bp, index
     from .api.routes import bp as api_bp
+    from .main.tools import bp as tools_bp
 
     app.register_blueprint(topbar_bp)
     app.register_blueprint(main_bp)
     app.register_blueprint(api_bp)
+    app.register_blueprint(tools_bp)
     integrated = app.config["INTEGRATED"]
     if not isinstance(integrated, bool):
         raise ArchiveConfigError("INTEGRATED must be a boolean.")

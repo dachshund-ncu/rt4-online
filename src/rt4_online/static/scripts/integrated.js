@@ -6,7 +6,7 @@
     const viewer = document.getElementById("viewer-frame");
     const reducer = document.getElementById("ssddr-frame");
     const error = document.getElementById("catalogue-error");
-    const views = {archive: catalogue, viewer, ssddr: reducer};
+    const views = {archive: catalogue, viewer, ssddr: reducer, tools: document.getElementById("tools-frame")};
     let refreshing;
 
     async function refresh() {

@@ -192,7 +192,7 @@ class Admission:
         self.memory_budget = config["RESOURCE_MEMORY_BUDGET"]
         self.temp_budget = config["RESOURCE_TEMP_BUDGET"]
         self.limits = {key: config[name] for key, name in (
-            ("upload", "UPLOAD_CONCURRENCY"), ("load", "FITS_CONCURRENT_LOADS"),
+            ("avr", "AVR_CONCURRENCY"), ("upload", "UPLOAD_CONCURRENCY"), ("load", "FITS_CONCURRENT_LOADS"),
             ("science", "SCIENCE_CONCURRENCY"), ("export", "EXPORT_CONCURRENCY"),
             ("download", "ARCHIVE_DOWNLOAD_CONCURRENCY"),
         )}
