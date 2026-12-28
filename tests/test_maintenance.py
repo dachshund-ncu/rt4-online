@@ -262,6 +262,28 @@ def test_failed_transfer_rechecks_previous_cache(local, monkeypatch):
     assert not jobs.read(local.cfg, "reload")
 
 
+def test_expired_leaps_do_not_mask_other_update_errors(local, monkeypatch):
+    cfg = local.cfg
+    today = jobs.now().timestamp() / 86400 + 40587
+    info = dict(ut1_mjd=[40000, today + 10], polar_motion_mjd=[37000, today - 10],
+                predictive_start=today - 1, max_age=15, expires="2000-01-01", changed=[],
+                resources={name: "OK" for name in astronomy.resources()})
+
+    def process(record, *, result, **kwargs):
+        result.write_text(json.dumps(info))
+        return True
+
+    monkeypatch.setattr(pilot, "astronomy", process)
+    completed = jobs.run(cfg, "update-astronomy")
+    assert completed["unchanged"] and completed["status"] == "WARNING"
+    assert completed["warnings"] == ["LEAPS_EXPIRED"] and completed["success"]
+    info["ut1_mjd"][1] = today - 1
+    failed = jobs.run(cfg, "update-astronomy")
+    assert failed["error"] == "ASTRONOMY_INVALID" and failed["success"] == completed["success"]
+    assert failed["resources"]["IERS A"] == "ERROR"
+    assert failed["warnings"] == ["UT1_COVERAGE", "LEAPS_EXPIRED"]
+
+
 def test_reject_stale_index_and_symlink_without_recovery(local):
     config = local.cfg
     stage = local.work / "data"

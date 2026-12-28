@@ -77,7 +77,11 @@ def astronomy(cfg, update, report):
                 save(cfg, "reload", {"birth": record["birth"]})
         if record and read(cfg, "reload").get("birth") == record["birth"]:
             report["warnings"].append("RELOAD_REQUIRED")
-        require("ERROR" not in report["resources"].values(), "ASTRONOMY_INVALID")
+        # A readable, expired leap table is a separate health problem. Only
+        # the A/B job can succeed with this error, after offline verification.
+        require(all(status != "ERROR" or (update and name == "leap seconds"
+                                         and "LEAPS_EXPIRED" in report["warnings"])
+                    for name, status in report["resources"].items()), "ASTRONOMY_INVALID")
 
 
 def age(timestamp):
@@ -104,10 +108,24 @@ def health(cfg, report):
             warnings.append("FAILED_" + name.upper().replace("-", "_"))
     astro = max((jobs[j] for j in ("check-astronomy", "update-astronomy") if enabled(cfg, j)), default={},
                 key=lambda j: j.get("finished", ""))
-    report["resources"] = astro.get("resources", {})
+    report["resources"] = astro.get("resources", {}).copy()
     warnings.extend(astro.get("warnings", []))
+    if enabled(cfg, "check-astronomy") or enabled(cfg, "update-astronomy"):
+        manual = read(cfg, "leap-seconds")
+        expires = astro.get("expires")
+        if manual and manual["finished"] > astro.get("finished", ""):
+            expires = manual["expires"]
+            report["resources"]["leap seconds"] = "OK"
+            if "LEAPS_EXPIRED" in warnings:
+                warnings.remove("LEAPS_EXPIRED")
+        if expires:
+            report["expires"] = expires
+            if now().replace(tzinfo=None) >= datetime.fromisoformat(expires):
+                report["resources"]["leap seconds"] = "ERROR"
+                if "LEAPS_EXPIRED" not in warnings:
+                    warnings.append("LEAPS_EXPIRED")
     record = pilot.running(cfg["state"])
-    if astro and record and read(cfg, "reload").get("birth") == record["birth"]:
+    if report["resources"] and record and read(cfg, "reload").get("birth") == record["birth"]:
         report["reload"] = "RELOAD_REQUIRED"
         if "RELOAD_REQUIRED" not in warnings:
             warnings.append("RELOAD_REQUIRED")
@@ -246,8 +264,13 @@ def run(cfg, job, selected=None):
                     elif "history_status" not in report:
                         report.update({k: prior[k] for k in HISTORY_FIELDS if k in prior})
             report.update(seconds=round(monotonic() - started, 3), finished=now().isoformat())
+            actions = []
+            if "LEAPS_EXPIRED" in report["warnings"]:
+                actions.append("Run ./start_archive.sh update-leap-seconds")
             if "RELOAD_REQUIRED" in report["warnings"]:
-                report["action"] = "Save sessions, wait for reductions, then schedule ./start_archive.sh restart"
+                actions.append("Save sessions, wait for reductions, then schedule ./start_archive.sh restart")
+            if actions:
+                report["action"] = "\n".join(filter(None, [report.get("action"), *actions]))
             if job != "status":
                 if report["warnings"] or report["errors"]:
                     report["notification"] = notify(cfg, report)
@@ -271,7 +294,8 @@ def show_status(report):
     for group in ("jobs", "resources"):
         for name, value in report.get(group, {}).items():
             print(f"{name:23} {value}")
-    labels = {"backup_age_hours": "Snapshot age (hours)", "coverage_age_hours": "Coverage age (hours)",
+    labels = {"expires": "Leap seconds expire UTC",
+              "backup_age_hours": "Snapshot age (hours)", "coverage_age_hours": "Coverage age (hours)",
               "verified_utc": "Integrity checked", "history_status": "Replacement history", "restore_utc": "Last trial"}
     for key, label in labels.items():
         if report.get(key) is not None:

@@ -1,5 +1,6 @@
 """Operator choices. Only storage jobs resolve paths on backup media."""
 
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -92,6 +93,14 @@ def save(cfg, job, record):
         os.fsync(fd)
     finally:
         os.close(fd)
+
+
+def record_leaps(state, root, record, info):
+    """Keep the manual observation independent of every scheduled job and its configuration."""
+    cfg = {"folder": pilot.state_directory(state / "maintenance", root)}
+    if record and info["changed"]:
+        save(cfg, "reload", {"birth": record["birth"]})
+    save(cfg, "leap-seconds", {"finished": datetime.now(timezone.utc).isoformat(), "expires": info["expires"]})
 
 
 def separate(path, others):

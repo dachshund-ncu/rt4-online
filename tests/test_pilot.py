@@ -481,7 +481,10 @@ def test_managed_lifecycle(tmp_path, monkeypatch, launcher, settings_files):
     monkeypatch.setenv("RT4_ARCHIVE_STATE", str(state))
     assert "IERS A missing" in run("check-astronomy", ok=False)
     assert not state.exists() and not list(astro.iterdir())
-    assert "update-astronomy" in run("--help")
+    help_text = run("--help")
+    assert "update-astronomy" in help_text and "update-leap-seconds" in help_text
+    missing = run("update-leap-seconds", ok=False)
+    assert "IERS A missing" in missing and "setup-astronomy" in missing and "[DOWNLOAD]" not in missing
     assert "IERS A missing" in run("update-astronomy", ok=False)
     assert "IERS A download failed" in run("setup-astronomy", ok=False)
     assert "IERS A download failed" in (state / "refresh.log").read_text()
@@ -504,6 +507,7 @@ def test_managed_lifecycle(tmp_path, monkeypatch, launcher, settings_files):
     with manager.lock(state / "operation.lock"):
         assert "busy" in run("start", ok=False)
         assert "busy" in run("update-astronomy", ok=False)
+        assert "busy" in run("update-leap-seconds", ok=False)
     monkeypatch.setenv("RT4_ARCHIVE_ALLOW_FLAG_WRITES", "1")
     try:
         initial_start = run()

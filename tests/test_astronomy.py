@@ -174,7 +174,10 @@ def old_tables(cache, tmp_path, monkeypatch):
         with monkeypatch.context() as patch:
             patch.setattr(sys, "argv", ["astronomy", *command[5:]])
             result = astronomy.main()
-        return SimpleNamespace(returncode=1 if case.failure == "final" and not command[5:] else result)
+        if case.failure == "final" and not command[5:]:
+            case.failure = None  # The restored pair must pass its own fresh check.
+            result = 1
+        return SimpleNamespace(returncode=result)
 
     monkeypatch.setattr(astronomy, "initialize_astronomy", initialize)
     monkeypatch.setattr(astronomy.subprocess, "run", child)
@@ -255,7 +258,7 @@ def test_update_failure_preserves_both(old_tables, failure, monkeypatch, capsys)
             astronomy.update(case.root, None)
         output = capsys.readouterr().out + str(error.value)
         if failure in ("second", "final"):
-            assert "[ROLLBACK]" in output and len(case.checks) == (2 if failure == "final" else 1)
+            assert "[ROLLBACK]" in output and len(case.checks) == (3 if failure == "final" else 2)
         elif failure in ("UT1", "polar"):
             assert "coverage regressed" in output
         elif failure in ("corrupt", "SALSA"):

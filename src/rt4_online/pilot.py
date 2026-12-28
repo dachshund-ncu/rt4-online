@@ -332,7 +332,7 @@ def report(record, state):
     print(f"Index: {state / 'index.zip'}\nLogs: {state / 'rt4fv.log'} and {state / 'refresh.log'}", flush=True)
 
 
-def astronomy(record=None, *, repair_root=None, state=None, update_tables=False, result=None):
+def astronomy(record=None, *, repair_root=None, state=None, update_tables=False, update_leaps=False, result=None):
     command = [sys.executable, "-I", "-B", "-m", "rt4_online.astronomy"]
     environment = os.environ.copy()
     if record and "astronomy_env" in record:
@@ -345,26 +345,48 @@ def astronomy(record=None, *, repair_root=None, state=None, update_tables=False,
             if repair_root is not None:
                 # The controller owns the scratch space even if the downloader exits abruptly.
                 environment["TMPDIR"] = stack.enter_context(TemporaryDirectory(dir=state))
-                mode = "--update" if update_tables else "--repair"
+                mode = "--update-leaps" if update_leaps else "--update" if update_tables else "--repair"
                 command.extend([mode, str(repair_root)])
-                if result is None:
+                if result is None or update_leaps:
                     command.extend(["--log", str(state / "refresh.log")])
             else:
                 command.append("--reader")
             if result is not None:
                 command.extend(["--result", str(result)])
-                return subprocess.run(command, env=environment, stdout=subprocess.DEVNULL,
-                                      stderr=subprocess.DEVNULL).returncode == 0
+                if not update_leaps:
+                    return subprocess.run(command, env=environment, stdout=subprocess.DEVNULL,
+                                          stderr=subprocess.DEVNULL).returncode == 0
             if subprocess.run(command, env=environment).returncode == 0:
                 return True
     except OSError as exc:
         print(f"[ERROR] Cannot run astronomy check ({exc.strerror}).", flush=True)
-    if update_tables:
-        print("[ERROR] IERS update failed. Run ./start_archive.sh check-astronomy.", flush=True)
+    if update_tables or update_leaps:
+        resource = "Leap-second" if update_leaps else "IERS"
+        print(f"[ERROR] {resource} update failed. Run ./start_archive.sh check-astronomy.", flush=True)
         return False
     print("[WARN] SSDDR scientific operations unavailable. Check the Python environment and run "
           "./start_archive.sh setup-astronomy.", flush=True)
     return False
+
+
+def update_leap_seconds(record, root, state):
+    from .maintenance_config import record_leaps
+
+    with TemporaryDirectory(dir=state) as scratch:
+        result = Path(scratch) / "leaps.json"
+        if not astronomy(record, repair_root=root, state=state, update_leaps=True, result=result):
+            sys.exit(1)
+        info = json.loads(result.read_bytes())
+    if record and info["changed"]:
+        print("[WARN] RELOAD_REQUIRED. Save active sessions, wait for reductions, "
+              "then run ./start_archive.sh restart.", flush=True)
+    else:
+        print("[OK] No worker reload required by this update.", flush=True)
+    try:
+        record_leaps(state, root, record, info)
+    except (OSError, ValueError) as exc:
+        raise ValueError("Leap seconds verified, but could not save maintenance diagnostics. "
+                         "Check state permissions and space, then repeat update-leap-seconds.") from exc
 
 
 def start(values, root, state, *, previous=None):
@@ -479,9 +501,11 @@ def run(action, options=None):
             raise ValueError("Archive refresh already running. Check status before retrying.") from None
     with lock(state / "operation.lock"):
         record = running(state)
-        if action in ("setup-astronomy", "update-astronomy"):
+        if action in ("setup-astronomy", "update-astronomy", "update-leap-seconds"):
             repair_root = Path(record["root"]) if record else root
             require_root(repair_root, for_repair=True)
+            if action == "update-leap-seconds":
+                return update_leap_seconds(record, repair_root, state)
             if not astronomy(record, repair_root=repair_root, state=state, update_tables=action == "update-astronomy"):
                 sys.exit(1)
         elif action == "stop":
@@ -503,10 +527,11 @@ def main(*, prog=None):
     parser = argparse.ArgumentParser(prog=prog, allow_abbrev=False, description="Manage the integrated RT4 Online pilot on Linux")
     parser.add_argument("action", nargs="?", default="start",
                         choices=["start", "stop", "restart", "refresh", "status", "logs", "molecule-report", "normalize-molecule",
-                                 "setup-astronomy", "check-astronomy", "update-astronomy"],
+                                 "setup-astronomy", "check-astronomy", "update-astronomy", "update-leap-seconds"],
                         help="molecule-report refreshes without HTTP or FITS writes, normalize-molecule previews changes. "
                              "check-astronomy verifies offline, setup-astronomy repairs missing or invalid "
-                             "resources, update-astronomy downloads both IERS tables even when valid")
+                             "resources, update-astronomy downloads only IERS A and B, "
+                             "update-leap-seconds refreshes only the leap-second table on demand")
     group = parser.add_argument_group("normalize-molecule (dry-run unless --apply)")
     group.add_argument("--manifest", type=Path, help="Pin the current private manifest.json for scripted use (no prompt or automatic refresh)")
     group.add_argument("--apply", action="store_true", help="Without --manifest, find or refresh the report and confirm the plan in a TTY (default no)")
