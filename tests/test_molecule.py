@@ -624,3 +624,100 @@ def test_new_incomplete_plan_is_refused(local, monkeypatch):
     with pytest.raises(ValueError, match="Incomplete"):
         execute(state, manifest=None)
     assert path.read_bytes() == before and not (state / "index.zip.versions").exists()
+
+@pytest.mark.parametrize("damage", ["report.csv", "manifest.json", "stats.json", "summary.txt", "pointer"])
+def test_refresh_reuses_only_verified_artifacts(local, monkeypatch, damage):
+    state, band = local
+    amended(band, MOLECULE="legacy")
+    pilot.run("refresh")
+    original, first = report(state)
+    with monkeypatch.context() as patch:
+        patch.setattr(molecule, "rows", lambda **kw: pytest.fail("unnecessary regeneration"))
+        pilot.run("refresh")
+    status = pilot.pilot_refresh.read_status(state)
+    assert status["index"] == "unchanged" and status["molecule"] == "reused"
+    assert status["verified"] > status["created"] == first["utc"]
+    assert report(state) == (original, first)
+    if damage == "pointer":
+        (state / "molecule-current.json").write_bytes(b"{")
+    elif damage == "summary.txt":
+        (original.parent / damage).unlink()
+    else:
+        (original.parent / damage).write_bytes(b"bad")
+    pilot.run("refresh")
+    regenerated, second = report(state)
+    assert regenerated != original
+    assert first["products"] == second["products"] and first["counts"] == second["counts"]
+    pilot.run("molecule-report")
+    assert report(state)[0] != regenerated
+
+
+def test_reuse_requires_all_inputs_and_complete_report(local, monkeypatch):
+    state, band = local
+    amended(band, MOLECULE="legacy")
+    yaml = state.parent / "custom.yaml"
+    yaml.write_bytes(molecule.registry_path().read_bytes())
+    monkeypatch.setenv("RT4_ARCHIVE_TRANSITIONS_FILE", str(yaml))
+    paths = []
+
+    def regenerate():
+        pilot.run("refresh")
+        path, data = report(state)
+        assert path not in paths
+        paths.append(path)
+        return data
+
+    regenerate()
+    yaml.write_bytes(yaml.read_bytes() + b"\n# comment\n")
+    regenerate()
+    monkeypatch.setattr(molecule, "SCHEMA", "new-rules")
+    regenerate()
+    (band / "flagged_obs.dat").write_text("changed.fits\n")
+    assert regenerate()["products"][0]["flagged"]
+    (band / "bad.fits").write_bytes(b"bad")
+    assert not regenerate()["complete"]
+    assert not regenerate()["complete"]
+
+
+def test_post_publication_failure_and_retry(local, monkeypatch):
+    state, band = local
+    path = amended(band, MOLECULE="legacy")
+    pilot.run("refresh")
+    old, _ = report(state)
+    path.touch()
+    with monkeypatch.context() as patch:
+        def fail(**_):
+            raise OSError("test failure")
+        patch.setattr(molecule, "rows", fail)
+        with pytest.raises(pilot.RefreshError, match="Index published. MOLECULE"):
+            pilot.run("refresh")
+    status = pilot.pilot_refresh.read_status(state)
+    assert status["failure"] and status["index"] == "published" and status["molecule"] == "unverified"
+    assert not (state / "molecule-current.json").exists()
+    pilot.run("refresh")
+    assert old != report(state)[0]
+    pilot.run("refresh")
+    execute(state)
+
+
+@pytest.mark.parametrize("race", ["generation", "flags", "fits"])
+def test_verify_rejects_late_changes(local, monkeypatch, race):
+    state, band = local
+    file = amended(band, MOLECULE="legacy")
+    pilot.run("refresh")
+    read = molecule.artifact_hashes
+
+    def change(folder):
+        hashes = read(folder)
+        if race == "flags":
+            (band / "flagged_obs.dat").write_text(file.name + "\n")
+        elif race == "fits":
+            file.touch()
+        else:
+            (state / "index.zip").touch()
+        return hashes
+
+    monkeypatch.setattr(molecule, "artifact_hashes", change)
+    with pytest.raises(pilot.RefreshError):
+        pilot.run("refresh")
+    assert not (state / "molecule-current.json").exists()

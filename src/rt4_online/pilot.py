@@ -172,7 +172,7 @@ def failure_reason(exc):
     return f"{type(exc).__name__}. Check archive and index integrity."
 
 
-def update(root, state, trigger="manual", *, interval=None):
+def update(root, state, trigger="manual", *, interval=None, force_report=False):
     index = state / "index.zip"
     with refresh_lock(index):
         status = pilot_refresh.read_status(state)
@@ -187,12 +187,16 @@ def update(root, state, trigger="manual", *, interval=None):
                     trigger, revision(), sys.version.split()[0], os.getpid())
         print("Refreshing live index...", flush=True)
         stats = None
+        status.update(index="unconfirmed", molecule="unverified", created=None, verified=None)
+        from .molecule import invalidate, publish_report
+
         try:
-            from .molecule import invalidate, publish_report
-            invalidate(state)
             snapshot = {}
             stats = refresh_locked(root, index, snapshot)
-            summary, seconds = publish_report(root, index, snapshot, stats)
+            status["index"] = "published" if stats["published"] else "unchanged"
+            events.info("Index %s. Verifying MOLECULE report.", status["index"])
+            summary, seconds = publish_report(root, index, snapshot, stats, force=force_report)
+            status.update({key: stats[key] for key in ("molecule", "created", "verified")})
             stats["molecule_seconds"] = round(seconds, 3)
             print(summary, flush=True)
             events.info("%s", summary)
@@ -200,7 +204,8 @@ def update(root, state, trigger="manual", *, interval=None):
             reason = failure_reason(exc)
             status["failure"] = f"{pilot_refresh.utc()} {trigger} {reason}"
             events.exception("Refresh failed trigger=%s elapsed=%.3fs reason=%s", trigger, monotonic() - start, reason)
-            raise RefreshError(f"Index refresh failed: {exc}. See {state / 'refresh.log'}") from exc
+            stage = "Index" if stats is None else f"Index {status['index']}. MOLECULE"
+            raise RefreshError(f"{stage} refresh failed: {exc}. See {state / 'refresh.log'}") from exc
         except SystemExit:
             events.info("Refresh cancelled trigger=%s elapsed=%.3fs", trigger, monotonic() - start)
             raise
@@ -216,7 +221,11 @@ def update(root, state, trigger="manual", *, interval=None):
             if trigger != "manual" or stats is not None:
                 status["anchor"] = finished
             status.update(duration=round(finished - start, 3), trigger=trigger)
-            pilot_refresh.write_status(state, status)
+            try:
+                if status["molecule"] == "unverified":
+                    invalidate(state)
+            finally:
+                pilot_refresh.write_status(state, status)
 
 
 def listener_for(values):
@@ -518,7 +527,7 @@ def run(action, options=None):
             if record and record["root"] != str(root):
                 raise ValueError("The running pilot uses another FITS root.")
             try:
-                update(root, state)
+                update(root, state, force_report=action == "molecule-report")
             except BlockingIOError:
                 raise ValueError("Archive refresh already running. Check status before retrying.") from None
         else:

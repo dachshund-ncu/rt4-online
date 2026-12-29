@@ -212,7 +212,8 @@ def scan(directory, stage, previous, registry, migrating, audit=None):
                 flags[folder] = exclusions(BytesIO(raw))
             except ViewerError:
                 flags[folder] = None
-        audit.update(cache=cache, entries=candidates, flags=flags, skipped=skipped, registry=registry)
+        audit.update(cache=cache, entries=candidates, flags=flags, skipped=skipped, registry=registry,
+                     flag_stats=flag_stats, root_identity=fingerprint(os.fstat(directory))[:2])
     return cache, candidates, review, stats, auxiliary, flag_stats
 
 
