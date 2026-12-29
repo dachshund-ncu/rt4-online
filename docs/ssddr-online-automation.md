@@ -81,7 +81,7 @@ All 287 Python tests and three Node test files passed. [Unit regressions](../tes
 
 ### Reproduce locally
 
-Use a verified local DE430 kernel and the read-only Desktop 1.41 source with its installed metadata and pure Python helper packages. Set DESKTOP_SITE to that environment's site-packages. The test appends it after Online's dependencies. The Desktop reference and Online comparison both ran under Python 3.13. SALSA's regression astronomy snapshots are checksum verified.
+Use a verified local DE430 kernel and the read-only coordinated Desktop revision listed above with its installed metadata and pure Python helper packages. Set DESKTOP_SITE to that environment's site-packages. The test appends it after Online's dependencies. The Desktop reference and Online comparison both ran under Python 3.13. SALSA's regression astronomy snapshots are checksum verified.
 
 ```sh
 uv sync --locked --python 3.13

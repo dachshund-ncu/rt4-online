@@ -155,7 +155,8 @@ def main():
     parser.add_argument("--firefox", default="firefox")
     parser.add_argument("--archive", type=Path, help="RAW archive with an explicit processing mode for the browser workflow")
     parser.add_argument("--desktop-python", type=Path, help="Desktop interpreter with its installed dependencies")
-    parser.add_argument("--mode", choices=("on-off", "frequency-switch"), default="on-off")
+    parser.add_argument("--mode", choices=("on-off", "frequency-switch"), default="frequency-switch",
+                        help="Reduction mode. The supplied ON/OFF fixture is a forced computational stress test.")
     parser.add_argument("--screenshots", type=Path)
     parser.add_argument("--scan-review-only", action="store_true", help="check scan colors, local inputs and rapid navigation")
     parser.add_argument("--workspace", action="store_true", help="exercise the multi-observation manual acceptance workflow")

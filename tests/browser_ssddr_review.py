@@ -47,7 +47,7 @@ def frozen_regression(root, astronomy, archive, capture, reference, compare):
                   "export", None, None, "Online 0.2.0")
     orders = [expected[pol]["acceptance_order_zero_based"] for pol in ("LHC", "RHC")]
     compare(directory / "reduced.fits", reference, frozen_orders=orders)
-    print("Frozen 2017-03-18 g111p25 numerical regression passed")
+    print("Frozen 2017-03-18 g111p25 forced ON/OFF stress regression passed (acquired FS)")
 
 
 def observe_review_plots(browser):
