@@ -61,6 +61,8 @@ function bindProfileIntervals(workspace, signal, model, redraw) {
     }
     function close() {
         pending?.abort();
+        pending = null;
+        controls();
         dialog.close();
     }
     listen(get("dismiss"), "click", close);
@@ -87,6 +89,7 @@ function bindProfileIntervals(workspace, signal, model, redraw) {
     });
 
     listen(run, "click", async () => {
+        if (pending || !dialog.open || !workspace.curves.includes(curve)) return;
         if (!seed.disabled && !seed.reportValidity()) return;
         const active = curve;
         const {data, polarization, operation} = active;
@@ -99,6 +102,19 @@ function bindProfileIntervals(workspace, signal, model, redraw) {
         if (key === active.interval?.key) return close();
         const batch = params.draws ? Math.min(64, Math.floor(32000 / params.draws)) : 512;
         const controller = new AbortController();
+        const requestSignal = AbortSignal.any([signal, controller.signal]);
+        const current = () => pending === controller && !requestSignal.aborted && dialog.open &&
+            curve === active && workspace.curves.includes(active);
+        const csrf = document.querySelector('input[name="csrf"]').value;
+        const endpoint = new URL(workspace.intervalURL, location.href);
+        let job;
+        function cancelBatch() {
+            if (!job) return;
+            fetch(endpoint.href + "/" + job, {
+                method: "DELETE", headers: {"X-CSRF-Token": csrf}, keepalive: true,
+            }).catch(() => {}); // The connection may already be gone.
+        }
+        requestSignal.addEventListener("abort", cancelBatch, {once:true});
         pending = controller;
         workspace.requests.add(controller);
         controls();
@@ -107,13 +123,16 @@ function bindProfileIntervals(workspace, signal, model, redraw) {
             for (let first = 0; first < n; first += batch) {
                 status.textContent = `Computing ${first} / ${n}…`;
                 const ids = data.observation_ids.slice(first, first + batch);
-                const url = new URL(workspace.intervalURL, location.href);
-                url.search = new URLSearchParams({...params, first: ids[0], last: ids.at(-1)});
+                job = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+                    b => b.toString(16).padStart(2, "0")).join("");
+                const url = new URL(endpoint);
+                url.search = new URLSearchParams({...params, job, first: ids[0], last: ids.at(-1)});
                 const response = await scienceArrays.read(url, {
                     kind: "profile-interval", datasetId: data.dataset_id, revision: data.revision,
                     observationIds: ids, params,
-                }, AbortSignal.any([signal, controller.signal]));
-                if (controller.signal.aborted || signal.aborted || !workspace.curves.includes(active)) return;
+                }, requestSignal);
+                job = null;
+                if (!current()) return;
                 for (const field of scienceArrays.intervalFields) {
                     result[field] ??= new Float64Array(n);
                     result[field].set(response[field], first);
@@ -127,11 +146,14 @@ function bindProfileIntervals(workspace, signal, model, redraw) {
             redraw();
             status.textContent = result.summary;
         } catch (error) {
-            if (!controller.signal.aborted) status.textContent = error.message;
+            if (current()) status.textContent = error.message;
         } finally {
+            requestSignal.removeEventListener("abort", cancelBatch);
             workspace.requests.delete(controller);
-            if (pending === controller) pending = null;
-            controls();
+            if (pending === controller) {
+                pending = null;
+                controls();
+            }
         }
     });
     listen(save, "click", () => {
