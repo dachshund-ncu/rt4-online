@@ -22,7 +22,7 @@ from ncu_salsa_rt4 import initialize_astronomy, NativeSpectrum, programmatic
 
 from browser_ssddr import setup_astronomy
 
-REVISION = "eba11da99267e1a5e31d624989c48e059bf11385"
+REVISION = "d83ccc1fb83630ae68d6993e8cffcbeb94f5c61f"
 
 
 def exact(stage, actual, expected):

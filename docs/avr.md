@@ -23,7 +23,7 @@ on a 2048-channel grid. Each end has 24 zeros. Original masked fields
 remain in header provenance. Historical I and V values are discarded,
 even when invalid. The viewer derives both from the circular spectra.
 Conversion preserves historical REST. It performs no smoothing, calibration
-or additional Doppler correction. See the [SALSA format and API](https://github.com/dachshund-ncu/ncu-salsa-rt4/blob/v0.7.0/docs/avr.md)
+or additional Doppler correction. See the [SALSA format and API](https://github.com/dachshund-ncu/ncu-salsa-rt4/blob/v0.7.1/docs/avr.md)
 and [RT4-070](https://github.com/dachshund-ncu/rt4-docs/issues/64).
 
 The amplitude unit is unknown. Equinox 2000 follows Desktop convention.
@@ -82,7 +82,7 @@ apply before Flask receives a request.
 
 ## Stable dependency and verification
 
-Online uses [NCU-SALSA v0.7.0](https://github.com/dachshund-ncu/ncu-salsa-rt4/releases/tag/v0.7.0).
+Online uses [NCU-SALSA v0.7.1](https://github.com/dachshund-ncu/ncu-salsa-rt4/releases/tag/v0.7.1).
 The lockfile resolves the tag to `7ab09ee95cb01678e85f7705e837b9e034583a9f`.
 Git LFS remains disabled for this dependency. No local override is required.
 The spectrum header of each new FITS records the installed package version
