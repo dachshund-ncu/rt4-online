@@ -8,7 +8,13 @@ const scienceArrays = (() => {
     const errors = polarizations.map(pol => `rms.${pol}`);
     const cycleFields = ["cycle_index", "cycle_min", "cycle_max", "cycle_range", "cycle_count",
         "normalized_value", "normalized_stored_uncertainty", "normalized_effective_uncertainty"];
+    const intervalFields = ["mjd", "value", "lower", "upper", "sigma", "area", "area_error", "root1", "root2",
+        "detections", "valid", "missing_left", "missing_right", "invalid_samples", "reversals", "retention",
+        "adjacent", "modal_velocity", "rms", "peak_size", "set_size"];
+    const intervalLabels = ["status", "effective", "reason", "provenance", "fieller"];
+    const intervalMeta = [...intervalLabels, "peak_set_channels", "peak_channel_counts"];
     const fields = {
+        "profile-interval": [...intervalFields, "peak_channel", "peak_count"],
         dynamic: ["velocity", "mjd", "amplitude", "color_rms"],
         "native-map": ["velocity", "mjd", "amplitude", "color_rms"],
         spectrum: ["velocity", ...amplitudes],
@@ -260,6 +266,16 @@ const scienceArrays = (() => {
                 plans.some(plan => plan.length !== plans[0].length)) throw invalid();
         } else if (packet.kind === "average") {
             if (plans.some(plan => plan.length !== (plan.group === "rms" ? 1 : plans[0].length))) throw invalid();
+        } else if (packet.kind === "profile-interval") {
+            const p = expected.params;
+            if (data.unit !== "km/s" || data.parameter !== p.interval || data.polarization !== p.profile ||
+                data.method !== p.method || data.draws !== p.draws || data.seed !== p.seed || data.level !== p.level ||
+                data.requested !== p.integration_model || data.velocity_bounds?.[0] !== p.velocity_min ||
+                data.velocity_bounds?.[1] !== p.velocity_max ||
+                plans.slice(0, -2).some(plan => plan.length !== epochs.length) ||
+                plans.at(-1).length !== plans.at(-2).length ||
+                intervalLabels.some(k => !Array.isArray(data[k]) || data[k].length !== epochs.length ||
+                    data[k].some(v => typeof v !== "string"))) throw invalid();
         } else if (packet.kind === "diagnostics") {
             if (plans.some(plan => plan.length !== epochs.length)) throw invalid();
         } else if (packet.kind === "integrated") {
@@ -320,6 +336,29 @@ const scienceArrays = (() => {
             data.samples = circularSamples(data.amplitude, data.stokes_bytes, spectrum ? [data.velocity.length] : data.channel_counts);
         }
         if (["physical-integrated", "physical-profile"].includes(packet.kind)) checkIntegralSamples(data);
+        if (packet.kind === "profile-interval") {
+            let at = 0;
+            data.peak_set_channels = [];
+            data.peak_channel_counts = [];
+            for (let i = 0; i < epochs.length; i++) {
+                const n = data.peak_size[i], size = data.set_size[i];
+                if (!Number.isSafeInteger(n) || !Number.isSafeInteger(size) || size < 0 || size > n ||
+                    at + n > data.peak_channel.length || n > data.draws) throw invalid();
+                const channels = [], counts = [];
+                let total = 0;
+                for (let j = 0; j < n; j++, at++) {
+                    const ch = data.peak_channel[at], count = data.peak_count[at];
+                    if (!Number.isSafeInteger(ch) || ch < 1 || !Number.isSafeInteger(count) || count < 1) throw invalid();
+                    if (j < size) channels.push(ch);
+                    counts.push(ch + "=" + count);
+                    total += count;
+                }
+                if (n && total !== data.detections[i]) throw invalid();
+                data.peak_set_channels.push(channels.join("|"));
+                data.peak_channel_counts.push(counts.join("|"));
+            }
+            if (Math.max(1, at) !== data.peak_channel.length) throw invalid();
+        }
         if (packet.kind === "periodicity-fold") checkFold(data, expected);
         if (packet.kind === "periodicity-search") checkSearch(data, expected);
         return {...data, dataset_id: packet.dataset_id, revision: packet.revision};
@@ -356,5 +395,5 @@ const scienceArrays = (() => {
         return Number.isFinite(amplitude) ? {...sample, amplitude} : {...sample, reason: "Non-finite sample"};
     }
 
-    return {read, decode, values, circularSamples, profileLabels, compareNative};
+    return {read, decode, intervalFields, intervalMeta, values, circularSamples, profileLabels, compareNative};
 })();

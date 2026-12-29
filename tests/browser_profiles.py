@@ -131,6 +131,42 @@ def verify_profiles(browser, downloads, captures, count, profile_window=None):
             plots.slice(2).every(p=>p.traces.every(t=>!t.error)) &&
             plots.every(p=>p.frame.range.x.join()===plots[0].frame.range.x.join());
     """)
+    for index in (3, 4, 5):
+        select_trace(browser, index)
+        click("#profile-open")
+        change("profile-draws", "256")
+        click("#profile-calculate")
+        wait_for(lambda: js("return !document.getElementById('profile-csv').disabled"),
+                 "No interval results", timeout=90)
+        if index in (3, 5):
+            before = set(downloads.iterdir())
+            click("#profile-csv")
+            path = wait_for(lambda: next((p for p in set(downloads.iterdir()) - before if
+                                         p.suffix == ".csv" and p.stat().st_size and not list(downloads.glob("*.part"))), None), "Missing CSV")
+            exported = list(DictReader(path.read_text().splitlines()))
+            assert len(exported) == count-2
+            if index == 3:
+                assert exported[0]["method"] == "delta_fieller_v1"
+            else:
+                assert exported[0]["method"] == "observed_perturbation_v1"
+                for record in exported:
+                    total = sum(int(pair.split("=")[1]) for pair in record["peak_channel_counts"].split("|") if pair)
+                    assert total == int(record["detections"])
+        click("#profile-dismiss")
+    assert js(charts + "return plots.flatMap(p=>p.traces).filter(t=>t.interval).length===3")
+    shot("intervals")
+    click("#profile-open")
+    click("#profile-calculate")
+    assert js("return !document.getElementById('profile-intervals').open")
+    click("#profile-open")
+    change("profile-draws", "10000")
+    click("#profile-calculate")
+    click("#profile-dismiss")
+    assert js(charts + "return plots.flatMap(p=>p.traces).some(t=>t.interval?.draws===256)")
+
+    change("integral-model", "independent_trapezoid_v1")
+    assert js(charts + "return plots.flatMap(p=>p.traces).every(t=>!t.interval)")
+    change("integral-model", "auto")
     x, y = js(charts + """
         const f=plots[1].frame, b=f.node.getBoundingClientRect();
         return [b.left+(f.rect.left+f.rect.right)/2,b.top+(f.rect.top+f.rect.bottom)/2].map(Math.round);

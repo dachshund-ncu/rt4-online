@@ -20,6 +20,7 @@ from ..operations import events
 from .analysis import (average_estimate, averaged_spectrum, diagnostic_data, diagnostic_estimate, epoch_slice,
                        integrated_light_curve, integration_estimate, integration_model, physical_integration, velocity_average,
                        velocity_average_estimate)
+from .profile_intervals import intervals, request_options
 from .binary import ARRAY_MEDIA_TYPE, array_packet
 from .exports import EXPORT_KINDS, export_estimate, scientific_export, validate_selection
 from .native_export import native_zip, selection as native_selection
@@ -458,6 +459,10 @@ def integration(dataset_id, revision):
     data = owned_dataset(dataset_id, revision)
     start, stop = epoch_slice(data, request.args.get("first"), request.args.get("last"))
     model = integration_model(request.args)
+    if "interval" in request.args:
+        size, options = request_options(request.args, stop-start, data.max_channel_count)
+        return array_response(dataset_id, revision, "profile-interval", BASE + size,
+                              lambda: intervals(data, start, stop, model=model, **options))
     audit = request.args.get("models") == "1"
     estimate = BASE + integration_estimate(data.max_channel_count, stop - start)
     if "velocity_min" in request.args or "velocity_max" in request.args:

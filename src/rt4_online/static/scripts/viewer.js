@@ -433,13 +433,19 @@ async function startViewer(url, previous = null) {
             (Number.isFinite(snr) ? ` · S/N ${snr.toFixed(2)}` : "");
     }
 
+    const clearIntervals = bindProfileIntervals(workspaces.light, signal, model, () => {
+        workspaces.light.dirty = true;
+        renderWorkspace("light", {preserveRange: true});
+    });
     on(model, "change", () => {
+        const hadIntervals = workspaces.light.curves.some(c => c.interval);
+        clearIntervals();
         const integrated = diagnostics.integrated.data;
         const affected = workspaces.light.curves.filter(curve => curve.operation === "velocity_integral");
         periodicity.invalidate(new Set(affected.map(curve => curve.uid)));
         for (const data of new Set([integrated, ...affected.map(curve => curve.data)])) applyIntegralModel(data);
         if (integrated) drawDiagnostics();
-        if (affected.length) {
+        if (affected.length || hadIntervals) {
             workspaces.light.dirty = true;
             renderWorkspace("light", {preserveRange: true});
         }
@@ -820,6 +826,8 @@ async function startViewer(url, previous = null) {
     function updatePeriodicityControl() {
         const {curves, selectedTrace} = workspaces.light;
         const active = curves.find(curve => curve.uid === selectedTrace);
+        byId("profile-open").disabled = !active || !isProfile(active.operation);
+        workspaces.light.intervalURL = state.dataset?.integration_url;
         const disabled = !active;
         analyzePeriodicity.title = active?.name ?? "";
         byId("light-source").textContent = active ? `Analysis · ${active.name}` : "No analysis source selected";
@@ -966,9 +974,9 @@ async function startViewer(url, previous = null) {
             workspace.node.hidden = key === "light" && figure.multi();
             const scatter = key === "light";
             const connected = scatter && tools.querySelector("[data-connect]").checked;
-            const traces = plotted.map(({data, polarization, name, uid, color, operation}) => ({
+            const traces = plotted.map(({data, polarization, name, uid, color, operation, interval}) => ({
                 ...canvasTrace(data, polarization, scatter, color, connected, operation),
-                name, id: uid, operation,
+                name, id: uid, operation, interval,
             }));
             const chart = workspace.chart ??= new LinePlot(workspace.node, {
                 ...(scatter ? lightPlotOptions(error => failWorkspace(workspace, error), signal) : comparisonOptions),
