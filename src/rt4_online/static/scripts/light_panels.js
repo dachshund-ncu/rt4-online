@@ -166,9 +166,14 @@ function bindLightPanels(workspace, signal, calendar, makeTrace, error) {
                         details.push(`MJD ${cursor.toFixed(7)} · No nearby measurement · ${t.name}`);
                         continue;
                     }
-                    const e = t.error?.[i];
-                    const sigma = t.interval ? " · " + t.interval.tip(i) : Number.isFinite(e) && e >= 0 ? ` ± ${e.toPrecision(5)}` : "";
-                    details.push(`MJD ${t.x[i]} · ${t.y[i].toPrecision(8)}${sigma} ${t.group.unit} · ${t.name}`);
+                    // Keep all observations at the nearest MJD in the stacked readout.
+                    for (let j = i; j < t.x.length && t.x[j] === t.x[i]; j++) {
+                        if (!Number.isFinite(t.y[j])) continue;
+                        const e = t.error?.[j];
+                        const sigma = t.interval ? " · " + t.interval.tip(j) :
+                            Number.isFinite(e) && e >= 0 ? ` ± ${e.toPrecision(5)}` : "";
+                        details.push(`MJD ${t.x[j]} · ${t.y[j].toPrecision(8)} ${t.group.unit}${sigma} · ${t.name}`);
+                    }
                 }
             }
             output.textContent = details.join("   |   ");

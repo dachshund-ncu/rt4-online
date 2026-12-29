@@ -138,20 +138,34 @@ def verify_profiles(browser, downloads, captures, count, profile_window=None):
         click("#profile-calculate")
         wait_for(lambda: js("return !document.getElementById('profile-csv').disabled"),
                  "No interval results", timeout=90)
-        if index in (3, 5):
-            before = set(downloads.iterdir())
-            click("#profile-csv")
-            path = wait_for(lambda: next((p for p in set(downloads.iterdir()) - before if
-                                         p.suffix == ".csv" and p.stat().st_size and not list(downloads.glob("*.part"))), None), "Missing CSV")
-            exported = list(DictReader(path.read_text().splitlines()))
-            assert len(exported) == count-2
-            if index == 3:
-                assert exported[0]["method"] == "delta_fieller_v1"
-            else:
-                assert exported[0]["method"] == "observed_perturbation_v1"
-                for record in exported:
-                    total = sum(int(pair.split("=")[1]) for pair in record["peak_channel_counts"].split("|") if pair)
-                    assert total == int(record["detections"])
+        before = set(downloads.iterdir())
+        click("#profile-csv")
+        path = wait_for(lambda: next((p for p in set(downloads.iterdir()) - before if
+                                     p.suffix == ".csv" and p.stat().st_size and not list(downloads.glob("*.part"))), None), "Missing CSV")
+        exported = list(DictReader(path.read_text().splitlines()))
+        assert len(exported) == count-2
+        if index == 3:
+            assert exported[0]["method"] == "delta_fieller_v1"
+        elif index == 4:
+            plotted = js(charts + """
+                const t = plots.flatMap(p => p.traces).find(t => t.interval?.interval === 'fwhm');
+                const a = t.interval;
+                return t.x.every((x,i) => x === a.mjd[i] && Object.is(t.y[i],a.value[i])) &&
+                    Array.from(t.y, (y,i) => [String(y),String(t.x[i]),String(a.lower[i]),String(a.upper[i]),
+                        a.measurementOutsideInterval(i),a.visible(i),a.tip(i)]);
+            """)
+            assert plotted and len(plotted) == len(exported)
+            for record, (value, mjd, lower, upper, outside, shown, tip) in zip(exported, plotted, strict=True):
+                assert [value, mjd, lower, upper] == [record[k] for k in ("value", "mjd", "lower", "upper")]
+                assert record["observation_id"] in tip and record["status"] in tip
+                assert record["measurement_outside_interval"] == str(outside).lower()
+                assert ("Bar hidden" in tip) == outside
+                assert shown == (record["status"] in ("conditional", "truncated") and not outside)
+        else:
+            assert exported[0]["method"] == "observed_perturbation_v1"
+            for record in exported:
+                total = sum(int(pair.split("=")[1]) for pair in record["peak_channel_counts"].split("|") if pair)
+                assert total == int(record["detections"])
         click("#profile-dismiss")
     assert js(charts + "return plots.flatMap(p=>p.traces).filter(t=>t.interval).length===3")
     shot("intervals")

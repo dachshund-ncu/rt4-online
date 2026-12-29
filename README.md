@@ -109,6 +109,13 @@ model change. Select **Export intervals CSV** inside this dialog to save
 the snapshot with its original observation IDs, MJD and diagnostics.
 Regular exports and period searches retain their original semantics.
 
+For Monte Carlo FWHM, the bar is hidden when the measured width falls
+outside the ordered interval beyond floating-point roundoff. The measured
+point stays in the plot and in automatic scaling. Hover to inspect the
+endpoints and the reason. The CSV keeps both endpoints, the estimator
+status and a separate `measurement_outside_interval` flag. Hidden endpoints
+do not expand the axes. Check for competing peaks and missing crossings.
+
 Bars show absolute endpoints in km/s. Simulation quantiles condition on
 detection and validity and can miss the observed value. Perturbing noisy
 data is a sensitivity test. A nominal mass does not guarantee confidence

@@ -1,5 +1,48 @@
 "use strict";
 
+function prepareProfileInterval(result, data, operation) {
+    result.summary = `${result.method} · ${100 * result.level}% · ${result.draws} draws · seed ${result.seed}`;
+    const same = (a, b) => a === b || (Number.isNaN(a) && Number.isNaN(b));
+    const values = data.profile[operation];
+    for (let i = 0; i < values.length; i++) {
+        if (!same(data.mjd[i], result.mjd[i]) || !same(values[i], result.value[i])) {
+            throw new Error("Interval batch does not match the collected measurements.");
+        }
+    }
+    const ordered = i => Number.isFinite(result.lower[i]) && Number.isFinite(result.upper[i]) &&
+        result.lower[i] <= result.upper[i];
+    result.measurementOutsideInterval = i => {
+        const y = values[i];
+        if (operation !== "fwhm" || !result.draws || !Number.isFinite(y) || !ordered(i)) return false;
+        // Match Desktop. Compare each endpoint at its own floating-point scale.
+        const beyond = (endpoint, gap) => gap > 8 * Number.EPSILON * Math.max(Math.abs(y), Math.abs(endpoint));
+        return beyond(result.lower[i], result.lower[i] - y) || beyond(result.upper[i], y - result.upper[i]);
+    };
+    result.visible = i => Number.isFinite(values[i]) && Number.isFinite(data.mjd[i]) && ordered(i) &&
+        ["bounded", "conditional", "truncated"].includes(result.status[i]) && !result.measurementOutsideInterval(i);
+    result.tip = i => {
+        const span = ordered(i) ? `[${result.lower[i].toPrecision(6)}, ${result.upper[i].toPrecision(6)}] km/s` : "";
+        const quality = result.draws ? `detected ${result.detections[i]}/${result.draws} · valid ${result.valid[i]}/${result.draws}` :
+            Number.isFinite(result.sigma[i]) ? `σΔ ${result.sigma[i].toPrecision(5)} km/s` : "";
+        const retention = Number.isFinite(result.retention[i]) ?
+            "retained " + (100 * result.retention[i]).toFixed(1) + "%" : "";
+        const warning = result.measurementOutsideInterval(i) ? "Measured FWHM is outside the interval. Bar hidden." : "";
+        return [data.observation_ids[i], result.status[i], span, warning, quality, retention, result.reason[i], result.summary].filter(Boolean).join(" · ");
+    };
+}
+
+function profileIntervalCsv(curve) {
+    const a = curve.interval, {data} = curve;
+    const headers = ["dataset_id","revision","observation_id","polarization","observable","unit",
+        "velocity_min","velocity_max","method","signal","level","condition","draws","seed","requested",
+        "noise_estimator","profile_status",...scienceArrays.intervalFields,...scienceArrays.intervalMeta,"measurement_outside_interval"];
+    const rows = data.observation_ids.map((id,i) => [data.dataset_id,data.revision,id,curve.polarization,
+        curve.operation,"km/s",...data.velocity_bounds,a.method,"observed",a.level,a.condition,a.draws,a.seed,
+        a.integration_model,a.noise,data.profile_status[i],...scienceArrays.intervalFields.map(k => a[k][i]),
+        ...scienceArrays.intervalMeta.map(k => a[k][i]),a.measurementOutsideInterval(i)]);
+    return [headers,...rows].map(row => row.map(v => '"' + String(v).replaceAll('"','""') + '"').join(",")).join("\n");
+}
+
 // An interval belongs to one immutable Light Curve snapshot. Only an explicit
 // request starts work. The server sees a bounded batch of this polarization.
 function bindProfileIntervals(workspace, signal, model, redraw) {
@@ -79,17 +122,7 @@ function bindProfileIntervals(workspace, signal, model, redraw) {
                 result.condition = response.condition;
                 result.noise = response.noise_estimator;
             }
-            result.summary = `${result.method} · ${100 * result.level}% · ${result.draws} draws · seed ${result.seed}`;
-            result.visible = i => ["bounded", "conditional", "truncated"].includes(result.status[i]) &&
-                Number.isFinite(result.lower[i]) && Number.isFinite(result.upper[i]);
-            result.tip = i => {
-                const span = result.visible(i) ? `[${result.lower[i].toPrecision(6)}, ${result.upper[i].toPrecision(6)}] km/s` : "";
-                const quality = result.draws ? `detected ${result.detections[i]}/${result.draws} · valid ${result.valid[i]}/${result.draws}` :
-                    Number.isFinite(result.sigma[i]) ? `σΔ ${result.sigma[i].toPrecision(5)} km/s` : "";
-                const retention = Number.isFinite(result.retention[i]) ?
-                    "retained " + (100 * result.retention[i]).toFixed(1) + "%" : "";
-                return [result.status[i], span, quality, retention, result.reason[i], result.summary].filter(Boolean).join(" · ");
-            };
+            prepareProfileInterval(result, data, operation);
             active.interval = result;
             redraw();
             status.textContent = result.summary;
@@ -102,15 +135,7 @@ function bindProfileIntervals(workspace, signal, model, redraw) {
         }
     });
     listen(save, "click", () => {
-        const a = curve.interval, {data} = curve;
-        const headers = ["dataset_id","revision","observation_id","polarization","observable","unit",
-            "velocity_min","velocity_max","method","signal","level","condition","draws","seed","requested",
-            "noise_estimator","profile_status",...scienceArrays.intervalFields,...scienceArrays.intervalMeta];
-        const rows = data.observation_ids.map((id,i) => [data.dataset_id,data.revision,id,curve.polarization,
-            curve.operation,"km/s",...data.velocity_bounds,a.method,"observed",a.level,a.condition,a.draws,a.seed,
-            a.integration_model,a.noise,data.profile_status[i],...scienceArrays.intervalFields.map(k => a[k][i]),
-            ...scienceArrays.intervalMeta.map(k => a[k][i])]);
-        const csv = [headers,...rows].map(row => row.map(v => '"' + String(v).replaceAll('"','""') + '"').join(",")).join("\n");
+        const csv = profileIntervalCsv(curve);
         const link = document.createElement("a");
         link.href = URL.createObjectURL(new Blob([csv + "\n"], {type: "text/csv"}));
         link.download = curve.operation + "_" + curve.polarization + "_intervals.csv";
