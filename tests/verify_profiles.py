@@ -8,7 +8,8 @@ from time import perf_counter
 
 import numpy as np
 
-from rt4_online.api.analysis import feature_diagnostics, physical_integration
+from rt4_online.api.analysis import physical_integration
+from ncu_salsa_rt4.profile import feature_diagnostics
 from rt4_online.api.binary import array_packet
 from rt4_online.api.services import SAMPLE_ARRAYS, native_map_data
 from rt4_online.datasets import load_dataset

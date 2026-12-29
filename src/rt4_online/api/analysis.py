@@ -5,6 +5,7 @@ from math import hypot, isfinite
 
 from ncu_salsa_rt4 import SpectralGridError
 from ncu_salsa_rt4.integration_noise import IntegrationModel, noise_factors, select_model
+from ncu_salsa_rt4.profile import EMISSION_THRESHOLD_SIGMA, measure_profile, measure_profiles
 from ncu_salsa_rt4.dataset import SpectralDataset
 from ncu_salsa_rt4.observation import ObservationIdentity
 from ncu_salsa_rt4.spectral_analysis import VelocityInterval, average_over_velocity
@@ -159,7 +160,7 @@ def diagnostic_data(dataset, start, stop):
 
 def integration_estimate(width, count):
     # One spectrum's selected arrays and weights at a time, then the per-epoch result and provenance.
-    return width * 240 + count * 2048
+    return width * 240 + count * 2048 + min(8192, width * count) * 128
 
 
 def trapezoid_noise_weight(axis):
@@ -281,9 +282,6 @@ def native_interval(axis, lower, upper):
     return int(np.searchsorted(axis, lower, side="left")), int(np.searchsorted(axis, upper, side="right"))
 
 
-EMISSION_THRESHOLD_SIGMA = 5
-
-
 def profile_method(polarization):
     return "signed_v" if polarization == "V" else f"native_positive_peak_ge_{EMISSION_THRESHOLD_SIGMA}sigma"
 
@@ -291,61 +289,37 @@ def profile_method(polarization):
 PROFILE_FIELDS = ("velocity_centroid", "fwhm", "peak_velocity")
 
 
-def feature_diagnostics(axis, samples):
-    """Desktop featureDiagnostics on a native slice, including descending axes.
-
-    Accumulate both moments in Desktop order and double precision.
-    """
-    peak = None
-    area = moment = 0.
-    for i, (x, y) in enumerate(zip(axis, samples, strict=True)):
-        x, y = float(x), float(y)
-        if isfinite(y) and (peak is None or y > height or (y == height and x < center)):
-            peak, height, center = i, y, x
-        if i:
-            width = abs(x - previous_x)
-            area += width * (previous_y + y) / 2
-            moment += width * (previous_x * previous_y + x * y) / 2
-        previous_x, previous_y = x, y
-
-    centroid = moment / area if area and isfinite(area) else np.nan
-    if not isfinite(centroid):
-        centroid = np.nan
-
-    def crossing(step):
-        half = height / 2
-        for i in range(peak + step, len(axis) if step > 0 else -1, step):
-            value = float(samples[i])
-            if not isfinite(value):
-                break
-            if value == half:
-                return float(axis[i])
-            if value < half:
-                inner = i - step
-                above, v = float(samples[inner]), float(axis[inner])
-                return v + (half - above) / (value - above) * (float(axis[i]) - v)
-        return np.nan
-
-    width = abs(crossing(1) - crossing(-1)) if peak is not None and height > 0 else np.nan
-    return centroid, width if isfinite(width) else np.nan, center if peak is not None else np.nan
-
-
 def measured_feature(axis, samples, rms, polarization):
-    """Apply the emission decision to signed native diagnostics."""
-    finite = samples[np.isfinite(samples)]
-    peak = float(finite.max()) if finite.size else np.nan
-    if not finite.size:
-        status = "unavailable"
-    elif not isfinite(rms) or rms < 0:
-        status = "missing_rms"
-    elif polarization != "V" and peak < EMISSION_THRESHOLD_SIGMA * rms:
-        status = f"below_{EMISSION_THRESHOLD_SIGMA}sigma"
-    elif peak == 0 and (polarization != "V" or not finite.any()):
-        status = "zero_signal"
-    else:
-        status = "signed_v" if polarization == "V" else "detected"
-        return feature_diagnostics(axis, samples), peak, status
-    return (np.nan,) * 3, peak, status
+    """Adapt SALSA's single native measurement to the Online wire fields."""
+    point = measure_profile(axis, samples, rms, polarization)
+    return point[:3], point.peak_flux, point.status
+
+
+def profile_rows(spectra, selections, profile, noise, features, peaks, status):
+    """Batch equal-length slices, preserving each individual native velocity axis."""
+    start = 0
+    while start < len(spectra):
+        axis = spectra[start].velocity_table[selections[start]]
+        end = start + 1
+        if not len(axis):
+            start = end
+            continue
+        while end < len(spectra) and (end - start + 1) * len(axis) <= 8192:
+            if selections[end].stop - selections[end].start != len(axis):
+                break
+            end += 1
+        field = SAMPLE_ARRAYS[profile]
+        if end == start + 1:
+            y = getattr(spectra[start], field)[selections[start]]
+            features[start], peaks[start], status[start] = measured_feature(axis, y, noise[start], profile)
+        else:
+            rows = [getattr(spectra[i], field)[selections[i]] for i in range(start, end)]
+            axes = [spectra[i].velocity_table[selections[i]] for i in range(start, end)]
+            batch = measure_profiles(axes, rows, noise[start:end], profile)
+            features[start:end] = np.column_stack(batch[:3])
+            peaks[start:end] = batch.peak_flux
+            status[start:end] = batch.status.tolist()
+        start = end
 
 
 def physical_integration(dataset, start, stop, lower, upper, *, profile=None, include_flux=True,
@@ -363,26 +337,23 @@ def physical_integration(dataset, start, stop, lower, upper, *, profile=None, in
         features = np.full((count, len(PROFILE_FIELDS)), np.nan)
     if include_flux:
         samples = np.full((count, 4), np.nan)
-        spans_native = []
+    spans_native = []
     spans = np.full((count, 2), np.nan)
     channels = np.zeros(count, dtype=np.float64)
     coverage = ["unavailable"] * count
     for index, spectrum in enumerate(spectra):
         axis = spectrum.velocity_table
         first, end = native_interval(axis, lower, upper)
-        if include_flux:
-            spans_native.append(slice(first, end))
+        spans_native.append(slice(first, end))
         channels[index] = end - first
         if first < end:
             low, high = sorted((axis[0], axis[-1]))
             coverage[index] = "partial" if lower < low or upper > high else "covered"
             spans[index] = sorted((axis[first], axis[end - 1]))
-            if profile is not None:
-                values = getattr(spectrum, SAMPLE_ARRAYS[profile])
-                features[index], peaks[index], status[index] = measured_feature(
-                    axis[first:end], values[first:end], noise[index], profile)
         if include_flux and end - first >= 2:
             samples[index] = spectrum.get_integrated_flux_density(first + 1, end)[1:]
+    if profile is not None:
+        profile_rows(spectra, spans_native, profile, noise, features, peaks, status)
     amplitude = unit_contract(series_units(spectra))
     result = {
         "operation": "physical velocity integration" if include_flux else "profile diagnostics",
