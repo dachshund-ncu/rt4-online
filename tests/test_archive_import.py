@@ -900,3 +900,29 @@ def test_empty_list_with_declared_length_is_preserved(tree, tmp_path):
         assert not Session(app, key).flags()["observations"][0]["archived"]
     finally:
         app.extensions["imports"].close()
+
+def test_recheck_import_cache_before_second_scan(tree, app, monkeypatch):
+    user = Client(app)
+    item = user.add(SAMPLES[2], "new.fits")
+    user.review()
+    read = archive_live.ZipFile.read
+    reads = []
+
+    def mismatch(self, name, *args, **kwargs):
+        raw = read(self, name, *args, **kwargs)
+        if name == "cache.json":
+            reads.append(name)
+            if len(reads) == 2:
+                return raw + b" "
+        return raw
+
+    with monkeypatch.context() as patch:
+        patch.setattr(archive_live.ZipFile, "read", mismatch)
+        result = user.confirm(item)
+    assert len(reads) == 2
+    root, index, band = tree
+    assert (band / "new.fits").read_bytes() == SAMPLES[2].read_bytes()
+    assert result.json["error"] and archive_import.pending_path(index).exists()
+    refresh(root, index)
+    assert not archive_import.pending_path(index).exists()
+    assert document(index)["datasets"][KEY]["observation_count"] == 3

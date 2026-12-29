@@ -314,3 +314,48 @@ def test_destination_safety(tree, tmp_path, app, kind):
     assert target.read_bytes() == SAMPLES[0].read_bytes()
     if kind == "history_link":
         assert not list(away.iterdir())
+
+@pytest.mark.parametrize("operation", ["import", "replace"])
+def test_parallel_readers_keep_open_revision(tree, tmp_path, app, operation):
+    from threading import Barrier
+
+    archive = app.extensions["archive"]
+    client = Client(app)
+    assert open_request(client.client, KEY).status_code == 200
+    with client.client.session_transaction() as state:
+        owner = state["workspace"]
+    original = app.extensions["workspaces"].current(owner, None)
+    held = original.dataset._spectra[0].i_tab.copy()
+    source = change(tmp_path, 1, sample=True) if operation == "replace" else SAMPLES[2]
+    item = client.add(source)
+    client.review()
+    start = Barrier(5)
+    done = Event()
+
+    def signature():
+        (view, _), version = archive.snapshot(versioned=True)
+        return tuple(version), tuple(m.sha256 for m in view[KEY].members)
+
+    first = signature()
+
+    def reader():
+        seen = {signature()}
+        start.wait(timeout=10)
+        while not done.wait(.001):
+            seen.add(signature())
+        seen.add(signature())
+        return seen
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        readers = [pool.submit(reader) for _ in range(4)]
+        start.wait(timeout=10)
+        try:
+            assert client.confirm(item, confirm=operation).status_code == 200
+        finally:
+            done.set()
+        last = signature()
+        assert first != last and sha256(source.read_bytes()).hexdigest() in last[1]
+        for future in readers:
+            assert future.result() == {first, last}
+    assert app.extensions["workspaces"].current(owner, None) is original
+    assert original.dataset._spectra[0].i_tab.tobytes() == held.tobytes()

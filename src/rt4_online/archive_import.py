@@ -163,10 +163,10 @@ def reconcile_lists(root, flags, committed):
     return expected
 
 
-def finish(root, index, parent, transaction, committed, flags, registry):
+def finish(root, index, parent, transaction, committed, flags, registry, *, import_cache=None):
     """Make every surviving link visible in one incrementally built generation."""
     lists = reconcile_lists(root, flags, committed)
-    stats = refresh_locked(root, index, parent_fd=parent, registry=registry)
+    stats = refresh_locked(root, index, parent_fd=parent, registry=registry, import_cache=import_cache)
     with ZipFile(index) as zipped:
         expected = {}
         for record in committed:
@@ -266,7 +266,8 @@ def publish(archive, inventory, entries, selected, staging, transaction, peer, n
                 verify_staged(staging / key / FLAG_FILENAME, row)
 
             # One preflight for the complete selection, followed by one index update.
-            if refresh_locked(root, index, parent_fd=parent)["published"]:
+            import_cache = {}
+            if refresh_locked(root, index, parent_fd=parent, import_cache=import_cache)["published"]:
                 stale()
             policy = dict(transitions=registry.document(), transition_digest=registry.digest,
                           identification_policy=IDENTIFICATION_POLICY)
@@ -320,7 +321,7 @@ def publish(archive, inventory, entries, selected, staging, transaction, peer, n
                         link(root, fd, record, committed)
                     result["failed"] = []
             update = monotonic()
-            finish(root, index, parent, transaction, records, flags, registry)
+            finish(root, index, parent, transaction, records, flags, registry, import_cache=import_cache)
             result["index_seconds"] = monotonic() - update
             result["flag_lists"] = len(flags)
     except Exception as exc:

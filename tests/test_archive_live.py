@@ -474,3 +474,50 @@ def test_axis_upgrade_rebuilds_spectral_digests_even_for_identical_files(tree):
         archive_live.metadata(old, root)
     assert refresh(root, index)["scanned"] == 2
     assert refresh(root, index)["reused"] == 2
+
+def test_reload_binds_validated_entries_to_exact_bytes_and_summary(tree):
+    root, index, band = tree
+    live = archive_live.LiveArchive(root, index, None, enable_all=True)
+    (first, _), v1 = live.snapshot(versioned=True)
+    # A new generation with an unrelated group may share the old immutable value.
+    amended(band, "other.fits", OBJECT="Other")
+    refresh(root, index)
+    (second, _), v2 = live.snapshot(versioned=True)
+    assert v1 != v2 and second[KEY] is first[KEY] and len(second) == 2
+
+    def rewrite(transform):
+        temp = index.with_suffix(".new")
+        with ZipFile(index) as old, ZipFile(temp, "w") as new:
+            for name in old.namelist():
+                new.writestr(name, transform(name, old.read(name)))
+        os.replace(temp, index)
+
+    def summary(name, raw):
+        if name != "index.json":
+            return raw
+        info = json.loads(raw)
+        info["datasets"][KEY]["excluded_count"] = 0
+        return json.dumps(info)
+
+    rewrite(summary)
+    (third, _), v3 = live.snapshot(versioned=True)
+    assert third[KEY] is not first[KEY] and third[KEY].excluded_count == 0
+
+    def damage(name, raw):
+        if name == "index.json":
+            info = json.loads(raw)
+            info.update(flag_parent=v3, changed_band="unrelated")
+            return json.dumps(info)
+        if name == f"datasets/{KEY}.json":
+            entry = json.loads(raw)
+            entry["observations"][0]["path"] = "../outside"
+            return json.dumps(entry)
+        return raw
+
+    rewrite(damage)
+    count = len(os.listdir("/proc/self/fd"))
+    for _ in range(5):
+        with pytest.raises(archive.ArchiveConfigError):
+            live.snapshot()
+        assert live.version == v3 and live.current[0] is third
+    assert len(os.listdir("/proc/self/fd")) == count

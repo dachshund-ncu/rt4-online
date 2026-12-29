@@ -129,6 +129,21 @@ Flag comparisons use the existing exact, case-sensitive Desktop basename parser.
 
 ## Publication and recovery
 
+The live reader pins one ZIP descriptor per generation and reads every
+enabled dataset entry, including CRC checks. If its SHA-256, summary,
+dataset ID and transition registry match the last validated generation,
+the reader can reuse that immutable catalogue object. Any changed entry
+must pass full validation. Only a complete mapping replaces the preceding
+one. A corrupt enabled entry fails the read. Open viewer revisions keep
+their own membership.
+
+Review still considers the entire inventory, including rejected and
+flagged rows. The preflight and final import scans each enumerate the
+filesystem and check flag lists. Within a single locked addition, the
+second scan can reuse decoded metadata only after rereading the ZIP and
+matching the index fingerprint and the SHA-256 of `cache.json`. Recovery
+starts afresh. No decoded spectrum is held in this metadata cache.
+
 The following describes **additions**. For replacements, the [ZIP commit and rollback protocol](archive-replacement-a3-report.md#publication-and-recovery) applies.
 
 [Publication](../src/rt4_online/archive_import.py) holds the same scan lease as manual and automatic refresh and the same publication lock as permanent flags. Review is bound to the published index generation, identification policy and registry. Contention or a stale review can return HTTP 409. Refresh review and confirm the revised selection. A confirmation checks the index fingerprint and the validated transition digest, reclassifies the whole batch and checks destination safety again. After a registry edit, refresh the archive first. Choose **Refresh review**, verify the destinations and approve again. The journal pins the reviewed registry so recovery can finish a partially linked batch even after a later policy change. For selections larger than one group it checks every staged digest before any linking. One incremental preflight checks the archive for external changes. If that pass publishes a changed inventory the selection must be reviewed again.
