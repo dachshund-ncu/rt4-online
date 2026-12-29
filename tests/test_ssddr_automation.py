@@ -329,3 +329,15 @@ def test_batch_keeps_prepared_policy_and_captures_new_policy(controlled):
                   rest_policy="legacy_exact").status_code == 202
     updates = completed(client, headers)["updates"]
     assert [u["entry"]["rest"]["policy"] for u in updates] == ["native", "legacy_exact"]
+
+
+def test_model_regions_remain_explicit_and_distinct():
+    settings = automation.Settings()
+    labels = np.zeros(4096, dtype=np.uint8)
+    assert automation.proposal(labels, settings)["continuum"] == ((1, 4096),)
+    labels[:100] = 2
+    assert automation.proposal(labels, settings, final=True)["continuum"] == ((101, 4096),)
+    labels[100:3900] = 1
+    assert not automation.proposal(labels, settings)["proposed"]
+    labels[:] = 2
+    assert "continuum" in automation.proposal(labels, settings, final=True)["reason"]

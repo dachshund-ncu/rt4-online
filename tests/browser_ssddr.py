@@ -18,7 +18,7 @@ from ncu_salsa_rt4 import NativeSpectrum
 from browser_smoke import Browser, free_port, process, wait_for
 
 
-CASE = "onoff-manual"
+CASE = "onoff-manual"  # Frozen forced-mode stress test. G111.25 was acquired in FS.
 
 
 def checked(path, expected):
@@ -41,7 +41,7 @@ def setup_astronomy(directory, salsa, kernel, manifest):
 
 
 def compare_frozen_header(current, previous):
-    """The captured ON/OFF fixture predates the registry, tuning diagnostics and RT4-014."""
+    """The forced ON/OFF fixture predates the registry, tuning diagnostics and RT4-014."""
     n = previous["NAXIS2"]
     width = previous["FRQ_RANG"]
     assert current["RT4AXIS"] == "rt4-full-band-v2" and current["RT4REF"] == n - n // 2
@@ -153,7 +153,7 @@ def main():
     parser.add_argument("--ssddr-source", type=Path, default=Path("../simpleSingleDishDataReductor"))
     parser.add_argument("--de430", type=Path, required=True)
     parser.add_argument("--firefox", default="firefox")
-    parser.add_argument("--archive", type=Path, help="genuine ON–OFF archive for the browser workflow")
+    parser.add_argument("--archive", type=Path, help="RAW archive with an explicit processing mode for the browser workflow")
     parser.add_argument("--desktop-python", type=Path, help="Desktop interpreter with its installed dependencies")
     parser.add_argument("--mode", choices=("on-off", "frequency-switch"), default="on-off")
     parser.add_argument("--screenshots", type=Path)

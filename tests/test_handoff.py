@@ -42,7 +42,7 @@ def ready(pilot, tmp_path, monkeypatch):
     with reviews.upload(owner):
         key = reviews.publish(staged, owner, "raw.tar.bz2", "on-off", False)["id"]
     with reviews.current(owner, key) as entry:
-        workspace = Workspace.create(META, (2, 3))
+        workspace = Workspace.create(dict(META, observing_mode="on-off"), (2, 3))
         workspace.automatic_calibration = False
         for pol in ("LHC", "RHC"):
             for action in ("accept", "summary", "confirm"):

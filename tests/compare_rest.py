@@ -86,10 +86,11 @@ def hand(row, count, automatic):
 
 
 def compare(directory, archive, policy, tables):
+    # Both reference reductions use FS. Water identifies the transition only.
     water = archive == G111
-    review.prepare_review(archive, directory, on_off=water, rest_policy=policy)
+    review.prepare_review(archive, directory, on_off=False, rest_policy=policy)
     prepared = pickle.loads((directory / "prepared.pickle").read_bytes())
-    independent = ScanSet(archive, on_off=water, rest_policy=policy, compact_memory=True)
+    independent = ScanSet(archive, on_off=False, rest_policy=policy, compact_memory=True)
     metadata = json.loads((directory / "metadata.json").read_bytes())
     values = []
     for workflow in ("manual", "automatic"):

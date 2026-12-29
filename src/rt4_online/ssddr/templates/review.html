@@ -178,9 +178,11 @@
             <p id="tool-hint">Select two bounds on the plot.</p>
             <div id="intervals"></div>
             <button type="button" id="add-interval">Add numerical interval</button>
+            <button type="button" id="default-fit">Refit with default continuum</button>
             <div id="fit-options"><label>Fit order <input id="degree" type="number" min="0" max="16" value="1"></label>
               <label>Edge exclusion (%) <input id="edge" type="number" min="0" max="49.99" step="0.01" value="1"></label></div>
           </section>
+          <output id="baseline-support" hidden></output>
           <p id="default-note" hidden></p>
         </aside>
         <div class="desktop-plots">

@@ -133,3 +133,49 @@ def test_tuning_feedback_filters_possible_switch_phases():
     warnings = bbc_details(prepared, 1)["warnings"]
     assert "Unknown transition" in warnings and "Incompatible scan grids" in warnings
     assert "Transition differs across scans" in warnings
+
+
+def test_geometry_defaults_and_saved_fit_replay(monkeypatch):
+    import pickle
+    from rt4_online.ssddr.review import support
+
+    calls = []
+    solve = np.polyfit
+
+    def observe(x, *args, **kwargs):
+        calls.append(x)
+        return solve(x, *args, **kwargs)
+
+    monkeypatch.setattr(np, "polyfit", observe)
+    for count, on_off in [(4096, True), (4096, False), (3002, False), (5001, True)]:
+        meta = dict(bbcs=[dict(slot=1, rest_mhz=6668)], channels=count, pairs=[dict(id="a")], compatible=[[1, 1]],
+                    observing_mode="on-off" if on_off else "frequency-switch")
+        state = Workspace.create(meta, (1, 1))
+        row = state.pol("LHC")
+        assert row.scan_fit.bounds == reduction.default_scan_ranges(count, on_off=on_off)
+        transition(state, dict(action="accept", pair="a", pol="LHC"))
+        transition(state, dict(action="summary", pol="LHC"))
+        command = dict(action="fit_final", pol="LHC", degree=3, edge=.01)
+        transition(state, command)
+        axis = np.linspace(3., -2., count if on_off else count//2)
+        mean = np.sin(axis)
+        samples = finish_trace(axis, mean, row.final)[2]
+        np.testing.assert_array_equal(axis[np.isfinite(samples)], calls[-1])
+        assert support(axis, samples, row.final[0])["origin"] == "default"
+        assert not support(axis, samples, row.final[0])["risky"]
+        transition(state, dict(command, bounds=[[float(axis[50]), float(axis[600])]]))
+        state = pickle.loads(pickle.dumps(state))
+        row = state.pol("LHC")
+        transition(state, dict(command, degree=1))
+        manual = finish_trace(axis, mean, row.final)[2]
+        np.testing.assert_array_equal(calls[-1], axis[max(len(axis)//100, 50):601])
+        assert support(axis, manual, row.final[0])["risky"]
+        transition(state, dict(command, defaults=True))
+        np.testing.assert_array_equal(finish_trace(axis, mean, row.final)[2], samples)
+        assert row.order == [0]
+        if count == 4096 and on_off:
+            legacy = Fit(10, None, .01)
+            del legacy.__dict__["origin"]
+            old = finish_trace(axis, mean, (legacy,))[2]
+            assert support(axis, old, legacy)["last"] == 2038
+            assert support(axis, old, legacy)["risky"]

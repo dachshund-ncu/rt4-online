@@ -29,6 +29,7 @@ class Member:
     rest_policy: str
     status: str = "queued"
     error: str = ""
+    warning: str = ""
     timings: dict = field(default_factory=dict)
     directory: Path | None = None
 
@@ -44,7 +45,7 @@ class Member:
 
     def payload(self):
         return dict(id=self.identifier, revision=self.revision, status=self.status,
-                    error=self.error, timings=self.timings, rest_policy=self.rest_policy)
+                    error=self.error, warning=self.warning, timings=self.timings, rest_policy=self.rest_policy)
 
 
 @dataclass
@@ -205,6 +206,16 @@ class Batch:
                 return worker_failure(directory, status, "Automatic reduction failed. Check the server log.")
             with (directory / "candidate.pickle").open("rb") as stream:
                 workspace, timings = pickle.load(stream)
+            notes = []
+            for pol, row in workspace.polarizations.items():
+                if row.proposals:
+                    for i, proposal in enumerate(row.proposals["scans"], 1):
+                        if proposal.get("fallback"):
+                            notes.append(f"{pol} scan {i} · {proposal['fallback']}")
+                    final = row.proposals["final"]
+                    if final.get("fallback") or (final.get("proposed") is False and final.get("reason")):
+                        notes.append(f"{pol} · {final.get('fallback') or final['reason']}")
+            item.warning = " ".join(notes)
             item.timings.update(timings)
             staged = directory / "staged"
             staged.mkdir()

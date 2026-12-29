@@ -33,7 +33,7 @@ def view(directory, producer_release):
 
 def report_error(directory, exc):
     print(f"SSDDR Online: {exc} ({exc.__cause__ or 'scientific operation'})", file=sys.stderr)
-    (directory / "error.txt").write_text(str(exc), encoding="utf-8")
+    (directory / "error.txt").write_text(getattr(exc, "diagnostic", str(exc)), encoding="utf-8")
     return BASELINE_REJECTED if isinstance(exc, BaselineSupportError) else 2
 
 
