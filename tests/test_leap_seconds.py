@@ -122,6 +122,8 @@ def test_independent_updates_and_health(case, capsys):
     case.requests.clear()
     pilot.run("update-astronomy")
     assert case.requests == case.pair and hashes() == after_pair
+    updated = jobs.read(cfg, "update-astronomy")
+    assert updated["source"] == "manual" and updated["unchanged"]
     status = jobs.run(cfg, "status")
     assert status["expires"] == "2024-12-28" and "./start_archive.sh update-leap-seconds" in status["action"]
 
@@ -169,6 +171,54 @@ def test_manual_without_maintenance(case, capsys):
     assert not jobs.read(cfg, "update-astronomy") and not jobs.read(cfg, "check-astronomy")
     assert jobs.run(cfg, "status")["jobs"]["update-astronomy"] == "DISABLED"
     assert case.requests == [case.leaps]
+
+
+def test_manual_success_repairs_scheduled_failure(case, monkeypatch):
+    cfg = jobs.settings()
+    cfg.update(astronomy_update_enabled=True, health_check_enabled=True, min_free_bytes=1)
+    case.record = dict(root=str(case.root), birth=123)
+    job = "update-astronomy"
+    jobs.save(cfg, job, dict(status="OK", success="2025-01-01T00:00:00+00:00"))
+    assert "source" not in jobs.run(cfg, "status")["iers_update"]
+    case.fail = case.pair[0]
+    failed = jobs.run(cfg, job)
+    assert failed["source"] == "maintenance" and failed["status"] == "ERROR"
+    assert "download failed" in failed["failure_reason"] and failed["offline_ok"]
+    assert "FAILED_UPDATE_ASTRONOMY" in jobs.run(cfg, "status")["warnings"]
+    Clock.tick += 1
+    case.fail = None
+    case.requests.clear()
+    pilot.run(job)
+    assert case.requests == case.pair
+    for name in ("health", "status"):
+        status = jobs.run(cfg, name)
+        assert status["iers_update"]["source"] == "manual"
+        assert status["iers_update"]["changed"] == ["IERS A", "IERS B"]
+        assert status["reload"] == "RELOAD_REQUIRED"
+        assert not any("UPDATE_ASTRONOMY" in warning for warning in status["warnings"])
+    assert case.requests == case.pair
+    Clock.tick += 1
+    pilot.run(job)
+    prior = jobs.read(cfg, job)
+    assert prior["unchanged"] and prior["success"] == jobs.now().isoformat()
+    with pilot.lock(cfg["state"] / "operation.lock"), pytest.raises(ValueError, match="busy"):
+        pilot.run(job)
+    assert jobs.read(cfg, job) == prior
+    cfg["astronomy_update_enabled"] = False
+    status = jobs.run(cfg, "status")
+    assert status["jobs"][job] == "DISABLED" and status["iers_update"]["source"] == "manual"
+    assert case.requests == case.pair * 2
+    Clock.tick += 1
+    case.fail = case.pair[-1]
+    with pytest.raises(ValueError, match="IERS_UPDATE_FAILED"):
+        pilot.run(job)
+    assert jobs.read(cfg, job)["success"] == prior["success"]
+    assert "FAILED_MANUAL_IERS_UPDATE" in jobs.run(cfg, "status")["warnings"]
+    monkeypatch.setattr(pilot, "astronomy", lambda *a, **kw: (_ for _ in ()).throw(KeyboardInterrupt()))
+    with pytest.raises(KeyboardInterrupt):
+        pilot.run(job)
+    interrupted = jobs.read(cfg, job)
+    assert interrupted["success"] == prior["success"] and interrupted["error"] == "INTERRUPTED"
 
 
 @pytest.mark.parametrize("damage", ["identical expired", "expired", "today", "regressed", "malformed", "no expiry",

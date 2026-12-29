@@ -332,7 +332,8 @@ def report(record, state):
     print(f"Index: {state / 'index.zip'}\nLogs: {state / 'rt4fv.log'} and {state / 'refresh.log'}", flush=True)
 
 
-def astronomy(record=None, *, repair_root=None, state=None, update_tables=False, update_leaps=False, result=None):
+def astronomy(record=None, *, repair_root=None, state=None, update_tables=False, update_leaps=False, result=None,
+              verbose=False):
     command = [sys.executable, "-I", "-B", "-m", "rt4_online.astronomy"]
     environment = os.environ.copy()
     if record and "astronomy_env" in record:
@@ -347,13 +348,13 @@ def astronomy(record=None, *, repair_root=None, state=None, update_tables=False,
                 environment["TMPDIR"] = stack.enter_context(TemporaryDirectory(dir=state))
                 mode = "--update-leaps" if update_leaps else "--update" if update_tables else "--repair"
                 command.extend([mode, str(repair_root)])
-                if result is None or update_leaps:
+                if result is None or update_leaps or verbose:
                     command.extend(["--log", str(state / "refresh.log")])
             else:
                 command.append("--reader")
             if result is not None:
                 command.extend(["--result", str(result)])
-                if not update_leaps:
+                if not update_leaps and not verbose:
                     return subprocess.run(command, env=environment, stdout=subprocess.DEVNULL,
                                           stderr=subprocess.DEVNULL).returncode == 0
             if subprocess.run(command, env=environment).returncode == 0:
@@ -499,14 +500,17 @@ def run(action, options=None):
             return normalize(root, state, options, values)
         except BlockingIOError:
             raise ValueError("Archive refresh already running. Check status before retrying.") from None
+    if action == "update-astronomy":
+        from .maintenance import manual_update
+        return manual_update(root, state)
     with lock(state / "operation.lock"):
         record = running(state)
-        if action in ("setup-astronomy", "update-astronomy", "update-leap-seconds"):
+        if action in ("setup-astronomy", "update-leap-seconds"):
             repair_root = Path(record["root"]) if record else root
             require_root(repair_root, for_repair=True)
             if action == "update-leap-seconds":
                 return update_leap_seconds(record, repair_root, state)
-            if not astronomy(record, repair_root=repair_root, state=state, update_tables=action == "update-astronomy"):
+            if not astronomy(record, repair_root=repair_root, state=state):
                 sys.exit(1)
         elif action == "stop":
             stop(state, record)

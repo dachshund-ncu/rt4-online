@@ -163,6 +163,18 @@ If a running pilot reports `RELOAD_REQUIRED`, save active sessions and results, 
 
 #### Job results and resource health
 
+Both A/B commands write the same update record under the job and pilot locks.
+Read `iers_update` in `maintenance status --json` for the latest attempt
+(`started`, `finished`), its outcome, `changed` and the last verified
+`success`. The source is `manual` for direct repair and `maintenance` for
+the scheduled entry point, including when invoked by hand. Older records can
+lack a source. A busy lock leaves the active record alone. An interrupted or
+failed transfer preserves the preceding success. Check `error`, any
+`failure_reason` and the private log. A subsequent successful repair replaces
+the failed update alarm. A disabled maintenance job stays DISABLED even after
+direct repair. Check `schedule` for timer activation, resource diagnostics
+for files on disk and `RELOAD_REQUIRED` for the running pilot.
+
 * A verified A/B job advances its `success` timestamp and retains `changed`, coverage and age. If only the leap table has expired, the job completes with `WARNING`, zero errors and exit 0 under normal notification handling. The leap resource remains `ERROR` with `LEAPS_EXPIRED` and the repair command. Failed initialization, missing UT1 coverage and transfer failures still fail the job.
 * The direct offline check warns on expiration. The enabled maintenance check continues to report `ASTRONOMY_INVALID` and exit nonzero for expiry. Health and status show `expires` in UTC. A successful manual refresh records the verified expiry separately in private `maintenance/leap-seconds.json`. It supersedes older leap diagnostics without advancing the A/B job or clearing unrelated warnings. A later maintenance observation takes precedence.
 * Job history still shows the last actual run. After repair, repeat `./start_archive.sh maintenance check-astronomy` if enabled to replace a previous failed check, then inspect `./start_archive.sh maintenance status --json`. Disabled jobs remain disabled.
