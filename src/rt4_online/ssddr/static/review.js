@@ -262,10 +262,10 @@ function paintArchive() {
         }
         const statusCell = line.cells[1];
         statusCell.firstChild.before($('archive-status-icons').content.children[statusIndex].cloneNode());
-        if (item.automatic?.error) {
+        if (item.automatic?.error || item.automatic?.warning) {
             const hint = document.createElement('div');
             hint.className = 'auto-failure';
-            hint.textContent = item.automatic.error;
+            hint.textContent = item.automatic.error || item.automatic.warning;
             line.cells[4].append(hint);
         }
         if (item.prepared) {
@@ -434,7 +434,19 @@ function paintConfirm() {
         Boolean(settings.calibration_block) || !lastPlots?.calibrated;
 }
 
+function showSupport(info) {
+    const label = $('baseline-support');
+    label.hidden = !info || mode === 'combined';
+    if (label.hidden) return;
+    const source = {saved: 'Saved', manual: 'Manual', model: 'Model', default: 'Default'}[info.origin];
+    label.classList.toggle('risky', info.risky);
+    label.textContent = (info.risky ? 'Review extrapolation · ' : '') +
+        `${source} · order ${info.degree} · ${info.count}/${info.channels} channels within ${info.first}–${info.last} · ` +
+        `${(100 * info.outside).toFixed(1)}% extrapolated`;
+}
+
 function clearPlots() {
+    showSupport(null);
     lastPlots = null;
     $('calibration-epoch-warning').hidden = true;
     displayedScan = displayedStack = displayedPair = diagnosticsKey = undefined;
@@ -515,6 +527,7 @@ function showDiagnostics(key) {
 
 function showPlots(data) {
     lastPlots = data;
+    showSupport(data.support);
     if (mode === 'combined') {
         combinedPlot.fill(data.combined || data.LHC || data.RHC, `${state.id}/export`);
     } else {
@@ -573,7 +586,7 @@ function cacheScan(inputs, data) {
         const remaining = {...scan, name: 'Outside fit', color: '--residual-color',
             samples: continuum ? scan.samples.map((value, i) => continuum.samples[i] === null ? value : null) : scan.samples};
         const traces = continuum ? [continuum, remaining] : [remaining];
-        scanCache.set(inputs.id, {signature: inputs.signature, comparison, rms: statistics.rms, baseline,
+        scanCache.set(inputs.id, {signature: inputs.signature, comparison, support: data.support, rms: statistics.rms, baseline,
             overview: {...unfolded, axis: '', traces},
             detail: {...unfolded, traces: baseline ? [...traces, baseline] : traces}});
         if (scanCache.size > 32) scanCache.delete(scanCache.keys().next().value);
@@ -598,6 +611,7 @@ function renderScan(inputs, scan, stack) {
     }
     displayedPair = inputs.id;
     displayedScan = scan;
+    showSupport(scan?.support);
     displayedStack = stack;
     lastPlots = {statistics: {rms: scan?.rms, snr: stack?.snr}};
     if (row().bbc) showDiagnostics(inputs.prefix);
@@ -757,6 +771,7 @@ function changeTool(value, open = false) {
     $('edit-bounds').hidden = !editing;
     $('apply-tool').hidden = tool === 'threshold';
     $('threshold-panel').hidden = tool !== 'threshold';
+    $('default-fit').hidden = tool !== 'fit';
     $('fit-options').hidden = tool !== 'fit';
     $('apply-tool').querySelector('span:last-child').textContent = tool === 'edit' ? 'Perform Removal' : mode === 'scan' ? 'Perform Polyfit' : 'Perform Fit';
     $('tool-title').textContent = tool === 'fit' ? 'Continuum intervals' : 'Channel removal intervals';
@@ -797,7 +812,8 @@ function renderIntervals() {
 
 function updateApply() {
     const savedFit = state && (mode === 'scan' ? fitStatus() : mode === 'final' && row().final.some(step => step.kind === 'fit'));
-    $('apply-tool').disabled = busy || !['fit', 'edit'].includes(tool) || !pending.every(interval => interval.every(Number.isFinite)) ||
+    $('default-fit').disabled = busy;
+    $('apply-tool').disabled = busy || Boolean(firstBound) || !['fit', 'edit'].includes(tool) || !pending.every(interval => interval.every(Number.isFinite)) ||
         (!pending.length && !(tool === 'fit' && savedFit));
 }
 
@@ -1265,10 +1281,19 @@ $('channel-selection-method').addEventListener('change', event => {
 $('menu-fit-settings').addEventListener('click', () => changeTool('fit', true));
 $('close-intervals').addEventListener('click', () => { $('interval-editor').hidden = true; });
 $('add-interval').addEventListener('click', () => { if (pending.length < 64) { pending.push([null, null]); renderIntervals(); } });
+$('default-fit').addEventListener('click', () => {
+    command(mode === 'scan' ? 'fit_scan' : 'fit_final', {
+        degree: $('degree').valueAsNumber, edge: $('edge').valueAsNumber / 100, defaults: true
+    });
+});
 function applyFit(degree) {
     const fit = mode === 'scan' ? fitStatus() : row().final.find(step => step.kind === 'fit');
     const draft = mode === 'final' ? finalFitPending : tool === 'fit' ? pending : [];
     const bounds = draft.filter(interval => interval.every(Number.isFinite)).map(interval => [...interval]);
+    if (bounds.length !== draft.length || (tool === 'fit' && firstBound)) {
+        message('Complete the continuum intervals before fitting.', 'error');
+        return;
+    }
     if (!bounds.length && mode === 'scan' && !fit) {
         message('Select continuum intervals before fitting this scan.', 'error');
         return;

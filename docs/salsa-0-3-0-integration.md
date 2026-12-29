@@ -77,7 +77,7 @@ The managed refresh of a full disposable copy found 59,654 FITS, 57,152 candidat
 | Genuine input and selected mode | Bounded / native / exact Hz | Automatic pairs per hand | Calibration |
 | --- | --- | ---: | --- |
 | g32p74_20260226, frequency switching | 6668518000 / 6668519000 / 6668518000 | 10 | 14.527939107608837 and 13.715934177386751 Jy/K |
-| g111p25_20170318, ON–OFF | 22235080000 in all three | 20 | K |
+| g111p25_20170318, forced ON/OFF stress, acquired FS | 22235080000 in all three | 20 | K |
 
 All **12** workflow and policy comparisons agreed exactly for selected scan contributions, final LHC/RHC, Stokes I/V, RMS, calibration factors, velocity grids, masks, modern FITS bytes with matching producer and readback. Manual reconstruction of automatic results agreed with the original spectra. Bounded and exact gave identical numerical results on the tested inputs. G32 identified as CH3OH 6668 with −1000 Hz under both historical options. G111 identified as H2O 22235. Each resulting product qualified under the separate archive rules. Existing SALSA ACF divide and cast warnings occurred. No reference data, models or tolerances changed.
 

@@ -14,7 +14,7 @@ from ncu_salsa_rt4.reduced_product import ProductPolarization, ReducedProduct, S
 
 from .archive import MAX_REVIEW_BYTES, prepare_archive, write_product
 from .rest import DEFAULT_POLICY, bbc_details, binding, verify_binding
-from .workspace import FINAL_CONTINUUM_CHANNELS, Fit, POLARIZATIONS, PairDecision, ReviewError
+from .workspace import Fit, POLARIZATIONS, PairDecision, ReviewError
 
 
 def pairs_metadata(prepared):
@@ -32,6 +32,7 @@ def prepare_review(archive: Path, directory: Path, *, on_off, rest_policy=DEFAUL
         raise ReviewError("The observation has no usable BBC grid.")
     diagnostics = observation_diagnostics(prepared)
     metadata = dict(
+        observing_mode="on-off" if prepared.on_off else "frequency-switch",
         rest=binding(prepared), source=prepared.metadata.source, utc=prepared.metadata.first_utc,
         mjd=float(prepared.metadata.observation_mjd),
         channels=prepared.pairs[0].row(bbcs[0].slot).size, pairs=pairs_metadata(prepared),
@@ -82,6 +83,14 @@ def scan_trace(pair, bbc, decision, *, on_off):
             np.where(result.fit.mask, edited, np.nan), reduction.scan_residual_rms(result.fit.residual))
 
 
+def support(axis, samples, fit):
+    if samples is None:
+        return None
+    c = reduction.baseline_coverage(axis, np.isfinite(samples), fit.degree)
+    return dict(origin=fit.origin, degree=c.order, count=c.count, channels=c.size, first=c.first,
+                last=c.last, outside=c.outside_fraction, risky=c.risky)
+
+
 def finish_trace(axis, mean, operations, *, fit_axis=None):
     corrected = mean
     baseline = None
@@ -89,8 +98,11 @@ def finish_trace(axis, mean, operations, *, fit_axis=None):
     removed = np.zeros(axis.size, dtype=bool)
     for step in operations:
         if isinstance(step, Fit):
-            bounds = FINAL_CONTINUUM_CHANNELS
-            if step.bounds is not None:
+            if step.bounds is None:
+                # A pre-RT4-073 null decision meant these literal channels.
+                bounds = (((10, 900), (1100, 2038)) if step.origin == "saved"
+                          else reduction.default_final_ranges(axis.size))
+            else:
                 intervals = reduction.velocity_intervals(axis, step.bounds)
                 if not intervals:
                     raise ReviewError("The selected fit intervals contain no velocity samples.")
@@ -287,7 +299,9 @@ def worker_output(directory, prepared, workspace, cache, view, pol, index, produ
             epoch["domain"] = [0, 1]
         calibrated = chart(axis, "Velocity (km/s)", scaled.amplitude_unit, ("Current spectrum", scaled.samples))
         calibrated["traces"].extend(overlays)
-        return dict(final=chart(axis, "Radio LSR velocity (km/s)", "K", ("Stack mean", mean),
+        last = next((step for step in reversed(row.final) if isinstance(step, Fit)), None)
+        return dict(support=support(prepared.bbc(bbc).fit_velocity_kms, continuum, last),
+                    final=chart(axis, "Radio LSR velocity (km/s)", "K", ("Stack mean", mean),
                                 ("Baseline", baseline), ("Corrected", corrected)),
                     calibrated=calibrated,
                     epoch=epoch, calibration=dict(method=calibration.method, factor=row.factor,
@@ -309,6 +323,7 @@ def worker_output(directory, prepared, workspace, cache, view, pol, index, produ
         # Desktop shows the unfolded fit separately from the folded contribution.
         output["unfolded"] = chart(channels, "Channel (one-based)", "K", ("Scan", edited),
                                    ("Fit samples", continuum), ("Baseline", baseline))
+        output["support"] = support(channels, continuum, science.decision(row, index).fit)
         output["statistics"]["rms"] = rms if rms is not None and np.isfinite(rms) else None
         output["comparison"] = chart(np.arange(axis.size), "Stack channel (zero-based)", "K",
                                      ("Current residual", corrected))

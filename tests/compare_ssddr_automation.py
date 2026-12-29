@@ -22,7 +22,7 @@ from ncu_salsa_rt4 import initialize_astronomy, NativeSpectrum, programmatic
 
 from browser_ssddr import setup_astronomy
 
-REVISION = "9cd1f5f2037f4f858e8288a6a4867500bdbea048"
+REVISION = "d83ccc1fb83630ae68d6993e8cffcbeb94f5c61f"
 
 
 def exact(stage, actual, expected):
@@ -243,11 +243,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--desktop", type=Path, default=Path("../simpleSingleDishDataReductor"))
     parser.add_argument("--salsa", type=Path, default=Path("../ncu-salsa-rt4"))
+    parser.add_argument("--desktop-revision", default=REVISION, help="exact coordinated Desktop commit")
     parser.add_argument("--desktop-site", type=Path, help="append Desktop site-packages for its Python helpers")
     parser.add_argument("--de430", type=Path, required=True)
     args = parser.parse_args()
     desktop = args.desktop.resolve()
-    assert check_output(["git", "rev-parse", "HEAD"], cwd=desktop).decode().strip() == REVISION
+    assert check_output(["git", "rev-parse", "HEAD"], cwd=desktop).decode().strip() == args.desktop_revision
     assert not check_output(["git", "diff", "HEAD", "--", "src", "pyproject.toml"], cwd=desktop)
     sys.dont_write_bytecode = True
     if args.desktop_site:
@@ -266,7 +267,9 @@ def main():
                              de430=a / "de430.bsp")
         fs = desktop / "tests/sample_data/g30p398_20160517.tar.bz2"
         client = compare(root / "fs", fs)
-        compare(root / "on-off", desktop / "tests/sample_data_k/g111p25_20170318.tar.bz2", on_off=True, client=client)
+        water = desktop / "tests/sample_data_k/g111p25_20170318.tar.bz2"
+        compare(root / "G111-FS", water, client=client, calibrate=False)
+        compare(root / "forced-on-off-stress", water, on_off=True, client=client)
         compare(root / "endpoint", fs, limit=26, endpoint=True)
 
 

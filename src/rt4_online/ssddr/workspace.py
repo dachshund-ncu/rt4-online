@@ -8,7 +8,6 @@ from .calibration_tables import DESKTOP_BANDS, TableFiles, band_for
 
 POLARIZATIONS = ("LHC", "RHC")
 MAX_INTERVALS = 64
-FINAL_CONTINUUM_CHANNELS = ((10, 900), (1100, 2038))
 
 
 class ReviewError(ValueError):
@@ -20,6 +19,12 @@ class Fit:
     degree: int
     bounds: tuple | None
     edge: float
+    origin: str = "saved"
+
+
+def scan_defaults(metadata):
+    from ncu_salsa_rt4.reduction import default_scan_ranges
+    return default_scan_ranges(metadata["channels"], on_off=metadata["observing_mode"] == "on-off")
 
 
 @dataclass
@@ -77,8 +82,9 @@ class Workspace:
         if left is not None and right is not None and [left, right] not in metadata["compatible"]:
             notes.append(f"Configured BBCs {left} and {right} use different grids. Select the RHC BBC explicitly.")
             right = None
-        bounds = ((10, 824), (1224, 2872), (3272, 4086))
-        fit = Fit(10, bounds, 0.01) if metadata.get("channels") == 4096 else None
+        fit = None
+        if metadata.get("channels") and metadata.get("observing_mode"):
+            fit = Fit(10, scan_defaults(metadata), 0.01, "default")
         return cls(dict(metadata, default_note=" ".join(notes)),
                    dict(LHC=Polarization(left, scan_fit=fit), RHC=Polarization(right, scan_fit=fit)))
 
@@ -133,7 +139,7 @@ class Workspace:
 
     def payload(self):
         def fit_data(fit):
-            return dict(degree=fit.degree, bounds=fit.bounds, edge=fit.edge) if fit else None
+            return dict(degree=fit.degree, bounds=fit.bounds, edge=fit.edge, origin=fit.origin) if fit else None
 
         polarizations = {}
         ids = [pair["id"] for pair in self.metadata["pairs"]]
@@ -172,14 +178,24 @@ def intervals(value, *, channels=None):
     return tuple(result)
 
 
-def fit_settings(command, *, channels=None):
+def fit_settings(command, *, scan=None, previous=None):
     degree, edge = command.get("degree"), command.get("edge")
     if type(degree) is not int or not 0 <= degree <= 16:
         raise ReviewError("Choose a polynomial order from 0 to 16.")
     if type(edge) not in (int, float) or not 0 <= edge < 0.5:
         raise ReviewError("Choose a baseline edge exclusion from 0% up to 50% per side.")
     bounds = command.get("bounds")
-    return Fit(degree, None if channels is None and bounds is None else intervals(bounds, channels=channels), edge)
+    if command.get("defaults") is True:
+        if bounds is not None:
+            raise ReviewError("Choose default or explicit intervals.")
+        return Fit(degree, scan_defaults(scan) if scan else None, edge, "default")
+    if bounds is None and scan is None:
+        if previous is not None:
+            return Fit(degree, previous.bounds, edge, previous.origin)
+        return Fit(degree, None, edge, "default")
+    selected = intervals(bounds, channels=scan["channels"] if scan else None)
+    origin = previous.origin if previous and selected == previous.bounds else "manual"
+    return Fit(degree, selected, edge, origin)
 
 
 def select_pair(workspace, row, command):
@@ -205,7 +221,7 @@ def update_pair(workspace, row, command):
         changed = pair.status != "rejected"
         pair.status = "rejected"
     elif action == "fit_scan":
-        fit = fit_settings(command, channels=workspace.metadata["channels"])
+        fit = fit_settings(command, scan=workspace.metadata, previous=pair.fit or row.scan_fit)
         changed = fit != pair.fit
         pair.fit = fit
         row.scan_fit = fit
@@ -266,10 +282,10 @@ def apply_threshold(workspace, row, command):
         if decision.status != "undecided":
             continue
         if amplitude is not None and amplitude < threshold:
-            if row.scan_fit is None:
+            if decision.fit is None and row.scan_fit is None:
                 raise ReviewError("Set a continuum fit before accepting scans by threshold.")
             decision.status = "accepted"
-            decision.fit = row.scan_fit
+            decision.fit = decision.fit or row.scan_fit
             accepted.append(i)
         else:
             decision.status = "rejected"
@@ -312,7 +328,10 @@ def transition(workspace, command):
             raise ReviewError("Select a valid BBC from the observation.")
         row = workspace.polarizations[pol]
         if slot != row.bbc:
-            workspace.polarizations[pol] = Polarization(slot, scan_fit=row.scan_fit)
+            fit = row.scan_fit
+            if fit and fit.origin == "model":
+                fit = Fit(fit.degree, scan_defaults(workspace.metadata), fit.edge, "default")
+            workspace.polarizations[pol] = Polarization(slot, scan_fit=fit)
             workspace.index_pairing = None
             if workspace.stage == "Export":
                 workspace.stage = pol
@@ -347,7 +366,9 @@ def transition(workspace, command):
     previous = row.final, row.factor, row.table
     if action == "fit_final":
         # Desktop refits on the pre-fit row, with subsequent edits applied before the replacement fit.
-        row.final = tuple(step for step in row.final if not isinstance(step, Fit)) + (fit_settings(command),)
+        prior_fit = next((step for step in row.final if isinstance(step, Fit)), None)
+        fit = fit_settings(command, previous=prior_fit)
+        row.final = tuple(step for step in row.final if not isinstance(step, Fit)) + (fit,)
     elif action == "edit_final":
         if len(row.final) >= 16:
             raise ReviewError("Restore the original stack before adding more final edits.")

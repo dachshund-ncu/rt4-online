@@ -302,7 +302,7 @@ def exercise_followups(browser, online_port, root, astronomy, downloads, invalid
         review.idle()
         action = review.reply("fit_scan")
         decision = action["state"]["polarizations"]["LHC"]["decisions"][pairs[0]]["fit"]
-        assert decision == {"degree": 10, "bounds": [[120, 670], [2850, 3720]], "edge": 0.01}
+        assert decision == {"origin": "manual", "degree": 10, "bounds": [[120, 670], [2850, 3720]], "edge": 0.01}
         scan = action["plots"]
         # Degree-10 fits amplify small numerical differences between the Qt and web SALSA runtimes.
         fit_tolerance = 5e-8  # K

@@ -427,8 +427,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archive", required=True, type=Path)
     parser.add_argument("--replacements", action="store_true")
-    parser.add_argument("--g111-mode", choices=("on-off", "frequency-switch"), default="on-off",
-                        help="Explicit test reduction profile. This does not establish the acquisition mode.")
+    parser.add_argument("--g111-mode", choices=("on-off", "frequency-switch"), default="frequency-switch",
+                        help="PI-confirmed FS by default. ON/OFF is a forced computational stress test.")
     args = parser.parse_args()
     with TemporaryDirectory() as work:
         tmp = Path(work)

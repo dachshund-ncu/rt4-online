@@ -32,7 +32,7 @@ def pair(tree, tmp_path, monkeypatch, request):
     with reviews.upload(owner):
         key = reviews.publish(folder, owner, "raw.tar.bz2", "frequency-switch", False)["id"]
     with reviews.current(owner, key) as entry:
-        workspace = review_routes.Workspace.create(META, (2, 3))
+        workspace = review_routes.Workspace.create(dict(META, observing_mode="frequency-switch"), (2, 3))
         workspace.metadata.update(source="cepa", mjd=57800.)
         workspace.automatic_calibration = False
         for pol in ("LHC", "RHC"):

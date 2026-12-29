@@ -40,7 +40,9 @@ def exercise(browser, home, downloads, integrated):
             window.previousMarkers = JSON.stringify(graph.markers);
         """, plot)
         apply(10)
-        assert review.reply(action) == {"kind": "baseline_rejected", "error": DIAGNOSTIC}
+        reply = review.reply(action)
+        assert reply["kind"] == "baseline_rejected" and reply["error"].startswith(DIAGNOSTIC)
+        assert "21/" in reply["error"]
         assert browser.js("""
             const graph = rendered[arguments[0]], warning = document.querySelector('#baseline-warning');
             const box = warning.getBoundingClientRect(), canvas = graph.canvas.getBoundingClientRect();
@@ -91,11 +93,22 @@ def exercise(browser, home, downloads, integrated):
     review.click("#summary-tab")
     browser.until("return !!rendered['final-plot']?.data", "summary missing")
     axis = browser.js("return rendered['final-plot'].data.x")
+    browser.key("t")
+    review.idle()
+    result = review.reply("fit_final")["plots"]
+    info = result["support"]
+    assert info["origin"] == "default" and not info["risky"]
+    assert info["last"] == len(axis) - len(axis)//100
+    used = result["calibrated"]["traces"][1]["samples"]
+    assert sum(x is not None for x in used) == info["count"]
     revision = reject("final-plot", [axis[1780], axis[1800]])
     apply(1)
     cleared()
     assert review.state()["revision"] == revision + 1
     assert review.state()["polarizations"]["LHC"]["final"][-1]["degree"] == 1
+    assert browser.js("return document.querySelector('#baseline-support').innerText.includes('Review extrapolation')")
+    review.click("#default-fit")
+    assert review.reply("fit_final")["plots"]["support"]["origin"] == "default"
     reject("final-plot", [axis[1780], axis[1800]])
     review.click("#confirm")
     review.wait_scan(0, "RHC")

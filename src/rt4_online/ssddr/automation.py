@@ -129,15 +129,16 @@ def reduce_scans(prepared, row, pol, model, settings, checkpoint, timings, tempe
         decision = row.decisions[index] = PairDecision("rejected")
         if not review["proposed"]:
             continue
-        fit = Fit(settings.scan_order, review["continuum"], settings.edge_fraction)
+        fit = Fit(settings.scan_order, review["continuum"], settings.edge_fraction, "model")
         plan = science.ScanDecision(index, science.ScanBaseline(fit.degree, fit.bounds, fit.edge), review["rfi"])
         try:
             trace = science.reduce_scan(prepared, row.bbc, plan)
+            trace.fit.fit.coverage.require_automatic_support()
             values = trace.contribution.samples
             if values.shape != trace.bbc.grid.velocity_kms.shape or not values.size or not np.isfinite(values).all():
                 raise ValueError("Invalid scan contribution.")
         except (ValueError, np.linalg.LinAlgError) as exc:
-            review["fallback"] = f"Fit support: {exc}"
+            review["fallback"] = f"Fit support: {getattr(exc, 'diagnostic', str(exc))}"
             continue
         if not contributions:
             row.scan_fit = fit
@@ -168,8 +169,9 @@ def finish(stack, row, model, settings, checkpoint, timings):
     checkpoint()
     try:
         final = science.finish_stack(stack, science.FinalDecision(fit, rfi))
+        final.baseline_fit.coverage.require_automatic_support()
     except reduction.BaselineSupportError as exc:
-        review["fallback"] = f"Final edits skipped: {exc}"
+        review["fallback"] = f"Final edits skipped: {exc.diagnostic}"
         return science.finish_stack(stack, science.FinalDecision(None))
     review["support"] = _runs(final.baseline_fit.mask, offset=1, inclusive=True)
     # Store exact native centers for replay by the manual velocity editor.
@@ -179,7 +181,7 @@ def finish(stack, row, model, settings, checkpoint, timings):
         return tuple((float(axis[a - 1]), float(axis[b - 1])) for a, b in intervals)
 
     row.final = (velocities(review["rfi"]),) if rfi else ()
-    row.final += (Fit(settings.final_order, velocities(review["continuum"]), settings.edge_fraction),)
+    row.final += (Fit(settings.final_order, velocities(review["continuum"]), settings.edge_fraction, "model"),)
     return final
 
 

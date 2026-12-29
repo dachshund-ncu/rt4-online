@@ -1,5 +1,10 @@
 # Changelog
 
+## RT4-073 (unreleased)
+
+- SSDDR derives continuum defaults from the actual scan or stack and selected mode. Review shows effective support, origin and extrapolation. Explicit refitting can regenerate defaults. Automatic jobs report rejected support and preserve model masks.
+- G111.25 on 2017-03-18 is the PI-confirmed frequency-switch reference. Forced ON/OFF remains a computational stress test. Both clients use [SALSA 0.7.1](https://github.com/dachshund-ncu/ncu-salsa-rt4/releases/tag/v0.7.1).
+
 ## RT4-068 (unreleased)
 
 - Integrated curves in Auto use confirmed Hanning provenance, including the PI-confirmed historical native RT4 and AVR convention. Diagnostics switches models locally. Exports append the alternatives and decision per epoch. New RAW products carry the SALSA smoothing card.

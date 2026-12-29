@@ -27,6 +27,7 @@ LAUNCHER = OBSERVE.replace("    return factory(config=", """
 def exercise(browser, home, downloads, integrated):
     desktop = Path(__file__).resolve().parents[2] / "simpleSingleDishDataReductor/tests"
     fs = desktop / "sample_data/g30p398_20160517.tar.bz2"
+    # Forced ON/OFF stress, acquired in FS.
     onoff = desktop / "sample_data_k/g111p25_20170318.tar.bz2"
     copies = [home / f"case{i}.tar.bz2" for i in range(5)]
     for target, source in zip(copies, [fs, fs, onoff, fs, fs], strict=True):

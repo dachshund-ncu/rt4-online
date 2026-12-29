@@ -260,3 +260,6 @@ dialog dd { margin: 0; }
 #rest-warning { max-width: 24rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #properties-dialog { width: min(36rem, calc(100vw - 2rem)); overflow-wrap: anywhere; }
 #properties-data { gap: 5px; margin-bottom: 12px; }
+
+#baseline-support { font-size: .85em; line-height: 1.25; }
+#baseline-support.risky { color: var(--rejected); font-weight: 600; }
