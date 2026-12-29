@@ -6,6 +6,7 @@ from itertools import accumulate
 from json import dumps
 from struct import pack
 
+from .profile_intervals import FIELDS as INTERVAL_FIELDS, SPARSE
 from .services import POLARIZATIONS
 
 
@@ -16,6 +17,7 @@ RMS = tuple(f"rms.{pol}" for pol in POLARIZATIONS)
 CYCLE_FIELDS = ("cycle_index", "cycle_min", "cycle_max", "cycle_range", "cycle_count",
                 "normalized_value", "normalized_stored_uncertainty", "normalized_effective_uncertainty")
 ARRAY_FIELDS = {
+    "profile-interval": (*INTERVAL_FIELDS, *SPARSE),
     "dynamic": ("velocity", "mjd", "amplitude", "color_rms"),
     "native-map": ("velocity", "mjd", "amplitude", "color_rms"),
     "spectrum": ("velocity", *AMPLITUDE),

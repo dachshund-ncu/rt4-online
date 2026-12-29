@@ -13,10 +13,14 @@ function lightPanelGroup({operation, data, uid}) {
     return {key, rank, title, unit: label, axis: `${title} (${label})`};
 }
 
-function lightExtents({x, y, error}) {
+function lightExtents({x, y, error, interval}) {
     let first = Infinity, last = -Infinity, low = Infinity, high = -Infinity;
     for (let i = 0; i < x.length; ++i) {
         if (!Number.isFinite(x[i]) || !Number.isFinite(y[i])) continue;
+        if (interval?.visible(i)) {
+            low = Math.min(low, interval.lower[i]);
+            high = Math.max(high, interval.upper[i]);
+        }
         const e = Number.isFinite(error?.[i]) && error[i] > 0 ? error[i] : 0;
         first = Math.min(first, x[i]);
         last = Math.max(last, x[i]);
@@ -162,9 +166,14 @@ function bindLightPanels(workspace, signal, calendar, makeTrace, error) {
                         details.push(`MJD ${cursor.toFixed(7)} · No nearby measurement · ${t.name}`);
                         continue;
                     }
-                    const e = t.error?.[i];
-                    const sigma = Number.isFinite(e) && e >= 0 ? ` ± ${e.toPrecision(5)}` : "";
-                    details.push(`MJD ${t.x[i]} · ${t.y[i].toPrecision(8)}${sigma} ${t.group.unit} · ${t.name}`);
+                    // Keep all observations at the nearest MJD in the stacked readout.
+                    for (let j = i; j < t.x.length && t.x[j] === t.x[i]; j++) {
+                        if (!Number.isFinite(t.y[j])) continue;
+                        const e = t.error?.[j];
+                        const sigma = t.interval ? " · " + t.interval.tip(j) :
+                            Number.isFinite(e) && e >= 0 ? ` ± ${e.toPrecision(5)}` : "";
+                        details.push(`MJD ${t.x[j]} · ${t.y[j].toPrecision(8)} ${t.group.unit}${sigma} · ${t.name}`);
+                    }
                 }
             }
             output.textContent = details.join("   |   ");
@@ -276,9 +285,10 @@ function bindLightPanels(workspace, signal, calendar, makeTrace, error) {
         const traces = new Map(), added = new Set();
         for (const c of workspace.curves) {
             let t = model.traces.get(c.uid);
-            if (!t) {
-                added.add(c.uid);
+            if (!t || t.interval !== c.interval) {
+                if (!t) added.add(c.uid);
                 t = makeTrace(c, connect.checked);
+                t.interval = c.interval;
                 t.group = lightPanelGroup(c);
                 t.bounds = lightExtents(t);
                 t.valueLabel = t.group.axis;

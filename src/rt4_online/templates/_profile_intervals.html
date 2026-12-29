@@ -1,0 +1,22 @@
+<dialog id="profile-intervals" aria-labelledby="profile-interval-heading">
+    <h2 id="profile-interval-heading">Experimental profile intervals</h2>
+    <p id="profile-target"></p>
+    <p>Noise model from Diagnostics. Perturbation intervals condition on detection and validity.<br>
+       Peak intervals describe native channel selection. Unbounded and split sets are listed in CSV.</p>
+    <label>Method <select class="control" id="profile-method">
+        <option value="delta_fieller_v1">Fieller set and delta σ</option>
+        <option value="observed_perturbation_v1">Gaussian perturbation of observed samples</option>
+    </select></label>
+    <label>Nominal mass <select class="control" id="profile-level">
+        <option value="0.6827">68.27%</option><option value="0.9545">95.45%</option>
+    </select></label>
+    <label>Draws <select class="control" id="profile-draws">
+        {% for n in (256, 512, 1000, 2000, 5000, 10000) %}<option>{{ n }}</option>{% endfor %}
+    </select></label>
+    <label>Seed <input class="control" type="number" id="profile-seed" min="0" max="2147483647" required></label>
+    <p role="status" id="profile-progress"></p>
+    <button class="control" id="profile-calculate" type="button">Calculate</button>
+    <button class="control" id="profile-csv" type="button">Export intervals CSV</button>
+    <button class="control" id="profile-off" type="button">Remove intervals</button>
+    <button class="control" id="profile-dismiss" type="button">Close / cancel</button>
+</dialog>

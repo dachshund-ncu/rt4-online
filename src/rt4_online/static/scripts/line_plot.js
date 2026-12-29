@@ -67,6 +67,10 @@ class LinePlot {
                 xMin = Math.min(xMin, x[i]);
                 xMax = Math.max(xMax, x[i]);
                 if (i < first || i > last || !Number.isFinite(y[i])) continue;
+                if (trace.interval?.visible(i)) {
+                    yMin = Math.min(yMin, trace.interval.lower[i]);
+                    yMax = Math.max(yMax, trace.interval.upper[i]);
+                }
                 const spread = Number.isFinite(error?.[i]) && error[i] >= 0 ? error[i] : 0;
                 yMin = Math.min(yMin, Math.max(-Number.MAX_VALUE, y[i] - spread));
                 yMax = Math.max(yMax, Math.min(Number.MAX_VALUE, y[i] + spread));
@@ -165,7 +169,7 @@ class LinePlot {
         }
     }
 
-    drawTrace(frame, {id, x, y, error, color, connected, points}) {
+    drawTrace(frame, {id, x, y, error, interval, color, connected, points}) {
         const ctx = frame.ink;
         const emphasized = id === this.selectedTrace;
         const [first, end] = traceWindow(x, ...frame.range.x, connected ? 1 : 0);
@@ -187,16 +191,16 @@ class LinePlot {
             }
             ctx.stroke();
         }
-        if (error) {
+        if (error || interval) {
             ctx.save();
             ctx.globalAlpha = frame.errorOpacity;
             ctx.lineWidth = 1;
             ctx.beginPath();
             for (let i = first; i < end; i++) {
-                if (!Number.isFinite(y[i]) || !Number.isFinite(error[i])) continue;
+                if (!Number.isFinite(y[i]) || !(interval ? interval.visible(i) : Number.isFinite(error[i]))) continue;
                 const px = xPixel(x[i]);
-                const top = yPixel(y[i] + error[i]);
-                const bottom = yPixel(y[i] - error[i]);
+                const top = yPixel(interval ? interval.upper[i] : y[i] + error[i]);
+                const bottom = yPixel(interval ? interval.lower[i] : y[i] - error[i]);
                 ctx.moveTo(px - 3, top);
                 ctx.lineTo(px + 3, top);
                 ctx.moveTo(px, top);
@@ -264,6 +268,7 @@ class LinePlot {
             trace.name,
             trace.xLabel ? `${trace.xLabel}: ${trace.x[index]}` :
                 trace.mjd ? `Time: ${trace.mjd[index]} MJD UTC` : `Velocity: ${trace.x[index]} km/s`,
+            ...(trace.interval ? [trace.interval.tip(index)] : []),
             ...(trace.sampleDetails ? [trace.sampleDetails(index)] : []),
             `${trace.valueLabel ?? "Intensity"}: ${trace.y[index]}`,
             ...(Number.isFinite(trace.error?.[index]) ? [`${trace.errorLabel ?? "RMS"}: ${trace.error[index]}`] : []),

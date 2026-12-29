@@ -40,7 +40,7 @@ cd rt4-online
 uv sync --locked --python 3.13
 ```
 
-The lock pins NCU-SALSA [v0.7.1](https://github.com/dachshund-ncu/ncu-salsa-rt4/releases/tag/v0.7.1) for RT4-068 and RT4-073. The initial sync needs the dependencies or a populated cache. Reduced FITS viewing works offline. RAW reduction requires the [astronomy resources](docs/dachstud-pilot.md). The [S.T3 report](docs/salsa-0-3-0-integration.md) covers REST provenance, transition validation and compatibility checks. Individual observations can have different native grids. Operations sharing channels still require compatible grids.
+The lock pins [SALSA v0.8.0](https://github.com/dachshund-ncu/ncu-salsa-rt4/releases/tag/v0.8.0) at [5602293](https://github.com/dachshund-ncu/ncu-salsa-rt4/commit/5602293d5003c95421e975c8624b8edf26b9f7bd). The initial sync needs the dependencies or a populated cache. Reduced FITS viewing works offline. RAW reduction requires the [astronomy resources](docs/dachstud-pilot.md). The [S.T3 report](docs/salsa-0-3-0-integration.md) covers REST provenance, transition validation and compatibility checks. Individual observations can have different native grids. Operations sharing channels still require compatible grids.
 
 ## Start the integrated pilot
 
@@ -96,7 +96,35 @@ when signal samples exist. In the absence of finite samples, the status is
 `unavailable`. Signed Stokes V retains its own diagnostics. Keep the signed
 area and peak amplitude when using the exported profile status.
 
-For blended lines, centroid and width describe the observed profile within the window. The dominant peak can switch components. A missing half-height crossing leaves FWHM unavailable for that epoch. Select a trace in **Manage traces…** to analyze its period. Velocity diagnostics use unweighted GLS without calibration or error bars. Integrated flux retains propagated uncertainty and optional weighting.
+For blended lines, centroid and width describe the observed profile within the window. The dominant peak can switch components. A missing half-height crossing leaves FWHM unavailable for that epoch. Select a trace in **Manage traces…** to analyze its period. Velocity diagnostics use unweighted GLS even when experimental intervals are displayed. Integrated flux retains propagated uncertainty and optional weighting.
+
+**Experimental profile intervals (RT4-069).** In Light Curve, select a centroid,
+FWHM or peak velocity in **Manage traces…** and choose **Intervals…**. Choose
+the covariance model in Diagnostics. Request Fieller and local delta σ for
+the centroid or Gaussian perturbations of the observed row for any profile.
+Pick the nominal mass and, for simulations, draws and seed. **Calculate**
+runs one polarization in cancellable batches. Closing stops further batches.
+A completed result stays with this trace until removal, replacement or a
+model change. Select **Export intervals CSV** inside this dialog to save
+the snapshot with its original observation IDs, MJD and diagnostics.
+Regular exports and period searches retain their original semantics.
+
+For Monte Carlo FWHM, the bar is hidden when the measured width falls
+outside the ordered interval beyond floating-point roundoff. The measured
+point stays in the plot and in automatic scaling. Hover to inspect the
+endpoints and the reason. The CSV keeps both endpoints, the estimator
+status and a separate `measurement_outside_interval` flag. Hidden endpoints
+do not expand the axes. Check for competing peaks and missing crossings.
+
+Bars show absolute endpoints in km/s. Simulation quantiles condition on
+detection and validity and can miss the observed value. Perturbing noisy
+data is a sensitivity test. A nominal mass does not guarantee confidence
+coverage. Unstable ratios, split sets and missing intervals have no bar.
+Inspect the status, roots, valid count and detection count in the CSV.
+Peak sets use one-based channel numbers. Channel counts divided by
+detections give selection probabilities. A stable peak channel does not
+resolve sub-channel velocity. These experiments condition on the baseline
+and omit calibration and rest-frequency errors.
 
 Use **Replace Dataset** to load a different series. If any file fails validation, the active dataset stays open. Use **Close Dataset** to release it immediately. Datasets belong to the current browser session and are held in memory while the server is running.
 

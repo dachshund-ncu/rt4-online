@@ -312,3 +312,85 @@ def test_single_unsmoothed_center_passes_without_width_or_centroid():
         values, _, status = analysis.measured_feature(np.array([10.]), np.array([5.]), 1., pol)
         assert status == "detected"
         np.testing.assert_equal(values, [np.nan, np.nan, 10.])
+
+
+@pytest.mark.parametrize("pol", SAMPLE_ARRAYS)
+def test_experimental_intervals_preserve_native_measurements(pol):
+    client = create_app(SAMPLES, {"TESTING": True}).test_client()
+    data = manifest(client)
+    url = data["integration_url"]
+    request = dict(**bounds(data, 1, 3), velocity_min=-8., velocity_max=3., profile=pol)
+    with client.get(url, query_string={**request, "profile_only": 1}) as response:
+        original = decode(response)["data"]
+    for field in PROFILE_FIELDS:
+        options = dict(**request, interval=field, method="observed_perturbation_v1", draws=256,
+                       seed=69, level=.6827, integration_model="auto")
+        def fetch(arguments):
+            with client.get(url, query_string=arguments) as response:
+                packet = decode(response)
+                assert packet["kind"] == "profile-interval"
+                return packet["data"]
+        result = fetch(options)
+        np.testing.assert_equal(result["value"], original["profile"][field])
+        assert result["observation_ids"] == original["observation_ids"]
+        assert np.all(result["valid"] <= result["detections"])
+        assert "amplitude" not in result
+        if field == "peak_velocity":
+            assert result["peak_count"].sum() == result["detections"].sum()
+        single = fetch({**options, "first": result["observation_ids"][-1]})
+        np.testing.assert_equal(result["lower"][-1:], single["lower"])
+        if field == "velocity_centroid":
+            fast = fetch({**options, "method": "delta_fieller_v1", "draws": 0})
+            np.testing.assert_equal(fast["value"],result["value"])
+            assert fast["condition"] == "gaussian_moments"
+        for bad in [dict(level=.9),dict(draws=999999),dict(seed=-1),dict(profile="all"),
+                    dict(method="default"),dict(velocity_min="nan"),dict(assumption=1)]:
+            assert client.get(url,query_string={**options,**bad}).status_code==400
+
+
+@pytest.mark.parametrize("pol", ["I", "V"])
+@pytest.mark.parametrize("model", ["independent_trapezoid_v1", "hanning_single_pass_trapezoid_v1"])
+def test_profile_zero_innovations(monkeypatch, pol, model):
+    from ncu_salsa_rt4 import profile_uncertainty as engine
+    from rt4_online.api.profile_intervals import intervals
+
+    cases = [[0, 5, 0], [0, 4.99, 0], [0, 8, 7, 9, 7, 6, 0], [0, 20, 0, 20, 0],
+             [0, 6, 8], [0, np.nan, 9, 0], [0, -1, 2, -3, 0], [0, 0, 0]]
+    axes = [np.linspace(-1, 1, len(row))[::(-1 if i % 2 else 1)] for i, row in enumerate(cases)]
+    data = native_dataset(SAMPLES[0], [[-2 * np.sign(x[-1]), *x, 2 * np.sign(x[-1])] for x in axes])
+    for s, row in zip(data._spectra, cases, strict=True):
+        setattr(s, SAMPLE_ARRAYS[pol], np.array([100., *row, 101.]))
+        s.rmsIhc = s.rmsVhc = 1.
+        s.zeroed_edges = 2
+    original = physical_integration(data, 0, len(cases), -1., 1., profile=pol)
+    gaussian, measure = engine.gaussian, engine.measure
+    calls = []
+
+    def zero(rng, n, length, hann):
+        assert hann == model.startswith("hanning")
+        return gaussian(rng, n, length, hann) * 0
+
+    def trace(x, rows, rms, signed):
+        assert rms == 1 and signed == (pol == "V")
+        values = measure(x, rows, rms, signed)
+        if len(rows) == 1:
+            calls.append(values)
+        else:
+            assert len(rows) == 32
+            for sample, reference in zip(values, calls[-1], strict=True):
+                np.testing.assert_equal(sample, np.repeat(reference, 32))
+                np.testing.assert_equal(np.median(sample), reference[0])
+        return values
+
+    monkeypatch.setattr(engine, "gaussian", zero)
+    monkeypatch.setattr(engine, "measure", trace)
+    for field in PROFILE_FIELDS:
+        calls.clear()
+        result = intervals(data, 0, len(cases), pol=pol, parameter=field, method=engine.PERTURB,
+                           level=.9545, seed=69, draws=32, lower=-1., upper=1., model=model)
+        assert len(calls) == len(cases)
+        expected = original["profile"][field]
+        for key in ("value", "lower", "upper"):
+            np.testing.assert_equal(result[key], expected)
+        np.testing.assert_equal(result["valid"], 32 * np.isfinite(expected))
+        np.testing.assert_equal(result["detections"], 32 * np.isfinite(original["profile"]["peak_velocity"]))

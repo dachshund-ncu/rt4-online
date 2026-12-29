@@ -136,6 +136,8 @@
                             <select class="control" id="light-group"></select>
                         </label>
                         <label><input type="checkbox" data-connect disabled> Connect points</label>
+                        <button class="control" type="button" id="profile-open" aria-haspopup="dialog" disabled
+                                title="Select a centroid, FWHM or peak velocity in Manage traces">Intervals…</button>
                         <span id="analyze-periodicity-control" tabindex="0" aria-describedby="analyze-periodicity-hint">
                             <button id="analyze-periodicity" class="control" type="button" aria-haspopup="dialog" disabled>Analyze periodicity…</button>
                             <span id="analyze-periodicity-hint" class="plot-tooltip" role="tooltip">Open Manage traces… and select a light curve to analyze.</span>
@@ -226,6 +228,7 @@
         <span id="mixed-rest" class="muted" hidden title="Frequency interval expressed on the radio velocity scale. No line displacement was measured. See Observation Properties for each REST."></span>
         <span id="workspace-action" role="status"></span>
     </footer>
+    {% include "_profile_intervals.html" %}
     <dialog id="observation-chooser" aria-labelledby="observation-chooser-heading">
         <h2 id="observation-chooser-heading">Choose observation</h2>
         <p id="observation-series" class="muted"></p>
