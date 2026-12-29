@@ -173,12 +173,47 @@ def verify_profiles(browser, downloads, captures, count, profile_window=None):
     click("#profile-calculate")
     assert js("return !document.getElementById('profile-intervals').open")
     click("#profile-open")
+    # Keep the last complete result while a new attempt fails and is retried.
+    js("""
+        const realFetch=window.fetch;
+        window.attempts=0;
+        window.fetch=async (url, opts) => {
+            if (String(url).includes('interval=') && ++window.attempts===1) {
+                await new Promise(resolve=>window.releaseError=resolve);
+                return new Response(JSON.stringify({error:{message:'Controlled failure'}}), {status:503});
+            }
+            return realFetch(url,opts);
+        };
+    """)
+    change("profile-draws", "512")
+    assert js("""
+        const button=document.getElementById('profile-calculate');
+        button.click();
+        button.dispatchEvent(new Event('click'));
+        return button.disabled && document.getElementById('profile-csv').disabled && attempts===1;
+    """)
+    js("releaseError()")
+    browser.until("""return document.getElementById('profile-progress').textContent==='Controlled failure' &&
+        !document.getElementById('profile-calculate').disabled &&
+        !document.getElementById('profile-csv').disabled""", "Failed request locked the panel")
+    click("#profile-calculate")
+    wait_for(lambda: js("""return !document.getElementById('profile-csv').disabled &&
+        document.getElementById('profile-progress').textContent.includes('512 draws')"""),
+        "Retry failed", timeout=90)
+    assert js("return window.attempts===1+Math.ceil(arguments[0]/62)", count-2)
+    # Deliver a late successful batch after cancellation and model invalidation.
+    js("window.delayProfile=true")
     change("profile-draws", "10000")
     click("#profile-calculate")
+    browser.until("return !!window.releaseProfile", "No delayed interval")
     click("#profile-dismiss")
-    assert js(charts + "return plots.flatMap(p=>p.traces).some(t=>t.interval?.draws===256)")
+    assert js(charts + "return plots.flatMap(p=>p.traces).some(t=>t.interval?.draws===512)")
 
     change("integral-model", "independent_trapezoid_v1")
+    js("window.delayProfile=false;releaseProfile();window.releaseProfile=null")
+    click("#profile-open")
+    assert js("return document.getElementById('profile-csv').disabled")
+    click("#profile-dismiss")
     assert js(charts + "return plots.flatMap(p=>p.traces).every(t=>!t.interval)")
     change("integral-model", "auto")
     x, y = js(charts + """

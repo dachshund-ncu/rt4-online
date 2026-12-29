@@ -212,7 +212,8 @@ def scan(directory, stage, previous, registry, migrating, audit=None):
                 flags[folder] = exclusions(BytesIO(raw))
             except ViewerError:
                 flags[folder] = None
-        audit.update(cache=cache, entries=candidates, flags=flags, skipped=skipped, registry=registry)
+        audit.update(cache=cache, entries=candidates, flags=flags, skipped=skipped, registry=registry,
+                     flag_stats=flag_stats, root_identity=fingerprint(os.fstat(directory))[:2])
     return cache, candidates, review, stats, auxiliary, flag_stats
 
 
@@ -324,7 +325,7 @@ def verify_inputs(directory, cache, flag_stats):
         raise ArchiveConfigError("Archive membership changed during refresh.")
 
 
-def refresh_locked(root, index, audit=None, *, parent_fd=None, registry=None, replacement=None):
+def refresh_locked(root, index, audit=None, *, parent_fd=None, registry=None, replacement=None, import_cache=None):
     """Run under the scan lease or an exclusive import publication/recovery lock."""
     def guard():
         if parent_fd is not None:
@@ -341,7 +342,19 @@ def refresh_locked(root, index, audit=None, *, parent_fd=None, registry=None, re
         with stream, ZipFile(stream) as zipped:
             version = fingerprint(os.fstat(stream.fileno()))
             info = metadata(zipped, root, upgrading=not pinned and replacement is None)
-            previous = json.loads(zipped.read("cache.json"))
+            raw = zipped.read("cache.json")
+            if import_cache is None:
+                previous = json.loads(raw)
+            else:
+                # Import alone holds the publication lock through both scans.
+                # Still inflate and check CRC and exact cache content on each read.
+                identity = (tuple(version), sha256(raw).digest())
+                if import_cache and identity not in import_cache:
+                    raise ArchiveConfigError("Index changed during import.")
+                if not import_cache:
+                    import_cache[identity] = json.loads(raw)
+                previous = import_cache[identity]
+            del raw
             if (pinned or replacement is not None) and published_registry(info) != registry:
                 raise ArchiveConfigError("Transition policy changed during publication.")
 
@@ -415,6 +428,7 @@ class LiveArchive:
             self.enabled = tuple(enabled)
         self.lock = Lock()
         self.version = None
+        self._validated = {}
         try:
             self.root, self.index = paths(root, index)
             registry = load_registry()
@@ -440,7 +454,7 @@ class LiveArchive:
                 return (self.current, self.version) if versioned else self.current
             except ArchiveConfigError:
                 raise
-            except (BadZipFile, ZlibError, KeyError, TypeError, OSError, ValueError) as exc:
+            except (BadZipFile, ZlibError, KeyError, TypeError, OSError, ValueError, IndexError, AttributeError) as exc:
                 raise ArchiveConfigError("Cannot read live index.") from exc
 
     def _read_generation(self):
@@ -459,6 +473,7 @@ class LiveArchive:
             if keys is None:
                 keys = sorted(listing, key=lambda k: (listing[k]["object"], listing[k]["transition"], k))
             choices = {}
+            validated = {}
             for key in keys:
                 if key not in listing:
                     continue
@@ -466,17 +481,24 @@ class LiveArchive:
                 rule = registry.lines.get(summary["transition"])
                 if not rule or Path(summary["band"]).name != rule.sub_cat:
                     raise ArchiveConfigError("Live dataset disagrees with the published transition registry.")
-                if (self.version and generation.get("flag_parent") == self.version
-                        and listing[key]["band"] != generation["changed_band"]):
-                    choices[key] = self.current[0][key]
+                # Read every enabled ZIP member (including its CRC) before
+                # reusing immutable objects from the last successful generation.
+                raw = zipped.read(f"datasets/{key}.json")
+                evidence = (registry.digest, json.dumps(summary, sort_keys=True), sha256(raw).digest())
+                prior = self._validated.get(key)
+                if prior and prior[0] == evidence:
+                    choices[key] = prior[1]
+                    validated[key] = prior
                     continue
-                entry = json.loads(zipped.read(f"datasets/{key}.json"))
+                entry = json.loads(raw)
                 validate_entry(entry, live=True)
                 if (entry["dataset_id"] != key or dataset_id(entry["object"], entry["transition"]) != key
                         or entry["object"] != summary["object"] or entry["transition"] != summary["transition"]):
                     raise ArchiveConfigError("Live dataset ID mismatch.")
                 choices[key] = approved_dataset(self.root, entry, {}, excluded_count=summary.get("excluded_count"),
                                                 registry=registry)
+                validated[key] = (evidence, choices[key])
+            self._validated = validated
             return (choices, generation["generated_utc"]), fingerprint(os.fstat(fd)), registry
 
 

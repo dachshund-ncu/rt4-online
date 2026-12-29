@@ -66,6 +66,9 @@ def report(state, record):
             next_run = "after completion"
     print(f"Automatic refresh {mode} ({interval}s). Next: {next_run}. Refresh running: {'yes' if busy else 'no'}.")
     print(f"Last successful refresh: {status.get('success', 'none')}. Last duration: {status.get('duration', '-')}s.")
+    if "index" in status:
+        print(f"Last attempt: index {status['index']}, MOLECULE {status['molecule']}. "
+              f"Created: {status.get('created') or '-'}. Verified: {status.get('verified') or '-'}.")
     if status.get("failure"):
         print(f"Last refresh failure: {status['failure']}")
 

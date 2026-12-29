@@ -366,7 +366,7 @@ def average_velocity(dataset_id, revision):
                               lambda: velocity_average(data, lower, upper))
 
 
-def periodicity_revision(dataset_id, revision):
+def mutation_revision(dataset_id, revision):
     active = owned_revision(dataset_id, revision)
     token = session.get("csrf")
     candidate = request.headers.get("X-CSRF-Token", "")
@@ -389,7 +389,7 @@ def periodicity_options(limit):
 
 @bp.post("/periodicity")
 def open_periodicity(dataset_id, revision):
-    active = periodicity_revision(dataset_id, revision)
+    active = mutation_revision(dataset_id, revision)
     rows = len(active.dataset.observation_ids)
     body_limit = 8192 + rows * 384
 
@@ -405,14 +405,14 @@ def open_periodicity(dataset_id, revision):
 
 @bp.delete("/periodicity/<snapshot_id>")
 def close_periodicity(dataset_id, revision, snapshot_id):
-    active = periodicity_revision(dataset_id, revision)
+    active = mutation_revision(dataset_id, revision)
     active.periodicity.close(snapshot_id)
     return "", 204
 
 
 @bp.post("/periodicity/<snapshot_id>/search")
 def search_periodicity(dataset_id, revision, snapshot_id):
-    active = periodicity_revision(dataset_id, revision)
+    active = mutation_revision(dataset_id, revision)
     # Preparation and a single trial axis precede the per-trial GLS allocation.
     row_memory = BASE + len(active.dataset.observation_ids) * 1536
 
@@ -435,7 +435,7 @@ def search_periodicity(dataset_id, revision, snapshot_id):
 
 @bp.post("/periodicity/<snapshot_id>/fold")
 def fold_periodicity(dataset_id, revision, snapshot_id):
-    active = periodicity_revision(dataset_id, revision)
+    active = mutation_revision(dataset_id, revision)
 
     def compute():
         options = periodicity_options(4096)
@@ -454,15 +454,30 @@ def diagnostics(dataset_id, revision):
                           lambda: diagnostic_data(data, start, stop))
 
 
+@bp.delete("/integrated-light-curve/<job>")
+def cancel_interval(dataset_id, revision, job):
+    mutation_revision(dataset_id, revision).profile_jobs.cancel(job)
+    return "", 204
+
+
 @bp.get("/integrated-light-curve")
 def integration(dataset_id, revision):
-    data = owned_dataset(dataset_id, revision)
+    active = owned_revision(dataset_id, revision)
+    data = active.dataset
     start, stop = epoch_slice(data, request.args.get("first"), request.args.get("last"))
     model = integration_model(request.args)
     if "interval" in request.args:
         size, options = request_options(request.args, stop-start, data.max_channel_count)
-        return array_response(dataset_id, revision, "profile-interval", BASE + size,
-                              lambda: intervals(data, start, stop, model=model, **options))
+        disconnected = request.environ.get("waitress.client_disconnected")
+
+        def produce():
+            with active.profile_jobs.batch(request.args.get("job")) as stopped:
+                def cancelled():
+                    return stopped.is_set() or (disconnected and disconnected())
+
+                return intervals(data, start, stop, model=model, cancelled=cancelled, **options)
+
+        return array_response(dataset_id, revision, "profile-interval", BASE + size, produce)
     audit = request.args.get("models") == "1"
     estimate = BASE + integration_estimate(data.max_channel_count, stop - start)
     if "velocity_min" in request.args or "velocity_max" in request.args:

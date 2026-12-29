@@ -23,7 +23,7 @@ from .archive_live import fingerprint, publication_lock, refresh_lock, refresh_l
 from .archive_matching import replaceable_file, stale
 from .archive_pilot import read_observation
 from .archive_write import directory
-from .molecule import diagnose, invalidate, policy, publish_report, rows
+from .molecule import artifact_hashes, diagnose, invalidate, policy, publish_report, rows
 from .transitions import IDENTIFICATION_POLICY, load_registry, registry_path
 
 
@@ -100,6 +100,8 @@ def current(state, path, index, *, automatic=False):
     raw = expected.read_bytes()
     if sha256(raw).hexdigest() != stamp["sha256"]:
         raise ValueError("Modified MOLECULE manifest. Investigate private state before running molecule-report.")
+    if "artifacts" in stamp and artifact_hashes(expected.parent) != stamp["artifacts"]:
+        raise ValueError("Modified MOLECULE report. Investigate private state before running molecule-report.")
     report = json.loads(raw)
     if report["id"] != stamp["id"]:
         raise ValueError("MOLECULE report ID mismatch")
@@ -114,6 +116,7 @@ def current(state, path, index, *, automatic=False):
             return None
         stale()
     report["manifest_digest"] = stamp["sha256"]
+    report["verification"] = stamp.get("verification")
     return report
 
 
@@ -333,7 +336,8 @@ def locked_phase(root, state, options, values, record, approved):
         backups = originals(index, root, options.restore) if options.restore else {}
         selected = selection(options, products, backups, display=None if approved else (root, index, report))
         del products, snapshot["entries"], snapshot["cache"]
-        plan = (report["manifest_digest"], tuple(r["observation_id"] for r in selected), backups)
+        plan = (report["manifest_digest"], tuple(r["observation_id"] for r in selected), backups,
+                report["verification"])
         if approved is not None and approved != plan:
             stale()
         if not options.apply:

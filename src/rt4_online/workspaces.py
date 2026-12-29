@@ -6,6 +6,7 @@ from time import monotonic
 from uuid import uuid4
 
 from .api.periodicity import PeriodicityWorkspace
+from .api.profile_intervals import ProfileJobs
 from .datasets import Dataset, ViewerError
 from .flags import ArchiveFlags
 
@@ -16,6 +17,7 @@ class Revision:
     revision: str
     periodicity: PeriodicityWorkspace = field(default_factory=PeriodicityWorkspace, compare=False, repr=False)
     flags: ArchiveFlags | None = None
+    profile_jobs: ProfileJobs = field(default_factory=ProfileJobs, compare=False, repr=False)
 
 
 class Workspaces:
@@ -27,8 +29,9 @@ class Workspaces:
     def _expire(self, now, ttl):
         if ttl is None:
             return
-        for owner, (_, touched) in list(self._entries.items()):
+        for owner, (revision, touched) in list(self._entries.items()):
             if owner not in self._saving and now - touched >= ttl:
+                revision.profile_jobs.retire()
                 del self._entries[owner]
 
     def current(self, owner, ttl):
@@ -51,11 +54,15 @@ class Workspaces:
                     or (expected_entry is not None and (not entry or entry[0] is not expected_entry))):
                 raise ViewerError("stale_workspace", "The workspace changed or expired. Reload the page and try again.", 409)
             if dataset is None:
+                if entry:
+                    entry[0].profile_jobs.retire()
                 self._entries.pop(owner, None)
                 return None
             if entry is None and capacity is not None and len(self._entries) >= capacity:
                 raise ViewerError("workspace_limit", "All workspace slots are in use. Close a dataset or try again later.", 503)
             revision = Revision(dataset, uuid4().hex, flags=flags)
+            if entry:
+                entry[0].profile_jobs.retire()
             self._entries[owner] = revision, now
             return revision
 

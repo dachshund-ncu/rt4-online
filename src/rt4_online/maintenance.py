@@ -1,6 +1,7 @@
 """One-shot jobs for the Linux pilot. Scheduling and retries belong to systemd."""
 
 import argparse
+from contextlib import nullcontext
 from datetime import datetime, timezone
 import json
 import os
@@ -53,12 +54,17 @@ def assess(cfg, info):
 
 def astronomy(cfg, update, report):
     state = cfg["state"]
-    with pilot.lock(state / "operation.lock"), TemporaryDirectory(dir=state) as temp:
+    # Updates hold the operation lock through publication of the final job record.
+    with (nullcontext() if update else pilot.lock(state / "operation.lock")), TemporaryDirectory(dir=state) as temp:
         record = pilot.running(state)
-        require(not record or record["root"] == str(cfg["root"]), "PILOT_MISMATCH")
+        manual = report.get("source") == "manual"
+        root = Path(record["root"]) if manual and record else cfg["root"]
+        if manual:
+            pilot.require_root(root, for_repair=True)
+        require(not record or record["root"] == str(root), "PILOT_MISMATCH")
         result = Path(temp) / "result"
-        ok = pilot.astronomy(record, repair_root=cfg["root"] if update else None,
-                             state=state, update_tables=update, result=result)
+        ok = pilot.astronomy(record, repair_root=root if update else None,
+                             state=state, update_tables=update, result=result, verbose=manual)
         if result.exists():
             report.update(json.loads(result.read_bytes()))
         if update and not ok:
@@ -66,7 +72,10 @@ def astronomy(cfg, update, report):
             check = Path(temp) / "offline"
             report["offline_ok"] = pilot.astronomy(record, result=check)
             if check.exists():
-                report.update(json.loads(check.read_bytes()))
+                survivor = json.loads(check.read_bytes())
+                if "failure_reason" in survivor:
+                    report["offline_failure"] = survivor.pop("failure_reason")
+                report.update(survivor)
                 if report["offline_ok"]:
                     report["warnings"] = assess(cfg, report)
         require(ok, "IERS_UPDATE_FAILED" if update else "OFFLINE_INIT_FAILED")
@@ -106,11 +115,19 @@ def health(cfg, report):
     for name, item in jobs.items():
         if enabled(cfg, name) and item.get("status") == "ERROR" and name != "health":
             warnings.append("FAILED_" + name.upper().replace("-", "_"))
-    astro = max((jobs[j] for j in ("check-astronomy", "update-astronomy") if enabled(cfg, j)), default={},
+    update = jobs["update-astronomy"]
+    if update:
+        report["iers_update"] = {key: update[key] for key in
+            ("source", "started", "finished", "status", "success", "changed", "error", "failure_reason")
+            if key in update}
+        if update.get("source") == "manual" and update.get("status") == "ERROR" and not enabled(cfg, "update-astronomy"):
+            warnings.append("FAILED_MANUAL_IERS_UPDATE")
+    astro = max((jobs[j] for j in ("check-astronomy", "update-astronomy")
+                 if enabled(cfg, j) or jobs[j].get("source") == "manual"), default={},
                 key=lambda j: j.get("finished", ""))
     report["resources"] = astro.get("resources", {}).copy()
     warnings.extend(astro.get("warnings", []))
-    if enabled(cfg, "check-astronomy") or enabled(cfg, "update-astronomy"):
+    if astro or enabled(cfg, "check-astronomy") or enabled(cfg, "update-astronomy"):
         manual = read(cfg, "leap-seconds")
         expires = astro.get("expires")
         if manual and manual["finished"] > astro.get("finished", ""):
@@ -125,7 +142,7 @@ def health(cfg, report):
                 if "LEAPS_EXPIRED" not in warnings:
                     warnings.append("LEAPS_EXPIRED")
     record = pilot.running(cfg["state"])
-    if report["resources"] and record and read(cfg, "reload").get("birth") == record["birth"]:
+    if record and read(cfg, "reload").get("birth") == record["birth"]:
         report["reload"] = "RELOAD_REQUIRED"
         if "RELOAD_REQUIRED" not in warnings:
             warnings.append("RELOAD_REQUIRED")
@@ -231,15 +248,45 @@ def error_code(exc):
     return type(exc).__name__
 
 
-def run(cfg, job, selected=None):
+def manual_update(root, state):
+    """Use the same A/B record even without a maintenance configuration or timer."""
+    # Bypass only the job switch. Read the same limits and notification policy
+    # without resolving backup storage or changing the pilot's selected paths.
+    try:
+        cfg = options()
+    except (Failure, TypeError) as exc:
+        raise ValueError(f"Invalid configs/maintenance.toml ({error_code(exc)}).") from exc
+    cfg.update(root=root, state=state, folder=pilot.state_directory(state / "maintenance", root))
+    result = run(cfg, "update-astronomy", manual=True)
+    if "limit_days" in result:
+        print(f"IERS monitoring uses a {result['limit_days']}-day prediction limit "
+              f"and a {cfg['polar_lag_days']}-day polar motion lag limit.", flush=True)
+    for warning in result["warnings"]:
+        print(f"[WARN] {warning}", flush=True)
+    if result.get("action"):
+        print(result["action"], flush=True)
+    if result["errors"]:
+        if result["error"] == "BUSY":
+            raise ValueError("Pilot busy. Check status before retrying.")
+        raise ValueError(f"IERS update failed ({result['error']}). Check refresh.log and maintenance status.")
+    if result.get("notification") == "FAILED":
+        raise ValueError("IERS update verified but notification delivery failed. Check the alert adapter.")
+
+
+def run(cfg, job, selected=None, *, manual=False):
     started = monotonic()
     report = dict(job=job, started=now().isoformat(), warnings=[], errors=0)
-    if job != "status" and not enabled(cfg, job):
+    if manual and job != "update-astronomy":
+        raise ValueError("Manual override is restricted to IERS A/B.")
+    if job == "update-astronomy":
+        report["source"] = "manual" if manual else "maintenance"
+    if not manual and job != "status" and not enabled(cfg, job):
         return dict(report, status="DISABLED")
     exclusive = job in ("backup", "restore-test", "verify", "retention") or (job == "health" and uses_storage(cfg))
     group = "storage" if exclusive else job
     try:
-        with pilot.lock(cfg["folder"] / (group + ".lock")):
+        operation = pilot.lock(cfg["state"] / "operation.lock") if job == "update-astronomy" else nullcontext()
+        with pilot.lock(cfg["folder"] / (group + ".lock")), operation:
             prior = read(cfg, job)
             for key in ("success", "tested", "last_snapshot", "last_degraded_snapshot", "point_utc",
                         "coverage_utc", "snapshot_utc", "verified_utc"):
@@ -255,6 +302,10 @@ def run(cfg, job, selected=None):
                 report["status"] = "WARNING" if report["warnings"] else (
                     "UNCHANGED" if report.get("unchanged") else "OK")
                 report["success"] = now().isoformat()
+            except KeyboardInterrupt:
+                if job == "update-astronomy":
+                    save(cfg, job, dict(report, status="ERROR", errors=1, error="INTERRUPTED", finished=now().isoformat()))
+                raise
             except Exception as exc:
                 report.update(error=error_code(exc), errors=1, status="ERROR")
                 if job == "backup":
@@ -291,6 +342,11 @@ def show_schedule(info):
 
 def show_status(report):
     print("RT4 Observatory Maintenance")
+    if update := report.get("iers_update"):
+        print("Latest IERS A/B update ", update.get("source", "legacy"), update.get("status"),
+              update.get("started", "unknown"), "last success", update.get("success", "never"))
+        if update.get("error"):
+            print("IERS A/B failure       ", update.get("failure_reason") or update["error"])
     for group in ("jobs", "resources"):
         for name, value in report.get(group, {}).items():
             print(f"{name:23} {value}")

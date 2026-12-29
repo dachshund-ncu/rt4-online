@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 from uuid import uuid4
 
-from .archive_live import fingerprint, publication_lock
+from .archive_live import fingerprint, publication_lock, verify_inputs
 from .archive_pilot import numeric
 from .archive_replacement import sync_directory, write_record
 from .flags import FITS_NAME
@@ -23,6 +23,7 @@ from .transitions import IDENTIFICATION_POLICY, REFERENCE, REST_KEYS, REST_TOLER
 
 
 SCHEMA = "rt4-molecule-2"
+ARTIFACTS = ("manifest.json", "report.csv", "summary.txt", "stats.json")
 UNITS = re.compile(r"\b([a-z]*hz|[a-z]*hertz|ghz|mhz|khz|m/s|km/s)\b", re.I)
 
 
@@ -268,18 +269,80 @@ def invalidate(state):
         from .pilot import private_file
 
         private_file(pointer)
-        name = json.loads(pointer.read_bytes())["id"]
+        try:
+            name = json.loads(pointer.read_bytes())["id"]
+        except (ValueError, KeyError, TypeError):
+            name = None
         pointer.unlink()
-        if re.fullmatch("[0-9a-f]{32}", name):
+        if isinstance(name, str) and re.fullmatch("[0-9a-f]{32}", name):
             previous = state / ("molecule-" + name)
             if previous.is_dir() and not previous.is_symlink():
-                for filename in ("manifest.json", "report.csv", "summary.txt", "stats.json"):
+                for filename in ARTIFACTS:
                     (previous / filename).unlink(missing_ok=True)
                 if not any(previous.iterdir()):
                     previous.rmdir()
 
 
-def publish_report(root, index, snapshot, stats, *, parent_fd=None):
+def artifact_hashes(folder):
+    from .pilot import private_file
+
+    if folder.resolve() != folder:
+        raise ValueError("Check private MOLECULE directory")
+    hashes = {}
+    for name in ARTIFACTS:
+        path = folder / name
+        private_file(path)
+        with path.open("rb") as stream:
+            before = fingerprint(os.fstat(stream.fileno()))
+            hashes[name] = file_digest(stream, "sha256").hexdigest()
+            if before != fingerprint(path.lstat()):
+                raise ValueError("MOLECULE artifact changed during verification")
+    return hashes
+
+
+def report_inputs(root, snapshot, active):
+    # An unchanged generation after refresh_locked proves equality of the full
+    # cached rows, evidence and flag contents. Bind derived membership as well.
+    members = [(e["dataset_id"], [r["path"] for r in e["observations"]]) for e in snapshot["entries"]]
+    evidence = [str(root), snapshot["root_identity"], snapshot["generation"], active,
+                snapshot["flag_stats"], members]
+    return sha256(json.dumps(evidence, sort_keys=True).encode()).hexdigest()
+
+
+def reuse_report(root, index, snapshot, active, inputs):
+    from .pilot import private_file
+
+    pointer = index.parent / "molecule-current.json"
+    if not pointer.exists() or snapshot["skipped"]:
+        return None
+    with publication_lock(root, index, wait=True, readonly=True):
+        private_file(pointer)
+        try:
+            stamp = json.loads(pointer.read_bytes())
+            if (stamp["complete"] is not True or stamp["inputs"] != inputs
+                    or not re.fullmatch("[0-9a-f]{32}", stamp["id"])):
+                return None
+            folder = index.parent / ("molecule-" + stamp["id"])
+            hashes = artifact_hashes(folder)
+            if hashes != stamp["artifacts"] or hashes["manifest.json"] != stamp["sha256"]:
+                return None
+            datetime.fromisoformat(stamp["created"])
+        except (OSError, KeyError, ValueError, TypeError):
+            return None
+        directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            verify_inputs(directory, snapshot["cache"], snapshot["flag_stats"])
+        finally:
+            os.close(directory)
+        if (fingerprint(index.lstat()) != snapshot["generation"] or policy(load_registry()) != active
+                or fingerprint(root.lstat())[:2] != snapshot["root_identity"]):
+            raise ValueError("Inputs changed during MOLECULE verification")
+        stamp.update(verified=datetime.now(timezone.utc).isoformat(), verification=uuid4().hex)
+        write_record(index.parent, pointer.name, stamp)
+        return stamp
+
+
+def publish_report(root, index, snapshot, stats, *, parent_fd=None, force=False):
     started = monotonic()
     state = index.parent
     uid = uuid4().hex
@@ -288,6 +351,13 @@ def publish_report(root, index, snapshot, stats, *, parent_fd=None):
     generation = snapshot["generation"]
     counts = {key: Counter() for key in ("status", "action", "source", "band", "transition")}
     active = policy(registry)
+    inputs = report_inputs(root, snapshot, active)
+    if not force and parent_fd is None and not stats["published"]:
+        stamp = reuse_report(root, index, snapshot, active, inputs)
+        if stamp:
+            stats.update(molecule="reused", created=stamp["created"], verified=stamp["verified"])
+            return f"MOLECULE report verified and reused: {stamp['id']}", monotonic() - started
+    invalidate(state)
     meta = dict(
         active,
         id=uid,
@@ -359,8 +429,7 @@ def publish_report(root, index, snapshot, stats, *, parent_fd=None):
             stream.flush()
             os.fsync(stream.fileno())
         write_record(folder, "stats.json", counts)
-        with (folder / "manifest.json").open("rb") as stream:
-            digest = file_digest(stream, "sha256").hexdigest()
+        hashes = artifact_hashes(folder)
         sync_directory(folder)
         # Normalization already owns the publication lock while validating its plan.
         guard = (
@@ -373,5 +442,11 @@ def publish_report(root, index, snapshot, stats, *, parent_fd=None):
                 raise ValueError("Generation changed during MOLECULE audit")
             os.rename(folder, target)
             os.fsync(parent)
-            write_record(state, "molecule-current.json", dict(id=uid, sha256=digest))
+            verified = datetime.now(timezone.utc).isoformat()
+            write_record(state, "molecule-current.json", dict(
+                id=uid, sha256=hashes["manifest.json"], artifacts=hashes,
+                complete=complete, inputs=inputs, created=meta["utc"],
+                verified=verified, verification=uuid4().hex,
+            ))
+            stats.update(molecule="generated" if complete else "incomplete", created=meta["utc"], verified=verified)
     return summary, monotonic() - started

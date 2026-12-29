@@ -1,7 +1,10 @@
 """One bounded, revision-owned RT4B batch for an explicitly selected profile."""
 
+from contextlib import contextmanager
 from hashlib import blake2b
 from math import isfinite
+import re
+from threading import Event, Lock
 
 import numpy as np
 from ncu_salsa_rt4.profile_uncertainty import (
@@ -42,6 +45,41 @@ SPARSE = ("peak_channel", "peak_count")
 META = ("status", "effective", "reason", "provenance", "fieller")
 
 
+class ProfileJobs:
+    """Only live batches of a single signed workspace revision."""
+
+    def __init__(self):
+        self.lock = Lock()
+        self.active = {}
+        self.retired = False
+
+    @contextmanager
+    def batch(self, job):
+        # Older clients omit the token. Revision retirement still cancels them.
+        key = job if job is not None else object()
+        stopped = Event()
+        with self.lock:
+            if self.retired or key in self.active:
+                raise ViewerError("stale_interval", "Reopen the profile and retry.", 409)
+            self.active[key] = stopped
+        try:
+            yield stopped
+        finally:
+            with self.lock:
+                del self.active[key]
+
+    def cancel(self, key):
+        with self.lock:
+            if key in self.active:
+                self.active[key].set()
+
+    def retire(self):
+        with self.lock:
+            self.retired = True
+            for stopped in self.active.values():
+                stopped.set()
+
+
 def request_options(args, count, width):
     keys = {
         "first",
@@ -64,7 +102,9 @@ def request_options(args, count, width):
             400,
         )
 
-    if set(args) != keys or any(len(args.getlist(key)) != 1 for key in args):
+    if "job" in args and not re.fullmatch("[0-9a-f]{32}", args["job"]):
+        invalid()
+    if set(args) - {"job"} != keys or any(len(args.getlist(key)) != 1 for key in args):
         invalid()
     try:
         pol, parameter, method = args["profile"], args["interval"], args["method"]
@@ -120,7 +160,12 @@ def intervals(
     lower,
     upper,
     model,
+    cancelled=None,
 ):
+    def checkpoint(*_):
+        if cancelled and cancelled():
+            raise ViewerError("interval_cancelled", "Profile calculation cancelled.", 409)
+
     rows, _ = physical_series(dataset, start, stop)
     ids = list(dataset.observation_ids[start:stop])
     output = dict(
@@ -145,6 +190,7 @@ def intervals(
     channels = []
     counts = []
     for i, s in enumerate(rows):
+        checkpoint()
         axis = s.velocity_table
         a, b = native_interval(axis, lower, upper)
         output["mjd"][i] = s.mjd
@@ -173,6 +219,7 @@ def intervals(
             draws=draws,
             level=level,
             noise_estimator=dataset.noise_estimator,
+            progress=checkpoint if cancelled else None,
         )
         target = (result.centroid, result.fwhm, result.peak)[
             PROFILE_FIELDS.index(parameter)
@@ -233,4 +280,5 @@ def intervals(
     # RT4B arrays are nonempty. The zero sentinel is outside one-based channel space.
     output["peak_channel"] = np.asarray(channels or [0], float)
     output["peak_count"] = np.asarray(counts or [0], float)
+    checkpoint()
     return output

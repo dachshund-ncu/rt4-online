@@ -8,7 +8,8 @@ import pytest
 
 from rt4_online import create_app
 from rt4_online.api import analysis
-from rt4_online.api.analysis import PROFILE_FIELDS, feature_diagnostics, physical_integration
+from rt4_online.api.analysis import PROFILE_FIELDS, physical_integration
+from ncu_salsa_rt4.profile import feature_diagnostics
 from rt4_online.api.services import SAMPLE_ARRAYS
 from rt4_online.datasets import Dataset
 from science_response import decode
@@ -117,13 +118,13 @@ def test_profile_export_shares_calculation(monkeypatch, fmt):
     with client.get(data["integration_url"], query_string=dict(**span, profile="V")) as response:
         packet = decode(response)["data"]
     calls = []
-    compute = analysis.feature_diagnostics
+    compute = analysis.profile_rows
 
     def counted(*args):
-        calls.append(1)
+        calls.append(len(args[0]))
         return compute(*args)
 
-    monkeypatch.setattr(analysis, "feature_diagnostics", counted)
+    monkeypatch.setattr(analysis, "profile_rows", counted)
     entries = [dict(span, source_type=op, polarization="V") for op in PROFILE_FIELDS]
 
     def export(items):
@@ -133,7 +134,7 @@ def test_profile_export_shares_calculation(monkeypatch, fmt):
             return response.data
 
     with ZipFile(BytesIO(export(entries + [dict(span, source_type="velocity_integral")]))) as archive:
-        assert len(calls) == 3 and len(set(archive.namelist())) == 4
+        assert calls == [3] and len(set(archive.namelist())) == 4
         for entry, name in zip(entries, archive.namelist()):
             op = entry["source_type"]
             assert op in name and "_V_" in name and "epochs_2_to_4" in name

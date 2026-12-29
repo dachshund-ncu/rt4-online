@@ -472,7 +472,7 @@ def main():
     except Unavailable as exc:
         if args.result:
             failed = getattr(exc.__cause__, "resource", None)
-            args.result.write_text(json.dumps(dict(resources={
+            args.result.write_text(json.dumps(dict(failure_reason=str(exc), resources={
                 label: "ERROR" if label == failed else "UNKNOWN" for label in resources()
             })))
         report(f"[ERROR] {exc}", logging.ERROR)

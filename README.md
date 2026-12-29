@@ -40,7 +40,7 @@ cd rt4-online
 uv sync --locked --python 3.13
 ```
 
-The lock pins [SALSA v0.8.0](https://github.com/dachshund-ncu/ncu-salsa-rt4/releases/tag/v0.8.0) at [5602293](https://github.com/dachshund-ncu/ncu-salsa-rt4/commit/5602293d5003c95421e975c8624b8edf26b9f7bd). The initial sync needs the dependencies or a populated cache. Reduced FITS viewing works offline. RAW reduction requires the [astronomy resources](docs/dachstud-pilot.md). The [S.T3 report](docs/salsa-0-3-0-integration.md) covers REST provenance, transition validation and compatibility checks. Individual observations can have different native grids. Operations sharing channels still require compatible grids.
+The lock pins [SALSA commit 0742263](https://github.com/dachshund-ncu/ncu-salsa-rt4/commit/0742263854321d80b856b63846e3906f513c0692) with the RT4-082 native profile API. The initial sync needs the dependencies or a populated cache. Reduced FITS viewing works offline. RAW reduction requires the [astronomy resources](docs/dachstud-pilot.md). The [S.T3 report](docs/salsa-0-3-0-integration.md) covers REST provenance, transition validation and compatibility checks. Individual observations can have different native grids. Operations sharing channels still require compatible grids.
 
 ## Start the integrated pilot
 
@@ -103,11 +103,24 @@ FWHM or peak velocity in **Manage traces…** and choose **Intervals…**. Choos
 the covariance model in Diagnostics. Request Fieller and local delta σ for
 the centroid or Gaussian perturbations of the observed row for any profile.
 Pick the nominal mass and, for simulations, draws and seed. **Calculate**
-runs one polarization in cancellable batches. Closing stops further batches.
+runs one polarization in cancellable batches. Closing the panel stops further
+batches and requests cancellation of the current one. The server checks
+between epochs and simulation blocks. A failed attempt can be retried.
+Only a fully completed calculation replaces the previous plot and CSV.
 A completed result stays with this trace until removal, replacement or a
 model change. Select **Export intervals CSV** inside this dialog to save
 the snapshot with its original observation IDs, MJD and diagnostics.
 Regular exports and period searches retain their original semantics.
+
+The viewer assigns a fresh 32-character lowercase hex `job` to each interval
+GET. Send DELETE to the same revision's `integrated-light-curve/<job>`
+with the session CSRF header to stop an active batch. The operation is
+idempotent and uses no science slot. Closing or replacing a revision also
+retires all its jobs. The viewer's Waitress launcher allows one request of
+lookahead to detect direct disconnects. Proxies may keep the upstream socket
+open. Explicit cancellation needs a free HTTP thread and can race request
+startup. Older clients without a token retain bounded batches. With a finite
+`SCIENCE_CONCURRENCY` callers can receive HTTP 503 until a slot is released.
 
 For Monte Carlo FWHM, the bar is hidden when the measured width falls
 outside the ordered interval beyond floating-point roundoff. The measured

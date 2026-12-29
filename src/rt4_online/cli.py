@@ -183,7 +183,9 @@ def launch(*, interval=0):
     try:
         events.info("Starting Waitress host=%s port=%d threads=%d", args.host, args.port, threads)
         with timer:
-            serve(app=app, host=args.host, port=args.port, max_request_body_size=max_body_size, threads=threads)
+            # Keep reading while a request runs so Waitress can observe a disconnected client.
+            serve(app=app, host=args.host, port=args.port, max_request_body_size=max_body_size,
+                  threads=threads, channel_request_lookahead=1)
     finally:
         events.info("Stopping Waitress")
         if args.integrated:
