@@ -1,9 +1,14 @@
 # Changelog
 
+## RT4-069 (unreleased)
+
+- Online uses [SALSA 0.8.0](https://github.com/dachshund-ncu/ncu-salsa-rt4/releases/tag/v0.8.0) for optional centroid, FWHM and peak velocity intervals on native profiles. Existing measurements and time-series weights are unchanged.
+- Light Curve retains measured widths and flags Monte Carlo intervals that exclude them. Hover and CSV keep the endpoints and status even when the bar is hidden.
+
 ## RT4-073 (unreleased)
 
 - SSDDR derives continuum defaults from the actual scan or stack and selected mode. Review shows effective support, origin and extrapolation. Explicit refitting can regenerate defaults. Automatic jobs report rejected support and preserve model masks.
-- G111.25 on 2017-03-18 is the PI-confirmed frequency-switch reference. Forced ON/OFF remains a computational stress test. Both clients use [SALSA 0.7.1](https://github.com/dachshund-ncu/ncu-salsa-rt4/releases/tag/v0.7.1).
+- G111.25 on 2017-03-18 is the PI-confirmed frequency-switch reference. Forced ON/OFF remains a computational stress test. The baseline corrections were introduced in [SALSA 0.7.1](https://github.com/dachshund-ncu/ncu-salsa-rt4/releases/tag/v0.7.1).
 
 ## RT4-068 (unreleased)
 
