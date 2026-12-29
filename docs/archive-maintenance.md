@@ -163,6 +163,22 @@ If a running pilot reports `RELOAD_REQUIRED`, save active sessions and results, 
 
 #### Job results and resource health
 
+Both A/B commands read `configs/maintenance.toml` on each invocation. The
+prediction age limit is the smaller of `prediction_days` (default 30) and
+Astropy's maximum age if set. The allowed lag for IERS B is
+`polar_lag_days` (default 90). The direct command prints the effective
+monitoring limits after the cache diagnostics. A successful download can
+still report `STALE_PREDICTIONS` or `POLAR_COVERAGE`.
+
+Direct `update-astronomy` works without a maintenance file, timer or backup
+configuration. With a file present it validates the options before any
+transfer. Setting `astronomy_update_enabled = false` disables the maintenance
+entry point only. Explicit manual updates still use the configured [alert
+adapter](#alarms) on warnings or errors. A delivery failure returns a nonzero
+exit code and preserves any verified update. Check `notification` in the
+private `maintenance/update-astronomy.json` record. Reading status sends
+no alert.
+
 Both A/B commands write the same update record under the job and pilot locks.
 Read `iers_update` in `maintenance status --json` for the latest attempt
 (`started`, `finished`), its outcome, `changed` and the last verified

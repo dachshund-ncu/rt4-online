@@ -250,14 +250,27 @@ def error_code(exc):
 
 def manual_update(root, state):
     """Use the same A/B record even without a maintenance configuration or timer."""
-    cfg = dict(DEFAULTS, root=root, state=state, folder=pilot.state_directory(state / "maintenance", root))
+    # Bypass only the job switch. Read the same limits and notification policy
+    # without resolving backup storage or changing the pilot's selected paths.
+    try:
+        cfg = options()
+    except (Failure, TypeError) as exc:
+        raise ValueError(f"Invalid configs/maintenance.toml ({error_code(exc)}).") from exc
+    cfg.update(root=root, state=state, folder=pilot.state_directory(state / "maintenance", root))
     result = run(cfg, "update-astronomy", manual=True)
+    if "limit_days" in result:
+        print(f"IERS monitoring uses a {result['limit_days']}-day prediction limit "
+              f"and a {cfg['polar_lag_days']}-day polar motion lag limit.", flush=True)
+    for warning in result["warnings"]:
+        print(f"[WARN] {warning}", flush=True)
     if result.get("action"):
         print(result["action"], flush=True)
     if result["errors"]:
         if result["error"] == "BUSY":
             raise ValueError("Pilot busy. Check status before retrying.")
         raise ValueError(f"IERS update failed ({result['error']}). Check refresh.log and maintenance status.")
+    if result.get("notification") == "FAILED":
+        raise ValueError("IERS update verified but notification delivery failed. Check the alert adapter.")
 
 
 def run(cfg, job, selected=None, *, manual=False):

@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -171,6 +172,112 @@ def test_manual_without_maintenance(case, capsys):
     assert not jobs.read(cfg, "update-astronomy") and not jobs.read(cfg, "check-astronomy")
     assert jobs.run(cfg, "status")["jobs"]["update-astronomy"] == "DISABLED"
     assert case.requests == [case.leaps]
+
+
+def maintenance_file(text):
+    config = maintenance_config.CONFIG
+    config.parent.mkdir(exist_ok=True)
+    config.write_text(text)
+    config.chmod(0o600)
+
+
+@pytest.mark.parametrize("limits,expected_limit,warnings", [
+    ("prediction_days = 1\npolar_lag_days = 5", 1, ["STALE_PREDICTIONS", "POLAR_COVERAGE"]),
+    ("prediction_days = 1", 1, ["STALE_PREDICTIONS"]),
+    ("polar_lag_days = 5", 15, ["POLAR_COVERAGE"]),
+    ("prediction_days = 3\npolar_lag_days = 31", 3, []),
+    ("", 15, []),
+])
+def test_manual_update_keeps_configured_iers_warnings(case, capsys, limits, expected_limit, warnings):
+    case.root.mkdir()
+    maintenance_file("astronomy_update_enabled = true\nmin_free_bytes = 1\n" + limits)
+    case.active.write_text(case.remote)
+    cfg = jobs.settings()
+    job = "update-astronomy"
+    scheduled = jobs.run(cfg, job)
+    assert scheduled["age_days"] == 3 and scheduled["limit_days"] == expected_limit
+    assert scheduled["warnings"] == warnings
+    capsys.readouterr()
+    pilot.run(job)
+    output = capsys.readouterr().out
+    assert f"{expected_limit}-day prediction limit" in output
+    assert f"{cfg['polar_lag_days']}-day polar motion lag limit" in output
+    assert all(f"[WARN] {code}" in output for code in warnings)
+    manual = jobs.read(cfg, job)
+    assert manual["source"] == "manual" and manual["unchanged"]
+    assert manual["limit_days"] == scheduled["limit_days"]
+    assert manual["warnings"] == scheduled["warnings"]
+    assert manual["resources"] == scheduled["resources"]
+    assert manual.get("notification") == ("JOURNAL_ONLY" if warnings else None)
+    status = jobs.run(cfg, "status")
+    assert not status["errors"] and status["warnings"] == warnings
+    assert case.requests == case.pair * 2
+
+
+def test_direct_iers_update_without_maintenance_file(case):
+    pilot.run("update-astronomy")
+    cfg = jobs.settings()
+    result = jobs.read(cfg, "update-astronomy")
+    assert result["source"] == "manual" and result["limit_days"] == 15
+    assert result["warnings"] == ["LEAPS_EXPIRED"] and result["notification"] == "JOURNAL_ONLY"
+    assert not maintenance_config.CONFIG.exists() and not jobs.uses_storage(cfg)
+    assert case.requests == case.pair
+
+
+def test_manual_iers_notification_with_scheduled_update_disabled(case, tmp_path, monkeypatch):
+    case.root.mkdir()
+    case.active.write_text(case.remote)
+    hook = tmp_path / "notify"
+    hook.write_text("#!/bin/sh\ncat >> alerts\necho >> alerts\n")
+    hook.chmod(0o700)
+    child = subprocess.run
+
+    def dispatch(command, **kwargs):
+        if command == [str(hook)]:
+            return case.run(command, **kwargs)
+        return child(command, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", dispatch)
+    maintenance_file(f'astronomy_update_enabled = false\nmin_free_bytes = 1\nprediction_days = 1\n'
+                     f'notify = "{hook}"\nrecipient = "local-sink"\n')
+    cfg = jobs.settings()
+    job = "update-astronomy"
+    assert jobs.run(cfg, job)["status"] == "DISABLED"
+    assert not case.requests and not Path("alerts").exists()
+    pilot.run(job)
+    result = jobs.read(cfg, job)
+    assert result["status"] == "WARNING" and result["notification"] == "SENT"
+    status = jobs.run(cfg, "status")
+    assert not status["errors"] and status["jobs"][job] == "DISABLED"
+    assert status["iers_update"]["source"] == "manual"
+    assert status["warnings"] == ["STALE_PREDICTIONS"]
+    maintenance_file(f'notify = "{hook}"\nrecipient = "local-sink"\n')
+    pilot.run(job)
+    clean = jobs.read(cfg, job)
+    assert clean["status"] == "UNCHANGED" and "notification" not in clean
+    alert, = map(json.loads, Path("alerts").read_text().splitlines())
+    assert alert["recipient"] == "local-sink" and alert["job"] == job
+    assert alert["warnings"] == status["warnings"] and case.requests == case.pair * 2
+    maintenance_file(f'polar_lag_days = 5\nnotify = "{hook}"\nrecipient = "local-sink"\n')
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    Clock.tick += 1
+    with pytest.raises(ValueError, match="notification"):
+        pilot.run(job)
+    failed = jobs.read(cfg, job)
+    assert failed["notification"] == "FAILED" and failed["success"] > clean["success"]
+    assert failed["status"] == "WARNING" and failed["errors"] == 0
+    assert failed["warnings"] == ["POLAR_COVERAGE"] and case.requests == case.pair * 3
+
+
+def test_invalid_iers_limits_do_not_silently_replace_last_result(case):
+    cfg = jobs.settings()
+    job = "update-astronomy"
+    prior = dict(status="WARNING", warnings=["STALE_PREDICTIONS"])
+    jobs.save(cfg, job, prior)
+    maintenance_file("prediction_days = 0")
+    with pytest.raises(ValueError, match="INVALID_LIMIT"):
+        pilot.run(job)
+    assert not case.requests and jobs.read(cfg, job) == prior
 
 
 def test_manual_success_repairs_scheduled_failure(case, monkeypatch):
