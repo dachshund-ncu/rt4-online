@@ -20,11 +20,10 @@ from ncu_salsa_rt4.calibration import CalibrationBand, table_calibration
 
 
 TABLE_LIMIT = 64 * 1024
-DESKTOP_BANDS = {"CALTAB_M": (5.9, 7.0), "CALTAB_X": (8.0, 14.0)}
+DESKTOP_BANDS = {"CALTAB_M": (5.9, 7.0)}
 TABLE_HOST = "box.pionier.net.pl"
 DESKTOP_SHARES = {
     "CALTAB_M": ("1c0e1b6693824e55b4d7", "32f583cc01724a859bbc"),
-    "CALTAB_X": ("e496a685c022464a8eb2", "62c8d2e0bbbd4290a39e"),
 }
 REMOTE_TABLE_LIMIT = 2 * 1024 * 1024
 CACHE_FILE_LIMIT = 8 * ((REMOTE_TABLE_LIMIT + 2) // 3) + 1024
@@ -36,6 +35,18 @@ LOGGER = logging.getLogger(__name__)
 
 class CalibrationDownloadError(ValueError):
     """A transfer could not obtain a complete table from the configured source."""
+
+
+X_RETIRED = "CALTAB_X is retired. Reduce in K or enter a manual Jy/K coefficient for each polarization."
+
+
+def is_x_band(rest_mhz):
+    return rest_mhz is not None and 8000 < rest_mhz < 14000
+
+
+def require_band(band):
+    if band not in DESKTOP_BANDS:
+        raise ValueError(X_RETIRED if band == "CALTAB_X" else "Unknown calibration band.")
 
 
 def band_for(rest_mhz):
@@ -81,6 +92,7 @@ class TableFiles:
     rhc: bytes
 
     def as_band(self):
+        require_band(self.band)
         digest = sha256(self.lhc).hexdigest() + sha256(self.rhc).hexdigest()
         return CalibrationBand(self.band, DESKTOP_BANDS[self.band], lhc=self.lhc, rhc=self.rhc,
                                generation=sha256(digest.encode("ascii")).hexdigest())
@@ -97,6 +109,7 @@ class CachedPair:
 
 
 def download_pair(band):
+    require_band(band)
     contents = []
     for pol, share in zip(("LHC", "RHC"), DESKTOP_SHARES[band], strict=True):
         try:
@@ -122,6 +135,7 @@ class CalibrationCache:
         return self.directory / f"{band}.json"
 
     def _load(self, band):
+        require_band(band)
         try:
             with self._path(band).open("rb") as stream:
                 raw = stream.read(CACHE_FILE_LIMIT + 1)
@@ -163,8 +177,8 @@ class CalibrationCache:
 
     def available(self, band):
         # A complete pair is published at once. Readers need no download lock.
-        pair = self.entries.get(band)
-        return pair.tables if pair else None
+        pair = self.entries.get(band) if band in DESKTOP_BANDS else None
+        return pair.tables if pair and pair.tables.band == band else None
 
     def _due_at(self, band, now):
         if band in self.retry_after:
@@ -173,6 +187,7 @@ class CalibrationCache:
         return pair.downloaded_at + CACHE_SECONDS if pair and pair.downloaded_at <= now else 0
 
     def acquire(self, band, *, refresh=False):
+        require_band(band)
         with self.lock:
             cached = self.available(band)
             now = time()

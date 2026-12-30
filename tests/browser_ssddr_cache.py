@@ -28,7 +28,6 @@ cli.main()
 """
 
 M_SHARES = ["1c0e1b6693824e55b4d7", "32f583cc01724a859bbc"]
-X_SHARES = ["e496a685c022464a8eb2", "62c8d2e0bbbd4290a39e"]
 
 
 def exercise_cache_workspace(browser, online, online_url, port, root, archive, second, invalid, screenshots):
@@ -57,11 +56,13 @@ def exercise_cache_workspace(browser, online, online_url, port, root, archive, s
 
     with server("cold-cache"):
         wait_for(ready, "SSDDR Online did not start", timeout=45)
-        wait_for(lambda: mband.is_file() and xband.is_file(), "startup did not cache both live pairs", timeout=75)
-        assert attempts.read_text().splitlines() == M_SHARES + X_SHARES
+        wait_for(mband.is_file, "startup did not cache the M pair", timeout=75)
+        assert attempts.read_text().splitlines() == M_SHARES
+        assert not xband.exists()
         original_m = mband.read_bytes()
-        original_x = xband.read_bytes()
-    print("PASS ordinary launcher populated both calibration bands before any browser session")
+    original_x = json.dumps(dict(json.loads(original_m), band="CALTAB_X")).encode()
+    xband.write_bytes(original_x)
+    print("PASS startup fetched M only. Seeded retired X for the offline restart.")
 
     with server("fresh-restart", fail=True):
         wait_for(ready, "SSDDR Online did not restart", timeout=45)

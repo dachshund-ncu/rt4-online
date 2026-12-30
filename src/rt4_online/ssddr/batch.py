@@ -12,7 +12,7 @@ from time import monotonic
 
 from .archive import MAX_FITS_BYTES, MAX_REVIEW_BYTES
 from .automation import Settings
-from .calibration_tables import DESKTOP_BANDS, band_for
+from .calibration_tables import DESKTOP_BANDS, X_RETIRED, band_for
 from .rest import check_preparation, requested_policy, saved_policy
 from .segmentation import MANIFEST_SHA256, VERSION
 from .worker_process import clone_snapshot, worker_failure
@@ -153,10 +153,12 @@ class Batch:
         policy = self.settings.calibration
         result.automatic_calibration = enabled if policy in ("inherit", "retain") else policy != "none"
         if previous:
-            result.tables.update(previous.tables)
+            result.tables.update((k, v) for k, v in previous.tables.items() if k in DESKTOP_BANDS and v.band == k)
             if policy == "retain":
                 for pol in POLARIZATIONS:
                     row = previous.polarizations[pol]
+                    if row.retired_calibration:
+                        raise ReviewError(X_RETIRED)
                     result.polarizations[pol].set_calibration(row.factor, row.table, row.calibration_warning,
                                                                row.table_details)
         if result.automatic_calibration:

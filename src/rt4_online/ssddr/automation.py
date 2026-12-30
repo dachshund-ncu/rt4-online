@@ -17,6 +17,7 @@ from ncu_salsa_rt4.tsys import legacy_pair_reason, rejection_reason
 from .archive import write_product
 from .segmentation import CLASS_IDS, load_factory, translate_probabilities
 from .rest import verify_binding
+from .calibration_tables import X_RETIRED, is_x_band
 from .workspace import Fit, POLARIZATIONS, PairDecision, ReviewError, apply_table
 
 
@@ -185,13 +186,16 @@ def finish(stack, row, model, settings, checkpoint, timings):
 
 def calibrate(workspace, row, pol, final, policy):
     if policy == "retain":
+        if row.retired_calibration:
+            raise ReviewError(X_RETIRED)
         if row.factor is None:
             raise ReviewError(f"{pol} has no saved coefficient to retain.")
         if row.table is None:
             return manual_calibration(row.factor)
         return row.table.evaluate(rest_mhz=final.bbc.rest_mhz, observation_mjd=final.observation.observation_mjd,
                                   polarization=pol)
-    if not workspace.automatic_calibration:
+    if not workspace.automatic_calibration or (policy == "inherit" and is_x_band(workspace.frequency(pol))):
+        row.set_calibration(None)
         return no_calibration()
     try:
         return apply_table(workspace, row, pol, required=True, use_nearest=policy == "endpoint")

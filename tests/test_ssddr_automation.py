@@ -500,3 +500,77 @@ def _check_hard_rejections(archive, folder, model, calls):
     good = Polarization(2)
     automation.reduce_scans(prepared, good, "LHC", model, settings, lambda: None, dict(scan=0.))
     assert calls == [5, 15] and good.order == list(range(15))
+
+
+def test_x_automatic_batch_ignores_old_tables_and_rejects_retained_table_factors():
+    meta = dict(META, bbcs=[dict(info, rest_mhz=12178.595) for info in META["bbcs"]])
+    x = TableFiles("CALTAB_X", b"8118 2\n", b"8118 3\n")
+    m = TableFiles("CALTAB_M", b"8118 2\n8120 4\n", b"8118 5\n8120 7\n")
+    previous = Workspace.create(meta, (1, 2))
+    previous.tables[x.band] = x
+    previous.pol("LHC").set_calibration(2, x)
+    batch = Batch("owner", "id", [], 0, automation.Settings(calibration="inherit"), (1, 2), {m.band: m, x.band: x})
+    for metadata, old, expected in ((META, None, 3), (meta, previous, None), (META, None, 3)):
+        candidate = batch.workspace(metadata, old, True)
+        row = candidate.pol("LHC")
+        result = automation.calibrate(candidate, row, "LHC", None, "inherit")
+        assert result.factor == expected and row.factor == expected
+        assert x.band not in candidate.tables
+    for policy in ("table", "endpoint"):
+        with pytest.raises(ReviewError, match="CALTAB_X"):
+            automation.calibrate(previous, previous.pol("LHC"), "LHC", None, policy)
+    retain = Batch("owner", "id", [], 0, automation.Settings(calibration="retain"), (1, 2), {})
+    with pytest.raises(ReviewError, match="CALTAB_X"):
+        retain.workspace(meta, previous, True)
+    previous.pol("LHC").set_calibration(2.5)
+    candidate = retain.workspace(meta, previous, True)
+    assert automation.calibrate(candidate, candidate.pol("LHC"), "LHC", None, "retain").factor == 2.5
+
+
+def test_x_fits_batch_then_manual_review(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from astropy.io import fits
+    from ncu_salsa_rt4 import programmatic
+    from ncu_salsa_rt4.transitions import load_transition_registry
+    from rt4_online.ssddr import review
+
+    scan = SimpleNamespace(sourcename="syntheticX", isotime="2023-02-25T00:00:00", mjd=60000., NNch=128,
+                           rest=[12178.595] * 4, bw=[4.] * 4, vlsr=[0.] * 4, tsys=[21000.] * 4,
+                           AZ=0., EL=42., rah=1, ram=2, ras=3, decd=4, decm=5, decs=6)
+    pairs = [SimpleNamespace(mjd=60000., pols=np.cos(np.arange(512.).reshape(4, 128) + i)) for i in range(2)]
+    prepared = programmatic.prepare_observation(SimpleNamespace(scans=[scan] * 4, mergedScans=pairs,
+                                                               mjd=60000., isOnOff=False),
+                                               registry=load_transition_registry())
+    metadata = dict(META, mjd=60000., channels=128, observing_mode="frequency-switch",
+                    bbcs=[dict(info, rest_mhz=12178.595) for info in META["bbcs"]])
+    settings = automation.Settings(scan_order=1, final_order=1)
+    batch = Batch("owner", "id", [], 0, settings, (1, 2), {})
+    state = batch.workspace(metadata, None, True)
+    monkeypatch.setattr(automation, "_infer", lambda model, samples, *_: np.zeros(samples.shape, dtype=np.uint8))
+    auto, _ = automation.reduce_automatic(prepared, state, settings, lambda: None, lambda _: None)
+    automatic = tmp_path / "automatic.fits"
+    automation.write_product(auto, automatic, "test")
+    cache = {pol: review.PolarizationCache() for pol in ("LHC", "RHC")}
+
+    def export(name):
+        folder = tmp_path / name
+        folder.mkdir()
+        review.worker_output(folder, prepared, state, cache, "export", "LHC", None, "test")
+        return folder / "reduced.fits"
+
+    kelvin = export("reopened")
+    for pol, factor in (("LHC", 2.), ("RHC", 3.)):
+        transition(state, dict(action="calibrate", pol=pol, factor=factor))
+        transition(state, dict(action="confirm", pol=pol))
+    jy = export("manual")
+    with fits.open(automatic) as first, fits.open(kelvin) as raw, fits.open(jy) as scaled:
+        for i, factor in enumerate((2., 3.), start=1):
+            column = f"Pol {i}"
+            assert first[1].header[f"TUNIT{i}"] == raw[1].header[f"TUNIT{i}"] == "K"
+            assert first[1].header[f"CALMETH{i}"] == raw[1].header[f"CALMETH{i}"] == "NONE"
+            assert scaled[1].header[f"TUNIT{i}"] == "Jy"
+            assert scaled[1].header[f"CALMETH{i}"] == "MANUAL"
+            values = raw[1].data[column]
+            assert np.any(values)
+            np.testing.assert_allclose(first[1].data[column], values, rtol=2e-7, atol=1e-12)
+            np.testing.assert_allclose(scaled[1].data[column], values * factor, rtol=2e-7)

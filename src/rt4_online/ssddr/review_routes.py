@@ -26,7 +26,7 @@ from .batch import Batch
 from .rest import check_preparation, requested_policy, saved_policy
 from .segmentation import VERSION
 from .calibration_tables import (CalibrationCache, CalibrationDownloadError, DESKTOP_BANDS, DESKTOP_SHARES,
-                                 TABLE_LIMIT, TableFiles, band_for, table_url)
+                                 TABLE_LIMIT, X_RETIRED, TableFiles, band_for, is_x_band, table_url)
 from .worker_process import BASELINE_REJECTED, clone_snapshot, worker_failure
 from .workspace import ReviewError, Workspace, rest_frequency, transition
 from .workspace_storage import MAX_FIRST_VIEW_BYTES, Reviews, Start
@@ -506,6 +506,8 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
         request.max_form_parts = 4
         band = request.form.get("band")
         revision = request.form.get("revision", type=int)
+        if band == "CALTAB_X":
+            return failure(X_RETIRED, 422, kind="calibration_coverage")
         if band not in DESKTOP_BANDS or set(request.files) != {"lhc", "rhc"}:
             return failure("Choose a Desktop band and both calibration tables.", 400)
         if any(len(request.files.getlist(name)) != 1 for name in ("lhc", "rhc")):
@@ -524,6 +526,8 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
             if entry.workspace is None:
                 return failure("Open this observation before loading calibration tables.", 409)
             candidate = deepcopy(entry.workspace)
+            if all(is_x_band(info["rest_mhz"]) for info in candidate.metadata["bbcs"]):
+                return failure(X_RETIRED, 422, kind="calibration_coverage")
             candidate.tables[band] = imported
             reviews.commit(entry, candidate)
             return jsonify(state=entry.payload())
@@ -544,6 +548,8 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
                 frequency = rest_frequency(entry.workspace, pol)
                 if frequency is None:
                     raise ReviewError(f"Select the {pol} BBC before retrieving calibration tables.")
+                if is_x_band(frequency):
+                    return failure(X_RETIRED, 422, kind="calibration_coverage")
                 band = band_for(frequency)
                 if band is None:
                     return failure(f"No Desktop calibration table applies to {pol} at {frequency / 1000:g} GHz.",
@@ -594,7 +600,7 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
                     if action == "summary" and workspace.automatic_calibration and workspace.pol(pol).factor is None:
                         frequency = rest_frequency(workspace, pol)
                         band = band_for(frequency) if frequency is not None else None
-                        if band not in workspace.tables and (tables := calibration_cache.available(band)) is not None:
+                        if band and band not in workspace.tables and (tables := calibration_cache.available(band)) is not None:
                             workspace.tables[band] = tables
                     view, index = transition(workspace, body)
                     if action == "reject" and parts == ["stack"]:

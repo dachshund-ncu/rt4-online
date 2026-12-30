@@ -198,7 +198,7 @@ def setup(args):
         (astronomy / snapshot.stem).write_bytes(content)
     cache_records = {}
     downloaded_at = time.time()
-    for band in ("CALTAB_M", "CALTAB_X"):
+    for band in ("CALTAB_M",):
         cache_records[band] = {"version": 1, "band": band, "downloaded_at": downloaded_at}
         for side, file_side in (("lhc", "L1"), ("rhc", "R1")):
             name = f"calibration/{band}-CALTAB_{file_side}.txt.gz"

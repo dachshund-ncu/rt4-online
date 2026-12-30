@@ -14,6 +14,7 @@ from ncu_salsa_rt4.reduced_product import ProductPolarization, ReducedProduct, S
 
 from .archive import MAX_REVIEW_BYTES, prepare_archive, write_product
 from .rest import DEFAULT_POLICY, bbc_details, binding, verify_binding
+from .calibration_tables import X_RETIRED
 from .workspace import Fit, POLARIZATIONS, PairDecision, ReviewError
 
 
@@ -200,6 +201,8 @@ class PolarizationCache:
 
     def product_row(self, prepared, row, pol):
         corrected = self.final_view(prepared, row)[0]
+        if row.retired_calibration:
+            raise ReviewError(X_RETIRED)
         key = (*self.final[0], row.factor, row.table)
         if self.product is None or self.product[0] != key:
             bbc = prepared.bbc(row.bbc)

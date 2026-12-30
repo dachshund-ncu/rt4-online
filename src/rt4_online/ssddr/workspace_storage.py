@@ -14,6 +14,7 @@ from threading import RLock, Timer
 from time import monotonic
 
 from .archive import MAX_ARCHIVE_BYTES, MAX_FITS_BYTES, MAX_REVIEW_BYTES
+from .calibration_tables import is_x_band
 from .workspace import ReviewError, Workspace, transition
 
 
@@ -92,6 +93,7 @@ class Review:
             rest=meta.get("rest"), source=meta.get("source"), utc=meta.get("utc"), mjd=meta.get("mjd"),
             bbcs=meta.get("bbcs", []), pair_count=len(meta.get("pairs", ())),
             selected_bbc={name: row.bbc for name, row in workspace.polarizations.items()},
+            retired_tables={name: is_x_band(workspace.frequency(name)) for name in workspace.polarizations},
             calibration_warnings={name: row.calibration_warning for name, row in workspace.polarizations.items()
                                   if row.calibration_warning is not None},
             stage=workspace.stage, summary=workspace.stage != "Export" and workspace.pol(workspace.stage).summary,

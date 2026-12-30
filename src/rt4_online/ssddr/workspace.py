@@ -5,7 +5,7 @@ from math import isfinite
 
 from ncu_salsa_rt4.tsys import TsysReading, maximum_override, rejection_reason
 
-from .calibration_tables import DESKTOP_BANDS, TableFiles, band_for
+from .calibration_tables import DESKTOP_BANDS, X_RETIRED, TableFiles, band_for, is_x_band
 
 
 POLARIZATIONS = ("LHC", "RHC")
@@ -51,6 +51,12 @@ class Polarization:
     proposals: dict | None = None
     table_details: dict | None = None
     max_tsys_k: float = 0
+
+    @property
+    def retired_calibration(self):
+        identity = (self.table_details or {}).get("identity") or ""
+        return ((self.table is not None and self.table.band == "CALTAB_X")
+                or identity.split("/", 1)[0] == "CALTAB_X")
 
     def invalidate_stack(self):
         # Final edits depend on the stack. The manual factor belongs to this BBC.
@@ -113,8 +119,15 @@ class Workspace:
             return "LHC and RHC spectral grids differ. Their samples can only be combined by channel index."
         return None
 
+    def frequency(self, pol):
+        slot = self.polarizations[pol].bbc
+        return next((item["rest_mhz"] for item in self.metadata["bbcs"] if item["slot"] == slot), None)
+
     def calibration_block(self, pol):
-        if self.automatic_calibration and self.polarizations[pol].factor is None:
+        row = self.polarizations[pol]
+        if row.retired_calibration:
+            return X_RETIRED
+        if self.automatic_calibration and row.factor is None and not is_x_band(self.frequency(pol)):
             return f"{pol} needs a calibration table or manual Jy/K coefficient. To work in K, turn calibration off."
         return None
 
@@ -188,6 +201,7 @@ class Workspace:
                 confirmed=row.confirmed, factor=row.factor, scan_fit=fit_data(row.scan_fit),
                 calibration_block=self.calibration_block(pol) if row.summary else None,
                 calibration_band=band_for(frequencies[row.bbc]) if row.bbc is not None else None,
+                table_retired=is_x_band(frequencies.get(row.bbc)),
                 table=row.table.band if row.table else None, table_details=row.table_details,
                 final=[{"kind": "fit", **fit_data(step)} if isinstance(step, Fit)
                        else dict(kind="edit", bounds=step) for step in row.final],
@@ -198,7 +212,7 @@ class Workspace:
         return dict(**public, polarizations=polarizations, stage=self.stage,
                     rhc_unlocked=self.rhc_unlocked, export_block=self.export_block, grid_warning=self.grid_warning,
                     index_pairing=self.index_pairing == self.selected_bbcs,
-                    available_tables={name: DESKTOP_BANDS[name] for name in self.tables},
+                    available_tables={name: DESKTOP_BANDS[name] for name in self.tables if name in DESKTOP_BANDS},
                     automatic_calibration=self.automatic_calibration)
 
 
@@ -286,12 +300,16 @@ def update_pair(workspace, row, command):
 
 
 def rest_frequency(workspace, pol):
-    slot = workspace.pol(pol).bbc
-    return next((item["rest_mhz"] for item in workspace.metadata["bbcs"] if item["slot"] == slot), None)
+    workspace.pol(pol)  # Check stage access before looking up the selected slot.
+    return workspace.frequency(pol)
 
 
 def apply_table(workspace, row, pol, *, required, use_nearest=True):
     rest_mhz = rest_frequency(workspace, pol)
+    if is_x_band(rest_mhz):
+        if required:
+            raise ReviewError(X_RETIRED)
+        return
     table = workspace.tables.get(band_for(rest_mhz))
     if table is None:
         if required:
@@ -391,6 +409,8 @@ def transition(workspace, command):
     if action == "summary":
         if not row.order:
             raise ReviewError("Accept at least one fitted pair before opening the summary.")
+        if row.retired_calibration:
+            row.set_calibration(None)
         if workspace.automatic_calibration and row.factor is None:
             apply_table(workspace, row, pol, required=False)
         row.summary = True

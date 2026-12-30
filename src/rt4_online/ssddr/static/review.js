@@ -226,8 +226,9 @@ function paintEntryActions() {
     $('disable-tables').checked = item ? !(item.automatic_calibration || item.calibrated) : !defaultCalibration;
     $('reset-reduction').disabled = busy || !item || submittingStarts.has(item.id) || !(item.prepared || item.job || reducing(item));
     $('menu-properties').disabled = !item?.prepared;
-    $('menu-tables').disabled = busy || !item?.prepared;
-    $('menu-fetch-tables').disabled = busy || !item?.prepared;
+    const currentPol = workspaceVisible ? (item?.stage === 'Export' ? 'LHC' : item?.stage) : pol;
+    const tablesDisabled = busy || !item?.prepared || item.retired_tables?.[currentPol];
+    $('menu-tables').disabled = $('menu-fetch-tables').disabled = Boolean(tablesDisabled);
     $('download').disabled = $('menu-export').disabled = busy || !item?.completed;
 }
 
@@ -422,13 +423,15 @@ function paintControls() {
     $('restore-scan').disabled = busy || !decision().edits.length;
     $('restore-final').disabled = busy || !settings.final.length;
     $('kelvin').disabled = busy || settings.factor === null;
-    $('use-tables').disabled = busy || !bbc;
+    $('use-tables').disabled = busy || !bbc || settings.table_retired;
     $('use-tables').querySelector('span:last-child').textContent = tableAvailable() ? 'Use calibrations' : 'Get calibration tables';
     $('manual-factor').disabled = busy;
     $('factor').disabled = busy;
     $('calibration-form').querySelector('button[type="submit"]').disabled = busy;
-    $('calibration-status').hidden = !settings.calibration_block;
-    $('calibration-status').textContent = settings.calibration_block || '';
+    const note = settings.table_retired && settings.factor === null
+        ? 'X-band table withdrawn. The spectrum stays in K unless you enter a manual Jy/K coefficient.' : '';
+    $('calibration-status').hidden = !(settings.calibration_block || note);
+    $('calibration-status').textContent = settings.calibration_block || note;
     paintConfirm();
     $('confirm').querySelector('span:last-child').textContent = pol === 'RHC' ? 'Finish reduction' : 'Finish polarization';
     $('stack-order').textContent = settings.order.map(id => state.pairs.find(item => item.id === id).number).join(' → ') || 'No accepted pairs';
@@ -1520,12 +1523,6 @@ $('disable-tables').addEventListener('change', async event => {
     }
 });
 $('menu-tables').addEventListener('click', () => {
-    const item = activeEntry();
-    const name = workspaceVisible ? (item.stage === 'Export' ? 'LHC' : item.stage) : pol;
-    const bbc = item.bbcs.find(bbc => bbc.slot === item.selected_bbc[name]);
-    const frequency = bbc?.rest_mhz / 1000;
-    if (frequency > 5.9 && frequency < 7) $('tables-form').elements.band.value = 'CALTAB_M';
-    else if (frequency > 8 && frequency < 14) $('tables-form').elements.band.value = 'CALTAB_X';
     $('tables-error').textContent = '';
     $('tables-dialog').showModal();
 });

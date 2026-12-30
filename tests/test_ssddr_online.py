@@ -830,3 +830,64 @@ def test_upload_nonfinite_tsys_is_scoped_to_one_pair_and_slot(tmp_path):
             assert hdus["RT4TUNE"].data["SCAN"].tolist() == [3, 4, 1, 2, 3, 4]
     finally:
         app.extensions["ssddr_storage"].cleanup()
+
+
+def test_retired_x_cache_is_ignored_and_m_still_refreshes(tmp_path, monkeypatch):
+    module = calibration_tables
+    downloaded = []
+    def fetch(share):
+        downloaded.append(share)
+        return b"8118 2\n8120 4\n"
+    monkeypatch.setattr(module, "fetch_table", fetch)
+    cache = module.CalibrationCache(tmp_path)
+    assert module.band_for(12178.595) is None
+    assert module.band_for(6668.518) == "CALTAB_M"
+    cache.acquire("CALTAB_M")
+    m = tmp_path / "CALTAB_M.json"
+    old = tmp_path / "CALTAB_X.json"
+    old.write_text(json.dumps(dict(json.loads(m.read_bytes()), band="CALTAB_X")))
+    before = old.read_bytes()
+    restored = module.CalibrationCache(tmp_path)
+    assert restored.available("CALTAB_X") is None
+    assert restored.available("CALTAB_M").band == "CALTAB_M"
+    with pytest.raises(ValueError, match="retired"):
+        restored.acquire("CALTAB_X", refresh=True)
+    with pytest.raises(ValueError, match="retired"):
+        module.download_pair("CALTAB_X")
+    assert old.read_bytes() == before
+    now = module.time() + module.CACHE_SECONDS + 1
+    monkeypatch.setattr(module, "time", lambda: now)
+    pair, _ = restored.acquire("CALTAB_M", refresh=True)
+    assert pair.band == "CALTAB_M"
+    assert downloaded == list(module.DESKTOP_SHARES["CALTAB_M"]) * 2
+
+
+def test_x_requests_never_fetch_and_summary_can_finish_in_k(online, monkeypatch):
+    app, _, _, _ = online
+    monkeypatch.setitem(META, "bbcs", [dict(item, rest_mhz=12178.595) for item in META["bbcs"]])
+    monkeypatch.setattr(calibration_tables, "fetch_table", lambda *_: pytest.fail("unexpected table transfer"))
+    client, headers = open_online(app)
+    state = prepare(client, headers, calibration=None).json["state"]
+    url = f"/review/{state['id']}/calibration"
+    for band in ("CALTAB_X", "CALTAB_M"):
+        files = {"revision": state["revision"], "band": band, "lhc": (BytesIO(b"8118 2\n"), "l"),
+                 "rhc": (BytesIO(b"8118 2\n"), "r")}
+        response = client.post(url, headers=headers, data=files)
+        assert response.status_code == 422 and b"CALTAB_X" in response.data
+    reply = client.post(url + "/fetch", headers=headers, json={"revision": state["revision"], "pol": "LHC"})
+    assert reply.status_code == 422 and b"Jy/K" in reply.data
+    state = action(client, headers, state, "RHC", "bbc", slot=3)
+    for pol in ("LHC", "RHC"):
+        state = action(client, headers, state, pol, "accept", pair="prepared.0")
+        state = action(client, headers, state, pol, "summary")
+        row = state["polarizations"][pol]
+        assert row["factor"] is row["calibration_block"] is row["calibration_band"] is None
+        assert row["table_retired"]
+        state = action(client, headers, state, pol, "calibrate", factor=2.5)
+        row = state["polarizations"][pol]
+        assert row["factor"] == 2.5 and row["table"] is None
+        state = action(client, headers, state, pol, "calibrate", factor=None)
+        state = action(client, headers, state, pol, "confirm")
+    assert not state["export_block"]
+    assert all(row["confirmed"] and row["factor"] is None for row in state["polarizations"].values())
+    assert call(client, headers, state, "export").status_code == 200
