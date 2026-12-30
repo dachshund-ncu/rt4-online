@@ -218,7 +218,7 @@ export function inspect(state, pol, pair, mode) {
     field(identity, 'Excluded per edge', settings.edge_fraction * 100 + '%');
     field(identity, 'Minimum fraction / span', settings.min_continuum_fraction + ' / ' + settings.min_continuum_span);
     field(identity, 'Minimum spectral span', settings.min_span_k + ' K');
-    field(identity, 'Maximum Tsys', settings.max_tsys_k ? settings.max_tsys_k + ' K' : 'No limit');
+    field(identity, 'Maximum Tsys', settings.max_tsys_k ? settings.max_tsys_k + ' K' : 'Automatic by transition');
     field(identity, 'Repair RFI', settings.repair_rfi ? 'Yes' : 'No');
     field(identity, 'Spectra per batch', settings.batch_size);
     for (const key of ['manifest', 'scan', 'final']) field(identity, key + ' SHA-256', model[key]);

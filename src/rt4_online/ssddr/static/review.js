@@ -401,7 +401,18 @@ function paintControls() {
     $('restore-scan').hidden = !scan;
     $('restore-final').hidden = scan;
     $('decision-status').textContent = fitStatus() ? `Current decision · ${decision().status}` : 'Fit a continuum baseline to enable acceptance.';
-    $('accept').disabled = busy || !fitStatus() || !bbc;
+    const quality = settings.tsys?.[pair];
+    $('tsys-status').textContent = quality?.display || '';
+    $('tsys-status').title = quality?.summary || '';
+    $('tsys-status').classList.toggle('danger', !!quality?.reason);
+    const limit = $('tsys-limit');
+    const limitKey = JSON.stringify([state.id, pol, bbc, settings.max_tsys_k]);
+    if (limit.dataset.key !== limitKey) {
+        limit.dataset.key = limitKey;
+        limit.value = settings.max_tsys_k || 0;
+    }
+    limit.disabled = $('tsys-apply').disabled = $('tsys-auto').disabled = busy || !bbc;
+    $('accept').disabled = busy || !fitStatus() || !bbc || !!quality?.reason;
     $('reject').disabled = busy || decision().status !== 'accepted';
     $('discard').disabled = busy || !bbc;
     $('previous-pair').disabled = $('next-pair').disabled = busy;
@@ -466,15 +477,15 @@ function markers() {
     return marks;
 }
 
-function thresholdDecision(value) {
-    return Number.isFinite(value) && value < threshold ? 'accepted' : 'rejected';
+function thresholdDecision(value, index) {
+    return !row().tsys?.[state.pairs[index].id]?.reason && Number.isFinite(value) && value < threshold ? 'accepted' : 'rejected';
 }
 
 function paintThreshold() {
     const values = state.diagnostics?.amplitude[row().bbc - 1] || [];
     const proposed = state.pairs.map((item, index) => {
         const decision = row().decisions[item.id]?.status;
-        return decision && decision !== 'undecided' ? null : thresholdDecision(values[index]);
+        return decision && decision !== 'undecided' ? null : thresholdDecision(values[index], index);
     });
     const undecided = proposed.filter(Boolean).length;
     const accepted = proposed.filter(value => value === 'accepted').length;
@@ -500,7 +511,7 @@ function showDiagnostics(key) {
     const values = data.amplitude[slot];
     const styles = state.pairs.map((item, i) => {
         const status = row().decisions[item.id]?.status;
-        return cut !== null && (!status || status === 'undecided') ? thresholdDecision(values[i]) : status;
+        return cut !== null && (!status || status === 'undecided') ? thresholdDecision(values[i], i) : status;
     });
     const signature = JSON.stringify([key, pair, slot, styles, thresholdMode, cut]);
     if (signature === diagnosticsKey) return;
@@ -1305,6 +1316,14 @@ $('apply-tool').addEventListener('click', () => {
     if (tool === 'fit') applyFit($('degree').valueAsNumber);
     else if (tool === 'edit') command(mode === 'scan' ? 'edit_scan' : 'edit_final',
         {bounds: pending.map(interval => [...interval])});
+});
+$('tsys-apply').addEventListener('click', () => {
+    const input = $('tsys-limit');
+    if (input.reportValidity() && input.value !== '') command('tsys_limit', {max_tsys_k: input.valueAsNumber});
+});
+$('tsys-auto').addEventListener('click', () => {
+    $('tsys-limit').value = 0;
+    command('tsys_limit', {max_tsys_k: 0});
 });
 $('apply-threshold').addEventListener('click', () => command('threshold_scan', {threshold}));
 for (const [id, action] of [['reject', 'reject'], ['restore-scan', 'reset_scan'], ['restore-final', 'reset_final'], ['confirm', 'confirm'], ['allow-grid', 'index_pairing']]) {

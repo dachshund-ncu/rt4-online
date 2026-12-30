@@ -460,7 +460,7 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
             body = request_data()
             revision = body["revision"]
             light = operation == "command" and body.get("parts") is None and body.get("action") in (
-                "bbc", "reject", "index_pairing", "automatic_calibration",
+                "bbc", "reject", "index_pairing", "automatic_calibration", "tsys_limit",
             )
             if light or operation == "reset":
                 with reviews.current(owner, identifier) as entry:

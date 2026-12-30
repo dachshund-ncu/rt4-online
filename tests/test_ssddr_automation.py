@@ -341,3 +341,105 @@ def test_model_regions_remain_explicit_and_distinct():
     assert not automation.proposal(labels, settings)["proposed"]
     labels[:] = 2
     assert "continuum" in automation.proposal(labels, settings, final=True)["reason"]
+
+
+def test_tsys_manual_bulk_reset_and_workspace_isolation():
+    def reading(i, k, line="ch3oh_6668", substituted=False):
+        return dict(scan_index=i, bbc_slot=3, measured_k=str(k), transition_id=line, substituted=substituted)
+
+    metadata = dict(bbcs=[dict(slot=3, rest_mhz=6668), dict(slot=4, rest_mhz=6668)],
+                    channels=2048, observing_mode="frequency-switch", compatible=[[3, 4]],
+                    pairs=[dict(id=k) for k in "abcde"],
+                    diagnostics=dict(amplitude=[[], [], [1] * 5, []]),
+                    tsys_readings={"3": [[reading(0, 70), reading(1, 71)],
+                                         [reading(2, 70), reading(3, 300, "exoh_6035")],
+                                         [reading(4, -1, substituted=True), reading(5, 23)],
+                                         [reading(6, "inf"), reading(7, 0)],
+                                         [reading(8, 24), reading(9, "nan")]]})
+    state = Workspace.create(metadata, (3, 4))
+    other = Workspace.create(metadata, (3, 4))
+
+    def apply(action, **fields):
+        transition(state, dict(action=action, pol="LHC", **fields))
+
+    row = state.pol("LHC")
+    with pytest.raises(ReviewError, match="Scan 2, BBC slot 3, Tsys 71 K, limit 70 K"):
+        apply("accept", pair="a")
+    apply("threshold_scan", pair="b", threshold=2)
+    assert row.order == [1]
+    apply("tsys_limit", max_tsys_k=300)
+    apply("accept", pair="a")
+    assert row.order == [1, 0]
+    assert "manual" in state.payload()["polarizations"]["LHC"]["tsys"]["a"]["summary"]
+    assert other.pol("LHC").max_tsys_k == 0 and not other.pol("LHC").order
+    assert state.polarizations["RHC"].max_tsys_k == 0
+    for pair, reason in zip("cde", ("substituted", "nonpositive", "nonfinite"), strict=True):
+        with pytest.raises(ReviewError, match=reason):
+            apply("accept", pair=pair)
+    row.summary = row.confirmed = True
+    apply("tsys_limit", max_tsys_k=0)
+    assert row.order == [1] and not row.summary and not row.confirmed
+    apply("tsys_limit", max_tsys_k=1)
+    assert not row.order and state.export_block
+    with pytest.raises(ReviewError, match="Accept at least"):
+        apply("summary")
+    for value in (True, -1, None, np.nan, np.inf, "70"):
+        with pytest.raises(ReviewError):
+            apply("tsys_limit", max_tsys_k=value)
+
+
+def test_tsys_g23_real_factory_and_export(tmp_path):
+    import subprocess
+    import sys
+    from astropy.utils import data, iers
+
+    archive = Path(__file__).resolve().parents[2] / "ncu-salsa-rt4/tests/data/archives/g23p207_20180120.tar.bz2"
+    kernel = "https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de430.bsp"
+    if not archive.exists() or not all(data.is_url_in_cache(key) for key in (kernel, iers.IERS_B_URL)):
+        pytest.skip("Offline integration requires G23.207, IERS B and DE430")
+    # Keep barycorrpy and the worker's astronomy state out of the web process.
+    subprocess.run([sys.executable, "-c",
+                    "import sys; sys.path.insert(0, sys.argv.pop(1)); "
+                    "from test_ssddr_automation import _check_raw_tsys; _check_raw_tsys()",
+                    str(Path(__file__).resolve().parent), str(archive), str(tmp_path)], cwd=tmp_path, check=True)
+
+
+def _check_raw_tsys():
+    import sys
+    from astropy.utils import data, iers
+    from ncu_salsa_rt4 import FitsSpectrum
+    from rt4_online.ssddr import review
+
+    archive, tmp_path = map(Path, sys.argv[1:])
+    folder = tmp_path / "review"
+    with data.conf.set_temp("allow_internet", False), iers.conf.set_temp("auto_download", False):
+        review.prepare_review(archive, folder, on_off=False)
+    metadata = json.loads((folder / "metadata.json").read_text())
+    models, _ = segmentation.load_factory()
+    calls = []
+    logits = segmentation.SegmentationModel.logits
+
+    def trace(model, spectra):
+        calls.append(len(spectra))
+        return logits(model, spectra)
+
+    type(models["scan"]).logits = trace
+    state = Workspace.create(metadata, (3, 4))
+    state.automatic_calibration = False
+    with pytest.raises(ReviewError, match="slot 3"):
+        transition(state, dict(action="accept", pol="LHC", pair=metadata["pairs"][0]["id"]))
+
+    def batch():
+        with (tmp_path / "auto.pickle").open("wb") as stream:
+            pickle.dump((state, automation.Settings(calibration="none", allow_mismatch=True)), stream)
+        automation.run_candidate(tmp_path, "test")
+
+    output = tmp_path / "result.fits"
+    with pytest.raises(ReviewError, match="No scans accepted"):
+        batch()
+    assert not calls and not output.exists() and not (tmp_path / "candidate.pickle").exists()
+    for pol, slot in (("LHC", 1), ("RHC", 4)):
+        transition(state, dict(action="bbc", pol=pol, slot=slot))
+    batch()
+    assert calls == [15, 1, 15, 1]
+    assert np.isfinite(FitsSpectrum(str(output)).i_tab).all()

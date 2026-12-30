@@ -37,7 +37,7 @@ def validate_archive(archive: Path):
 def prepare_archive(archive: Path, *, on_off=True, rest_policy=DEFAULT_POLICY):
     try:
         registry = load_transition_registry()
-        raw = ScanSet(archive, on_off=on_off, archive_limits=ARCHIVE_LIMITS, compact_memory=True,
+        raw = ScanSet(archive, on_off=on_off, archive_limits=ARCHIVE_LIMITS, compact_memory=True, allow_nonfinite_tsys=True,
                       rest_policy=rest_policy, registry=registry)
         return raw, programmatic.prepare_observation(raw, rest_policy=rest_policy, registry=registry)
     except ScanLoadError as exc:

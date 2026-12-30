@@ -35,7 +35,7 @@
           ('edge', 'Edge exclusion per side (%)', 1, 0, 49.999, 0.001),
           ('min_continuum_fraction', 'Minimum continuum fraction', 0.5, 0, 1, 0.001),
           ('min_continuum_span', 'Minimum continuum span', 0.5, 0, 1, 0.001),
-          ('max_tsys_k', 'Maximum Tsys (K, 0 for no limit)', 0, 0, 1000000, 0.001),
+          ('max_tsys_k', 'Maximum Tsys (K, 0 for automatic by transition)', 0, 0, 1000000, 0.001),
           ('min_span_k', 'Minimum spectral span (K)', 0, 0, 1000000, 0.000001),
           ('batch_size', 'Spectra per inference batch', 32, 1, 4096, 1)] %}
         <label>{{ label }} <input name="{{ name }}" type="number" value="{{ value }}" min="{{ low }}" max="{{ high }}" step="{{ step }}" required></label>

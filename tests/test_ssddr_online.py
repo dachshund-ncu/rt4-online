@@ -697,3 +697,33 @@ def test_rest_preference_is_per_preparation(online):
         assert restored["rest"] == state["rest"]
         item = call(client, headers, state, "reset").json["entry"]
         assert not item["prepared"] and "rest" not in item
+
+
+def test_tsys_restore_invalidates_stack_and_is_private(online, monkeypatch):
+    app, _, _, _ = online
+
+    def reading(i, value):
+        return dict(scan_index=i, bbc_slot=2, measured_k=str(value),
+                    substituted=False, transition_id="ch3oh_6668")
+
+    monkeypatch.setitem(META, "tsys_readings", {"2": [
+        [reading(0, 70), reading(1, 71)], [reading(2, 20), reading(3, 21)],
+    ]})
+    first, auth = open_online(app)
+    second, other_auth = open_online(app)
+    state = prepare(first, auth).json["state"]
+    assert "tsys_readings" not in state
+    assert "Scan 2" in state["polarizations"]["LHC"]["tsys"]["prepared.0"]["reason"]
+    denied = dict(pol="LHC", action="accept", pair="prepared.0")
+    assert call(first, auth, state, **denied).status_code == 422
+    state = action(first, auth, state, "LHC", "tsys_limit", max_tsys_k=71)
+    state = action(first, auth, state, "LHC", "accept", pair="prepared.0")
+    assert state["polarizations"]["LHC"]["order"] == ["prepared.0"]
+    for client, headers in ((first, auth), (second, other_auth)):
+        other = prepare(client, headers).json["state"]
+        assert call(client, headers, other, **denied).status_code == 422
+    assert call(second, other_auth, state, pol="LHC", action="tsys_limit", max_tsys_k=99).status_code != 200
+    reset = action(first, auth, state, "LHC", "tsys_limit", max_tsys_k=0)
+    assert not reset["polarizations"]["LHC"]["order"] and reset["export_block"]
+    assert call(first, auth, reset, pol="LHC", action="summary").status_code == 422
+    assert call(first, auth, reset, "export").status_code == 422

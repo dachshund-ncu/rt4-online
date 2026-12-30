@@ -263,3 +263,7 @@ dialog dd { margin: 0; }
 
 #baseline-support { font-size: .85em; line-height: 1.25; }
 #baseline-support.risky { color: var(--rejected); font-weight: 600; }
+
+#tsys-limit { min-width: 0; width: 100%; max-width: 13rem; }
+#tsys-status { display: block; contain: inline-size; white-space: pre-line; overflow-wrap: anywhere; font-size: .9em; }
+#tsys-status.danger { color: var(--danger); }

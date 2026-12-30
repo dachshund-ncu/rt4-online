@@ -316,6 +316,19 @@ def exercise_scan_review(browser, url, archive, mode, screenshots, scale):
         return browser.js("return document.querySelector('#primary').toDataURL()")
 
     current(1)
+    browser.js("document.querySelector('#tsys-limit').value = 1")
+    browser.click("#tsys-apply")
+    browser.until("""
+        return document.querySelector('#tsys-status').textContent.includes('manual') &&
+            document.querySelector('#tsys-status').textContent.includes('exceeds limit') &&
+            document.querySelector('#accept').disabled && !document.querySelector('#tsys-auto').disabled;
+    """, "Manual Tsys limit did not block the displayed scan")
+    browser.click("#tsys-auto")
+    browser.until("""
+        return document.querySelector('#tsys-status').textContent.includes('automatic') &&
+            !document.querySelector('#accept').disabled;
+    """, "Restoring the transition limit did not revalidate the scan")
+    current(1)
     assert browser.js("return devicePixelRatio") == scale
     print(f"At {scale:g}× scan sidebar fits {labels_fit()!r}")
     baseline = browser.js("return scanRequests.length")

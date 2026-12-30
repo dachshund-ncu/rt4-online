@@ -12,6 +12,7 @@ import numpy as np
 from ncu_salsa_rt4 import programmatic as science, reduction
 from ncu_salsa_rt4.calibration import manual_calibration, no_calibration
 from ncu_salsa_rt4.reduced_product import ReducedProduct
+from ncu_salsa_rt4.tsys import legacy_pair_reason, rejection_reason
 
 from .archive import write_product
 from .segmentation import CLASS_IDS, load_factory, translate_probabilities
@@ -46,13 +47,9 @@ class Settings:
             if type(value) not in (int, float) or not 0 <= value <= high:
                 raise ReviewError("Check the scan quality, continuum and edge settings.")
 
-    def _quality_reason(self, spectrum, temperatures):
-        # The locked reader substitutes 1000 K for negative raw Tsys.
-        if not np.isfinite(temperatures).all() or np.any(temperatures <= 0) or np.any(temperatures == 1000):
-            return "Invalid Tsys in raw pair"
-        limit = self.max_tsys_k
-        if limit and np.max(temperatures) > limit:
-            return f"Raw-pair Tsys exceeds {limit:g} K"
+    def _quality_reason(self, spectrum, temperatures=None):
+        if temperatures is not None and (reason := legacy_pair_reason(temperatures, self.max_tsys_k)):
+            return reason
         with np.errstate(over="ignore", invalid="ignore"):
             values = np.asarray(spectrum, dtype=np.float32)
         if not np.isfinite(values).all():
@@ -108,12 +105,13 @@ def proposal(labels, settings, *, final=False):
                 rfi=classes["rfi"] if settings.repair_rfi and not reason else ())
 
 
-def reduce_scans(prepared, row, pol, model, settings, checkpoint, timings, temperatures):
+def reduce_scans(prepared, row, pol, model, settings, checkpoint, timings):
+    row.max_tsys_k = settings.max_tsys_k
     pending, reviews = [], []
     for pair in prepared.pairs:
         checkpoint()
-        start = pair.index * 2
-        reason = settings._quality_reason(pair.row(row.bbc), temperatures[start:start + 2])
+        checks = prepared.check_tsys(pair.index, row.bbc, max_tsys_k=row.max_tsys_k)
+        reason = rejection_reason(checks) or settings._quality_reason(pair.row(row.bbc))
         reviews.append(dict(proposed=False, reason=reason))
         if not reason:
             pending.append(pair)
@@ -149,9 +147,9 @@ def reduce_scans(prepared, row, pol, model, settings, checkpoint, timings, tempe
         review["support"] = _runs(trace.fit.fit.mask, offset=1, inclusive=True)
     if not contributions:
         reasons = dict.fromkeys(item.get("fallback") or item["reason"] for item in reviews)
-        raise ReviewError(f"No scans accepted for {pol}. " + " · ".join(reasons))
+        raise ReviewError(f"No scans accepted for {pol}. " + " · ".join(list(reasons)[:2]))
     checkpoint()
-    stack = science.stack_scans(prepared, row.bbc, contributions)
+    stack = science.stack_scans(prepared, row.bbc, contributions, max_tsys_k=row.max_tsys_k)
     row.order = list(stack.accepted)
     row.proposals = dict(scans=reviews, accepted=tuple(i + 1 for i in stack.accepted))
     return stack
@@ -216,13 +214,11 @@ def reduce_automatic(prepared, workspace, settings, checkpoint, progress):
     workspace.metadata["automation"] = dict(model=identity, settings=asdict(settings))
     workspace.rhc_unlocked = True
     products = []
-    temperatures = science.observation_diagnostics(prepared).system_temperature_k
     for pol in POLARIZATIONS:
         checkpoint()
         row = workspace.pol(pol)
         progress(f"{pol} scan segmentation and fitting")
-        stack = reduce_scans(prepared, row, pol, models["scan"], settings, checkpoint, timings,
-                             temperatures[row.bbc - 1])
+        stack = reduce_scans(prepared, row, pol, models["scan"], settings, checkpoint, timings)
         checkpoint()
         if prepared.on_off:
             row.proposals["final"] = dict(reason="ON–OFF uses the unedited stack mean.")
