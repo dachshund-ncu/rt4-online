@@ -32,13 +32,15 @@ Reduce RAW archives with interactive scan stacking, baseline fitting and calibra
 
 ## Install with uv
 
-For a new installation use Git with Git LFS and uv. Python 3.11+ is supported by the package. The managed Linux pilot requires Python 3.13. Existing installations should follow the [0.5.0 migration guide](docs/rt4-online-0-5-0-migration.md).
+For a new installation use Git and uv. Python 3.11+ is supported by the package. The managed Linux pilot requires Python 3.13. Existing installations should follow the [0.5.0 migration guide](docs/rt4-online-0-5-0-migration.md).
 
 ```sh
 git clone https://github.com/dachshund-ncu/rt4-online.git
 cd rt4-online
 uv sync --locked --python 3.13
 ```
+
+The locked SALSA and barycorrpy revisions use ordinary Git. If an earlier setup exported `UV_GIT_LFS`, remove that setting from your shell profile.
 
 The lock pins [SALSA 1.0.0](https://github.com/dachshund-ncu/ncu-salsa-rt4/commit/a5fe46c17f13f18e5b0d0da926eb61cda0c31169) with the RT4-082 native profile API and RT4-101 RAW Tsys policy. The initial sync needs the dependencies or a populated cache. Reduced FITS viewing works offline. RAW reduction requires the [astronomy resources](docs/dachstud-pilot.md). The [S.T3 report](docs/salsa-0-3-0-integration.md) covers REST provenance, transition validation and compatibility checks. Individual observations can have different native grids. Operations sharing channels still require compatible grids.
 
@@ -210,7 +212,7 @@ node --test tests/*.test.cjs
 
 ## Native measurements and noise
 
-Use the locked SALSA 1.0.0 dependency with Git LFS disabled for SALSA. Remove any development source
+Use the locked SALSA 1.0.0 dependency. Remove any development source
 override before syncing. Start a fresh viewer process and reload the original
 FITS selection when comparing measurements across versions.
 

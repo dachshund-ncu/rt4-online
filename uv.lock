@@ -80,7 +80,7 @@ wheels = [
 [[package]]
 name = "barycorrpy"
 version = "0.5.0"
-source = { git = "https://github.com/dachshund-ncu/barycorrpy.git?lfs=true&rev=3251953265fe65344a8fa3e4e8ee374ce883a955#3251953265fe65344a8fa3e4e8ee374ce883a955" }
+source = { git = "https://github.com/dachshund-ncu/barycorrpy.git?rev=3251953265fe65344a8fa3e4e8ee374ce883a955#3251953265fe65344a8fa3e4e8ee374ce883a955" }
 dependencies = [
     { name = "astropy" },
     { name = "astroquery" },
