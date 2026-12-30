@@ -138,6 +138,13 @@
             <button type="button" id="discard" class="danger">{{ icon('xmark-solid') }}Discard from stack</button>
             <button type="button" id="reject" class="danger">{{ icon('trash-can-solid') }}Remove from stack</button>
             <button type="button" id="summary-tab">{{ icon('flag-checkered-solid') }}<span>Finish LHC</span></button>
+            <label for="tsys-limit">Tsys limit (K, 0 automatic)</label>
+            <input id="tsys-limit" type="number" min="0" max="1000000" step="any" value="0">
+            <div class="arrows">
+              <button type="button" id="tsys-apply">Apply</button>
+              <button type="button" id="tsys-auto">Automatic</button>
+            </div>
+            <output id="tsys-status" aria-live="polite"></output>
           </section>
           <section id="summary-panel" hidden><button type="button" id="confirm">{{ icon('paper-plane-regular') }}<span>Finish polarization</span></button></section>
           <div class="plot-toolbar" role="group" aria-label="Plot tools">

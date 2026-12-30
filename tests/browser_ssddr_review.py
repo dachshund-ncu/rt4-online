@@ -46,7 +46,12 @@ def frozen_regression(root, astronomy, archive, capture, reference, compare):
     worker_output(directory, prepared, workspace, {pol: PolarizationCache() for pol in expected},
                   "export", None, None, "Online 0.2.0")
     orders = [expected[pol]["acceptance_order_zero_based"] for pol in ("LHC", "RHC")]
-    compare(directory / "reduced.fits", reference, frozen_orders=orders)
+    temperatures = []
+    for slot, order in zip((3, 2), orders, strict=True):
+        readings = [prepared.scans[2 * pair + phase].original_tsys_k[slot - 1]
+                    for pair in order for phase in (0, 1)]
+        temperatures.append((prepared.scans[0].tsys_mk[slot - 1] / 1000, np.mean(readings, dtype=np.float64)))
+    compare(directory / "reduced.fits", reference, frozen_orders=orders, temperatures=temperatures)
     print("Frozen 2017-03-18 g111p25 forced ON/OFF stress regression passed (acquired FS)")
 
 
@@ -315,6 +320,19 @@ def exercise_scan_review(browser, url, archive, mode, screenshots, scale):
         assert all(count > 30 for plot in colors for count in plot), colors
         return browser.js("return document.querySelector('#primary').toDataURL()")
 
+    current(1)
+    browser.js("document.querySelector('#tsys-limit').value = 1")
+    browser.click("#tsys-apply")
+    browser.until("""
+        return document.querySelector('#tsys-status').textContent.includes('manual') &&
+            document.querySelector('#tsys-status').textContent.includes('exceeds limit') &&
+            document.querySelector('#accept').disabled && !document.querySelector('#tsys-auto').disabled;
+    """, "Manual Tsys limit did not block the displayed scan")
+    browser.click("#tsys-auto")
+    browser.until("""
+        return document.querySelector('#tsys-status').textContent.includes('automatic') &&
+            !document.querySelector('#accept').disabled;
+    """, "Restoring the transition limit did not revalidate the scan")
     current(1)
     assert browser.js("return devicePixelRatio") == scale
     print(f"At {scale:g}× scan sidebar fits {labels_fit()!r}")

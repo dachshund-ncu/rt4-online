@@ -87,6 +87,19 @@ Use the wheel to zoom, **Zoom** or a secondary-button drag to pan, and **Set def
 
 The Advanced BBC controls always list LHC before RHC. **Download all FITS** asks for confirmation when the workspace contains both ready and unfinished observations. The dialog gives the number of FITS files in the ZIP and the number of observations it will skip. An all-ready workspace downloads directly. An empty or all-unfinished workspace shows a readiness message.
 
+### Review the Tsys limit
+
+In scan review, both original readings must pass for the active BBC slot.
+SALSA uses each member's REST identification. The inclusive maximum is
+70 K for CH₃OH 6668 and 300 K otherwise, including unidentified lines.
+Read the scan numbers, measurements, limits, origins and reasons under
+**Tsys limit**. Enter a positive value in K and choose **Apply** to override
+this polarization. Use **Automatic** or apply zero to restore the defaults.
+Changing the limit rechecks stack members and invalidates confirmation.
+Review discarded pairs before adding them again. Nonpositive, nonfinite
+and substituted values remain ineligible. A rejected pair remains available
+for diagnosis. Switch BBC slots if none pass.
+
 ### Choose continuum samples
 
 Set the observing mode from the observing record before preparing the RAW file. Check **Fit samples** separately on both polarizations. The support line shows the applied source (Default, Manual, Model or Saved), polynomial order, usable count, first and last one-based channels and the fraction outside the fitted span. Internal gaps can protect emission. A warning calls for checking both ends of the band, narrowing the excluded regions or lowering the order. The graph includes the effect of the additional edge cut and finite sample selection.

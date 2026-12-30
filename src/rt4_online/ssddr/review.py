@@ -1,7 +1,7 @@
 """Prepare private snapshots and delegate interactive science to SALSA."""
 
 from collections import OrderedDict
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 import json
 from pathlib import Path
 import pickle
@@ -31,7 +31,15 @@ def prepare_review(archive: Path, directory: Path, *, on_off, rest_policy=DEFAUL
     if not bbcs:
         raise ReviewError("The observation has no usable BBC grid.")
     diagnostics = observation_diagnostics(prepared)
+
+    def reading_data(check):
+        # Private metadata travels via strict JSON. Preserve nonfinite readings for diagnosis.
+        reading = check.reading
+        return dict(asdict(reading), measured_k=repr(reading.measured_k))
+
     metadata = dict(
+        tsys_readings={str(bbc.slot): [[reading_data(c) for c in prepared.check_tsys(pair.index, bbc.slot)]
+                                      for pair in prepared.pairs] for bbc in bbcs},
         observing_mode="on-off" if prepared.on_off else "frequency-switch",
         rest=binding(prepared), source=prepared.metadata.source, utc=prepared.metadata.first_utc,
         mjd=float(prepared.metadata.observation_mjd),
@@ -40,7 +48,7 @@ def prepare_review(archive: Path, directory: Path, *, on_off, rest_policy=DEFAUL
                    rest_mhz=float(bbc.rest_mhz), rest=bbc_details(prepared, bbc.slot),
                    velocity_kms=float(bbc.systemic_kms)) for bbc in bbcs],
         diagnostics=dict(scan_hours=numbers(diagnostics.scan_hours), pair_hours=numbers(diagnostics.pair_hours),
-                         tsys=numbers(diagnostics.system_temperature_k.T), amplitude=numbers(diagnostics.total_amplitude)),
+                         tsys=numbers(prepared.raw_tsys_k.T), amplitude=numbers(diagnostics.total_amplitude)),
         compatible=[[left.slot, right.slot] for left in bbcs for right in bbcs
                     if reduction.grid_differences(left.grid, right.grid) is None],
     )
@@ -169,6 +177,8 @@ class PolarizationCache:
         return result
 
     def stack_view(self, prepared, row):
+        for index in row.order:
+            prepared.require_tsys(index, row.bbc, max_tsys_k=row.max_tsys_k)
         key = self.stack_key(row)
         if self.stack is None or self.stack[0] != key:
             samples = []
@@ -319,7 +329,13 @@ def worker_output(directory, prepared, workspace, cache, view, pol, index, produ
         output["members"] = chart(channels, "Native channel", "mK", (names[0], native[on.index, bbc - 1]),
                                   (names[1], native[off.index, bbc - 1]))
     if parts is None or "scan" in parts:
-        edited, baseline, corrected, continuum, rms = science.scan_view(prepared, row, index)
+        if not np.isfinite(pair.row(bbc)).all() and any(
+                c.reason for c in prepared.check_tsys(index, bbc, max_tsys_k=row.max_tsys_k)):
+            # An invalid raw temperature may make the spectrum impossible to fit.
+            # Keep the native traces and Tsys readout available for inspection.
+            edited, baseline, corrected, continuum, rms = pair.row(bbc), None, None, None, None
+        else:
+            edited, baseline, corrected, continuum, rms = science.scan_view(prepared, row, index)
         # Desktop shows the unfolded fit separately from the folded contribution.
         output["unfolded"] = chart(channels, "Channel (one-based)", "K", ("Scan", edited),
                                    ("Fit samples", continuum), ("Baseline", baseline))

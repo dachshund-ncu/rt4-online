@@ -3,6 +3,8 @@
 from dataclasses import dataclass, field
 from math import isfinite
 
+from ncu_salsa_rt4.tsys import TsysReading, maximum_override, rejection_reason
+
 from .calibration_tables import DESKTOP_BANDS, TableFiles, band_for
 
 
@@ -48,6 +50,7 @@ class Polarization:
     calibration_warning: dict | None = None
     proposals: dict | None = None
     table_details: dict | None = None
+    max_tsys_k: float = 0
 
     def invalidate_stack(self):
         # Final edits depend on the stack. The manual factor belongs to this BBC.
@@ -132,10 +135,34 @@ class Workspace:
     def export_signature(self):
         if self.export_block:
             return None
-        return tuple((row.bbc, row.factor, row.table, row.final,
+        return tuple((row.bbc, row.max_tsys_k, row.factor, row.table, row.final,
                       tuple(sorted((i, pair.status) for i, pair in row.decisions.items() if pair.status != "undecided")),
                       tuple((i, row.decisions[i].fit, row.decisions[i].edits) for i in row.order))
                      for row in (self.polarizations[pol] for pol in POLARIZATIONS))
+
+    def tsys_checks(self, row, index):
+        readings = self.metadata.get("tsys_readings", {}).get(str(row.bbc))
+        if readings is None:
+            return ()
+        return tuple(TsysReading(**dict(item, measured_k=float(item["measured_k"]))).check(row.max_tsys_k)
+                     for item in readings[index])
+
+    def set_tsys_limit(self, row, value):
+        try:
+            if value is None or value > 1e6:
+                raise ValueError
+            limit = maximum_override(value) or 0
+        except (ValueError, TypeError, OverflowError) as exc:
+            raise ReviewError("Enter a maximum Tsys in K from 0 (automatic) to 1000000.") from exc
+        if row.max_tsys_k == limit:
+            return
+        row.max_tsys_k = limit
+        row.confirmed = False
+        for index in tuple(row.order):
+            if rejection_reason(self.tsys_checks(row, index)):
+                row.order.remove(index)
+                row.decisions[index].status = "rejected"
+                row.invalidate_stack()
 
     def payload(self):
         def fit_data(fit):
@@ -145,7 +172,18 @@ class Workspace:
         ids = [pair["id"] for pair in self.metadata["pairs"]]
         frequencies = {item["slot"]: item["rest_mhz"] for item in self.metadata["bbcs"]}
         for pol, row in self.polarizations.items():
+            quality = {}
+            for index, key in enumerate(ids):
+                checks = self.tsys_checks(row, index)
+                if checks:
+                    quality[key] = dict(
+                        summary=" · ".join(c.summary for c in checks), reason=rejection_reason(checks),
+                        hard_rejected=any(c.hard_reason for c in checks),
+                        display="\n".join(f"#{c.reading.scan_index + 1} {c.reading.measured_k:g} / "
+                                          f"{c.limit_k:g} K ({c.origin}) {c.reason}".rstrip() for c in checks),
+                    )
             polarizations[pol] = dict(
+                max_tsys_k=row.max_tsys_k, tsys=quality,
                 bbc=row.bbc, proposals=row.proposals, order=[ids[i] for i in row.order], summary=row.summary,
                 confirmed=row.confirmed, factor=row.factor, scan_fit=fit_data(row.scan_fit),
                 calibration_block=self.calibration_block(pol) if row.summary else None,
@@ -156,7 +194,8 @@ class Workspace:
                 decisions={ids[i]: dict(status=pair.status, fit=fit_data(pair.fit), edits=pair.edits)
                            for i, pair in row.decisions.items()},
             )
-        return dict(**self.metadata, polarizations=polarizations, stage=self.stage,
+        public = {key: value for key, value in self.metadata.items() if key != "tsys_readings"}
+        return dict(**public, polarizations=polarizations, stage=self.stage,
                     rhc_unlocked=self.rhc_unlocked, export_block=self.export_block, grid_warning=self.grid_warning,
                     index_pairing=self.index_pairing == self.selected_bbcs,
                     available_tables={name: DESKTOP_BANDS[name] for name in self.tables},
@@ -208,6 +247,8 @@ def update_pair(workspace, row, command):
     index, pair = select_pair(workspace, row, command)
     previous_status = pair.status
     if action == "accept":
+        if reason := rejection_reason(workspace.tsys_checks(row, index)):
+            raise ReviewError(reason)
         if pair.fit is None:
             pair.fit = row.scan_fit
         if pair.fit is None:
@@ -281,7 +322,7 @@ def apply_threshold(workspace, row, command):
         decision = row.decisions.setdefault(i, PairDecision())
         if decision.status != "undecided":
             continue
-        if amplitude is not None and amplitude < threshold:
+        if amplitude is not None and amplitude < threshold and not rejection_reason(workspace.tsys_checks(row, i)):
             if decision.fit is None and row.scan_fit is None:
                 raise ReviewError("Set a continuum fit before accepting scans by threshold.")
             decision.status = "accepted"
@@ -340,6 +381,9 @@ def transition(workspace, command):
     workspace.stage = pol
     if row.bbc is None:
         raise ReviewError(f"Select the {pol} BBC before reviewing pairs.")
+    if action == "tsys_limit":
+        workspace.set_tsys_limit(row, command.get("max_tsys_k"))
+        return None, None
     if action in ("accept", "reject", "fit_scan", "edit_scan", "reset_scan"):
         return update_pair(workspace, row, command)
     if action == "threshold_scan":
