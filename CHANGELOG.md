@@ -1,5 +1,9 @@
 # Changelog
 
+## SALSA 1.0.0 (unreleased)
+
+- Updated the [scientific backend](https://github.com/dachshund-ncu/ncu-salsa-rt4/commit/a5fe46c17f13f18e5b0d0da926eb61cda0c31169) for RT4 Online and SSDDR Online. The RAW reader now keeps complete pairs when the last scan has no partner and normalizes historical right ascension fields with 60 seconds. Existing observing mode controls are unchanged.
+
 ## RT4-069 (unreleased)
 
 - Online uses [SALSA 0.8.0](https://github.com/dachshund-ncu/ncu-salsa-rt4/releases/tag/v0.8.0) for optional centroid, FWHM and peak velocity intervals on native profiles. Existing measurements and time-series weights are unchanged.
