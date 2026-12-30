@@ -178,6 +178,7 @@ class Workspace:
                 if checks:
                     quality[key] = dict(
                         summary=" · ".join(c.summary for c in checks), reason=rejection_reason(checks),
+                        hard_rejected=any(c.hard_reason for c in checks),
                         display="\n".join(f"#{c.reading.scan_index + 1} {c.reading.measured_k:g} / "
                                           f"{c.limit_k:g} K ({c.origin}) {c.reason}".rstrip() for c in checks),
                     )

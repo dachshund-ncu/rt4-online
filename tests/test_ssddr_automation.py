@@ -443,3 +443,60 @@ def _check_raw_tsys():
     batch()
     assert calls == [15, 1, 15, 1]
     assert np.isfinite(FitsSpectrum(str(output)).i_tab).all()
+    with data.conf.set_temp("allow_internet", False), iers.conf.set_temp("auto_download", False):
+        _check_hard_rejections(archive, tmp_path / "faults", models["scan"], calls)
+
+
+def _check_hard_rejections(archive, folder, model, calls):
+    from unittest.mock import patch
+
+    from ncu_salsa_rt4.scan import Scan
+    from rt4_online.ssddr import review
+    from rt4_online.ssddr.workspace import Polarization
+
+    # Change only the worker's in-memory slot 1 values before the reader's fallback.
+    invalid = (-7., np.nan, 0., np.inf, -np.inf)
+    faults = {4 * i + member * 3: value for i, value in enumerate(invalid) for member in (0, 1)}
+    scale = Scan.scale_tsys_to_mK
+
+    def inject(scan):
+        if scan.scan_index in faults:
+            scan.tsys[0] = faults[scan.scan_index]
+        if scan.scan_index in (20, 21):
+            scan.tsys[0] = 1000.  # Positive control at the historical fallback value.
+        scale(scan)
+
+    with patch.object(Scan, "scale_tsys_to_mK", inject):
+        review.prepare_review(archive, folder, on_off=False)
+    metadata = json.loads((folder / "metadata.json").read_text())
+    with (folder / "prepared.pickle").open("rb") as stream:
+        prepared = pickle.load(stream)
+    state = Workspace.create(metadata, (1, 4))
+    transition(state, dict(action="tsys_limit", pol="LHC", max_tsys_k=2000))
+    left = state.pol("LHC")
+    status = state.payload()["polarizations"]["LHC"]["tsys"]
+
+    settings = automation.Settings(max_tsys_k=2000)
+    auto = Polarization(1)
+    calls.clear()
+    automation.reduce_scans(prepared, auto, "LHC", model, settings, lambda: None, dict(scan=0.))
+    assert calls == [5]
+    for index, (member, value) in enumerate(faults.items()):
+        key = metadata["pairs"][index]["id"]
+        check = state.tsys_checks(left, index)[member % 2]
+        assert check.reading.scan_index == member and check.hard_reason
+        np.testing.assert_equal(check.reading.measured_k, value)
+        assert check.reading.substituted == (value < 0)
+        assert status[key]["hard_rejected"] and check.summary in status[key]["reason"]
+        proposal = auto.proposals["scans"][index]
+        assert check.summary in proposal["reason"] and "labels" not in proposal
+        with pytest.raises(ReviewError, match="hard rejection"):
+            transition(state, dict(action="accept", pol="LHC", pair=key))
+    assert "labels" in auto.proposals["scans"][10]
+    transition(state, dict(action="threshold_scan", pol="LHC", pair=metadata["pairs"][0]["id"], threshold=1e99))
+    assert left.order == list(range(10, 15))
+    transition(state, dict(action="tsys_limit", pol="LHC", max_tsys_k=0))
+    assert left.order == list(range(11, 15))
+    good = Polarization(2)
+    automation.reduce_scans(prepared, good, "LHC", model, settings, lambda: None, dict(scan=0.))
+    assert calls == [5, 15] and good.order == list(range(15))

@@ -404,6 +404,9 @@ function paintControls() {
     const quality = settings.tsys?.[pair];
     $('tsys-status').textContent = quality?.display || '';
     $('tsys-status').title = quality?.summary || '';
+    $('tsys-limit').title = quality?.hard_rejected
+        ? 'This pair remains rejected at any upper limit. Other pairs can still be reviewed.'
+        : 'Maximum per raw scan for this polarization. Set 0 for automatic by transition.';
     $('tsys-status').classList.toggle('danger', !!quality?.reason);
     const limit = $('tsys-limit');
     const limitKey = JSON.stringify([state.id, pol, bbc, settings.max_tsys_k]);
