@@ -27,7 +27,7 @@ def validate_archive(archive: Path):
     with TemporaryDirectory(dir=archive.parent) as directory:
         try:
             for path in unpack_archive(archive, directory, ARCHIVE_LIMITS):
-                Scan(path)
+                Scan(path, allow_nonfinite_tsys=True)
         except ScanLoadError as exc:
             raise ReviewError("A RAW scan is invalid or incomplete. Upload the complete observation archive.") from exc
         except (TarError, ValueError, EOFError) as exc:

@@ -727,3 +727,106 @@ def test_tsys_restore_invalidates_stack_and_is_private(online, monkeypatch):
     assert not reset["polarizations"]["LHC"]["order"] and reset["export_block"]
     assert call(first, auth, reset, pol="LHC", action="summary").status_code == 422
     assert call(first, auth, reset, "export").status_code == 422
+
+
+def test_upload_nonfinite_tsys_is_scoped_to_one_pair_and_slot(tmp_path):
+    import tarfile
+
+    from astropy.io import fits
+    from astropy.utils import data
+    from ncu_salsa_rt4 import FitsSpectrum
+    from ncu_salsa_rt4.scan import Scan, ScanLoadError
+
+    from browser_ssddr import setup_astronomy
+
+    salsa = Path(__file__).resolve().parents[2] / "ncu-salsa-rt4"
+    source = salsa / "tests/data/archives/g111p25_20220225.tar.bz2"
+    kernel = "https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de430.bsp"
+    if not source.is_file() or not data.is_url_in_cache(kernel):
+        pytest.skip("Offline upload test requires G111.25, SALSA astronomy fixtures and DE430")
+    astronomy = tmp_path / "astronomy"
+    setup_astronomy(astronomy, salsa, Path(data.cache_contents()[kernel]),
+                    json.loads((salsa / "tests/reference/ssddr/manifest.json").read_bytes()))
+    with tarfile.open(source) as raw:
+        records = [raw.extractfile(member).read().splitlines(True) for member in raw.getmembers()[:4]]
+    for record, left, right in zip(records, ("nan", "40", "30", "36"), (27, 29, 30, 34), strict=True):
+        record[15] = f"TSYS 24 46 {left} {right}\n".encode()
+    first = tmp_path / "first.DAT"
+    first.write_bytes(b"".join(records[0]))
+    with pytest.raises(ScanLoadError):
+        Scan(first)
+
+    def upload():
+        buf = BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:bz2") as stream:
+            for i, record in enumerate(records):
+                payload = b"".join(record)
+                member = tarfile.TarInfo(f"member-{i}.DAT")
+                member.size = len(payload)
+                stream.addfile(member, BytesIO(payload))
+        buf.seek(0)
+        return client.post("/review", headers=headers, data={
+            "archive": (buf, "synthetic.tar.bz2"), "mode": "frequency-switch", "table_calibration": "off",
+        })
+
+    app = ssddr.create_app(astronomy_dir=astronomy, config={
+        "TESTING": True, "SSDDR_WORKSPACE_DIR": tmp_path / "workspaces",
+        "SSDDR_CALIBRATION_CACHE_DIR": tmp_path / "caltabs", "SSDDR_CALIBRATION_REFRESH": False,
+    })
+    client, headers = open_online(app)
+    try:
+        rest = records[0][8]
+        records[0][8] = b"REST nan 6668 6668 6668\n"
+        assert upload().status_code == 422
+        records[0][8] = rest
+        response = upload()
+        assert response.status_code == 200, response.json
+        entry = response.json["entry"]
+        assert call(client, headers, entry, "open").status_code == 202
+        ready = wait_start(client, headers, entry, timeout=60)
+        assert ready.status_code == 200, ready.json
+        state = ready.json["state"]
+        bad, good = (pair["id"] for pair in state["pairs"])
+        assert state["diagnostics"]["tsys"][0][2] is None
+        assert ready.json["plots"]["statistics"]["rms"] is None
+        state = action(client, headers, state, "LHC", "tsys_limit", max_tsys_k=2000)
+        check = state["polarizations"]["LHC"]["tsys"][bad]
+        assert check["hard_rejected"] and "nonfinite" in check["reason"]
+        rejected = call(client, headers, state, pol="LHC", action="accept", pair=bad)
+        assert rejected.status_code == 422 and "nonfinite" in rejected.json["error"]
+        for pol, pair in (("LHC", good), ("RHC", bad)):
+            state = action(client, headers, state, pol, "accept", pair=pair)
+            assert state["polarizations"][pol]["order"] == [pair]
+            state = action(client, headers, state, pol, "summary")
+            state = action(client, headers, state, pol, "confirm")
+        response = call(client, headers, state, "export")
+        assert response.status_code == 200, response.json
+        download = client.get(response.json["download"])
+        assert download.status_code == 200
+        dest = tmp_path / "download.fits"
+        dest.write_bytes(download.data)
+        h = fits.getheader(dest, 1)
+        assert (h["TSYS1"], h["TSYS2"]) == (33., 28.)
+        assert FitsSpectrum(str(dest)).tsys == 30.5
+
+        # A fresh entry exercises the automatic preparation and publication worker.
+        item = upload().json["entry"]
+        automatic = client.post("/review/automation", headers=headers, json={
+            "id": item["id"], "entries": [item], "settings": {"calibration": "none", "max_tsys_k": 2000},
+        })
+        assert automatic.status_code == 202, automatic.json
+        deadline = monotonic() + 60
+        while monotonic() < deadline:
+            batch = client.get("/review/automation", headers=headers).json["batch"]
+            if batch["done"]:
+                break
+            sleep(.05)
+        assert batch["done"] and batch["completed"] == 1, batch
+        current = batch["updates"][0]["entry"]
+        export = call(client, headers, current, "export")
+        assert export.status_code == 200, export.json
+        with fits.open(BytesIO(client.get(export.json["download"]).data)) as hdus:
+            assert (hdus[1].header["TSYS1"], hdus[1].header["TSYS2"]) == (33., 30.)
+            assert hdus["RT4TUNE"].data["SCAN"].tolist() == [3, 4, 1, 2, 3, 4]
+    finally:
+        app.extensions["ssddr_storage"].cleanup()

@@ -46,7 +46,12 @@ def frozen_regression(root, astronomy, archive, capture, reference, compare):
     worker_output(directory, prepared, workspace, {pol: PolarizationCache() for pol in expected},
                   "export", None, None, "Online 0.2.0")
     orders = [expected[pol]["acceptance_order_zero_based"] for pol in ("LHC", "RHC")]
-    compare(directory / "reduced.fits", reference, frozen_orders=orders)
+    temperatures = []
+    for slot, order in zip((3, 2), orders, strict=True):
+        readings = [prepared.scans[2 * pair + phase].original_tsys_k[slot - 1]
+                    for pair in order for phase in (0, 1)]
+        temperatures.append((prepared.scans[0].tsys_mk[slot - 1] / 1000, np.mean(readings, dtype=np.float64)))
+    compare(directory / "reduced.fits", reference, frozen_orders=orders, temperatures=temperatures)
     print("Frozen 2017-03-18 g111p25 forced ON/OFF stress regression passed (acquired FS)")
 
 

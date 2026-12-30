@@ -40,7 +40,14 @@ cd rt4-online
 uv sync --locked --python 3.13
 ```
 
-The lock pins [SALSA commit 113945c](https://github.com/dachshund-ncu/ncu-salsa-rt4/commit/113945c0df99a9e68cf00286f725b2f53868b63d) with the RT4-082 native profile API and RT4-101 RAW Tsys policy. The initial sync needs the dependencies or a populated cache. Reduced FITS viewing works offline. RAW reduction requires the [astronomy resources](docs/dachstud-pilot.md). The [S.T3 report](docs/salsa-0-3-0-integration.md) covers REST provenance, transition validation and compatibility checks. Individual observations can have different native grids. Operations sharing channels still require compatible grids.
+The lock pins [SALSA commit 8514bdc](https://github.com/dachshund-ncu/ncu-salsa-rt4/commit/8514bdc0d8dfca767e933ed71c342d16bf39f9a4) with the RT4-082 native profile API and RT4-101 RAW Tsys policy. The initial sync needs the dependencies or a populated cache. Reduced FITS viewing works offline. RAW reduction requires the [astronomy resources](docs/dachstud-pilot.md). The [S.T3 report](docs/salsa-0-3-0-integration.md) covers REST provenance, transition validation and compatibility checks. Individual observations can have different native grids. Operations sharing channels still require compatible grids.
+
+SSDDR Online accepts a numeric nonfinite Tsys at upload for diagnosis.
+A bad reading excludes its pair only on the affected BBC slot. Other RAW
+fields and archive limits are checked as usual. New RAW exports report
+`TSYS1` (LHC) and `TSYS2` (RHC) in kelvin. SALSA averages both original
+measurements from every accepted pair on each hand's selected slot.
+Existing FITS files retain their recorded metadata.
 
 ## Start the integrated pilot
 

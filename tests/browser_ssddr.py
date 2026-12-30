@@ -40,7 +40,7 @@ def setup_astronomy(directory, salsa, kernel, manifest):
         (directory / source.stem).write_bytes(payload)
 
 
-def compare_frozen_header(current, previous):
+def compare_frozen_header(current, previous, temperatures):
     """The forced ON/OFF fixture predates the registry, tuning diagnostics and RT4-014."""
     n = previous["NAXIS2"]
     width = previous["FRQ_RANG"]
@@ -56,7 +56,11 @@ def compare_frozen_header(current, previous):
     for hand in ("1", "2"):
         expected.update({"FRQ_MIN"+hand: first, "FRQ_MAX"+hand: last, "VEL_MIN"+hand: low, "VEL_MAX"+hand: high})
     for key, value in previous.items():
-        if key in expected:
+        if key in ("TSYS1", "TSYS2"):
+            first_k, mean_k = temperatures[int(key[-1]) - 1]
+            assert value == first_k
+            assert current[key] == mean_k and "accepted RAW scans" in current.comments[key]
+        elif key in expected:
             assert abs(current[key] - expected[key]) < 2e-10
         elif key in ("FRQ_MID", "DOPP_VSU"):
             assert abs(current[key] - value) < 1e-9
@@ -64,7 +68,7 @@ def compare_frozen_header(current, previous):
             assert current[key] == value, key
 
 
-def compare(download, reference, *, table_imports=False, frozen_orders=None):
+def compare(download, reference, *, table_imports=False, frozen_orders=None, temperatures=None):
     frozen = frozen_orders is not None
 
     def exact(label, left, right):
@@ -102,7 +106,7 @@ def compare(download, reference, *, table_imports=False, frozen_orders=None):
         assert actual[1].columns.units == desktop[1].columns.units == ["Jy", "Jy"]
         for index, (candidate, golden) in enumerate(zip(actual[:len(desktop)], desktop, strict=True)):
             if frozen and index == 1:
-                compare_frozen_header(candidate.header, golden.header)
+                compare_frozen_header(candidate.header, golden.header, temperatures)
                 continue
             for new, old in zip(candidate.header.cards, golden.header.cards, strict=True):
                 assert (new.keyword, new.comment, type(new.value)) == (old.keyword, old.comment, type(old.value))
