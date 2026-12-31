@@ -527,7 +527,8 @@ def test_x_automatic_batch_ignores_old_tables_and_rejects_retained_table_factors
     assert automation.calibrate(candidate, candidate.pol("LHC"), "LHC", None, "retain").factor == 2.5
 
 
-def test_x_fits_batch_then_manual_review(tmp_path, monkeypatch):
+@pytest.mark.parametrize("rest_mhz", [12178.595, 22235., 1665.])
+def test_unsupported_fits_batch_then_manual_review(tmp_path, monkeypatch, rest_mhz):
     from types import SimpleNamespace
     from astropy.io import fits
     from ncu_salsa_rt4 import programmatic
@@ -535,14 +536,14 @@ def test_x_fits_batch_then_manual_review(tmp_path, monkeypatch):
     from rt4_online.ssddr import review
 
     scan = SimpleNamespace(sourcename="syntheticX", isotime="2023-02-25T00:00:00", mjd=60000., NNch=128,
-                           rest=[12178.595] * 4, bw=[4.] * 4, vlsr=[0.] * 4, tsys=[21000.] * 4,
+                           rest=[rest_mhz] * 4, bw=[4.] * 4, vlsr=[0.] * 4, tsys=[21000.] * 4,
                            AZ=0., EL=42., rah=1, ram=2, ras=3, decd=4, decm=5, decs=6)
     pairs = [SimpleNamespace(mjd=60000., pols=np.cos(np.arange(512.).reshape(4, 128) + i)) for i in range(2)]
     prepared = programmatic.prepare_observation(SimpleNamespace(scans=[scan] * 4, mergedScans=pairs,
                                                                mjd=60000., isOnOff=False),
                                                registry=load_transition_registry())
     metadata = dict(META, mjd=60000., channels=128, observing_mode="frequency-switch",
-                    bbcs=[dict(info, rest_mhz=12178.595) for info in META["bbcs"]])
+                    bbcs=[dict(info, rest_mhz=rest_mhz) for info in META["bbcs"]])
     settings = automation.Settings(scan_order=1, final_order=1)
     batch = Batch("owner", "id", [], 0, settings, (1, 2), {})
     state = batch.workspace(metadata, None, True)

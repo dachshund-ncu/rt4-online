@@ -17,7 +17,7 @@ from ncu_salsa_rt4.tsys import legacy_pair_reason, rejection_reason
 from .archive import write_product
 from .segmentation import CLASS_IDS, load_factory, translate_probabilities
 from .rest import verify_binding
-from .calibration_tables import X_RETIRED, is_x_band
+from .calibration_tables import X_RETIRED, band_for
 from .workspace import Fit, POLARIZATIONS, PairDecision, ReviewError, apply_table
 
 
@@ -194,7 +194,7 @@ def calibrate(workspace, row, pol, final, policy):
             return manual_calibration(row.factor)
         return row.table.evaluate(rest_mhz=final.bbc.rest_mhz, observation_mjd=final.observation.observation_mjd,
                                   polarization=pol)
-    if not workspace.automatic_calibration or (policy == "inherit" and is_x_band(workspace.frequency(pol))):
+    if not workspace.automatic_calibration or (policy == "inherit" and band_for(workspace.frequency(pol)) is None):
         row.set_calibration(None)
         return no_calibration()
     try:

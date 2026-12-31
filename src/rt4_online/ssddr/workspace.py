@@ -127,7 +127,7 @@ class Workspace:
         row = self.polarizations[pol]
         if row.retired_calibration:
             return X_RETIRED
-        if self.automatic_calibration and row.factor is None and not is_x_band(self.frequency(pol)):
+        if self.automatic_calibration and row.factor is None and band_for(self.frequency(pol)) is not None:
             return f"{pol} needs a calibration table or manual Jy/K coefficient. To work in K, turn calibration off."
         return None
 

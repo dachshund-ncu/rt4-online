@@ -423,13 +423,13 @@ function paintControls() {
     $('restore-scan').disabled = busy || !decision().edits.length;
     $('restore-final').disabled = busy || !settings.final.length;
     $('kelvin').disabled = busy || settings.factor === null;
-    $('use-tables').disabled = busy || !bbc || settings.table_retired;
+    $('use-tables').disabled = busy || !bbc || !settings.calibration_band;
     $('use-tables').querySelector('span:last-child').textContent = tableAvailable() ? 'Use calibrations' : 'Get calibration tables';
     $('manual-factor').disabled = busy;
     $('factor').disabled = busy;
     $('calibration-form').querySelector('button[type="submit"]').disabled = busy;
-    const note = settings.table_retired && settings.factor === null
-        ? 'X-band table withdrawn. The spectrum stays in K unless you enter a manual Jy/K coefficient.' : '';
+    const note = bbc && !settings.calibration_band && settings.factor === null
+        ? 'The spectrum stays in K unless you enter a manual Jy/K coefficient.' : '';
     $('calibration-status').hidden = !(settings.calibration_block || note);
     $('calibration-status').textContent = settings.calibration_block || note;
     paintConfirm();
