@@ -76,7 +76,25 @@
                 <section class="plot-panel" data-panel="dynamic">
                     <div class="section-bar preview-toolbar">
                         <h2>Dynamic Spectrum</h2>
+                        <button class="control" id="rotate-toggle" type="button" aria-controls="rotation" aria-expanded="false" disabled>Rotate</button>
+                        <span id="rotation-count"></span>
                         <button class="control" id="native-export" type="button" aria-haspopup="dialog" disabled>Export native table…</button>
+                    </div>
+                    <div id="rotation" class="toolbar" hidden>
+                        <label>Channels <input class="control" type="number" id="rotate-step" min="0" value="1"></label>
+                        <button type="button" class="control" id="rotate-plus" title="Move toward lower channel numbers">Rotate +</button>
+                        <button type="button" class="control" id="rotate-minus" title="Move toward higher channel numbers">Rotate −</button>
+                        <label><input id="rotate-both" type="checkbox" checked> Rotate L/RHC together</label>
+                        <label><input id="rotate-range" type="checkbox"> Epoch range</label>
+                        <label>From <input class="control" type="number" id="rotate-first" min="1" disabled></label>
+                        <label>To <input class="control" type="number" id="rotate-last" min="1" disabled></label>
+                        <button type="button" class="control" id="rotate-undo">Undo last</button>
+                        <button type="button" class="control" id="rotate-restore">Restore original</button>
+                        <button type="button" class="control" id="rotate-recalculate">Recalculate I/V</button>
+                        <button type="button" class="control" id="rotate-save">Save in session…</button>
+                        <button type="button" class="control" id="rotate-export">Download FITS</button>
+                        <div id="rotate-summary"></div>
+                        <div role="status" id="rotate-result"></div>
                     </div>
                     <div class="toolbar scientific-tools">
                         <label><input id="log-colors" type="checkbox" disabled> Log colors</label>

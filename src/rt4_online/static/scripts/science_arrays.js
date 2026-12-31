@@ -37,7 +37,7 @@ const scienceArrays = (() => {
 
     // One owner per packet. Circular arrays are borrowed views. Only the
     // renderer borrows the mutable full-map scratch across polarization changes.
-    function circularSamples({LHC, RHC}, precision, counts) {
+    function circularSamples({LHC, RHC}, precision, counts, overrides = {}, points = {}) {
         const offsets = new Uint32Array(precision.length + 1);
         for (let i = 0; i < precision.length; i++) offsets[i + 1] = offsets[i] + (counts?.[i] ?? 1);
         if (!precision.every(n => n === 4 || n === 8) || offsets.at(-1) !== LHC.length ||
@@ -47,15 +47,24 @@ const scienceArrays = (() => {
         const direct = pol => pol === "LHC" ? LHC : pol === "RHC" ? RHC : null;
         let buffer, current;
 
-        function stokes(pol, i, narrow) {
-            const pair = pol === "I" ? LHC[i] + RHC[i] : RHC[i] - LHC[i];
+        function stokes(pol, i, narrow, index) {
+            const component = pol === "I" ? 0 : 1;
+            if (points[index]) return points[index][component];
+            let l = i, r = i;
+            if (overrides[index]) {
+                const [dl, dr] = overrides[index][component];
+                const start = offsets[index], n = offsets[index + 1] - start;
+                l = start + (i - start + dl) % n;
+                r = start + (i - start + dr) % n;
+            }
+            const pair = pol === "I" ? LHC[l] + RHC[r] : RHC[r] - LHC[l];
             // NumPy rounds the pair before division, including overflow and subnormals.
             return narrow ? Math.fround(Math.fround(pair) / 2) : pair / 2;
         }
 
         function fill(out, start, end, pol, row) {
             const narrow = precision[row] === 4;
-            for (let i = start, j = 0; i < end; i++, j++) out[j] = stokes(pol, i, narrow);
+            for (let i = start, j = 0; i < end; i++, j++) out[j] = stokes(pol, i, narrow, row);
             return out;
         }
 
@@ -71,7 +80,7 @@ const scienceArrays = (() => {
                 buffer ??= new Type(LHC.length);
                 for (let i = 0; i < precision.length; i++) {
                     const start = offsets[i], end = offsets[i + 1];
-                    if (end === start + 1) buffer[start] = stokes(pol, start, precision[i] === 4);
+                    if (end === start + 1) buffer[start] = stokes(pol, start, precision[i] === 4, i);
                     else fill(buffer.subarray(start, end), start, end, pol, i);
                 }
                 current = pol;
@@ -79,10 +88,29 @@ const scienceArrays = (() => {
             return buffer;
         }
 
-        return {row, values, offsets,
+        function patch({index, shifts, stokes, mask}) {
+            const start = offsets[index], end = offsets[index + 1];
+            for (const [hand, delta] of [[LHC, shifts[0]], [RHC, shifts[1]]]) {
+                const v = hand.subarray(start, end);
+                if (delta) {
+                    const prefix = v.slice(0, delta);
+                    v.copyWithin(0, delta);
+                    v.set(prefix, v.length - delta);
+                }
+                if (mask) {
+                    v.fill(0, 0, mask);
+                    v.fill(0, v.length - mask);
+                }
+            }
+            if (stokes) overrides[index] = stokes;
+            else delete overrides[index];
+            if (current) fill(buffer.subarray(start, end), start, end, current, index);
+        }
+
+        return {row, values, offsets, patch,
             at(pol, index, channel = 0) {
                 const i = offsets[index] + channel;
-                return direct(pol)?.[i] ?? stokes(pol, i, precision[index] === 4);
+                return direct(pol)?.[i] ?? stokes(pol, i, precision[index] === 4, index);
             },
             get derivedBytes() { return buffer?.byteLength ?? 0; },
         };
@@ -333,7 +361,8 @@ const scienceArrays = (() => {
             const spectrum = packet.kind === "spectrum";
             if (!Array.isArray(data.stokes_bytes) || data.stokes_bytes.length !== (spectrum ? 1 : epochs.length))
                 throw invalid();
-            data.samples = circularSamples(data.amplitude, data.stokes_bytes, spectrum ? [data.velocity.length] : data.channel_counts);
+            data.samples = circularSamples(data.amplitude, data.stokes_bytes, spectrum ? [data.velocity.length] : data.channel_counts,
+                data.stokes_offsets, data.stokes_points);
         }
         if (["physical-integrated", "physical-profile"].includes(packet.kind)) checkIntegralSamples(data);
         if (packet.kind === "profile-interval") {

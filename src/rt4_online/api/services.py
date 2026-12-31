@@ -9,12 +9,11 @@ from ncu_salsa_rt4.fits_spectrum import REST_TOLERANCE_HZ, VELOCITY_TOLERANCE_KM
 import numpy as np
 
 from ..datasets import ViewerError
+from ..rotation import FIELDS as SAMPLE_ARRAYS, RMS as NOISE_FIELDS
 from ..transitions import IDENTIFICATION_POLICY, METHOD, MOLECULE_MISMATCH
 from .units import series_units, unit_contract, unit_properties, unit_warnings
 
-POLARIZATIONS = ("I", "V", "LHC", "RHC")
-SAMPLE_ARRAYS = dict(zip(POLARIZATIONS, ("i_tab", "v_tab", "lhc_tab", "rhc_tab")))
-NOISE_FIELDS = ("rmsIhc", "rmsVhc", "rmsLhc", "rmsRhc")
+POLARIZATIONS = tuple(SAMPLE_ARRAYS)
 VELOCITY = {"unit": "km/s", "convention": "radio", "reference": "SALSA RT4 VSYS + DOPP_VTO"}
 NATIVE_VELOCITY = {**VELOCITY, "frame": "LSRK"}
 TIME = {"format": "MJD", "scale": "UTC", "unit": "d"}
@@ -220,6 +219,16 @@ def light_curve_data(dataset, velocity):
 def circular_samples(result, spectra):
     # Concatenation or a scalar series can promote f4 to f8. Preserve the
     # actual arithmetic precision of each SALSA Stokes row independently.
+    overrides = {i: s.rotation.relative(len(s.i_tab)) for i, s in enumerate(spectra)
+                 if hasattr(s, "rotation") and s.rotation.i is not None}
+    if overrides:
+        if "native_channel" in result:
+            # A single pair of circular values cannot represent an independent
+            # Stokes edit. Send the two additional scalars for those epochs.
+            result["stokes_points"] = {i: [float(result["amplitude"][p][i]) for p in ("I", "V")]
+                                       for i in overrides if np.isfinite(result["native_channel"][i])}
+        else:
+            result["stokes_offsets"] = overrides
     result["transport"] = "circular"
     result["stokes_bytes"] = [s.i_tab.dtype.itemsize for s in spectra]
     result["amplitude"] = {pol: result["amplitude"][pol] for pol in ("LHC", "RHC")}

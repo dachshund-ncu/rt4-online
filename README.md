@@ -18,6 +18,8 @@ The live Archive counts [historical filenames that differ from FITS OBJECT](docs
 
 ### RT4SV++ Online
 
+Use [Rotate in Dynamic Spectrum](docs/spectrum-rotation.md) to shift one native spectrum or an explicit range, undo changes and download verified FITS copies. Session edits never update the live archive.
+
 Explore linked dynamic spectra, single spectra and light curves in physical velocity coordinates. Compare epochs, inspect RMS and system temperature, integrate velocity intervals and run [period analysis](docs/rt4svpp-online-periodicity.md). Scientific exports retain the selected observations and native measurements.
 
 Historical observations with missing amplitude units can accompany one declared unit. Check **Choose observation** for counts and **Observation Properties** for each hand. The viewer keeps native samples and leaves the common unit unspecified when coverage is incomplete. See the [unit audit and selection rules](docs/archive-amplitude-unit-audit-a3-2.md).

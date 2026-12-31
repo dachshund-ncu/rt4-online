@@ -72,6 +72,7 @@ async function startViewer(url, previous = null) {
     const {profileLabels} = scienceArrays;
     const isProfile = operation => Object.hasOwn(profileLabels, operation);
     let nativeMap;
+    const rotation = bindRotation(state, on, signal, applyRotation);
     let colorTimer;
     const allPlots = [...Object.values(plots), ...Object.values(workspaces), ...Object.values(diagnostics)];
 
@@ -251,7 +252,10 @@ async function startViewer(url, previous = null) {
         if (key === "light") {
             readout.textContent = "Light curve unavailable";
         }
-        if (key === "dynamic") clearTimeout(colorTimer);
+        if (key === "dynamic") {
+            clearTimeout(colorTimer);
+            byId("rotate-toggle").disabled = true;
+        }
         plot.chart?.dispose();
         plot.chart = plot.node.scientificPlot = null;
         plot.ready = false;
@@ -318,6 +322,8 @@ async function startViewer(url, previous = null) {
         const native_channel = column(), native_velocity = column();
         const amplitude = {LHC: column(), RHC: column()};
         const noisePols = Object.keys(nativeMap.rms);
+        const independent = new Set(state.dataset.rotation.independent);
+        const points = {};
         const rms = Object.fromEntries(noisePols.map(pol => [pol, column()]));
         rows.forEach(({edges, centers}, i) => {
             const channel = plotGeometry.bin(edges, velocity);
@@ -325,12 +331,13 @@ async function startViewer(url, previous = null) {
             native_channel[i] = channel + 1;
             native_velocity[i] = centers[channel];
             for (const pol of ["LHC", "RHC"]) amplitude[pol][i] = nativeMap.samples.at(pol, i, channel);
+            if (independent.has(i)) points[i] = ["I", "V"].map(pol => nativeMap.samples.at(pol, i, channel));
             for (const pol of noisePols) rms[pol][i] = nativeMap.rms[pol][i];
         });
         const {dataset_id, revision, observation_ids, mjd, warnings, amplitude_unit, channel_noise} = nativeMap;
         return {dataset_id, revision, observation_ids, mjd, warnings, amplitude_unit, ...channel_noise,
             requested_velocity: velocity, native_channel, native_velocity, rms,
-            samples: scienceArrays.circularSamples(amplitude, nativeMap.stokes_bytes)};
+            samples: scienceArrays.circularSamples(amplitude, nativeMap.stokes_bytes, null, {}, points)};
     }
 
     function readArrays(kind, endpoint, identifier, requestSignal) {
@@ -1052,19 +1059,7 @@ async function startViewer(url, previous = null) {
         on(workspace.tools.querySelector("[data-remove]"), "click", () => {
             if (workspace.curves.length) removeCurves(key, [workspace.curves.at(-1).uid]);
         });
-        on(workspace.tools.querySelector("[data-clear]"), "click", () => {
-            workspace.generation++;
-            for (const request of workspace.requests) request.abort();
-            workspace.requests.clear();
-            if (key === "light") periodicity.invalidate();
-            workspace.curves.length = 0;
-            workspace.hidden.clear();
-            workspace.marked.clear();
-            workspace.selectedTrace = null;
-            actionStatus.textContent = "";
-            workspace.dirty = true;
-            renderWorkspace(key);
-        });
+        on(workspace.tools.querySelector("[data-clear]"), "click", () => clearCollection(key, workspace));
         on(workspace.tools.querySelector("[data-legend]"), "change", event => {
             workspace.chart.showLegend = event.target.checked;
             if (key === "light") figure.refresh();
@@ -1077,6 +1072,69 @@ async function startViewer(url, previous = null) {
                 if (key === "light") figure.refresh();
             }
         });
+    }
+
+    function clearCollection(key, workspace) {
+        workspace.generation++;
+        for (const request of workspace.requests) request.abort();
+        workspace.requests.clear();
+        if (key === "light") periodicity.invalidate();
+        workspace.curves.length = 0;
+        workspace.hidden.clear();
+        workspace.marked.clear();
+        workspace.selectedTrace = null;
+        actionStatus.textContent = "";
+        workspace.dirty = true;
+        renderWorkspace(key);
+    }
+
+    function applyRotation({dataset_url, revision, patches, rotation}) {
+        const data = state.dataset;
+        const rebase = path => path.replace(data.revision, revision);
+        for (const key of Object.keys(data)) if (key.endsWith("_url")) data[key] = rebase(data[key]);
+        for (const key of Object.keys(data.export_urls)) data.export_urls[key] = rebase(data.export_urls[key]);
+        for (const item of data.observations) {
+            item.spectrum_url = rebase(item.spectrum_url);
+            state.observations.get(item.id).spectrum_url = item.spectrum_url;
+        }
+        const form = byId("archive-flags").querySelector("form");
+        form.action = rebase(form.action);
+        document.querySelectorAll("input[name=revision]").forEach(input => input.value = revision);
+        url = byId("viewer").dataset.datasetUrl = dataset_url;
+        nativeMap.revision = data.revision = revision;
+        data.rotation = rotation;
+        for (const patch of patches) {
+            nativeMap.samples.patch(patch);
+            ["I", "V", "LHC", "RHC"].forEach((pol, i) => {
+                nativeMap.rms[pol][patch.index] = patch.rms[i] ?? NaN;
+                nativeMap.color_rms[pol][patch.index] = patch.color[i] ?? NaN;
+            });
+        }
+        closeMenu();
+        for (const [key, workspace] of Object.entries(workspaces)) clearCollection(key, workspace);
+        for (const plot of Object.values(diagnostics)) {
+            plot.request?.abort();
+            plot.chart?.dispose();
+            plot.node.scientificPlot = plot.chart = plot.data = null;
+        }
+        diagnosticRange = null;
+        for (const kind of ["rms", "tsys", "diagnostics", "integrated"])
+            document.querySelectorAll('[data-export="' + kind + '"]').forEach(button => button.disabled = true);
+        byId("collect-diagnostics").disabled = true;
+        for (const id of ["diagnostic-epochs", "diagnostics-status", "tsys-status", "trace-manager-list"])
+            byId(id).replaceChildren();
+        byId("integration-range").textContent = "Use an integration action in Dynamic Spectrum.";
+        loadMatrix();
+        const active = state.observations.get(state.id);
+        if (plots.spectrum.data?.observation.id !== state.id || patches.some(p => p.index + 1 === active.ordinal)) {
+            refresh("spectrum", active.spectrum_url, state.id, result => {
+                showMetadata(result);
+                if (state.velocity === null) selectChannel(Math.floor(result.velocity.length / 2), result.velocity);
+                else resolveSelection(result.velocity);
+            });
+        }
+        if (state.velocity !== null) refresh("light", curveEndpoint(state.velocity), state.velocity, showChannel);
+        if (panels.dataset.view === "diagnostics") loadDiagnostics();
     }
 
     function curveEndpoint(velocity) {
@@ -1390,6 +1448,7 @@ async function startViewer(url, previous = null) {
         if (!observation || (id === state.id && plots.spectrum.status.dataset.error === undefined)) return;
         openProperties.disabled = true;
         state.id = id;
+        rotation.render();
         const [date, time = "00:00:00"] = observation.utc.trim().replace(/Z$/, "").split("T");
         byId("observation-readout").textContent =
             `${observation.source} · ${date} ${time} UTC · MJD ${observation.mjd.toFixed(5)}`;
@@ -1539,6 +1598,7 @@ async function startViewer(url, previous = null) {
             reset.disabled = false;
             plot.status.textContent = data.warnings.join(" ");
             setPlotControls("dynamic", true);
+            rotation.ready();
             showScientificRange();
             if (state.velocity !== null) resolveSelection();
             updateMarkers();

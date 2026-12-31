@@ -12,6 +12,7 @@ from ncu_salsa_rt4.spectral_analysis import VelocityInterval, average_over_veloc
 import numpy as np
 
 from ..datasets import ViewerError
+from ..rotation import deterministic
 from .services import (POLARIZATIONS, SAMPLE_ARRAYS, TIME, velocity_metadata, observation, physical_series,
                        series)
 from .units import series_units, unit_contract, unit_warnings
@@ -211,7 +212,11 @@ def propagated_errors(dataset, spectra, areas, bounds, model, audit, *, pol_only
         for j, (pol, field) in enumerate(fields.items()):
             area = areas[i, j]
             enough = isfinite(area) or np.isfinite(getattr(spectrum, field)[span]).sum() >= 2
-            errors = geometry.errors(channel[pol][i], area, choice, enough=enough)
+            weights = geometry
+            if hasattr(spectrum, "rotation"):
+                fixed = deterministic(spectrum, pol, np.arange(span.start, span.stop))
+                weights = noise_factors(np.abs(np.diff(axis[span])), deterministic=fixed)
+            errors = weights.errors(channel[pol][i], area, choice, enough=enough)
             for column, value in zip(outputs, errors):
                 column[pol][i] = value
     old, corrected, effective = outputs

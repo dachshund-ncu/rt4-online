@@ -8,7 +8,8 @@ from gzip import open as gzip_open
 from io import SEEK_END
 from pathlib import Path, PureWindowsPath
 from shutil import copyfileobj
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
+from threading import Lock
 from uuid import uuid4
 
 import ncu_salsa_rt4 as salsa
@@ -53,6 +54,7 @@ class Dataset:
     noise_estimator: str = CLIPPED_NOISE
     archive_transition: str | None = None
     registry: Registry | None = field(default_factory=local_registry, repr=False)
+    rotation_history: tuple = field(default=(), repr=False, compare=False)
     _resolutions: dict = field(init=False, repr=False, compare=False)
     _desktop_noise_cache: dict = field(default_factory=dict, init=False, repr=False, compare=False)
 
@@ -336,6 +338,25 @@ def _decode_dataset(sources, sizes, max_samples, reservation, directory, noise_e
     # Preserve the single-stream API for unreserved programmatic uploads.
     batch = None
     properties = []
+    # Archive members already have digest-checked storage. Keep one private,
+    # anonymous file per user dataset for exact write-back templates, never
+    # one open handle per spectrum. Rows borrow it for the workspace lifetime.
+    templates = []
+    spool = None
+    lock = Lock()
+
+    def retain(path, source):
+        nonlocal spool
+        if isinstance(source, ArchiveMember):
+            templates.append(source)
+            return
+        if spool is None:
+            spool = TemporaryFile()
+        start = spool.tell()
+        with path.open("rb") as stream:
+            copyfileobj(stream, spool)
+        templates.append((spool, lock, start, spool.tell() - start))
+
     if FitsSpectrumBatch is not None and not any(isinstance(s, ArchiveMember) for s in sources):
         if reservation is not None or all(isinstance(s, Path) for s in sources):
             batch = FitsSpectrumBatch(noise_estimator=salsa_estimator)
@@ -359,6 +380,7 @@ def _decode_dataset(sources, sizes, max_samples, reservation, directory, noise_e
                     with path.open("wb") as target:
                         copyfileobj(source.stream, target)
                     spectrum = _legacy_decode(path, salsa_estimator, None)
+                    retain(path, source)
             else:
                 if reservation is None:
                     staged = nullcontext((source, size))
@@ -366,13 +388,16 @@ def _decode_dataset(sources, sizes, max_samples, reservation, directory, noise_e
                     pending -= size * 2 + 4096
                     staged = input_path(source, local, directory, size, pending, reservation)
                 with staged as (path, decoded):
+                    template_bytes = 0 if isinstance(source, ArchiveMember) else decoded
+
                     def admit(rows, fields):
                         check_samples(rows)
                         allocation = max(decoded * 4, rows * (2 * fields + 96))
-                        reservation.resize(memory=pending + allocation + 256 * 1024 + noise_workspace)
+                        reservation.resize(memory=pending + allocation + 256 * 1024 + noise_workspace,
+                                           temp=template_bytes)
 
                     if reservation is not None:
-                        reservation.resize(memory=pending + decoded * 4 + 256 * 1024)
+                        reservation.resize(memory=pending + decoded * 4 + 256 * 1024, temp=template_bytes)
                     guard = admit if reservation is not None else None
                     if FitsSpectrumBatch is None:
                         spectrum = _legacy_decode(path, salsa_estimator, guard)
@@ -386,6 +411,7 @@ def _decode_dataset(sources, sizes, max_samples, reservation, directory, noise_e
                         if batch is None:
                             spectrum, = reader.finish()
                             spectrum.viewer_properties = properties.pop()
+                    retain(path, source)
                     if isinstance(source, ArchiveMember) and spectrum.mjd != source.mjd_utc:
                         raise ArchiveMemberError(f"Archive member {name} disagrees with the manifest UTC MJD.")
                 if reservation is not None:
@@ -440,7 +466,8 @@ def _decode_dataset(sources, sizes, max_samples, reservation, directory, noise_e
         for spectrum, fields in zip(spectra, properties, strict=True):
             spectrum.viewer_properties = fields
         transitions.add(None)
-    for spectrum in spectra:
+    for spectrum, template in zip(spectra, templates, strict=True):
+        spectrum.rotation_template = template
         spectrum.fits_input = None
         for array in (spectrum.velocity_table, spectrum.i_tab, spectrum.v_tab, spectrum.lhc_tab, spectrum.rhc_tab):
             array.flags.writeable = False
