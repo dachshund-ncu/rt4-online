@@ -176,7 +176,8 @@ def assert_axis_wheel_zoom(browser):
     browser.js("""
         const spacer = document.createElement('div');
         spacer.id = 'scroll-test';
-        spacer.style.flex = '0 0 400px';
+        // Extend the page without taking height away from the plot being tested.
+        spacer.style.cssText = 'position:absolute; top:100vh; height:400px; width:1px';
         document.body.append(spacer);
     """)
     wheel("primary", "outside", delta=140)

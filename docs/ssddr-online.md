@@ -88,9 +88,32 @@ Choose the observing mode and BBCs in **Advanced**. The status line above the
 plots shows the applied fit and the current Tsys checks. **Review extrapolation**
 stays visible while the affected fit is displayed. Check the ends of the band
 before accepting the scan. The same area shows the threshold preview or the
-reason a polarization cannot be confirmed. **Interval bounds…** opens a floating
-editor. Close it with **×** to see the plot underneath without discarding the
-selected bounds.
+reason a polarization cannot be confirmed.
+
+On short screens, scroll the tools below the pair decisions and the auxiliary
+plots separately. The active spectrum comes first in compact mode. In a very
+narrow window, the controls follow the plots.
+
+Open **Interval bounds…** for continuum fitting or channel removal. Select
+pairs on the plot or choose **Add numerical interval**. A click fills the
+first missing bound in row order, starting with **First**. For example, type
+321 in **First** and click channel 330 to complete that row. You can also
+click first, open the editor and type **Last**. A single click supplies the
+nearest native channel or its velocity. Two plot clicks select the channel
+centres inside the closed interval between the actual press positions.
+A new click starts another row once all rows are complete. **Drag range**
+appends a separate interval and leaves unfinished rows intact. Complete or
+remove those rows before applying the operation.
+
+Use **Tab** to move between **First** and **Last** and check the markers as
+you type. Scan channels start at 1. Both endpoints include channel centres on
+the boundary. Enter velocities in km/s on the final spectrum. The **×** beside
+a row removes it.
+The **×** in the heading keeps the draft and closes the editor. **Escape**
+or **Cancel interval edits** restores the draft from when the editor opened.
+**Enter** in a field runs the active operation.
+
+[Compact layout measurements and editor screenshots](../img/rt4-116/README.md)
 
 [Before and after screenshots and geometry measurements](../img/rt4-115/README.md)
 
@@ -200,7 +223,13 @@ The capacity report records the original baseline, the 200-file workspace and 15
 
 ## Verification
 
-### Baseline rejection and recovery
+### Interval editing, baseline rejection and recovery
+
+Run `uv run --locked python tests/browser_ssddr_intervals.py` with the same
+local astronomy resources and G30.398 fixture as the baseline test. Firefox
+checks the standalone and integrated editors and compares submitted bounds
+and plot data for numerical, graphical and mixed input. The test exercises
+both fitting and removal on the scan and the final velocity spectrum.
 
 Run `uv run --locked python tests/browser_ssddr_baseline.py` with the sibling SALSA fixtures and [local astronomy resources](#local-astronomy-resources). In standalone and integrated Firefox, the [regression](../tests/browser_ssddr_baseline.py) fitted order 2 on LHC scan 1 of `g30p398_20160517`, then requested order 10 on channels 2000–2020. SALSA rejected the fit. The scientific operation returned HTTP 422 with `kind=baseline_rejected` and the original diagnostic. The alert appeared next to the plot. The applied order, spectrum, revision and selected bounds stayed intact. An explicit order-1 fit succeeded and cleared the alert.
 
