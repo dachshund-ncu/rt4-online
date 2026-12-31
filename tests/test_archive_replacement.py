@@ -359,3 +359,112 @@ def test_parallel_readers_keep_open_revision(tree, tmp_path, app, operation):
             assert future.result() == {first, last}
     assert app.extensions["workspaces"].current(owner, None) is original
     assert original.dataset._spectra[0].i_tab.tobytes() == held.tobytes()
+
+
+def test_controlled_rotation(tree, tmp_path, app):
+    from rt4_online import archive_rotation
+    from rt4_online.archive import ArchiveMemberError
+    from rt4_online.datasets import ViewerError
+    from test_rotation import operate
+    def dataset_url(client):
+        with client.session_transaction() as state:
+            active = app.extensions["workspaces"].current(state["workspace"], None)
+        return f"/api/datasets/{active.dataset.id}/revisions/{active.revision}"
+
+    root, index, band = tree
+    user = Client(app)
+    assert open_request(user.client, KEY).status_code == 200
+    url = dataset_url(user.client)
+    result = operate(user.client, url, "rotate", channels=3, pol="LHC")
+    assert result.status_code == 200, result.text
+    url = result.json["dataset_url"]
+    assert operate(user.client, url, "archive").status_code == 403
+    with user.client.session_transaction() as state:
+        active = app.extensions["workspaces"].current(state["workspace"], None)
+    keys = active.dataset.observation_ids
+    imports = app.extensions["imports"]
+    for authorize in (None, lambda review: None):
+        with pytest.raises(ViewerError):
+            archive_rotation.publish(imports, active, keys, authorize=authorize)
+    original = (band / "b.fits").read_bytes()
+
+    def approve(review):
+        assert review["count"] == 1 and review["revision"] == active.revision
+        assert review["observations"][0]["offsets"] == {"LHC": 3}
+        return "isolated-reviewer"
+
+    result = archive_rotation.publish(imports, active, keys, authorize=approve)
+    versions = tmp_path / "index.zip.versions" / result["transaction"]
+    manifest = json.loads((versions / "manifest.json").read_bytes())
+    assert manifest["rotation"]["actor"] == "isolated-reviewer"
+    assert json.loads((versions / "outcome.json").read_bytes())["outcome"] == "committed"
+    record, = manifest["observations"]
+    assert record["id"] == keys[0] and record["previous"]["sha256"] == sha256(original).hexdigest()
+    backup = versions / record["backup"]
+    assert backup.read_bytes() == original
+    new = (band / "b.fits").read_bytes()
+    assert record["new"]["sha256"] == sha256(new).hexdigest() != sha256(original).hexdigest()
+    assert (band / "flagged_obs.dat").read_bytes() == b"a.fits\n"
+    assert imports.catalogue.inventory().targets
+    with pytest.raises(ArchiveMemberError):
+        archive_rotation.publish(imports, active, keys, authorize=approve)
+    assert (band / "b.fits").read_bytes() == new
+    reopened = Client(app)
+    assert open_request(reopened.client, KEY).status_code == 200
+    manifest = reopened.client.get(dataset_url(reopened.client)).json
+    assert not manifest["rotation"]["dirty"]
+    spectrum = read_science(reopened.client, manifest["observations"][0]["spectrum_url"])
+    assert spectrum["amplitude"]["LHC"] == FitsSpectrum(str(band / "b.fits")).lhc_tab.tolist()
+    key = reopened.add(backup, "b.fits")
+    reopened.review()
+    assert reopened.confirm(key, confirm="replace").status_code == 200
+    assert (band / "b.fits").read_bytes() == original
+
+
+@pytest.mark.parametrize("failure", ["space", "interrupted"])
+def test_rotation_batch_recovery(tree, tmp_path, app, failure, monkeypatch):
+    from rt4_online import archive_rotation, rotation
+    from rt4_online.datasets import ViewerError
+
+    root, index, band = tree
+    user = Client(app)
+    assert open_request(user.client, KEY).status_code == 200
+    with user.client.session_transaction() as state:
+        active = app.extensions["workspaces"].current(state["workspace"], None)
+    # Include the flagged row in this private operation without changing the sidecar.
+    original = active.flags.original
+    first, last = original.observation_ids
+    dataset, keys = rotation.edit(original, dict(action="rotate", first=first, last=last, channels=-7, pol="both"))
+    edited = SimpleNamespace(dataset=dataset, revision=active.revision)
+    before = index.read_bytes(), (band / "a.fits").read_bytes(), (band / "b.fits").read_bytes()
+
+    def publish():
+        return archive_rotation.publish(app.extensions["imports"], edited, keys,
+                                        authorize=lambda plan: "test" if plan["count"] == 2 else None)
+
+    if failure == "space":
+        monkeypatch.setattr(replacement, "disk_usage", lambda _: SimpleNamespace(free=0))
+        with pytest.raises(ViewerError, match="Insufficient space"):
+            publish()
+    else:
+        install = replacement.install
+
+        class Interrupted(BaseException):
+            pass
+
+        def interrupt(*args):
+            install(*args)
+            raise Interrupted
+
+        with monkeypatch.context() as patch:
+            patch.setattr(replacement, "install", interrupt)
+            with pytest.raises(Interrupted):
+                publish()
+        assert pending_path(index).exists()
+        assert (band / "a.fits").read_bytes() != before[1]
+        assert (band / "b.fits").read_bytes() == before[2]
+        assert app.test_client().get("/").status_code == 200
+        outcome, = tmp_path.glob("index.zip.versions/*/outcome.json")
+        assert json.loads(outcome.read_bytes())["outcome"] == "rolled_back"
+    assert not pending_path(index).exists()
+    assert before == (index.read_bytes(), (band / "a.fits").read_bytes(), (band / "b.fits").read_bytes())

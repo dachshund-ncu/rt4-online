@@ -1,14 +1,19 @@
 """HTTP boundary for the revision-scoped scientific API."""
 
+from dataclasses import replace
 from io import BytesIO
 from ipaddress import ip_address
+from math import isfinite
 from secrets import compare_digest
+from tempfile import TemporaryFile
+from zipfile import ZipFile
 
 from flask import Blueprint, current_app, jsonify, request, send_file, session, url_for
 from ncu_salsa_rt4.time_series_analysis import MAX_FREQUENCIES
 from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.wsgi import wrap_file
 
+from .. import rotation
 from ..archive import ArchiveCollection, SOURCE, band_label
 from ..archive_live import LiveArchive
 from ..archive_pilot import dataset_id as archive_dataset_id
@@ -201,6 +206,8 @@ def archive_flags(dataset_id, revision, local):
             else:
                 edited = flags.edited(request.form.getlist("excluded"))
             dataset = edited.active_dataset()
+            if any(hasattr(original.spectrum(key), "rotation") for key in edited.excluded):
+                raise ViewerError("unsaved_rotation", "Save or restore edited spectra before excluding them.", 409)
             if isinstance(edited.source, ArchiveCollection):
                 physical_series(dataset)
             result = replace_revision(revision, dataset, flags=edited, expected_entry=active)
@@ -232,7 +239,7 @@ def dataset(dataset_id, revision):
             details = observation(data, observation_id)
             details["spectrum_url"] = url_for("api.spectrum", observation_id=observation_id, **links)
             observations.append(details)
-        return dict(observations=observations, **data.noise_provenance(),
+        return dict(observations=observations, rotation=rotation_status(data), **data.noise_provenance(),
                     unit_distribution=unit_distribution(data._spectra),
                     archive_source=directory if directory and SOURCE.fullmatch(directory) else None,
                     dynamic_url=url_for("api.dynamic_spectrum", **links),
@@ -545,3 +552,123 @@ def export_data(dataset_id, revision, kind):
             raise
 
     return reserved_response("export", request_memory, download)
+
+
+def rotation_status(data):
+    dirty = [i for i, row in enumerate(data._spectra) if hasattr(row, "rotation")]
+    return dict(dirty=dirty, undo=bool(data.rotation_history),
+                saved=[i for i, row in enumerate(data._spectra) if isinstance(row.rotation_template, bytes)],
+                independent=[i for i in dirty if data._spectra[i].rotation.i is not None])
+
+
+def rotation_patch(before, data, key, saved):
+    row = data.spectrum(key)
+    old = rotation.shifts(before.spectrum(key))
+    new = rotation.shifts(row)
+    width = len(row.i_tab)
+    color = [data.desktop_noise(row, field) for field in rotation.FIELDS.values()]
+    rms = [getattr(row, field) for field in rotation.RMS]
+
+    def numbers(values):
+        return [float(v) if isfinite(v) else None for v in values]
+
+    return dict(index=data.observation_index(key), shifts=[0, 0] if saved else
+                [(new.left - old.left) % width, (new.right - old.right) % width],
+                mask=row.zeroed_edges if saved else 0, stokes=new.relative(width),
+                color=numbers(color), rms=numbers(rms))
+
+
+def rotation_request(data):
+    request.max_content_length = min(request.max_content_length or 4096, 4096)
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or not isinstance(body.get("action"), str):
+        raise ViewerError("invalid_edit", "Specify a spectrum operation.", 400)
+    action = body["action"]
+    if action == "archive":
+        # No public rotation write permission exists before RT4-065.
+        raise ViewerError("read_only", "Archive rotation writes are disabled.", 403)
+    fields = {"action"}
+    if action != "undo":
+        fields.update(("first", "last"))
+        if not all(isinstance(body.get(k), str) for k in ("first", "last")):
+            raise ViewerError("invalid_range", "Select an observation or an explicit range.", 400)
+    if action == "rotate":
+        fields.update(("channels", "pol"))
+        if (type(body.get("channels")) is not int or abs(body["channels"]) > 2**53 - 1
+                or body.get("pol") not in (*POLARIZATIONS, "both")):
+            raise ViewerError("invalid_rotation", "Select a polarization and a whole channel count.", 400)
+    if action == "save":
+        fields.add("confirm")
+        if body.get("confirm") is not True:
+            raise ViewerError("confirmation", "Confirm the final masked workspace products.", 400)
+    if set(body) != fields:
+        raise ViewerError("invalid_edit", "Unexpected spectrum operation fields.", 400)
+    return body
+
+
+@bp.post("/rotation")
+def rotate(dataset_id, revision):
+    active = mutation_revision(dataset_id, revision)
+    data = active.dataset
+    body = rotation_request(data)
+    action = body["action"]
+    if action == "undo":
+        keys = tuple(data.rotation_history[-1]) if data.rotation_history else ()
+    else:
+        keys = rotation.selected(data, body)
+    if any(key not in data._index for key in keys):
+        raise ViewerError("excluded", "Restore excluded observations before undoing this edit.", 409)
+    memory = BASE + len(data._spectra) * 512 + sum(96 * len(data.spectrum(k).i_tab) for k in keys)
+    writing = action in ("save", "export")
+    scratch = 0
+    if writing:
+        keys = tuple(k for k in keys if hasattr(data.spectrum(k), "rotation")
+                     or (action == "export" and isinstance(data.spectrum(k).rotation_template, bytes)))
+        if not keys:
+            raise ViewerError("empty_selection", "Select edited or saved spectra.")
+        sizes = [rotation.template_size(data.spectrum(k)) for k in keys]
+        memory += sum(sizes) + 2 * max(sizes)
+        scratch = max(sizes) + (sum(sizes) if action == "export" and len(keys) > 1 else 0)
+    try:
+        with current_app.extensions["resources"].begin("export" if writing else "load", memory=memory, temp=scratch):
+            if action == "export":
+                return rotation_download(data, keys)
+            if action == "save":
+                saved = {k: rotation.product(data.spectrum(k)) for k in keys}
+                # Saved rows start a new baseline. Other unsaved rows retain undo.
+                history = tuple({k: v for k, v in op.items() if k not in saved} for op in data.rotation_history)
+                candidate = rotation.update(data, saved, tuple(op for op in history if op))
+            else:
+                candidate, keys = rotation.edit(data, body)
+            patches = [rotation_patch(data, candidate, key, action == "save") for key in keys]
+            flags = active.flags
+            if candidate is not data:
+                if flags:
+                    full = rotation.update(flags.original, {k: candidate.spectrum(k) for k in keys},
+                                           candidate.rotation_history)
+                    flags = replace(flags, original=full)
+                active = replace_revision(revision, candidate, flags=flags, expected_entry=active)
+            return jsonify(dataset_url=url_for("api.dataset", dataset_id=dataset_id, revision=active.revision),
+                           revision=active.revision, patches=patches, rotation=rotation_status(candidate))
+    except (OSError, ValueError, RuntimeError) as error:
+        if isinstance(error, ViewerError):
+            raise
+        raise ViewerError("rotation_failed", "Could not verify or store the spectrum. Edits are unchanged.", 422) from error
+
+
+def rotation_download(data, keys):
+    if len(keys) == 1:
+        saved = rotation.product(data.spectrum(keys[0]))
+        return send_file(BytesIO(saved.rotation_template), mimetype="application/fits",
+                         as_attachment=True, download_name="rotated.fits")
+    output = TemporaryFile()
+    try:
+        with ZipFile(output, "w") as archive:
+            for key in keys:
+                saved = rotation.product(data.spectrum(key))
+                archive.writestr(f"epoch-{data.observation_index(key)+1}.fits", saved.rotation_template)
+        output.seek(0)
+        return send_file(output, mimetype="application/zip", as_attachment=True, download_name="rotated.zip")
+    except BaseException:
+        output.close()
+        raise

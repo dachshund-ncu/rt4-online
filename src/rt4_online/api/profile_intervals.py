@@ -15,6 +15,7 @@ from ncu_salsa_rt4.profile_uncertainty import (
 )
 
 from ..datasets import ViewerError
+from ..rotation import deterministic
 from .analysis import PROFILE_FIELDS, native_interval
 from .services import SAMPLE_ARRAYS, physical_series
 
@@ -213,8 +214,7 @@ def intervals(
             method=method,
             model=model,
             provenance=s.taper_provenance,
-            deterministic=(indices < s.zeroed_edges)
-            | (indices >= len(axis) - s.zeroed_edges),
+            deterministic=deterministic(s, pol, indices),
             seed=seed,
             draws=draws,
             level=level,

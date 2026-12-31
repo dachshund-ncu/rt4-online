@@ -1,0 +1,13 @@
+#rotation:not([hidden]) {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px 8px;
+    max-height: 36%;
+    overflow: auto;
+}
+#rotation label { white-space: nowrap; }
+#rotation input[type=number] { width: 5.2rem; }
+#rotate-summary { flex-basis: 100%; }
+#rotate-result:empty, #rotation-count:empty { display: none; }
+#rotation-count, #rotate-result { font-weight: 600; }

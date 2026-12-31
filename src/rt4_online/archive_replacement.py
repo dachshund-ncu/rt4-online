@@ -265,7 +265,7 @@ def validate_generation(entries, stats, auxiliary, before, manifest):
     stats["replacement_transaction"] = manifest["transaction"]
 
 
-def publish(archive, inventory, batch, selected, peer):
+def publish(archive, inventory, batch, selected, peer, *, rotation=None):
     root, index = paths(archive.root, archive.index)
     started = monotonic()
     tx = batch.revision
@@ -297,6 +297,8 @@ def publish(archive, inventory, batch, selected, peer):
                         identification_policy=IDENTIFICATION_POLICY,
                         utc=datetime.now(timezone.utc).isoformat(), transition_digest=inventory.registry.digest,
                         observations=records)
+        if rotation is not None:
+            manifest["rotation"] = rotation
 
         def progress(message, count):
             batch.progress = (message, count)
