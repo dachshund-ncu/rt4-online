@@ -1,4 +1,5 @@
 import {automation, reducing, inspect} from './automation.js';
+import {clickBound, complete, maxIntervals, setBound} from './review_intervals.js';
 import {SpectrumPlot} from './review_plot.js';
 
 const $ = id => document.getElementById(id);
@@ -71,7 +72,6 @@ let defaultMode = form.dataset.mode;
 let defaultCalibration = true;
 let tool = 'fit';
 let selectionMethod = 'click';
-let firstBound = null;
 let pending = [];
 let intervalSnapshot;
 let finalFitPending = [];
@@ -144,7 +144,7 @@ function clearReduction(id) {
         for (const key of cache.keys()) if (key.startsWith(id + '/')) cache.delete(key);
     }
     if (state?.id === id) {
-        finalSelectionKey = firstBound = threshold = null;
+        finalSelectionKey = intervalSnapshot = threshold = null;
         pending = [];
         finalFitPending = [];
         renderedObservation = undefined;
@@ -497,13 +497,12 @@ function markers() {
     if (mode === 'scan') {
         for (const step of decision().edits) for (const bounds of step) marks.push({tool: 'edit', bounds});
     } else if (tool !== 'fit') {
-        for (const bounds of finalFitPending) if (bounds.every(Number.isFinite)) marks.push({tool: 'fit', bounds});
+        for (const interval of finalFitPending) if (complete(interval)) marks.push({tool: 'fit', bounds: interval.bounds});
     }
     for (const interval of pending) {
-        const bounds = interval.filter(Number.isFinite);
+        const bounds = interval.bounds.filter(Number.isFinite);
         if (bounds.length) marks.push({tool, bounds});
     }
-    if (firstBound) marks.push({tool, bounds: [firstBound.marker]});
     return marks;
 }
 
@@ -783,11 +782,12 @@ function syncTools() {
     const marks = markers();
     for (const graph of [overview, plot, finalPlot]) graph.setTool(tool === 'threshold' ? 'pan' : tool, marks, selectionMethod);
     const boundStatus = $('channel-selection-status');
-    boundStatus.hidden = !firstBound || selectionMethod !== 'click';
-    if (firstBound) boundStatus.textContent = `First bound · Channel ${firstBound.channel}`;
+    const start = pending.find(interval => interval.start)?.start;
+    boundStatus.hidden = !start || selectionMethod !== 'click';
+    boundStatus.textContent = start ? `First bound · Channel ${start.channel}` : '';
 }
 
-function changeTool(value, open = false) {
+function changeTool(value) {
     const key = mode === 'final' ? `${state.id}/${pol}` : null;
     if (key !== finalSelectionKey) {
         finalSelectionKey = key;
@@ -798,7 +798,8 @@ function changeTool(value, open = false) {
         if (mode === 'scan' && !workspaceVisible) paintThreshold();
     }
     tool = value;
-    firstBound = null;
+    // A tool change cancels a lone plot press, including on the retained final fit.
+    if (pending === finalFitPending) finalFitPending = pending.filter(interval => !interval.start);
     pending = mode === 'final' && tool === 'fit' ? finalFitPending : [];
     if (tool === 'fit' && state && mode !== 'combined') {
         const saved = (mode === 'scan' ? fitStatus() : row().final.find(step => step.kind === 'fit')) || row().scan_fit;
@@ -818,7 +819,6 @@ function changeTool(value, open = false) {
     $('tool-title').textContent = tool === 'fit' ? 'Continuum intervals' : 'Channel removal intervals';
     $('tool-hint').textContent = mode === 'scan' ? 'Select two channel bounds on the plot.' : 'Select two velocity bounds (km/s) on the plot.';
     renderIntervals();
-    if (open && editing) setIntervalEditor(true);
     if (state && mode === 'scan' && !workspaceVisible) {
         if (tool === 'threshold') paintThreshold();
         if (row().bbc) showDiagnostics(`${state.id}/${pol}`);
@@ -830,7 +830,7 @@ function setIntervalEditor(open) {
     $('interval-editor').hidden = !open;
     $('edit-bounds').setAttribute('aria-expanded', String(open));
     intervalSnapshot = open ? {
-        bounds: pending.map(pair => [...pair]), firstBound,
+        rows: structuredClone(pending),
         degree: $('degree').value, edge: $('edge').value
     } : null;
     if (open) ($('intervals').querySelector('input') || $('add-interval')).focus();
@@ -839,8 +839,7 @@ function setIntervalEditor(open) {
 function cancelIntervals() {
     if (!intervalSnapshot || busy) return;
     // Keep the shared final-fit draft array when restoring a cancelled edit.
-    pending.splice(0, pending.length, ...intervalSnapshot.bounds);
-    firstBound = intervalSnapshot.firstBound;
+    pending.splice(0, pending.length, ...intervalSnapshot.rows);
     $('degree').value = intervalSnapshot.degree;
     $('edge').value = intervalSnapshot.edge;
     setIntervalEditor(false);
@@ -850,16 +849,17 @@ function cancelIntervals() {
 
 function renderIntervals() {
     selectionVersion++;
-    $('intervals').replaceChildren(...pending.map((bounds, index) => {
+    $('intervals').replaceChildren(...pending.map((interval, index) => {
         const group = document.createElement('div'); group.className = 'interval-row';
-        bounds.forEach((value, side) => {
+        interval.bounds.forEach((value, side) => {
             const label = document.createElement('label'); label.textContent = side ? 'Last' : 'First';
             const input = document.createElement('input'); input.type = 'number';
             input.setAttribute('aria-label', `Interval ${index + 1}, ${label.textContent}`);
             input.step = mode === 'scan' ? '1' : 'any'; input.value = Number.isFinite(value) ? String(value) : '';
             input.addEventListener('input', () => {
                 selectionVersion++;
-                pending[index][side] = input.value === '' ? NaN : Number(input.value);
+                // Keep all digits of a velocity endpoint. Firefox can round valueAsNumber.
+                setBound(interval, side, input.value === '' ? null : Number(input.value));
                 syncTools();
                 updateApply();
             });
@@ -882,40 +882,29 @@ function renderIntervals() {
 function updateApply() {
     const savedFit = state && (mode === 'scan' ? fitStatus() : mode === 'final' && row().final.some(step => step.kind === 'fit'));
     $('default-fit').disabled = busy;
-    $('apply-tool').disabled = busy || Boolean(firstBound) || !['fit', 'edit'].includes(tool) || !pending.every(interval => interval.every(Number.isFinite)) ||
+    $('apply-tool').disabled = busy || !['fit', 'edit'].includes(tool) || !pending.every(complete) ||
         (!pending.length && !(tool === 'fit' && savedFit));
 }
 
 function addRange(a, b) {
-    if (busy || pending.length >= 64) return;
+    if (busy || pending.length >= maxIntervals) return;
     if (mode === 'scan') {
         a = Math.max(1, Math.ceil(a));
         b = Math.min(state.channels, Math.floor(b));
         if (a > b) { syncTools(); return; }
     }
-    pending.push([a, b]);
+    // A drag adds a whole interval without changing partially entered rows.
+    pending.push({bounds: [a, b]});
     renderIntervals();
     if (intervalSnapshot) $('intervals').lastElementChild.scrollIntoView({block: 'nearest'});
 }
 
 function addBound(value, axis) {
-    if (busy || pending.length >= 64) return;
-    if (!firstBound) {
-        const index = axis.reduce((nearest, channel, i) =>
-            Math.abs(channel - value) < Math.abs(axis[nearest] - value) ? i : nearest, 0);
-        firstBound = {value, marker: axis[index], channel: index + 1};
-        syncTools();
-        return;
-    }
-    const lower = Math.min(firstBound.value, value), upper = Math.max(firstBound.value, value);
-    firstBound = null;
-    if (mode === 'scan') {
-        addRange(lower, upper);
-    } else {
-        // Desktop includes the native channel centers inside the closed velocity interval.
-        const channels = axis.filter(channel => channel >= lower && channel <= upper);
-        if (channels.length) addRange(channels[0], channels.at(-1));
-        else syncTools();
+    if (busy) return;
+    const index = clickBound(pending, value, axis);
+    renderIntervals();
+    if (intervalSnapshot && index !== undefined) {
+        $('intervals').children[index].scrollIntoView({block: 'nearest'});
     }
 }
 
@@ -1056,7 +1045,6 @@ async function command(action, fields = {}, advance = false) {
                 $('degree').value = fields.degree;
                 $('edge').value = fields.edge * 100;
             } else pending = [];
-            firstBound = null;
             renderIntervals();
             if (intervalSnapshot) setIntervalEditor(true);
         }
@@ -1386,7 +1374,10 @@ $('channel-selection-method').addEventListener('change', event => {
     selectionMethod = event.target.value;
     syncTools();
 });
-$('menu-fit-settings').addEventListener('click', () => changeTool('fit', true));
+$('menu-fit-settings').addEventListener('click', () => {
+    if (tool !== 'fit') changeTool('fit');
+    if ($('interval-editor').hidden) setIntervalEditor(true);
+});
 $('close-intervals').addEventListener('click', () => {
     setIntervalEditor(false);
     $('edit-bounds').focus();
@@ -1399,8 +1390,8 @@ $('interval-editor').addEventListener('keydown', event => {
     }
 });
 $('add-interval').addEventListener('click', () => {
-    if (pending.length >= 64) return;
-    pending.push([null, null]);
+    if (pending.length >= maxIntervals) return;
+    pending.push({bounds: [null, null]});
     renderIntervals();
     $('intervals').lastElementChild.querySelector('input').focus();
 });
@@ -1412,11 +1403,11 @@ $('default-fit').addEventListener('click', () => {
 function applyFit(degree) {
     const fit = mode === 'scan' ? fitStatus() : row().final.find(step => step.kind === 'fit');
     const draft = mode === 'final' ? finalFitPending : tool === 'fit' ? pending : [];
-    const bounds = draft.filter(interval => interval.every(Number.isFinite)).map(interval => [...interval]);
-    if (bounds.length !== draft.length || (tool === 'fit' && firstBound)) {
+    if (!draft.every(complete)) {
         message('Complete the continuum intervals before fitting.', 'error');
         return;
     }
+    const bounds = draft.map(interval => [...interval.bounds]);
     if (!bounds.length && mode === 'scan' && !fit) {
         message('Select continuum intervals before fitting this scan.', 'error');
         return;
@@ -1427,7 +1418,7 @@ function applyFit(degree) {
 $('apply-tool').addEventListener('click', () => {
     if (tool === 'fit') applyFit($('degree').valueAsNumber);
     else if (tool === 'edit') command(mode === 'scan' ? 'edit_scan' : 'edit_final',
-        {bounds: pending.map(interval => [...interval])});
+        {bounds: pending.map(interval => [...interval.bounds])});
 });
 $('tsys-apply').addEventListener('click', () => {
     const input = $('tsys-limit');
