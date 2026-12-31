@@ -263,12 +263,16 @@ def diagnostic(exc):
         reason = "TOML_SYNTAX"
     elif isinstance(exc, UnicodeDecodeError) and field:
         reason = "CONFIG_ENCODING"
-    elif code == "ValueError" and field == "configs/archive.conf":
-        reason = "ARCHIVE_CONFIG"
+    elif hasattr(exc, "archive_reason"):
+        reason = exc.archive_reason
     elif code in ("TypeError", "ValueError", "RuntimeError") and field:
         reason = {"notify": "NOTIFY_CONFIG", "repository_id": "REPOSITORY_ID"}.get(field, "INVALID_PATH")
 
     data = dict(error=code, reason_code=reason)
+    if hasattr(exc, "archive_origin"):
+        data["source"], line = exc.archive_origin
+        if line is not None:
+            data["line"] = line
     if reason in ("TOML_SYNTAX", "CONFIG_ENCODING", "INVALID_LIMIT", "INVALID_BOOLEAN",
                   "UNKNOWN_SETTING", "NOTIFY_CONFIG", "INVALID_CONFIG_PATH"):
         data.update(stage="configuration", field=field or "configs/maintenance.toml")
@@ -317,7 +321,18 @@ DETAILS = {
     "INVALID_PATH": "Expected an absolute path without links or traversal.",
     "PATH_OVERLAP": "Storage, archive, state or password locations overlap.",
     "MOUNT_MISSING": "The required backup volume is not mounted at the configured location.",
-    "ARCHIVE_CONFIG": "Archive configuration is missing or invalid.",
+    "ARCHIVE_CONFIG": "Archive root is not configured.",
+    "INVALID_REFRESH_INTERVAL": "Expected a nonnegative integer.",
+    "INVALID_UPLOAD_LIMIT": "Expected an integer from 1 through 10000 (at most five digits).",
+    "ARCHIVE_SYNTAX": "Expected KEY=value.",
+    "ARCHIVE_LITERAL": "Expected a literal setting without command substitution or NUL.",
+    "ARCHIVE_UNKNOWN_KEY": "Unrecognized archive setting.",
+    "ARCHIVE_EMPTY": "The archive setting is empty.",
+    "ARCHIVE_READ": "Cannot read the archive configuration.",
+    "ARCHIVE_FILE_TYPE": "Expected a regular archive configuration file.",
+    "ARCHIVE_TARGET": "Broken configuration link or missing target.",
+    "STATE_OVERLAP": "The archive and state directories overlap.",
+    "STATE_PERMISSIONS": "The state directory is not private or belongs to another user.",
     "SETUP_REQUIRED": "An active storage job needs a missing setting.",
     "REPOSITORY_ID": "The repository identity is missing or invalid.",
     "BACKUP_DIRECTORY_MISSING": "The configured backup directory is unavailable.",
@@ -334,8 +349,11 @@ def show_failure(report):
     print(f"Maintenance {report['job']} failed during {report['stage']} ({report['reason_code']}).")
     if report.get("field"):
         print("Check", report["field"])
+    if report.get("source"):
+        print("Source", report["source"])
     if report.get("line"):
-        print(f"Line {report['line']}, column {report['column']}.")
+        column = f", column {report['column']}" if "column" in report else ""
+        print(f"Line {report['line']}{column}.")
     if report.get("detail"):
         print(report["detail"])
     if report.get("current_mode"):
@@ -485,7 +503,18 @@ def action(error):
         "UNKNOWN_SETTING": "Compare the keys with configs/maintenance.toml.example.",
         "INVALID_LIMIT": "Use an unquoted integer greater than zero.",
         "NOTIFY_CONFIG": "Set both an absolute notify executable and a recipient, or omit both.",
-        "ARCHIVE_CONFIG": "Check configs/archive.conf and set RT4_ARCHIVE_ROOT to the absolute archive directory.",
+        "ARCHIVE_CONFIG": "Set RT4_ARCHIVE_ROOT to the absolute archive directory.",
+        "INVALID_REFRESH_INTERVAL": "Set RT4_ARCHIVE_REFRESH_INTERVAL to a nonnegative integer in seconds.",
+        "INVALID_UPLOAD_LIMIT": "Set RT4_ARCHIVE_MAX_UPLOAD_FILES to an integer from 1 through 10000.",
+        "ARCHIVE_SYNTAX": "Use one literal KEY=value per line.",
+        "ARCHIVE_LITERAL": "Remove command substitutions and control bytes from the setting.",
+        "ARCHIVE_UNKNOWN_KEY": "Compare the key with configs/archive.conf.example.",
+        "ARCHIVE_EMPTY": "Supply a nonempty value or remove the setting to use the fallback.",
+        "ARCHIVE_READ": "Check read access and parent directory permissions for the pilot user.",
+        "ARCHIVE_FILE_TYPE": "Provide a regular, readable archive.conf file.",
+        "ARCHIVE_TARGET": "Verify that the archive.conf target exists.",
+        "STATE_OVERLAP": "Use separate, non-overlapping archive and state directories.",
+        "STATE_PERMISSIONS": "Verify the state directory owner and mode 0700 with the administrator.",
         "SETUP_REQUIRED": "Review the enabled storage jobs and run maintenance setup.",
         "REPOSITORY_ID": "Check the pinned repository identity against the recovery record.",
         "BACKUP_DIRECTORY_MISSING": "Verify the original volume and backup_directory before retrying.",

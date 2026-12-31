@@ -71,7 +71,7 @@ def test_rest_and_units():
 
 
 @pytest.fixture
-def local(tmp_path, monkeypatch):
+def local(tmp_path, monkeypatch, pilot_umask):
     state = tmp_path / "state"
     root = tmp_path / "fits"
     band = root / "109.871+2.114" / "m_band"

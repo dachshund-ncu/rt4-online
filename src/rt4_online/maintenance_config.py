@@ -10,7 +10,7 @@ from tempfile import NamedTemporaryFile
 import tomllib
 
 from . import pilot
-from .maintenance_backup import diagnostic_field, require
+from .maintenance_backup import Failure, diagnostic_field, require
 
 CONFIG = Path("configs/maintenance.toml")
 STORAGE_PATHS = ("mount", "repository", "password_file", "work")
@@ -55,18 +55,22 @@ def enabled(cfg, job):
 
 def settings():
     cfg = options()
-    with diagnostic_field("configs/archive.conf"):
-        values = pilot.configuration(quiet=True)
+    origins = {}
+    values = pilot.configuration(quiet=True, origins=origins)
     require(values["RT4_ARCHIVE_ROOT"], "ARCHIVE_CONFIG")
-    with diagnostic_field("RT4_ARCHIVE_ROOT"):
-        root = Path(values["RT4_ARCHIVE_ROOT"]).expanduser()
+    field = "RT4_ARCHIVE_ROOT"
+    try:
+        root = Path(values[field]).expanduser()
         pilot.require_root(root, for_repair=True)
-    with diagnostic_field("RT4_ARCHIVE_STATE"):
-        state = Path(values["RT4_ARCHIVE_STATE"]).expanduser()
-    require(not root.is_relative_to(state), "STATE_OVERLAP")
-    with diagnostic_field("RT4_ARCHIVE_STATE"):
+        field = "RT4_ARCHIVE_STATE"
+        state = Path(values[field]).expanduser()
+        require(not root.is_relative_to(state), "STATE_OVERLAP")
         pilot.state_directory(state, root)
         folder = pilot.state_directory(state / "maintenance", root)
+    except (Failure, ValueError, OSError, TypeError, RuntimeError) as exc:
+        exc.maintenance_field = field
+        exc.archive_origin = origins[field]
+        raise
     return dict(cfg, state=state, root=root, folder=folder)
 
 

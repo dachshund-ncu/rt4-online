@@ -113,6 +113,13 @@ Diagnostics omit offending values and unknown key names. A failed
 preflight leaves existing units alone. If a systemd command fails after
 changes begin, inspect the schedule before retrying.
 
+For archive configuration failures, check `source` before editing the file.
+For example, `INVALID_REFRESH_INTERVAL` with `field` set to
+`RT4_ARCHIVE_REFRESH_INTERVAL`, `source=file` and `line=3` points to the
+third line of the selected archive.conf. With `source=environment`, correct
+or unset the override in the launching environment. There is no file line
+for an override or a built-in default.
+
 | Reason | Cause | Operator action |
 | --- | --- | --- |
 | `FILE_MODE` | Group or other access | Verify ownership before correcting mode |
@@ -123,6 +130,11 @@ changes begin, inspect the schedule before retrying.
 | `UNKNOWN_SETTING`, `INVALID_BOOLEAN`, `INVALID_LIMIT` | Unexpected key, quoted switch or invalid threshold | Compare with the example, use bare booleans and positive integers |
 | `NOTIFY_CONFIG` | Incomplete notification settings | Set an absolute executable and recipient together |
 | `ARCHIVE_CONFIG`, `INVALID_PATH`, `INVALID_CONFIG_PATH` | Missing root or unsafe path | Check archive.conf, environment overrides and absolute paths without symlinks |
+| `INVALID_REFRESH_INTERVAL` | Invalid refresh period | Use a nonnegative integer in seconds |
+| `INVALID_UPLOAD_LIMIT` | Invalid upload count | Use 1 through 10000 with at most five digits |
+| `ARCHIVE_SYNTAX`, `ARCHIVE_UNKNOWN_KEY`, `ARCHIVE_EMPTY`, `ARCHIVE_LITERAL` | Invalid setting | Use a known key and a nonempty literal value as in configs/archive.conf.example |
+| `ARCHIVE_READ`, `ARCHIVE_FILE_TYPE`, `ARCHIVE_TARGET` | Cannot open archive.conf | Check that the selected target is a readable regular file and parent directories are accessible |
+| `STATE_PERMISSIONS`, `STATE_OVERLAP` | Unsafe state directory | Keep operator-owned state (0700) separate from the archive |
 | `SETUP_REQUIRED`, `REPOSITORY_ID`, `MOUNT_MISSING`, `PATH_OVERLAP` | Missing storage settings, volume or separation | Verify the original repository identity and mount, keep the password off the backup volume |
 | `BUSY` | Another operation owns the lock | Wait and retry. Never remove the lock file |
 | `SYSTEMD_USER_UNAVAILABLE`, `SYSTEMD_USER_FAILED` | User manager unavailable or command failed | Check the user bus and `systemctl --user status`. Manual jobs remain available |

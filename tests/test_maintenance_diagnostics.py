@@ -25,7 +25,7 @@ min_free_bytes=1
 
 
 @pytest.fixture
-def checkout(tmp_path, monkeypatch):
+def checkout(tmp_path, monkeypatch, pilot_umask):
     base = Path(__file__).resolve().parents[1]
     monkeypatch.chdir(tmp_path)
     for name in pilot.DEFAULTS:
@@ -193,3 +193,101 @@ def test_invalid_pilot_root_does_not_disclose_path(checkout):
     result = cli("status", "--json")
     assert result["reason_code"] == "INVALID_PATH"
     assert result["field"] == "RT4_ARCHIVE_ROOT"
+
+
+@pytest.mark.parametrize("setting, reason, field, legacy", [
+    ("RT4_ARCHIVE_REFRESH_INTERVAL=oops", "INVALID_REFRESH_INTERVAL", "RT4_ARCHIVE_REFRESH_INTERVAL", "ValueError"),
+    ("RT4_ARCHIVE_MAX_UPLOAD_FILES=10001", "INVALID_UPLOAD_LIMIT", "RT4_ARCHIVE_MAX_UPLOAD_FILES", "ArchiveConfigError"),
+    ("RT4_ARCHIVE_PORT=", "ARCHIVE_EMPTY", "RT4_ARCHIVE_PORT", "ValueError"),
+    (SECRET + "=1", "ARCHIVE_UNKNOWN_KEY", "configs/archive.conf", "ValueError"),
+    ("bad " + SECRET, "ARCHIVE_SYNTAX", "configs/archive.conf", "ValueError"),
+    ("RT4_ARCHIVE_HOST=$(" + SECRET + ")", "ARCHIVE_LITERAL", "RT4_ARCHIVE_HOST", "ValueError"),
+    ("RT4_ARCHIVE_ROOT=" + SECRET, "INVALID_PATH", "RT4_ARCHIVE_ROOT", "ValueError"),
+    ("RT4_ARCHIVE_STATE=" + SECRET, "INVALID_PATH", "RT4_ARCHIVE_STATE", "ValueError"),
+])
+def test_archive_setting(checkout, setting, reason, field, legacy):
+    path = Path("configs/archive.conf")
+    path.write_text(path.read_text() + setting + "\n")
+    with pytest.raises(ValueError) as caught:
+        jobs.settings()
+    diagnostic = jobs.diagnostic(caught.value)
+    assert diagnostic["source"] == "file" and diagnostic["line"] == 3
+    assert diagnostic["field"] == field and diagnostic["reason_code"] == reason
+    assert diagnostic["stage"] == "configuration" and diagnostic["error"] == legacy
+    result = cli("status", "--json")
+    assert result == dict(diagnostic, job="status", status="ERROR", errors=1)
+    assert str(checkout) not in json.dumps(result)
+    if field != "RT4_ARCHIVE_ROOT":
+        assert "RT4_ARCHIVE_ROOT" not in result["action"]
+    if reason == "INVALID_REFRESH_INTERVAL":
+        message = cli("status", terminal=True)
+        assert "Line 3." in message and field in message and "nonnegative integer in seconds" in message
+
+
+@pytest.mark.parametrize("field, value, reason", [
+    ("RT4_ARCHIVE_REFRESH_INTERVAL", SECRET, "INVALID_REFRESH_INTERVAL"),
+    ("RT4_ARCHIVE_MAX_UPLOAD_FILES", "0", "INVALID_UPLOAD_LIMIT"),
+    ("RT4_ARCHIVE_ROOT", SECRET, "INVALID_PATH"),
+    ("RT4_ARCHIVE_STATE", SECRET, "INVALID_PATH"),
+    ("RT4_ARCHIVE_HOST", "", "ARCHIVE_EMPTY"),
+])
+def test_archive_environment(checkout, monkeypatch, field, value, reason):
+    monkeypatch.setenv(field, value)
+    result = cli("status", "--json")
+    assert result["source"] == "environment" and "line" not in result
+    assert result["field"] == field and result["reason_code"] == reason
+    assert result["stage"] == "configuration"
+
+
+def test_archive_parser_origins_and_defaults():
+    key = "RT4_ARCHIVE_REFRESH_INTERVAL"
+    text = f"{key}=0\n# comment\n{key}=-1"
+    with pytest.raises(ValueError) as caught:
+        pilot.parse_configuration(None, text, {})
+    assert jobs.diagnostic(caught.value)["line"] == 3
+    origins = {}
+    values = pilot.parse_configuration(None, text, {key: "0"}, origins=origins)
+    assert values == dict(pilot.DEFAULTS, RT4_ARCHIVE_REFRESH_INTERVAL="0")
+    assert origins[key] == ("environment", None)
+    for field in pilot.DEFAULTS:
+        with pytest.raises(ValueError) as caught:
+            pilot.parse_configuration(None, "", {field: ""})
+        result = jobs.diagnostic(caught.value)
+        assert result["field"] == field and result["source"] == "environment"
+
+
+def test_archive_files_and_missing_root(checkout, monkeypatch):
+    path = Path("configs/archive.conf")
+    path.unlink()
+    result = cli("status", "--json")
+    assert result["error"] == "ARCHIVE_CONFIG" and result["field"] == "RT4_ARCHIVE_ROOT"
+    path.symlink_to(checkout / SECRET)
+    assert cli("status", "--json")["reason_code"] == "ARCHIVE_TARGET"
+    path.unlink()
+    path.mkdir()
+    assert cli("status", "--json")["reason_code"] == "ARCHIVE_FILE_TYPE"
+    path.rmdir()
+    path.write_bytes(b"\xff")
+    assert cli("status", "--json")["reason_code"] == "CONFIG_ENCODING"
+
+    def denied(*args, **kwargs):
+        raise PermissionError(SECRET)
+
+    monkeypatch.setattr(Path, "read_text", denied)
+    with pytest.raises(ValueError) as caught:
+        pilot.configuration()
+    result = jobs.diagnostic(caught.value)
+    assert result["reason_code"] == "ARCHIVE_READ" and SECRET not in json.dumps(result)
+
+
+def test_archive_state_location_and_permissions(checkout):
+    path = Path("configs/archive.conf")
+    state = checkout / "state"
+    state.mkdir()
+    state.chmod(0o755)
+    result = cli("status", "--json")
+    assert result["reason_code"] == "STATE_PERMISSIONS" and result["line"] == 2
+    for target in (checkout, checkout / "fits" / SECRET):
+        path.write_text(f"RT4_ARCHIVE_ROOT={checkout}/fits\nRT4_ARCHIVE_STATE={target}\n")
+        result = cli("status", "--json")
+        assert result["reason_code"] == "STATE_OVERLAP" and result["field"] == "RT4_ARCHIVE_STATE"

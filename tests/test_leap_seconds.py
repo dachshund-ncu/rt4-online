@@ -33,7 +33,7 @@ def hashes():
 
 
 @pytest.fixture
-def case(tmp_path, monkeypatch):
+def case(tmp_path, monkeypatch, pilot_umask):
     folder = tmp_path / "cache"
     folder.mkdir()
     monkeypatch.setenv("ASTROPY_CACHE_DIR", str(folder))

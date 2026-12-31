@@ -19,7 +19,7 @@ from test_viewer import SAMPLES, amended
 
 
 @pytest.fixture
-def local(tmp_path, monkeypatch):
+def local(tmp_path, monkeypatch, pilot_umask):
     for key in pilot.DEFAULTS:
         monkeypatch.delenv(key, raising=False)
     base = Path(__file__).resolve().parents[1]

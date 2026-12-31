@@ -47,33 +47,51 @@ READY_TIMEOUT = 60
 ASTROPY_ENV = ("HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "ASTROPY_CACHE_DIR", "ASTROPY_CONFIG_DIR")
 
 
+def configuration_error(exc, reason, field, source="file", line=None):
+    """Keep the original exception type for pilot callers and legacy CLI error codes."""
+    exc.archive_reason = reason
+    exc.maintenance_field = field
+    exc.archive_origin = (source, line)
+    return exc
+
+
 def configuration_file():
-    # start_archive.sh changes to its own resolved directory before invoking Python.
-    for path in (Path.cwd() / "configs/archive.conf", Path.cwd() / "archive.conf",
-                 Path.home() / ".config/rt4-pilot/archive.conf"):
+    # Report only fixed labels, including when falling back to a legacy file.
+    for path, label in ((Path.cwd() / "configs/archive.conf", "configs/archive.conf"),
+                        (Path.cwd() / "archive.conf", "archive.conf"),
+                        (Path.home() / ".config/rt4-pilot/archive.conf", "~/.config/rt4-pilot/archive.conf")):
         try:
             path.lstat()
         except FileNotFoundError:
             continue
+        except OSError as exc:
+            raise configuration_error(exc, "ARCHIVE_READ", label)
         # Only absence permits fallback. Follow links but never open a FIFO or device.
         try:
             if not stat.S_ISREG(path.stat().st_mode):
-                raise ValueError(f"Expected a regular configuration file at {path}.")
+                raise configuration_error(ValueError(f"Expected a regular configuration file at {label}."),
+                                          "ARCHIVE_FILE_TYPE", label)
             return path, path.read_text(encoding="utf-8")
         except FileNotFoundError as exc:
-            raise ValueError(f"Broken configuration link or missing target at {path}.") from exc
+            raise configuration_error(ValueError(f"Broken configuration link or missing target at {label}."),
+                                      "ARCHIVE_TARGET", label) from exc
         except (OSError, UnicodeError) as exc:
-            raise ValueError(f"Cannot read configuration file {path}: {exc}") from exc
+            reason = "CONFIG_ENCODING" if isinstance(exc, UnicodeError) else "ARCHIVE_READ"
+            raise configuration_error(ValueError(f"Cannot read configuration file {label}."),
+                                      reason, label) from exc
     return None, ""
 
 
-def configuration(*, quiet=False):
+def configuration(*, quiet=False, origins=None):
     path, contents = configuration_file()
-    return parse_configuration(path, contents, os.environ, quiet=quiet)
+    return parse_configuration(path, contents, os.environ, quiet=quiet, origins=origins)
 
 
-def parse_configuration(path, contents, environment, *, quiet=True):
+def parse_configuration(path, contents, environment, *, quiet=True, origins=None):
     values = DEFAULTS.copy()
+    if origins is None:
+        origins = {}
+    origins.update(dict.fromkeys(DEFAULTS, ("default", None)))
     for number, line in enumerate(contents.split("\n"), 1):
         line = line.lstrip()
         if not line or line.startswith("#"):
@@ -82,18 +100,38 @@ def parse_configuration(path, contents, environment, *, quiet=True):
         # Preserve trailing controls for hostname validation.
         if key != "RT4_ARCHIVE_ALLOWED_HOSTS":
             value = value.rstrip()
-        if not sep or key not in DEFAULTS or not value or any(token in value for token in ("$(", "`", "\x00")):
-            raise ValueError(f"Invalid RT4 setting on line {number} of {path}. Use literal KEY=value.")
-        values[key] = value
+        if not sep or not key:
+            reason = "ARCHIVE_SYNTAX"
+        elif key not in DEFAULTS:
+            reason = "ARCHIVE_UNKNOWN_KEY"
+        elif not value:
+            reason = "ARCHIVE_EMPTY"
+        elif any(token in value for token in ("$(", "`", "\x00")):
+            reason = "ARCHIVE_LITERAL"
+        else:
+            values[key] = value
+            origins[key] = ("file", number)
+            continue
+        label = "configs/archive.conf" if path and Path(path).parts[-2:] == ("configs", "archive.conf") else "archive.conf"
+        error = ValueError(f"Invalid RT4 setting on line {number} of {label}. Use literal KEY=value.")
+        raise configuration_error(error, reason, key if key in DEFAULTS else label, line=number)
     overrides = [key for key in values if key in environment]
     for key in overrides:
         if not environment[key]:
-            raise ValueError(f"Empty {key}. Set a value or unset it.")
+            error = ValueError(f"Empty {key}. Set a value or unset it.")
+            raise configuration_error(error, "ARCHIVE_EMPTY", key, "environment")
         values[key] = environment[key]
-    upload_file_limit(values["RT4_ARCHIVE_MAX_UPLOAD_FILES"])
-    interval = values["RT4_ARCHIVE_REFRESH_INTERVAL"]
+        origins[key] = ("environment", None)
+    key = "RT4_ARCHIVE_MAX_UPLOAD_FILES"
+    try:
+        upload_file_limit(values[key])
+    except ArchiveConfigError as exc:
+        raise configuration_error(exc, "INVALID_UPLOAD_LIMIT", key, *origins[key])
+    key = "RT4_ARCHIVE_REFRESH_INTERVAL"
+    interval = values[key]
     if not interval.isascii() or not interval.isdecimal():
-        raise ValueError("RT4_ARCHIVE_REFRESH_INTERVAL must be a nonnegative integer in seconds.")
+        error = ValueError("RT4_ARCHIVE_REFRESH_INTERVAL must be a nonnegative integer in seconds.")
+        raise configuration_error(error, "INVALID_REFRESH_INTERVAL", key, *origins[key])
     if not quiet:
         print(f"Pilot configuration: {path or 'built-in defaults (no configuration file)'}", flush=True)
         if overrides:
@@ -141,13 +179,17 @@ def private_file(path):
 
 
 def state_directory(path, root, *, create=True):
-    if not path.is_absolute() or path.resolve() != path or (root is not None and path.is_relative_to(root.resolve())):
+    if not path.is_absolute() or path.resolve() != path:
         raise ValueError("Use an absolute, non-symlink state directory outside the archive.")
+    if root is not None and path.is_relative_to(root.resolve()):
+        raise configuration_error(ValueError("Use an absolute, non-symlink state directory outside the archive."),
+                                  "STATE_OVERLAP", "RT4_ARCHIVE_STATE", "default")
     if create:
         path.mkdir(mode=0o700, parents=True, exist_ok=True)
     info = path.stat()
     if info.st_uid != os.getuid() or info.st_mode & 0o077:
-        raise ValueError(f"Use an operator-owned state directory with mode 0700: {path}")
+        raise configuration_error(ValueError("Use an operator-owned state directory with mode 0700."),
+                                  "STATE_PERMISSIONS", "RT4_ARCHIVE_STATE", "default")
     for child in path.iterdir():
         if child.name in ("operation.lock", "server.lock", "rt4fv.pid", "index.zip", "index.zip.flags-pending",
                           "index.zip.refresh.lock", "index.zip.import-pending", "refresh.json") or child.name.startswith(
