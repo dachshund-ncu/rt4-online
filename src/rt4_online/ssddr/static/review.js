@@ -67,7 +67,7 @@ let pol = 'LHC';
 let mode = 'scan';
 let pair;
 let workspaceVisible = true;
-let defaultMode = 'frequency-switch';
+let defaultMode = form.dataset.mode;
 let defaultCalibration = true;
 let tool = 'fit';
 let selectionMethod = 'click';
@@ -109,6 +109,7 @@ function message(text, kind = '') {
 
 function rememberOutline(next) {
     const {pairs, diagnostics, polarizations, compatible, ...outline} = next;
+    outline.observing_mode = requestedMode(next);
     entries.set(next.id, outline);
 }
 
@@ -184,7 +185,18 @@ function call(operation, data, valid) {
 function row() { return state.polarizations[pol]; }
 function selected() { return state.pairs.find(item => item.id === pair); }
 function decision() { return row().decisions[pair] || {status: 'undecided', edits: [], fit: null}; }
-function observingLabel(mode) { return mode === 'on-off' ? 'On-off' : 'Frequency-switch'; }
+function requestedMode(item) { return item?.mode_info?.requested.replace('_', '-') ?? item?.observing_mode ?? defaultMode; }
+function observingLabel(item) {
+    return item.mode_info?.label ?? {auto: 'Auto', 'frequency-switch': 'FS', 'on-off': 'ON/OFF'}[item.observing_mode];
+}
+function modeDetails(info) {
+    if (!info) return '';
+    return ['Requested ' + info.requested + ' · suggested ' + info.suggestion, info.label, info.reason,
+        ...info.detection.slots.map(slot => 'BBC ' + slot.slot + ' · ' + slot.usable_pairs + ' usable pairs · ' + slot.reason +
+            ' · shift ' + (slot.displacement ?? '—') + ' · opposite ' + asNumber(slot.opposite_score) +
+            ' · positive ' + asNumber(slot.positive_score))
+    ].join('\n');
+}
 function fitStatus() { return decision().fit || row().scan_fit; }
 function asNumber(value, places = 3) { return Number.isFinite(value) ? value.toFixed(places) : '—'; }
 function calibrationLabel(settings) {
@@ -212,7 +224,9 @@ function paintArchiveSelection() {
     $('archive').disabled = busy;
     $('disable-all').disabled = busy || !entries.size || submittingStarts.size > 0;
     $('observing-mode').disabled = busy || Boolean(item?.prepared) || starting || reducing(item);
-    $('observing-mode').value = item?.observing_mode ?? defaultMode;
+    $('observing-mode').options[0].hidden = !item || item.prepared;
+    $('observing-mode').value = item && !item.prepared && !item.mode_override && item.observing_mode === 'auto'
+        ? 'inherit' : item?.observing_mode ?? defaultMode;
     $('download-all').disabled = busy;
     paintEntryActions();
 }
@@ -226,6 +240,8 @@ function paintEntryActions() {
     $('disable-tables').checked = item ? !(item.automatic_calibration || item.calibrated) : !defaultCalibration;
     $('reset-reduction').disabled = busy || !item || submittingStarts.has(item.id) || !(item.prepared || item.job || reducing(item));
     $('menu-properties').disabled = !item?.prepared;
+    $('advanced-mode').value = requestedMode(item);
+    $('advanced-mode').disabled = busy || isStarting(item) || reducing(item) || (workspaceVisible && Boolean(item?.prepared));
     const currentPol = workspaceVisible ? (item?.stage === 'Export' ? 'LHC' : item?.stage) : pol;
     const tablesDisabled = busy || !item?.prepared || item.retired_tables?.[currentPol];
     $('menu-tables').disabled = $('menu-fetch-tables').disabled = Boolean(tablesDisabled);
@@ -241,7 +257,7 @@ function paintArchive() {
         const lifecycle = ['Not started', 'In progress', 'Completed'][statusIndex];
         const label = item.prepared && autoLabel ? lifecycle + ' · ' + autoLabel : autoLabel || jobLabel || lifecycle;
         const cells = [item.filename, label,
-            observingLabel(item.observing_mode), item.source || '',
+            observingLabel(item), item.source || '',
             item.needs_finalization ? 'Needs finalization' : item.stage === 'Export' ? 'Final spectra' : item.stage ?
                 `${item.stage} · ${item.summary ? 'Final-spectrum editing' : 'Scan selection'}` : '',
             item.automatic_calibration ? 'On' : item.calibrated ? 'Override' : 'Off'];
@@ -253,6 +269,7 @@ function paintArchive() {
             element.textContent = cell;
             line.append(element);
         }
+        line.cells[2].title = modeDetails(item.mode_info);
         if (selectionTools) {
             if (item.completed) line.cells[4].append(item.calibrated ? ' · Jy' : ' · K');
             const check = document.createElement('input');
@@ -330,7 +347,8 @@ function paintControls() {
     else $('observation-preparation').hidden = true;
     if (!state || workspaceVisible) return;
     const combined = mode === 'combined', scan = mode === 'scan', settings = row();
-    $('observation').textContent = `${state.source} · ${state.filename} · ${combined ? `${state.completed ? 'Completed · ' : ''}Final spectra` : `${pol} · ${scan ? 'Scan selection' : 'Final-spectrum editing'}`}`;
+    $('observation').title = modeDetails(state.mode_info);
+    $('observation').textContent = observingLabel(state) + ' · ' + `${state.source} · ${state.filename} · ${combined ? `${state.completed ? 'Completed · ' : ''}Final spectra` : `${pol} · ${scan ? 'Scan selection' : 'Final-spectrum editing'}`}`;
     $('show-proposals').hidden = !state.automation || (!combined && !settings.proposals);
     $('work-title').textContent = combined ? 'Final spectra' : scan ? `${pol} · Pair ${selected().number}` : `${pol} · Stack summary`;
     $('view-tabs').hidden = mode !== 'final';
@@ -1108,7 +1126,7 @@ form.addEventListener('submit', async event => {
     message('');
     try {
         const result = await callEntry(item, 'open', {
-            mode: item.observing_mode, rest_policy: restPolicy.value, automatic_calibration: item.automatic_calibration,
+            rest_policy: restPolicy.value, automatic_calibration: item.automatic_calibration,
         });
         if (result.state) {
             if (openWhenReady === item.id && selectedEntry === item.id && workspaceVisible && !busy) {
@@ -1163,7 +1181,7 @@ function sendArchive(url, options, label) {
 
 async function addArchives(files) {
     if (!files.length || busy) return;
-    const mode = $('observing-mode').value;
+    const mode = entries.size ? defaultMode : $('observing-mode').value;
     const enabled = defaultCalibration;
     busy = true;
     message('');
@@ -1179,7 +1197,7 @@ async function addArchives(files) {
         for (const [index, file] of files.entries()) {
             const data = new FormData();
             data.set('archive', file);
-            data.set('mode', mode);
+            if (mode !== form.dataset.mode) data.set('mode', mode);
             data.set('table_calibration', enabled ? 'on' : 'off');
             const label = `file ${index + 1} of ${files.length} · ${file.name}`;
             try {
@@ -1249,13 +1267,50 @@ $('archive-rows').addEventListener('keydown', event => {
         if (event.key === 'Enter') form.requestSubmit();
     }
 });
-$('observing-mode').addEventListener('change', event => {
-    const item = entries.get(selectedEntry);
-    if (item && !item.prepared && !isStarting(item)) {
-        item.observing_mode = event.target.value;
+async function selectMode(event) {
+    const item = activeEntry(), requested = event.target.value;
+    event.target.closest('details')?.removeAttribute('open');
+    if (!item) {
+        defaultMode = requested;
         paintArchive();
-    } else if (!item) defaultMode = event.target.value;
-});
+        return;
+    }
+    if (busy || isStarting(item) || reducing(item)) return;
+    busy = true;
+    ++requestNumber;
+    paintControls();
+    try {
+        if (!item.prepared) {
+            const reply = await callEntry(item, 'command', {action: 'mode_override',
+                mode: requested === 'inherit' ? 'auto' : requested, inherit: requested === 'inherit'});
+            entries.set(item.id, reply.entry);
+            return;
+        }
+        const fields = {action: 'observing_mode', mode: requested, pending: Boolean(pending.length)};
+        let reply;
+        try {
+            reply = await callEntry(item, 'command', fields);
+        } catch (error) {
+            if (error.result?.kind !== 'discard_mode') throw error;
+            if (!window.confirm(error.message + ' Restart from the original pairs?')) return;
+            reply = await callEntry(item, 'command', {...fields, discard: true});
+        }
+        if (reply.changed === false) {
+            rememberState(reply.state);
+        } else {
+            clearReduction(item.id);
+            busy = false;
+            openReduction(reply.state, reply.plots);
+        }
+    } catch (error) {
+        message(error.message, 'error');
+    } finally {
+        busy = false;
+        paintControls();
+    }
+}
+$('observing-mode').addEventListener('change', selectMode);
+$('advanced-mode').addEventListener('change', selectMode);
 $('remove-archive').addEventListener('click', async () => {
     const item = entries.get(selectedEntry);
     if (!item || busy || submittingStarts.has(item.id)) return;
@@ -1472,7 +1527,6 @@ $('disable-all').addEventListener('click', async () => {
         for (const item of result.entries) {
             const old = entries.get(item.id);
             if (old?.revision > item.revision) continue;
-            if (!item.prepared && !isStarting(item) && old) item.observing_mode = old.observing_mode;
             if (item.revision !== old?.revision) {
                 clearCalibrationView(item.id);
                 if (state?.id === item.id) state = undefined;
@@ -1502,7 +1556,7 @@ $('disable-tables').addEventListener('change', async event => {
     try {
         const reply = await callEntry(item, 'command', {action: 'automatic_calibration', enabled});
         if (reply.entry) {
-            entries.set(item.id, {...reply.entry, observing_mode: item.observing_mode});
+            entries.set(item.id, reply.entry);
         } else {
             clearCalibrationView(item.id);
             if (state?.id === item.id) rememberState(reply.state);
@@ -1608,7 +1662,7 @@ function showProperties() {
     if (!item?.prepared) return;
     const details = restDetails(item);
     const fields = [['Source', item.source], ['Archive', item.filename], ['Date (UTC)', item.utc], ['MJD', item.mjd],
-        ['Observing mode', observingLabel(item.observing_mode)], ['Pairs', item.pair_count],
+        ['Observing mode', observingLabel(item)], ['Pairs', item.pair_count],
         ...details.fields, ...details.warnings.map(issue => ['Warning', issue]),
         ...item.bbcs.map(bbc => [`BBC ${bbc.slot}`, `${bbc.rest_mhz} MHz · ${bbc.velocity_kms} km/s`])];
     $('properties-data').replaceChildren(...fields.flatMap(([label, value]) => {

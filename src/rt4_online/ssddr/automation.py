@@ -255,8 +255,8 @@ def run_candidate(directory, producer_release):
 
     with (directory / "auto.pickle").open("rb") as source:
         workspace, settings = pickle.load(source)
-    with (directory / "review/prepared.pickle").open("rb") as source:
-        prepared = pickle.load(source)
+    from .observing import read_prepared
+    prepared = read_prepared(directory / "review", workspace.metadata)
     verify_binding(prepared, workspace)
     product, timings = reduce_automatic(prepared, workspace, settings, checkpoint, progress)
     checkpoint()

@@ -57,6 +57,7 @@ class Review:
     start: Start | None = None
     metadata: dict = field(default_factory=dict)
     automatic: object | None = None
+    mode_override: bool = False
 
     def invalidate_automatic(self):
         if self.automatic:
@@ -90,6 +91,7 @@ class Review:
         completed = workspace.export_block is None
         previously_final = self.metadata.get("completed") or self.metadata.get("needs_finalization", False)
         self.metadata = dict(
+            mode_info=meta.get("mode_info"),
             rest=meta.get("rest"), source=meta.get("source"), utc=meta.get("utc"), mjd=meta.get("mjd"),
             bbcs=meta.get("bbcs", []), pair_count=len(meta.get("pairs", ())),
             selected_bbc={name: row.bbc for name, row in workspace.polarizations.items()},
@@ -100,6 +102,8 @@ class Review:
             completed=completed, needs_finalization=previously_final and not completed,
             calibrated=any(row.factor is not None for row in workspace.polarizations.values()),
         )
+        if meta.get("mode_info"):
+            self.observing_mode = meta["mode_info"]["requested"].replace("_", "-")
         self.automatic_calibration = workspace.automatic_calibration
         self.revision += 1
 
@@ -108,7 +112,7 @@ class Review:
 
     def outline(self):
         return dict(id=self.identifier, revision=self.revision, filename=self.filename,
-                    observing_mode=self.observing_mode, prepared=bool(self.metadata),
+                    observing_mode=self.observing_mode, mode_override=self.mode_override, prepared=bool(self.metadata),
                     export_current=self.download is not None, automatic_calibration=self.automatic_calibration,
                     automatic=self.automatic.payload() if self.automatic else None,
                     job=self.start.payload() if self.start else None, **self.metadata)
@@ -229,12 +233,12 @@ class Reviews:
                         self.uploads.pop(owner)
                     self._touch(owner)
 
-    def publish(self, directory, owner, filename, mode, calibration):
+    def publish(self, directory, owner, filename, mode, calibration, *, mode_override=False):
         identifier = token_hex(24)
         path = self.directory / f"review-{identifier}"
         with self.lock:
             directory.replace(path)
-            entry = Review(identifier, owner, path, filename, mode, calibration)
+            entry = Review(identifier, owner, path, filename, mode, calibration, mode_override=mode_override)
             self.entries[identifier] = entry
             self.counts[owner] += 1
             self._touch(owner)
@@ -324,8 +328,9 @@ class Reviews:
             previous = entry.workspace
         if workspace != previous:
             entry.invalidate_automatic()
-            changed = workspace.export_signature() != previous.export_signature()
+            changed = (workspace.export_signature() != previous.export_signature()
+                       or workspace.metadata.get("observing_mode") != previous.metadata.get("observing_mode"))
+            entry.update(workspace)
             if changed:
                 entry.revoke_product()
-            entry.update(workspace)
             (entry.path / "first-view.json").unlink(missing_ok=True)

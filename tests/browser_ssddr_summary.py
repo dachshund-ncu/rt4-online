@@ -288,10 +288,38 @@ def exercise_summary(browser, url, archive, root, screenshots, k_archive):
         """)
 
     check_kelvin()
+
+    def observing_mode(value, allow=False):
+        browser.js("""
+            window.confirmMode = 0;
+            window.confirm = () => { window.confirmMode++; return arguments[1]; };
+            const field = document.querySelector('#advanced-mode');
+            field.value = arguments[0];
+            field.dispatchEvent(new Event('change'));
+        """, value, allow)
+        review.idle()
+        return browser.js("return window.confirmMode")
+
+    assert review.state()["mode_info"]["requested"] == "auto"
+    assert observing_mode("frequency-switch") == 0
+    assert review.state()["polarizations"]["LHC"]["summary"]
+    assert observing_mode("on-off") == 1
+    assert review.state()["mode_info"]["effective"] == "frequency_switch"
+    assert observing_mode("auto") == 0
     browser.click("#back-workspace")
     workspace_warning()
     review.click("#open-archive")
     check_kelvin()
     review.click("#confirm")
     review.wait_scan(0, "RHC")
+    assert observing_mode("on-off", True) == 1
+    review.wait_scan(0)
+    assert review.state()["observing_mode"] == "on-off"
+    assert not review.state()["polarizations"]["LHC"]["order"]
+    assert "ON/OFF · Manual" in browser.js("return document.querySelector('#observation').textContent")
+    capture("mode-manual")
+    assert observing_mode("auto") == 0
+    review.wait_scan(0)
+    assert review.state()["observing_mode"] == "frequency-switch"
+    capture("mode-auto")
     print("PASS K-band summary, resume and confirmation without a calibration prompt")

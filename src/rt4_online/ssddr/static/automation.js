@@ -19,7 +19,7 @@ export function automation({entries, review, headers, json, refresh, error, sele
         $('auto-rest').textContent = 'New observations use ' + $('rest-policy').selectedOptions[0].text +
             '. Prepared observations keep their REST settings.';
         targets = candidates.filter(item => !item.prepared || replace);
-        const onOff = targets.filter(item => item.observing_mode === 'on-off').length;
+        const overrides = targets.filter(item => item.mode_override || item.observing_mode !== 'auto').length;
         $('auto-counts').textContent = targets.length + ' to process · ' + (entries.size - targets.length) + ' skipped';
         $('auto-submit').disabled = !targets.length || submitting;
         const onlyExisting = !targets.some(item => !item.prepared);
@@ -35,8 +35,7 @@ export function automation({entries, review, headers, json, refresh, error, sele
         const policy = $('auto-policy').value;
         const enabled = policy === 'inherit' ? targets.filter(item => item.automatic_calibration).length
             : policy === 'none' ? 0 : targets.length;
-        $('auto-modes').textContent = (targets.length - onOff) + ' frequency-switch · ' + onOff +
-            ' ON–OFF · Calibration requested for ' + enabled + ' of ' + targets.length;
+        $('auto-modes').textContent = overrides + ' keep their observation mode · Calibration requested for ' + enabled + ' of ' + targets.length;
     }
 
     function confirmBatch(all) {
@@ -140,7 +139,8 @@ export function automation({entries, review, headers, json, refresh, error, sele
         delete settings.edge;
         // getRandomValues is also available on the pilot's HTTP LAN origin.
         const id = crypto.getRandomValues(new Uint32Array(4)).join('-');
-        submit('POST', {id, rest_policy: $('rest-policy').value, entries: targets.map(item => ({id: item.id, revision: item.revision, mode: item.observing_mode})),
+        submit('POST', {id, rest_policy: $('rest-policy').value, mode: $('auto-mode').value,
+            entries: targets.map(item => ({id: item.id, revision: item.revision})),
             bbcs: ['LHC', 'RHC'].map(pol => Number($('auto-' + pol).value)), settings, replace: $('auto-replace').checked});
     };
     return {paint, poll};

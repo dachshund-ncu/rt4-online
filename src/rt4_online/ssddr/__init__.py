@@ -12,6 +12,7 @@ from flask import Flask, Request, jsonify, request
 
 from ..topbar import bp as topbar_bp
 from .archive import MAX_ARCHIVE_BYTES
+from .observing import MODES
 from .worker_process import ViewWorker
 from .workspace import ReviewError
 from .workspace_storage import GLOBAL_BYTES, WORKSPACE_BYTES, WORKSPACE_ENTRIES, WORKSPACE_TTL
@@ -60,10 +61,12 @@ def create_app(*, astronomy_dir=None, config=None, viewer=None):
         SSDDR_WORKSPACE_DIR=state_home / "ssddr-online" / "workspaces",
         SSDDR_WORKSPACE_ENTRIES=WORKSPACE_ENTRIES, SSDDR_WORKSPACE_BYTES=WORKSPACE_BYTES,
         SSDDR_GLOBAL_BYTES=GLOBAL_BYTES, SSDDR_REVIEW_TTL=WORKSPACE_TTL, SSDDR_QUEUE_CAPACITY=32,
-        SSDDR_WORKERS=1,
+        SSDDR_WORKERS=1, SSDDR_MODE="auto",
     )
     if config:
         app.config.update(config)
+    if app.config["SSDDR_MODE"] not in MODES:
+        raise ValueError("Select Auto, FS or ON/OFF.")
     defaults = app.config["SSDDR_BBC_DEFAULTS"]
     if (not isinstance(defaults, (tuple, list)) or len(defaults) != 2 or
             any(type(slot) is not int or not 1 <= slot <= 4 for slot in defaults)):

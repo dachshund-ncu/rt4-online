@@ -12,6 +12,7 @@ from ncu_salsa_rt4.calibration import UnscaledSpectrum, apply_calibration, manua
 from ncu_salsa_rt4.programmatic import observation_diagnostics
 from ncu_salsa_rt4.reduced_product import ProductPolarization, ReducedProduct, SelectionProvenance
 
+from .observing import prepare_modes, read_prepared
 from .archive import MAX_REVIEW_BYTES, prepare_archive, write_product
 from .rest import DEFAULT_POLICY, bbc_details, binding, verify_binding
 from .calibration_tables import X_RETIRED
@@ -24,13 +25,29 @@ def pairs_metadata(prepared):
             for pair in prepared.pairs]
 
 
-def prepare_review(archive: Path, directory: Path, *, on_off, rest_policy=DEFAULT_POLICY):
-    raw, prepared = prepare_archive(archive, on_off=on_off, rest_policy=rest_policy)
-    directory.mkdir()
+def geometry_metadata(prepared):
     bbcs = [bbc for bbc in prepared.bbcs if np.isfinite(bbc.grid.velocity_kms).all()
             and np.all(np.diff(bbc.grid.velocity_kms) > 0) and bbc.grid.velocity_kms.size > 50]
     if not bbcs:
         raise ReviewError("The observation has no usable BBC grid.")
+    return dict(
+        bbcs=[dict(slot=bbc.slot, hardware=int(bbc.hardware_id) if bbc.hardware_id is not None else None,
+                   rest_mhz=float(bbc.rest_mhz), rest=bbc_details(prepared, bbc.slot),
+                   velocity_kms=float(bbc.systemic_kms)) for bbc in bbcs],
+        compatible=[[left.slot, right.slot] for left in bbcs for right in bbcs
+                    if reduction.grid_differences(left.grid, right.grid) is None],
+    )
+
+
+def prepare_review(archive: Path, directory: Path, *, on_off=None, rest_policy=DEFAULT_POLICY):
+    mode = "auto" if on_off is None else "on-off" if on_off else "frequency-switch"
+    raw, initial = prepare_archive(archive, on_off=bool(on_off), rest_policy=rest_policy)
+    prepared, alternate, info = prepare_modes(raw, initial, mode)
+    geometries = {item.raw_provenance.requested_mode.value.replace("_", "-"): geometry_metadata(item)
+                  for item in (prepared, alternate)}
+    effective = info["effective"].replace("_", "-")
+    bbcs = prepared.bbcs
+    directory.mkdir()
     diagnostics = observation_diagnostics(prepared)
 
     def reading_data(check):
@@ -45,17 +62,14 @@ def prepare_review(archive: Path, directory: Path, *, on_off, rest_policy=DEFAUL
         rest=binding(prepared), source=prepared.metadata.source, utc=prepared.metadata.first_utc,
         mjd=float(prepared.metadata.observation_mjd),
         channels=prepared.pairs[0].row(bbcs[0].slot).size, pairs=pairs_metadata(prepared),
-        bbcs=[dict(slot=bbc.slot, hardware=int(bbc.hardware_id) if bbc.hardware_id is not None else None,
-                   rest_mhz=float(bbc.rest_mhz), rest=bbc_details(prepared, bbc.slot),
-                   velocity_kms=float(bbc.systemic_kms)) for bbc in bbcs],
+        geometries=geometries, mode_info=info, **geometries[effective],
         diagnostics=dict(scan_hours=numbers(diagnostics.scan_hours), pair_hours=numbers(diagnostics.pair_hours),
                          tsys=numbers(prepared.raw_tsys_k.T), amplitude=numbers(diagnostics.total_amplitude)),
-        compatible=[[left.slot, right.slot] for left in bbcs for right in bbcs
-                    if reduction.grid_differences(left.grid, right.grid) is None],
     )
     # The worker owns these snapshots. The upload API accepts RAW bytes only.
     with (directory / "prepared.pickle").open("xb") as target:
         pickle.dump(prepared, target, protocol=pickle.HIGHEST_PROTOCOL)
+        pickle.dump(alternate.bbcs, target, protocol=pickle.HIGHEST_PROTOCOL)
     native = np.stack([scan.spectr_bbc_final for scan in raw.scans])
     np.save(directory / "native.npy", native, allow_pickle=False)
     (directory / "metadata.json").write_text(json.dumps(metadata), encoding="utf-8")
@@ -365,11 +379,12 @@ def worker_output(directory, prepared, workspace, cache, view, pol, index, produ
 
 def process_view(directory, producer_release):
     # Inputs here are pickle snapshots written by this application in private storage.
-    with (directory / "prepared.pickle").open("rb") as source:
-        prepared = pickle.load(source)
     with (directory / "request.pickle").open("rb") as source:
         workspace, view, pol, index, parts = pickle.load(source)
+    prepared = read_prepared(directory, workspace.metadata)
     identity = verify_binding(prepared, workspace)
+    if "mode_info" in workspace.metadata:
+        identity = dict(identity, mode=workspace.metadata["observing_mode"])
     location = directory / "cache.pickle"
     cache = None
     if location.exists():

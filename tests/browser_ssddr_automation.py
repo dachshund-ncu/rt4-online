@@ -16,7 +16,20 @@ from browser_ssddr_followups import ReviewBrowser, instrument
 # No external acquisition. Offer a deterministic out-of-coverage local table.
 LAUNCHER = OBSERVE.replace("    return factory(config=", """
     import os
-    from time import time
+    from time import time, sleep, monotonic
+    from rt4_online.ssddr.worker_process import ViewWorker
+
+    # Keep cancellation deterministic even on machines that finish inference
+    # faster than Firefox can click Remove and Reset.
+    run_worker = ViewWorker.run
+    def controlled_run(self, directory):
+        deadline = monotonic() + 10
+        while (scratch / "hold").exists() and monotonic() < deadline:
+            if (directory / "cancel").exists():
+                break
+            sleep(.01)
+        return run_worker(self, directory)
+    ViewWorker.run = controlled_run
     from rt4_online.ssddr.calibration_tables import CalibrationCache, CachedPair, TableFiles
     kwargs["astronomy_dir"] = os.environ["SSDDR_TEST_ASTRONOMY"]
     CalibrationCache(scratch / "tables")._publish(CachedPair(time(),
@@ -77,6 +90,7 @@ def exercise(browser, home, downloads, integrated):
         const mode = document.querySelector('#observing-mode');
         mode.value='on-off'; mode.dispatchEvent(new Event('change'));
     """)
+    review.idle()
     review.click("#disable-tables")
     choose(1)
     review.click("#disable-tables")
@@ -104,7 +118,7 @@ def exercise(browser, home, downloads, integrated):
     browser.until("return !!document.querySelector('#batch-panel:not([hidden])')", "no progress after refresh")
     finished("2 / 3 completed · 1 failed")
     assert browser.js("return document.querySelector('.auto-failure').textContent.includes('calibration')")
-    assert "On-off" in browser.js(f"return document.querySelector('{rows[2]}').textContent")
+    assert "ON/OFF · Manual" in browser.js(f"return document.querySelector('{rows[2]}').textContent")
     instrument(browser)
     choose(0)
     start(policy="endpoint")
@@ -148,6 +162,7 @@ def exercise(browser, home, downloads, integrated):
     path.unlink()
     review.click("#back-workspace")
     upload(copies[3:], 5)
+    (home / "hold").touch()
     start(all=True, policy="none")
     browser.click("#cancel-batch")
     finished("0 / 2 completed · 0 failed · 3 skipped · 2 cancelled")
@@ -159,6 +174,7 @@ def exercise(browser, home, downloads, integrated):
     browser.click("#reset-reduction")
     browser.click("#confirm-reset")
     finished("0 / 2 completed · 0 failed · 3 skipped · 2 cancelled")
+    (home / "hold").unlink()
     browser.click("#download-all")
     browser.until("return document.querySelector('#fits-collection-dialog').open", "missing partial warning")
     browser.click("#confirm-fits-collection")

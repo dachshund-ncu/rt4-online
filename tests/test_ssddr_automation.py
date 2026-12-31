@@ -575,3 +575,18 @@ def test_unsupported_fits_batch_then_manual_review(tmp_path, monkeypatch, rest_m
             assert np.any(values)
             np.testing.assert_allclose(first[1].data[column], values, rtol=2e-7, atol=1e-12)
             np.testing.assert_allclose(scaled[1].data[column], values * factor, rtol=2e-7)
+
+
+def test_mode_precedence_in_reduce_all(controlled):
+    app, starts, gate = controlled
+    client, headers = open_online(app)
+    entries = [add(client, headers).json["entry"] for _ in range(3)]
+    for index in (0, 1):
+        entries[index] = call(client, headers, entries[index], action="mode_override", mode="auto",
+                              inherit=index == 0).json["entry"]
+    gate.set()
+    assert submit(client, headers, entries, mode="frequency-switch").status_code == 202
+    updates = completed(client, headers)["updates"]
+    assert [item["mode"] for item in updates] == ["frequency-switch", "auto", "on-off"]
+    assert [starts.get(timeout=1)[1].metadata["observing_mode"] for _ in entries] == [
+        "frequency-switch", "auto", "on-off"]

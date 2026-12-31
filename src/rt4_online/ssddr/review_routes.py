@@ -23,6 +23,7 @@ from ..operations import events
 from . import DOWNLOAD_NAME, run_worker, stage
 from .archive import MAX_ARCHIVE_BYTES, MAX_FITS_BYTES, MAX_REVIEW_BYTES, validate_archive
 from .batch import Batch
+from .observing import MODES, DiscardRequired, change_mode
 from .rest import check_preparation, requested_policy, saved_policy
 from .segmentation import VERSION
 from .calibration_tables import (CalibrationCache, CalibrationDownloadError, DESKTOP_BANDS, DESKTOP_SHARES,
@@ -133,10 +134,10 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
                 files = request.files.getlist("archive")
                 if len(files) != 1 or len(request.files) != 1 or not files[0].filename:
                     return failure("Send one RAW observation archive per request.", 400)
-                modes = request.form.getlist("mode")
+                modes = request.form.getlist("mode") or [app.config["SSDDR_MODE"]]
                 policy = request.form.getlist("table_calibration")
-                if request.form.keys() - {"mode", "table_calibration"} or modes not in (["frequency-switch"], ["on-off"]):
-                    return failure("Select Frequency-switch or On-off for the observation.", 400)
+                if request.form.keys() - {"mode", "table_calibration"} or len(modes) != 1 or modes[0] not in MODES:
+                    return failure("Select Auto, FS or ON/OFF for the observation.", 400)
                 if policy not in ([], ["off"], ["on"]):
                     return failure("Select a valid calibration preference.", 400)
                 with TemporaryDirectory(dir=root, prefix="upload-") as temporary:
@@ -149,7 +150,8 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
                             return failure("Select a .tar.bz2 RAW archive.", 415)
                         stage(archive, raw, MAX_ARCHIVE_BYTES, "RAW archive")
                     validate_archive(raw)
-                    return jsonify(entry=reviews.publish(directory, owner, filename, modes[0], policy != ["off"]))
+                    return jsonify(entry=reviews.publish(directory, owner, filename, modes[0], policy != ["off"],
+                                                         mode_override="mode" in request.form))
         except ReviewError as exc:
             return failure(str(exc), 422)
         except OSError:
@@ -177,7 +179,7 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
                     return stale(entry)
                 mode = body.get("mode", entry.observing_mode)
                 enabled = body.get("automatic_calibration", entry.automatic_calibration)
-                if mode not in ("frequency-switch", "on-off") or type(enabled) is not bool:
+                if mode not in MODES or type(enabled) is not bool:
                     raise ReviewError("Select an observing mode and calibration preference.")
                 if queue_full():
                     return failure("The reduction queue is full. Start this observation later.", 429)
@@ -192,6 +194,8 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
                     app.logger.exception("SSDDR Online could not start a reduction worker")
                     return failure("Could not start a reduction worker. Try again later.", 503)
                 entry.invalidate_automatic()
+                if "mode" in body:
+                    entry.mode_override = True
                 entry.observing_mode = mode
                 entry.automatic_calibration = enabled
                 return jsonify(entry=entry.outline()), 202
@@ -262,7 +266,6 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
                 entry = entries[item.identifier]
                 entry.automatic = item
                 entry.start = None
-                entry.observing_mode = item.mode
             return jsonify(batch=new.payload(entries)), 202
 
     def launch_runner(*, automatic=False):
@@ -386,7 +389,8 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
                 return "This observation exceeds the prepared workspace storage limit.", 413
             metadata = json.loads((output / "metadata.json").read_bytes())
             check_preparation(metadata, start.rest_policy)
-            metadata.update(filename=original.filename, observing_mode=start.mode)
+            metadata["filename"] = original.filename
+            metadata.setdefault("observing_mode", start.mode)
             workspace = Workspace.create(metadata, defaults)
             first_view = directory / "view.json"
             if workspace.pol("LHC").bbc is not None:
@@ -460,7 +464,7 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
             body = request_data()
             revision = body["revision"]
             light = operation == "command" and body.get("parts") is None and body.get("action") in (
-                "bbc", "reject", "index_pairing", "automatic_calibration", "tsys_limit",
+                "mode_override", "bbc", "reject", "index_pairing", "automatic_calibration", "tsys_limit",
             )
             if light or operation == "reset":
                 with reviews.current(owner, identifier) as entry:
@@ -468,6 +472,16 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
                         return stale(entry)
                     if operation == "reset":
                         reviews.reset(entry)
+                        return jsonify(entry=entry.outline())
+                    if body["action"] == "mode_override":
+                        if entry.metadata or (entry.start and entry.start.status in ("queued", "preparing")) or (
+                                entry.automatic and entry.automatic.status in ("queued", "running")):
+                            raise ReviewError("Change the observing mode in the open reduction.")
+                        if body.get("mode") not in MODES:
+                            raise ReviewError("Select Auto, FS or ON/OFF.")
+                        entry.mode_override = body.get("inherit") is not True
+                        entry.observing_mode = body["mode"] if entry.mode_override else "auto"
+                        entry.revision += 1
                         return jsonify(entry=entry.outline())
                     if body["action"] == "automatic_calibration":
                         reviews.set_calibration(entry, body.get("enabled"))
@@ -597,12 +611,31 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
                 if operation == "command":
                     workspace = deepcopy(workspace)
                     action = body.get("action")
-                    if action == "summary" and workspace.automatic_calibration and workspace.pol(pol).factor is None:
+                    if action == "observing_mode":
+                        if entry.automatic and entry.automatic.status in ("queued", "running"):
+                            raise ReviewError("Wait for automatic reduction to finish.")
+                        try:
+                            candidate = change_mode(workspace, body.get("mode"), body.get("discard") is True,
+                                                    pending=body.get("pending") is True)
+                        except DiscardRequired as exc:
+                            return failure(str(exc), 409, kind="discard_mode")
+                        if candidate is workspace:
+                            entry.update(workspace)
+                            entry.mode_override = True
+                            return jsonify(state=entry.payload(), changed=False)
+                        workspace = candidate
+                        if workspace.pol("LHC").bbc is None:
+                            reviews.commit(entry, workspace)
+                            entry.mode_override = True
+                            return jsonify(state=entry.payload())
+                        pol, view, index, parts = "LHC", "scan", 0, ["scan"]
+                    elif action == "summary" and workspace.automatic_calibration and workspace.pol(pol).factor is None:
                         frequency = rest_frequency(workspace, pol)
                         band = band_for(frequency) if frequency is not None else None
                         if band and band not in workspace.tables and (tables := calibration_cache.available(band)) is not None:
                             workspace.tables[band] = tables
-                    view, index = transition(workspace, body)
+                    if action != "observing_mode":
+                        view, index = transition(workspace, body)
                     if action == "reject" and parts == ["stack"]:
                         view = "scan"
                     if view == "scan" and parts is not None:
@@ -655,6 +688,8 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
                     cache.replace(snapshot / "cache.pickle")
                 if operation == "command":
                     reviews.commit(entry, workspace)
+                    if action == "observing_mode":
+                        entry.mode_override = True
                 if operation == "export":
                     result = directory / DOWNLOAD_NAME
                     if not result.is_file() or not 0 < result.stat().st_size <= MAX_FITS_BYTES:

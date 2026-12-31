@@ -526,7 +526,7 @@ async def run(args, scenario, astronomy, cache_records):
                             upload_state, upload_timeouts = await wait_phase(
                                 "upload", lambda state, _: bool(state.get("upload") and state["uploadDone"]), 180)
                             admitted = [i for i, state in enumerate(upload_state) if state["ready"] and i not in upload_timeouts]
-                            assert all(upload_state[i]["mode"] == "frequency-switch" for i in admitted)
+                            assert all(upload_state[i]["mode"] == "inherit" for i in admitted)
                             print(f"{scenario}: {len(admitted)}/{count} uploads admitted, {len(upload_timeouts)} timed out; "
                                   f"starting reduction in all admitted contexts together", flush=True)
                             if admitted:
