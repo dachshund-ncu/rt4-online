@@ -915,3 +915,133 @@ def test_unsupported_bbc_can_confirm_in_k_without_blocking_m_diagnostics(online,
         else:
             assert row["calibration_band"] == "CALTAB_M"
             assert "RHC needs a calibration table" in row["calibration_block"]
+
+
+def test_mixed_mode_raw_queue_and_resume(tmp_path):
+    from astropy.io import fits
+    from astropy.utils import data
+    from browser_ssddr import setup_astronomy
+
+    salsa = Path(__file__).resolve().parents[2] / "ncu-salsa-rt4"
+    source = salsa / "tests/sample_data"
+    paths = [source / name for name in ("fs/cepa_8_20190716.tar.bz2", "ps/w49n16ps_20180421.tar.bz2",
+                                        "fs/cepa_12_20180713.tar.bz2", "fs/cepa_12_20180511.tar.bz2")]
+    kernel = "https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de430.bsp"
+    if not all(path.is_file() for path in paths) or not data.is_url_in_cache(kernel):
+        pytest.skip("Offline RT4-075 integration requires SALSA qualification data and DE430")
+    astronomy = tmp_path / "astronomy"
+    setup_astronomy(astronomy, salsa, Path(data.cache_contents()[kernel]),
+                    json.loads((salsa / "tests/reference/ssddr/manifest.json").read_bytes()))
+    app = ssddr.create_app(astronomy_dir=astronomy, config={
+        "TESTING": True, "SSDDR_WORKSPACE_DIR": tmp_path / "workspaces",
+        "SSDDR_CALIBRATION_CACHE_DIR": tmp_path / "caltabs", "SSDDR_CALIBRATION_REFRESH": False,
+    })
+    client, headers = open_online(app)
+    try:
+        entries = []
+        for path in paths:
+            response = client.post("/review", headers=headers, data={
+                "archive": (BytesIO(path.read_bytes()), path.name), "table_calibration": "off"})
+            assert response.status_code == 200, response.json
+            entry = response.json["entry"]
+            assert entry["observing_mode"] == "auto"
+            entries.append(dict(id=entry["id"], revision=entry["revision"]))
+        url = "/review/automation"
+        response = client.post(url, headers=headers, json=dict(id="mixed", entries=entries, bbcs=[1, 2]))
+        assert response.status_code == 202
+        deadline = monotonic() + 120
+        while monotonic() < deadline:
+            batch = client.get(url, headers=headers).json["batch"]
+            if batch["done"]:
+                break
+            sleep(.1)
+        updates = batch["updates"]
+        assert batch["done"] and batch["completed"] == 3, [u["error"] for u in updates]
+        assert "Tsys" in updates[-1]["error"]
+        assert [u["mode_info"]["origin"] for u in updates] == ["automatic"] * 2 + ["fallback"] * 2
+        for index, item in enumerate(updates[:3]):
+            state = call(client, headers, item["entry"], "open").json["state"]
+            assert state["mode_info"] == item["mode_info"]
+            exported = call(client, headers, state, "export")
+            with fits.open(BytesIO(client.get(exported.json["download"]).data)) as hdus:
+                assert hdus[1].header["TUNMODE"] == ("on_off" if index == 1 else "frequency_switch")
+                assert len(hdus[1].data) == (4096 if index == 1 else 2048)
+            if index == 1:
+                manual = action(client, headers, state, "LHC", "observing_mode", mode="on-off")
+                assert manual["completed"] and manual["mode_info"]["origin"] == "manual"
+                assert call(client, headers, manual, "open").json["state"]["mode_info"] == manual["mode_info"]
+                changed = action(client, headers, manual, "LHC", "observing_mode", mode="frequency-switch", discard=True)
+                assert changed["mode_info"]["conflict"] and not changed["completed"]
+                assert client.get(exported.json["download"]).status_code != 200
+                resumed = action(client, headers, changed, "LHC", "observing_mode", mode="auto")
+                assert resumed["observing_mode"] == "on-off"
+        fs = updates[0]["entry"]
+        replacement = dict(id=fs["id"], revision=fs["revision"], mode="on-off")
+        response = client.post(url, headers=headers, json=dict(
+            id="override", entries=[replacement], mode="frequency-switch", replace=True))
+        assert response.status_code == 202
+        deadline = monotonic() + 60
+        while monotonic() < deadline:
+            batch = client.get(url, headers=headers).json["batch"]
+            if batch["done"]:
+                break
+            sleep(.1)
+        item, = batch["updates"]
+        assert item["status"] == "completed", item["error"]
+        assert item["mode_info"]["conflict"] and item["mode_info"]["effective"] == "on_off"
+        assert item["mode_info"]["detection"] == fs["mode_info"]["detection"]
+        exported = call(client, headers, item["entry"], "export")
+        with fits.open(BytesIO(client.get(exported.json["download"]).data)) as hdus:
+            assert hdus[1].header["TUNMODE"] == "on_off" and len(hdus[1].data) == 4096
+    finally:
+        app.extensions["ssddr_storage"].cleanup()
+
+
+@pytest.mark.parametrize("suggestion", ["frequency_switch", "on_off", "indeterminate"])
+def test_mode_change_is_atomic_and_reuses_detector(online, monkeypatch, suggestion):
+    from ncu_salsa_rt4.observing_mode import ModeDetection, ModeSuggestion
+    from rt4_online.ssddr import observing
+
+    app, *_ = online
+    client, headers = open_online(app)
+    detection = ModeDetection(ModeSuggestion(suggestion), "test evidence", 2, (), False)
+    monkeypatch.setitem(META, "mode_info", observing.decision("on-off", detection))
+    monkeypatch.setitem(META, "observing_mode", "on-off")
+    monkeypatch.setitem(META, "geometries", {key: {} for key in ("frequency-switch", "on-off")})
+    state = prepare(client, headers).json["state"]
+    state = action(client, headers, state, "LHC", "accept", pair="prepared.0")
+    monkeypatch.setattr(observing, "detect_observing_mode", lambda *_: pytest.fail("redetected"))
+    same = action(client, headers, state, "LHC", "observing_mode", mode="on-off")
+    assert same["polarizations"]["LHC"]["order"] == ["prepared.0"]
+    assert same["mode_info"]["conflict"] == (suggestion == "frequency_switch")
+    request = dict(action="observing_mode", mode="frequency-switch")
+    refused = call(client, headers, same, **request)
+    assert refused.status_code == 409 and refused.json["kind"] == "discard_mode"
+    with monkeypatch.context() as patch:
+        patch.setattr(ssddr.ViewWorker, "run", lambda *_: 1)
+        assert call(client, headers, same, discard=True, **request).status_code == 500
+        assert call(client, headers, same, "open").json["state"] == same
+    switched = action(client, headers, same, "LHC", "observing_mode", mode="frequency-switch", discard=True)
+    assert switched["mode_info"]["conflict"] == (suggestion == "on_off")
+    assert not switched["polarizations"]["LHC"]["order"]
+    assert call(client, headers, same, discard=True, **request).status_code == 409
+    auto = action(client, headers, switched, "LHC", "observing_mode", mode="auto")
+    assert auto["mode_info"]["origin"] == ("fallback" if suggestion == "indeterminate" else "automatic")
+    assert auto["observing_mode"] == ("on-off" if suggestion == "on_off" else "frequency-switch")
+    from ncu_salsa_rt4.observing_mode import resolve_observing_mode
+    for result in (same, switched, auto):
+        info = result["mode_info"]
+        expected = resolve_observing_mode(info["requested"], detection)
+        assert (info["effective"], info["origin"], info["reason"], info["conflict"]) == (
+            expected.effective, expected.origin, expected.reason, expected.conflict)
+
+
+def test_detector_exception_is_not_a_fallback(monkeypatch):
+    from rt4_online.ssddr import observing
+
+    def broken(_):
+        raise RuntimeError("detector error")
+
+    monkeypatch.setattr(observing, "detect_observing_mode", broken)
+    with pytest.raises(RuntimeError, match="detector error"):
+        observing.prepare_modes(None, None, "auto")

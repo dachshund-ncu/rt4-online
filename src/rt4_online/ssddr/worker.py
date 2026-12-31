@@ -78,7 +78,8 @@ def prepare(directory, astronomy_dir):
                 raise AstronomyInitializationError("Astropy cache", "Publication incomplete") from exc
         tuning = json.loads((directory / "tuning.json").read_bytes())
         prepare_review(directory / "observation.tar.bz2", directory / "review",
-                       on_off=tuning["mode"] == "on-off", rest_policy=tuning["rest_policy"])
+                       on_off=None if tuning["mode"] == "auto" else tuning["mode"] == "on-off",
+                       rest_policy=tuning["rest_policy"])
     except AstronomyInitializationError as exc:
         print(exc, file=sys.stderr)
         (directory / "error.txt").write_text("Local astronomy data is unavailable. Check the server's IERS and DE430 setup.", encoding="utf-8")

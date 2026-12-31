@@ -208,7 +208,7 @@ class Workspace:
                 decisions={ids[i]: dict(status=pair.status, fit=fit_data(pair.fit), edits=pair.edits)
                            for i, pair in row.decisions.items()},
             )
-        public = {key: value for key, value in self.metadata.items() if key != "tsys_readings"}
+        public = {key: value for key, value in self.metadata.items() if key not in ("tsys_readings", "geometries")}
         return dict(**public, polarizations=polarizations, stage=self.stage,
                     rhc_unlocked=self.rhc_unlocked, export_block=self.export_block, grid_warning=self.grid_warning,
                     index_pairing=self.index_pairing == self.selected_bbcs,

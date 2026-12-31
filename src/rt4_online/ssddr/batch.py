@@ -13,6 +13,7 @@ from time import monotonic
 from .archive import MAX_FITS_BYTES, MAX_REVIEW_BYTES
 from .automation import Settings
 from .calibration_tables import DESKTOP_BANDS, X_RETIRED, band_for
+from .observing import MODES, change_mode
 from .rest import check_preparation, requested_policy, saved_policy
 from .segmentation import MANIFEST_SHA256, VERSION
 from .worker_process import clone_snapshot, worker_failure
@@ -27,11 +28,13 @@ class Member:
     mode: str
     filename: str
     rest_policy: str
+    mode_override: bool = False
     status: str = "queued"
     error: str = ""
     warning: str = ""
     timings: dict = field(default_factory=dict)
     directory: Path | None = None
+    mode_info: dict | None = None
 
     def cancel(self):
         if self.status in ("queued", "running"):
@@ -44,7 +47,7 @@ class Member:
                     pass
 
     def payload(self):
-        return dict(id=self.identifier, revision=self.revision, status=self.status,
+        return dict(id=self.identifier, revision=self.revision, status=self.status, mode=self.mode, mode_info=self.mode_info,
                     error=self.error, warning=self.warning, timings=self.timings, rest_policy=self.rest_policy)
 
 
@@ -77,6 +80,9 @@ class Batch:
             raise ReviewError("Check the automatic reduction settings.")
         settings = Settings(**options)
         policy = requested_policy(body)
+        default_mode = body.get("mode", "auto")
+        if default_mode not in MODES:
+            raise ReviewError("Select Auto, FS or ON/OFF.")
         members = {}
         for record in ids:
             if not isinstance(record, dict) or not isinstance(record.get("id"), str):
@@ -87,11 +93,13 @@ class Batch:
                     or entry.revision != record["revision"] or (entry.metadata and not replace)
                     or (entry.start and entry.start.status in ("queued", "preparing"))):
                 raise ReviewError("Observations changed or already contain work. Check the selection.")
-            mode = record.get("mode", entry.observing_mode)
-            if mode not in ("frequency-switch", "on-off") or (entry.metadata and mode != entry.observing_mode):
+            override = entry.mode_override or entry.observing_mode != "auto"
+            mode = record.get("mode", entry.observing_mode if override else default_mode)
+            if mode not in MODES:
                 raise ReviewError("Check the observation mode before reducing.")
             intended = saved_policy(entry.metadata) if entry.metadata else policy
-            members[key] = Member(key, entry.revision, mode, entry.filename, intended)
+            members[key] = Member(key, entry.revision, mode, entry.filename, intended,
+                                  mode_override="mode" in record or entry.mode_override)
         tables = {name: pair for name in DESKTOP_BANDS if (pair := cache.available(name))}
         return cls(owner, body["id"], list(members.values()), len(entries) - len(members), settings, tuple(slots), tables)
 
@@ -199,7 +207,18 @@ class Batch:
                     return
             metadata = json.loads((output / "metadata.json").read_bytes())
             check_preparation(metadata, item.rest_policy, previous)
-            metadata.update(filename=original.filename, observing_mode=item.mode)
+            if previous:
+                metadata = dict(previous.metadata)
+                metadata.pop("automation", None)
+                if item.mode != original.observing_mode:
+                    changed = change_mode(previous, item.mode, discard=True)
+                    if changed is not previous and self.settings.calibration == "retain":
+                        raise ReviewError("Cannot retain calibration across observing modes.")
+                    metadata = dict(changed.metadata)
+                    metadata.pop("automation", None)
+            metadata["filename"] = original.filename
+            metadata.setdefault("observing_mode", item.mode)
+            item.mode_info = metadata.get("mode_info")
             workspace = self.workspace(metadata, previous, enabled)
             with (directory / "auto.pickle").open("xb") as stream:
                 pickle.dump((workspace, self.settings), stream, protocol=pickle.HIGHEST_PROTOCOL)
@@ -222,7 +241,7 @@ class Batch:
             staged = directory / "staged"
             staged.mkdir()
             candidate = Review(item.identifier, self.owner, staged, original.filename, item.mode, enabled,
-                               revision=item.revision, automatic=item)
+                               revision=item.revision, automatic=item, mode_override=item.mode_override)
             output.replace(staged / "data")
             (directory / "observation.tar.bz2").replace(staged / "observation.tar.bz2")
             (directory / "result.fits").replace(candidate.result)

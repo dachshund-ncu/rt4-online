@@ -20,6 +20,7 @@
   <div class="menubar" role="group" aria-label="Reduction menus">
     <details><summary>File</summary><div class="menu"><button id="menu-open" type="button">Add observation archives…</button><button id="menu-workspace" type="button">Back to workspace</button><button id="menu-export" type="button">Download FITS…</button></div></details>
     <details><summary>Advanced</summary><div class="menu">
+      <label>Observing mode <select id="advanced-mode"><option value="auto">Auto</option><option value="frequency-switch">FS</option><option value="on-off">ON/OFF</option></select></label>
       <label id="bbc-lhc-controls" hidden>BBC for LHC <select id="bbc-lhc"></select></label>
       <label id="bbc-rhc-controls" hidden>BBC for RHC <select id="bbc-rhc"></select></label>
       <button id="menu-fit-settings" type="button">Change fit order and bounds…</button>
@@ -41,7 +42,7 @@
   <main>
     <section id="welcome" class="welcome" aria-label="Observation workspace">
       <div class="workspace-heading"><h1>Observation workspace</h1><label for="archive" class="button primary">{{ icon('satellite-dish-solid') }}Add observation archives…</label></div>
-      <form id="archive-form" action="{{ url_for('review_add') }}" method="post" enctype="multipart/form-data" data-csrf="{{ csrf_token }}">
+      <form id="archive-form" data-mode="{{ config.SSDDR_MODE }}" action="{{ url_for('review_add') }}" method="post" enctype="multipart/form-data" data-csrf="{{ csrf_token }}">
         <input id="archive" name="archive" type="file" accept=".tar.bz2" multiple aria-label="RAW observation archives" hidden>
         <div class="workspace-panel">
           <div class="workspace-tools">
@@ -98,7 +99,7 @@
           <ul id="archive-errors" aria-live="polite" hidden></ul>
           <div class="workspace-bottom"><p id="archive-name"></p>
             <label for="observing-mode">Observing mode</label>
-            <select id="observing-mode" name="mode"><option value="frequency-switch">Frequency-switch</option><option value="on-off">On-off</option></select>
+            <select id="observing-mode" name="mode"><option value="inherit">Use job default (Auto)</option><option value="auto">Auto</option><option value="frequency-switch">FS</option><option value="on-off">ON/OFF</option></select>
             <div class="workspace-actions">
               <button id="download-all" type="button">Download all FITS</button>
               <button id="remove-archive" type="button">{{ icon('trash-can-solid') }}Remove entry</button>
