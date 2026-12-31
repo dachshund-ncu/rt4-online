@@ -120,6 +120,24 @@ third line of the selected archive.conf. With `source=environment`, correct
 or unset the override in the launching environment. There is no file line
 for an override or a built-in default.
 
+For state errors, `field=RT4_ARCHIVE_STATE` identifies the location.
+Check `resource_type` and `resource` before changing anything. For example,
+these are selected fields from `./start_archive.sh maintenance status --json`.
+
+| reason_code | resource_type | resource | current_mode | required_mode |
+| --- | --- | --- | --- | --- |
+| `STATE_PERMISSIONS` | `directory` | `state` | `0755` | `0700` |
+| `FILE_MODE` | `file` | `operation.lock` | `0644` | `0600` |
+| `FILE_MODE` | `file` | `maintenance/health.json` | `0644` | `0600` |
+
+Keep the state directory and its maintenance subdirectory at **0700**.
+Only private files use **0600**. Directories need the owner's search bit.
+Verify ownership first. Do not remove lock files or follow links to repair
+them. The first failed check stops validation. Run status again after
+addressing it. Resource names are logical labels under the state directory.
+Unrecognized log suffixes and record names use a generic label to avoid
+disclosing private text.
+
 | Reason | Cause | Operator action |
 | --- | --- | --- |
 | `FILE_MODE` | Group or other access | Verify ownership before correcting mode |
@@ -134,6 +152,8 @@ for an override or a built-in default.
 | `INVALID_UPLOAD_LIMIT` | Invalid upload count | Use 1 through 10000 with at most five digits |
 | `ARCHIVE_SYNTAX`, `ARCHIVE_UNKNOWN_KEY`, `ARCHIVE_EMPTY`, `ARCHIVE_LITERAL` | Invalid setting | Use a known key and a nonempty literal value as in configs/archive.conf.example |
 | `ARCHIVE_READ`, `ARCHIVE_FILE_TYPE`, `ARCHIVE_TARGET` | Cannot open archive.conf | Check that the selected target is a readable regular file and parent directories are accessible |
+| `STATE_OWNER`, `STATE_TYPE` | Wrong directory owner or object type | Verify the pilot account and directory with the administrator |
+| `INVALID_STATE_RECORD` | Unreadable JSON content | Review the named maintenance record with the administrator |
 | `STATE_PERMISSIONS`, `STATE_OVERLAP` | Unsafe state directory | Keep operator-owned state (0700) separate from the archive |
 | `SETUP_REQUIRED`, `REPOSITORY_ID`, `MOUNT_MISSING`, `PATH_OVERLAP` | Missing storage settings, volume or separation | Verify the original repository identity and mount, keep the password off the backup volume |
 | `BUSY` | Another operation owns the lock | Wait and retry. Never remove the lock file |

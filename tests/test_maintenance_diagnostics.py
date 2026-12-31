@@ -291,3 +291,145 @@ def test_archive_state_location_and_permissions(checkout):
         path.write_text(f"RT4_ARCHIVE_ROOT={checkout}/fits\nRT4_ARCHIVE_STATE={target}\n")
         result = cli("status", "--json")
         assert result["reason_code"] == "STATE_OVERLAP" and result["field"] == "RT4_ARCHIVE_STATE"
+
+
+STATE_NAMES = (
+    "operation.lock", "server.lock", "rt4fv.pid", "index.zip", "index.zip.flags-pending",
+    "index.zip.refresh.lock", "index.zip.import-pending", "refresh.json",
+    "rt4fv.log", "rt4fv.log.1", "refresh.log", "refresh.log.4",
+)
+
+
+def state_failure(checkout, resource, reason, kind="file"):
+    result = cli("status", "--json")
+    message = cli("status", terminal=True)
+    assert result["status"] == "ERROR" and result["errors"] == 1
+    assert result["stage"] == "file access" and result["field"] == "RT4_ARCHIVE_STATE"
+    assert result["resource"] == resource and result["resource_type"] == kind
+    assert result["reason_code"] == reason
+    assert f"{kind.capitalize()} {resource}" in message
+    for key in ("reason_code", "field", "action", "detail", "stage"):
+        assert result[key] in message
+    assert str(checkout) not in message + json.dumps(result)
+    if reason == "FILE_MODE":
+        assert result["current_mode"] == "0644" and result["required_mode"] == "0600"
+        assert "file only" in result["action"] and "directory at 0700" in result["action"]
+    else:
+        assert "chmod" not in result["action"]
+    return result
+
+
+@pytest.mark.parametrize("name", STATE_NAMES)
+def test_state_file_modes(checkout, name):
+    state = jobs.settings()["state"]
+    target = state / name
+    target.touch()
+    target.chmod(0o644)
+    with pytest.raises(pilot.PrivateFileError) as caught:
+        jobs.settings()
+    assert caught.value.state_resource == (name, "file") and caught.value.reason == "FILE_MODE"
+    result = state_failure(checkout, name, "FILE_MODE")
+    assert result["error"] == "ValueError"
+    assert target.stat().st_mode & 0o777 == 0o644
+    assert state.stat().st_mode & 0o777 == 0o700
+
+
+@pytest.mark.parametrize("reason", ["FILE_SYMLINK", "FILE_LINKS", "FILE_TYPE"])
+def test_state_object_guards(checkout, reason):
+    state = jobs.settings()["state"]
+    target = state / "operation.lock"
+    if reason == "FILE_SYMLINK":
+        target.symlink_to(checkout / SECRET)
+    elif reason == "FILE_LINKS":
+        target.touch()
+        (checkout / SECRET).hardlink_to(target)
+    else:
+        target.mkdir()
+    with pytest.raises(pilot.PrivateFileError) as caught:
+        jobs.settings()
+    assert caught.value.reason == reason
+    state_failure(checkout, target.name, reason)
+
+
+@pytest.mark.parametrize("directory", [True, False])
+def test_state_owner(checkout, monkeypatch, directory):
+    state = jobs.settings()["state"]
+    target = state if directory else state / "server.lock"
+    if not directory:
+        target.touch()
+    original = Path.stat
+
+    def foreign(path, **kwargs):
+        info = original(path, **kwargs)
+        if path == target:
+            return os.stat_result((*info[:4], info.st_uid + 1, *info[5:]))
+        return info
+
+    monkeypatch.setattr(Path, "stat", foreign)
+    with pytest.raises(ValueError) as caught:
+        jobs.settings()
+    result = jobs.diagnostic(caught.value)
+    assert result["reason_code"] == ("STATE_OWNER" if directory else "FILE_OWNER")
+    assert result["resource"] == ("state" if directory else "server.lock")
+    assert result["resource_type"] == ("directory" if directory else "file")
+    assert "chmod" not in result["action"] and "required_mode" not in result
+
+
+@pytest.mark.parametrize("name", ["state", "maintenance"])
+def test_directory_mode_is_not_a_file_mode(checkout, name):
+    cfg = jobs.settings()
+    folder = cfg["state" if name == "state" else "folder"]
+    (folder / "operation.lock").touch(mode=0o600)
+    folder.chmod(0o755)
+    result = state_failure(checkout, name, "STATE_PERMISSIONS", "directory")
+    assert result["current_mode"] == "0755" and result["required_mode"] == "0700"
+    assert "0600" not in result["action"]
+
+
+def test_multiple_invalid_files_and_valid_state(checkout):
+    state = jobs.settings()["state"]
+    for name in STATE_NAMES:
+        (state / name).touch(mode=0o600)
+    pilot.state_directory(state, checkout / "fits")
+    assert cli("status", "--json", expected=0)["errors"] == 0
+    invalid = {"operation.lock", "index.zip"}
+    for name in invalid:
+        (state / name).chmod(0o644)
+    first = cli("status", "--json")
+    assert first["resource"] in invalid and first["reason_code"] == "FILE_MODE"
+    (state / first["resource"]).chmod(0o600)
+    assert cli("status", "--json")["resource"] in invalid - {first["resource"]}
+
+
+@pytest.mark.parametrize("name, label", [
+    ("server.lock", "server.lock"),
+    ("health.json", "health.json"),
+    ("update-astronomy.json", "update-astronomy.json"),
+    ("refresh.log." + SECRET, "refresh.log (other rotation)"),
+])
+def test_maintenance_objects(checkout, name, label):
+    folder = jobs.settings()["folder"]
+    target = folder / name
+    target.write_text(SECRET)
+    target.chmod(0o644)
+    state_failure(checkout, "maintenance/" + label, "FILE_MODE")
+
+
+def test_history_redaction(checkout):
+    cfg = jobs.settings()
+    (cfg["folder"] / "backup.json").write_text(SECRET)
+    result = state_failure(checkout, "maintenance/backup.json", "INVALID_STATE_RECORD")
+    assert result["error"] == "JSONDecodeError"
+    path = cfg["folder"] / (SECRET + ".json")
+    path.symlink_to(checkout / SECRET)
+    with pytest.raises(pilot.PrivateFileError) as caught:
+        jobs.read(cfg, SECRET)
+    diagnostic = jobs.diagnostic(caught.value)
+    assert diagnostic["resource"] == "maintenance/job record"
+    assert SECRET not in json.dumps(diagnostic)
+
+
+def test_state_directory_replaced_by_file(checkout):
+    (checkout / "state").touch()
+    result = state_failure(checkout, "state", "STATE_TYPE", "directory")
+    assert result["error"] == "FileExistsError"

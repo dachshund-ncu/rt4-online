@@ -65,8 +65,8 @@ def settings():
         field = "RT4_ARCHIVE_STATE"
         state = Path(values[field]).expanduser()
         require(not root.is_relative_to(state), "STATE_OVERLAP")
-        pilot.state_directory(state, root)
-        folder = pilot.state_directory(state / "maintenance", root)
+        pilot.state_directory(state, root, location="state")
+        folder = pilot.state_directory(state / "maintenance", root, location="maintenance")
     except (Failure, ValueError, OSError, TypeError, RuntimeError) as exc:
         exc.maintenance_field = field
         exc.archive_origin = origins[field]
@@ -78,8 +78,11 @@ def read(cfg, job):
     path = cfg["folder"] / (job + ".json")
     if not os.path.lexists(path):
         return {}
-    pilot.private_file(path)
-    return json.loads(path.read_bytes())
+    known = (*SWITCHES, "verify", "retention", "status", "repository", "reload", "mount", "manual-check", "leap-seconds")
+    label = job + ".json" if job in known else "job record"
+    with pilot.state_resource("maintenance/" + label, "file"):
+        pilot.private_file(path)
+        return json.loads(path.read_bytes())
 
 
 def exclusive_file(path, data):
@@ -110,7 +113,7 @@ def save(cfg, job, record):
 
 def record_leaps(state, root, record, info):
     """Keep the manual observation independent of every scheduled job and its configuration."""
-    cfg = {"folder": pilot.state_directory(state / "maintenance", root)}
+    cfg = {"folder": pilot.state_directory(state / "maintenance", root, location="maintenance")}
     if record and info["changed"]:
         save(cfg, "reload", {"birth": record["birth"]})
     save(cfg, "leap-seconds", {"finished": datetime.now(timezone.utc).isoformat(), "expires": info["expires"]})

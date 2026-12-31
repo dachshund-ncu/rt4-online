@@ -256,9 +256,14 @@ def diagnostic(exc):
     """Build safe fields for CLI, journal and saved failures from the same cause."""
     code = "CANCELLED" if isinstance(exc, (KeyboardInterrupt, EOFError)) else error_code(exc)
     field = getattr(exc, "maintenance_field", None)
+    resource = getattr(exc, "state_resource", None)
     reason = code
     if isinstance(exc, pilot.PrivateFileError):
         reason = exc.reason
+    elif resource and isinstance(exc, (json.JSONDecodeError, UnicodeDecodeError)):
+        reason = "INVALID_STATE_RECORD"
+    elif resource and isinstance(exc, FileExistsError) and resource[1] == "directory":
+        reason = "STATE_TYPE"
     elif isinstance(exc, tomllib.TOMLDecodeError):
         reason = "TOML_SYNTAX"
     elif isinstance(exc, UnicodeDecodeError) and field:
@@ -273,8 +278,11 @@ def diagnostic(exc):
         data["source"], line = exc.archive_origin
         if line is not None:
             data["line"] = line
-    if reason in ("TOML_SYNTAX", "CONFIG_ENCODING", "INVALID_LIMIT", "INVALID_BOOLEAN",
-                  "UNKNOWN_SETTING", "NOTIFY_CONFIG", "INVALID_CONFIG_PATH"):
+    if resource:
+        data.update(stage="file access", field=field or "RT4_ARCHIVE_STATE",
+                    resource=resource[0], resource_type=resource[1])
+    elif reason in ("TOML_SYNTAX", "CONFIG_ENCODING", "INVALID_LIMIT", "INVALID_BOOLEAN",
+                    "UNKNOWN_SETTING", "NOTIFY_CONFIG", "INVALID_CONFIG_PATH"):
         data.update(stage="configuration", field=field or "configs/maintenance.toml")
     elif reason == "BUSY":
         data.update(stage="lock")
@@ -299,9 +307,11 @@ def diagnostic(exc):
             data.update(line=int(match[1]), column=int(match[2]))
     if reason == "FILE_MODE":
         data.update(current_mode=f"{exc.mode:04o}", required_mode="0600")
+    elif reason == "STATE_PERMISSIONS":
+        data.update(current_mode=f"{exc.mode:04o}", required_mode="0700")
     if reason in DETAILS:
         data["detail"] = DETAILS[reason]
-        data["action"] = action(reason)
+        data["action"] = action(reason, resource=data.get("resource"))
     return data
 
 
@@ -332,7 +342,10 @@ DETAILS = {
     "ARCHIVE_FILE_TYPE": "Expected a regular archive configuration file.",
     "ARCHIVE_TARGET": "Broken configuration link or missing target.",
     "STATE_OVERLAP": "The archive and state directories overlap.",
-    "STATE_PERMISSIONS": "The state directory is not private or belongs to another user.",
+    "STATE_PERMISSIONS": "Group or other permission bits are set on the directory.",
+    "STATE_OWNER": "The directory owner differs from the pilot user.",
+    "STATE_TYPE": "Expected a state directory.",
+    "INVALID_STATE_RECORD": "Cannot decode the maintenance JSON record.",
     "SETUP_REQUIRED": "An active storage job needs a missing setting.",
     "REPOSITORY_ID": "The repository identity is missing or invalid.",
     "BACKUP_DIRECTORY_MISSING": "The configured backup directory is unavailable.",
@@ -349,6 +362,8 @@ def show_failure(report):
     print(f"Maintenance {report['job']} failed during {report['stage']} ({report['reason_code']}).")
     if report.get("field"):
         print("Check", report["field"])
+    if report.get("resource"):
+        print(report["resource_type"].capitalize(), report["resource"])
     if report.get("source"):
         print("Source", report["source"])
     if report.get("line"):
@@ -373,7 +388,7 @@ def manual_update(root, state):
         info = diagnostic(exc)
         raise ValueError(f"Invalid configs/maintenance.toml ({info['reason_code']}). "
                          f"{info.get('action') or action(info['error'])}") from None
-    cfg.update(root=root, state=state, folder=pilot.state_directory(state / "maintenance", root))
+    cfg.update(root=root, state=state, folder=pilot.state_directory(state / "maintenance", root, location="maintenance"))
     result = run(cfg, "update-astronomy", manual=True)
     if "limit_days" in result:
         print(f"IERS monitoring uses a {result['limit_days']}-day prediction limit "
@@ -487,7 +502,10 @@ def show_status(report):
         show_failure(report)
 
 
-def action(error):
+def action(error, *, resource=None):
+    if error == "FILE_MODE" and resource:
+        return (f"Verify ownership and permissions of the file {resource}. "
+                "Use 0600 for the file only. Keep the directory at 0700.")
     return {
         "FILE_MODE": "Verify ownership. For your own file use chmod 0600. For a managed file contact the administrator.",
         "FILE_OWNER": "Run as the owning pilot user or contact the administrator. Do not change ownership blindly.",
@@ -515,6 +533,9 @@ def action(error):
         "ARCHIVE_TARGET": "Verify that the archive.conf target exists.",
         "STATE_OVERLAP": "Use separate, non-overlapping archive and state directories.",
         "STATE_PERMISSIONS": "Verify the state directory owner and mode 0700 with the administrator.",
+        "STATE_OWNER": "Check the pilot account and directory ownership with the administrator.",
+        "STATE_TYPE": "Check the configured directory and its parent with the administrator.",
+        "INVALID_STATE_RECORD": "Review the named record with the administrator before retrying.",
         "SETUP_REQUIRED": "Review the enabled storage jobs and run maintenance setup.",
         "REPOSITORY_ID": "Check the pinned repository identity against the recovery record.",
         "BACKUP_DIRECTORY_MISSING": "Verify the original volume and backup_directory before retrying.",

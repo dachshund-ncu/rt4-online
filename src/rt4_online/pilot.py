@@ -6,6 +6,7 @@ import fcntl
 from http.client import HTTPConnection, HTTPException
 import json
 import os
+import re
 from pathlib import Path
 import resource
 import select
@@ -155,8 +156,8 @@ def require_root(root, *, for_repair=False):
 class PrivateFileError(ValueError):
     """Expose the failed invariant separately from the private path."""
 
-    def __init__(self, path, reason, mode):
-        super().__init__(f"Expected a private, operator-owned regular file (0600): {path}")
+    def __init__(self, reason, mode):
+        super().__init__("Expected a private, operator-owned regular file (0600).")
         self.reason = reason
         self.mode = stat.S_IMODE(mode)
 
@@ -175,25 +176,54 @@ def private_file(path):
         reason = "FILE_MODE"
     else:
         return
-    raise PrivateFileError(path, reason, info.st_mode)
+    raise PrivateFileError(reason, info.st_mode)
 
 
-def state_directory(path, root, *, create=True):
+STATE_FILES = ("operation.lock", "server.lock", "rt4fv.pid", "index.zip", "index.zip.flags-pending",
+               "index.zip.refresh.lock", "index.zip.import-pending", "refresh.json")
+STATE_LOGS = ("rt4fv.log", "refresh.log")
+
+
+@contextmanager
+def state_resource(label, kind):
+    """Attach a controlled logical name, never a path from the exception."""
+    try:
+        yield
+    except (ValueError, OSError) as exc:
+        if label is not None:
+            exc.state_resource = (label, kind)
+        raise
+
+
+def state_directory(path, root, *, create=True, location=None):
     if not path.is_absolute() or path.resolve() != path:
         raise ValueError("Use an absolute, non-symlink state directory outside the archive.")
     if root is not None and path.is_relative_to(root.resolve()):
         raise configuration_error(ValueError("Use an absolute, non-symlink state directory outside the archive."),
                                   "STATE_OVERLAP", "RT4_ARCHIVE_STATE", "default")
-    if create:
-        path.mkdir(mode=0o700, parents=True, exist_ok=True)
-    info = path.stat()
-    if info.st_uid != os.getuid() or info.st_mode & 0o077:
-        raise configuration_error(ValueError("Use an operator-owned state directory with mode 0700."),
-                                  "STATE_PERMISSIONS", "RT4_ARCHIVE_STATE", "default")
+    with state_resource(location, "directory"):
+        if create:
+            path.mkdir(mode=0o700, parents=True, exist_ok=True)
+        info = path.stat()
+        wrong_owner = info.st_uid != os.getuid()
+        if wrong_owner or info.st_mode & 0o077:
+            reason = "STATE_OWNER" if wrong_owner else "STATE_PERMISSIONS"
+            error = ValueError("Use an operator-owned state directory with mode 0700.")
+            error.mode = stat.S_IMODE(info.st_mode)
+            raise configuration_error(error, reason, "RT4_ARCHIVE_STATE", "default")
     for child in path.iterdir():
-        if child.name in ("operation.lock", "server.lock", "rt4fv.pid", "index.zip", "index.zip.flags-pending",
-                          "index.zip.refresh.lock", "index.zip.import-pending", "refresh.json") or child.name.startswith(
-                ("rt4fv.log", "refresh.log")):
+        name = child.name
+        if name in STATE_FILES:
+            label = name
+        elif name.startswith(STATE_LOGS):
+            # Validate every matching prefix as before, but never echo arbitrary suffixes.
+            log = next(prefix for prefix in STATE_LOGS if name.startswith(prefix))
+            label = name if re.fullmatch(r"(?:\.[0-9]{1,4})?", name[len(log):]) else log + " (other rotation)"
+        else:
+            continue
+        if location == "maintenance":
+            label = "maintenance/" + label
+        with state_resource(label if location else None, "file"):
             private_file(child)
     return path
 
