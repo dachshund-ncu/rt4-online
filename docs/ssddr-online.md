@@ -82,6 +82,18 @@ The integrated workspace reads current product references from `GET /ssddr/revie
 
 ## Manual workflow
 
+In the two-column view the left column stays 240 CSS pixels wide. Use it for
+scan navigation, decisions, Tsys limits, fitting, channel edits and calibration.
+Choose the observing mode and BBCs in **Advanced**. The status line above the
+plots shows the applied fit and the current Tsys checks. **Review extrapolation**
+stays visible while the affected fit is displayed. Check the ends of the band
+before accepting the scan. The same area shows the threshold preview or the
+reason a polarization cannot be confirmed. **Interval bounds…** opens a floating
+editor. Close it with **×** to see the plot underneath without discarding the
+selected bounds.
+
+[Before and after screenshots and geometry measurements](../img/rt4-115/README.md)
+
 The reference is SSDDR Desktop `v1.40` at `8d977c7a6bdda296189aa783262b388b8150d93e`. The implementation started on `main` at `f5447ecba4e62195e5efae220d5dd5f1e51d5108` with the earlier online reducer in the working tree. The tagged Desktop application ran with the SALSA revision declared in its own project metadata, `f68ea4c5e3d05420b35ca39b388b2f452aa71cfb`. Online uses SALSA `0.2.2` at `f4bac30279d120b29acb9d840cd32f215eccd5a5`.
 
 | View | State and transitions |
