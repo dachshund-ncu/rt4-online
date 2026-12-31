@@ -1,6 +1,11 @@
 # Integrated RT4 archive pilot on Linux
 
-For optional [maintenance and disaster recovery](archive-maintenance.md), use `./start_archive.sh maintenance setup` as the pilot user. No timers or backups are enabled by startup. The astronomy-only profile needs no backup storage.
+For optional [maintenance and disaster recovery](archive-maintenance.md), use `./start_archive.sh maintenance setup` as the pilot user. No timers or backups are enabled by startup. The astronomy-only profile needs no backup storage. Keep
+`configs/maintenance.toml` private to the pilot user (0600). For a rejected
+command, check the [diagnostic codes and repair steps](archive-maintenance.md#diagnosing-a-rejected-command).
+A verified manual IERS A/B update, including `UNCHANGED`, advances the
+[monitoring history](archive-maintenance.md#job-results-and-resource-health)
+without activating any timer.
 
 ## Quick start
 

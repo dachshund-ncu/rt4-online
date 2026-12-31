@@ -10,7 +10,7 @@ from tempfile import NamedTemporaryFile
 import tomllib
 
 from . import pilot
-from .maintenance_backup import require
+from .maintenance_backup import diagnostic_field, require
 
 CONFIG = Path("configs/maintenance.toml")
 STORAGE_PATHS = ("mount", "repository", "password_file", "work")
@@ -22,21 +22,26 @@ DEFAULTS = dict(min_free_bytes=10 * 1024**3, max_backup_hours=30, daily=14, week
 
 def options():
     raw = {}
-    if os.path.lexists(CONFIG):
-        pilot.private_file(CONFIG)
-        require(CONFIG.absolute().resolve() == CONFIG.absolute(), "INVALID_CONFIG_PATH")
-        raw = tomllib.loads(CONFIG.read_text())
+    with diagnostic_field("configs/maintenance.toml"):
+        try:
+            pilot.private_file(CONFIG)
+        except FileNotFoundError:
+            pass  # The optional file is absent. All jobs default to disabled.
+        else:
+            require(CONFIG.absolute().resolve() == CONFIG.absolute(), "INVALID_CONFIG_PATH")
+            raw = tomllib.loads(CONFIG.read_text(encoding="utf-8"))
     legacy = not raw.keys() & set(SWITCHES.values()) and all(k in raw for k in (*STORAGE_PATHS, "repository_id"))
     cfg = DEFAULTS | dict.fromkeys(SWITCHES.values(), legacy) | raw
     allowed = {*DEFAULTS, *SWITCHES.values(), *STORAGE_PATHS, "backup_directory", "repository_id", "notify", "recipient"}
     require(set(cfg) <= allowed, "UNKNOWN_SETTING")
     for key in SWITCHES.values():
-        require(type(cfg[key]) is bool, "INVALID_BOOLEAN")
+        require(type(cfg[key]) is bool, "INVALID_BOOLEAN", field=key)
     for key in DEFAULTS:
-        require(type(cfg[key]) is int and cfg[key] > 0, "INVALID_LIMIT")
+        require(type(cfg[key]) is int and cfg[key] > 0, "INVALID_LIMIT", field=key)
     require(bool(cfg.get("notify")) == bool(cfg.get("recipient")), "NOTIFY_CONFIG")
     if cfg.get("notify"):
-        require(Path(cfg["notify"]).is_absolute() and isinstance(cfg["recipient"], str), "NOTIFY_CONFIG")
+        with diagnostic_field("notify"):
+            require(Path(cfg["notify"]).is_absolute() and isinstance(cfg["recipient"], str), "NOTIFY_CONFIG")
     return cfg
 
 
@@ -50,14 +55,18 @@ def enabled(cfg, job):
 
 def settings():
     cfg = options()
-    values = pilot.configuration(quiet=True)
+    with diagnostic_field("configs/archive.conf"):
+        values = pilot.configuration(quiet=True)
     require(values["RT4_ARCHIVE_ROOT"], "ARCHIVE_CONFIG")
-    root = Path(values["RT4_ARCHIVE_ROOT"]).expanduser()
-    state = Path(values["RT4_ARCHIVE_STATE"]).expanduser()
-    pilot.require_root(root, for_repair=True)
+    with diagnostic_field("RT4_ARCHIVE_ROOT"):
+        root = Path(values["RT4_ARCHIVE_ROOT"]).expanduser()
+        pilot.require_root(root, for_repair=True)
+    with diagnostic_field("RT4_ARCHIVE_STATE"):
+        state = Path(values["RT4_ARCHIVE_STATE"]).expanduser()
     require(not root.is_relative_to(state), "STATE_OVERLAP")
-    pilot.state_directory(state, root)
-    folder = pilot.state_directory(state / "maintenance", root)
+    with diagnostic_field("RT4_ARCHIVE_STATE"):
+        pilot.state_directory(state, root)
+        folder = pilot.state_directory(state / "maintenance", root)
     return dict(cfg, state=state, root=root, folder=folder)
 
 
@@ -108,9 +117,10 @@ def separate(path, others):
         require(not (path.is_relative_to(other) or other.is_relative_to(path)), "PATH_OVERLAP")
 
 
-def absolute(value):
-    path = Path(value)
-    require(path.is_absolute() and path.resolve() == path, "INVALID_PATH")
+def absolute(value, *, field=None):
+    with diagnostic_field(field):
+        path = Path(value)
+        require(path.is_absolute() and path.resolve() == path, "INVALID_PATH", field=field)
     return path
 
 
@@ -118,7 +128,7 @@ def storage_settings(cfg, *, setup=False):
     pin = read(cfg, "repository")
     directory = cfg.get("backup_directory") or pin.get("backup_directory")
     if directory:
-        directory = absolute(directory)
+        directory = absolute(directory, field="backup_directory")
         require(directory.is_dir(), "BACKUP_DIRECTORY_MISSING")
         if "repository" not in cfg:
             if pin:
@@ -136,14 +146,15 @@ def storage_settings(cfg, *, setup=False):
     cfg.setdefault("password_file", Path.home() / ".config/rt4/restic-password")
     cfg.setdefault("work", cfg["state"].with_name(cfg["state"].name + "-maintenance-work"))
     for key in STORAGE_PATHS:
-        require(key in cfg, "SETUP_REQUIRED")
-        cfg[key] = absolute(cfg[key])
+        require(key in cfg, "SETUP_REQUIRED", field=key)
+        cfg[key] = absolute(cfg[key], field=key)
     if pin:
         require(str(cfg["repository"]) == pin["repository"] and str(cfg["mount"]) == pin["mount"]
                 and cfg.get("repository_id", pin["repository_id"]) == pin["repository_id"], "WRONG_REPOSITORY")
         cfg["repository_id"] = pin["repository_id"]
     if not setup or "repository_id" in cfg:
-        require(re.fullmatch("[0-9a-f]{64}", cfg.get("repository_id", "")), "REPOSITORY_ID")
+        with diagnostic_field("repository_id"):
+            require(re.fullmatch("[0-9a-f]{64}", cfg.get("repository_id", "")), "REPOSITORY_ID")
     locations = [cfg[k] for k in ("root", "state", "repository", "work", "password_file")]
     for i, path in enumerate(locations):
         separate(path, locations[:i])

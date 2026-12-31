@@ -114,11 +114,30 @@ def require_root(root, *, for_repair=False):
         raise ValueError(f"Expected a readable, absolute FITS directory without symlinks for RT4_ARCHIVE_ROOT: {root}")
 
 
+class PrivateFileError(ValueError):
+    """Expose the failed invariant separately from the private path."""
+
+    def __init__(self, path, reason, mode):
+        super().__init__(f"Expected a private, operator-owned regular file (0600): {path}")
+        self.reason = reason
+        self.mode = stat.S_IMODE(mode)
+
+
 def private_file(path):
     info = path.lstat()
-    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1
-            or info.st_mode & 0o077):
-        raise ValueError(f"Expected a private, operator-owned regular file (0600): {path}")
+    if stat.S_ISLNK(info.st_mode):
+        reason = "FILE_SYMLINK"
+    elif not stat.S_ISREG(info.st_mode):
+        reason = "FILE_TYPE"
+    elif info.st_uid != os.getuid():
+        reason = "FILE_OWNER"
+    elif info.st_nlink != 1:
+        reason = "FILE_LINKS"
+    elif info.st_mode & 0o077:
+        reason = "FILE_MODE"
+    else:
+        return
+    raise PrivateFileError(path, reason, info.st_mode)
 
 
 def state_directory(path, root, *, create=True):
