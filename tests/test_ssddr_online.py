@@ -891,3 +891,27 @@ def test_x_requests_never_fetch_and_summary_can_finish_in_k(online, monkeypatch)
     assert not state["export_block"]
     assert all(row["confirmed"] and row["factor"] is None for row in state["polarizations"].values())
     assert call(client, headers, state, "export").status_code == 200
+
+
+@pytest.mark.parametrize("rest_mhz", [1665., 5900., 7000., 22235.])
+def test_unsupported_bbc_can_confirm_in_k_without_blocking_m_diagnostics(online, monkeypatch, rest_mhz):
+    app, _, _, _ = online
+    monkeypatch.setitem(META, "bbcs", [dict(item, rest_mhz=6668.518 if item["slot"] == 2 else rest_mhz)
+                                       for item in META["bbcs"]])
+    monkeypatch.setattr(calibration_tables, "fetch_table", lambda *_: pytest.fail("unexpected table transfer"))
+    client, headers = open_online(app)
+    state = prepare(client, headers, calibration=None).json["state"]
+    state = action(client, headers, state, "LHC", "bbc", slot=1)
+    state = action(client, headers, state, "RHC", "bbc", slot=2)
+    reply = call(client, headers, state, "calibration/fetch", pol="LHC")
+    assert reply.status_code == 422 and reply.json["kind"] == "calibration_coverage"
+    for pol in ("LHC", "RHC"):
+        state = action(client, headers, state, pol, "accept", pair="prepared.0")
+        state = action(client, headers, state, pol, "summary")
+        row = state["polarizations"][pol]
+        if pol == "LHC":
+            assert row["factor"] is row["calibration_block"] is row["calibration_band"] is None
+            state = action(client, headers, state, pol, "confirm")
+        else:
+            assert row["calibration_band"] == "CALTAB_M"
+            assert "RHC needs a calibration table" in row["calibration_block"]

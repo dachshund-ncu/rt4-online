@@ -50,6 +50,8 @@ def require_band(band):
 
 
 def band_for(rest_mhz):
+    if rest_mhz is None:
+        return None
     return next((name for name, (low, high) in DESKTOP_BANDS.items() if low < rest_mhz / 1000 < high), None)
 
 

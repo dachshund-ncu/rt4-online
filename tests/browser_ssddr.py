@@ -270,7 +270,7 @@ cli.main()
                 if args.summary_ux:
                     from browser_ssddr_summary import exercise_summary
 
-                    exercise_summary(browser, online_url, candidate, root, screenshots)
+                    exercise_summary(browser, online_url, candidate, root, screenshots, archive)
                     browser.command("WebDriver:DeleteSession")
                     return
                 if args.cache_workspace:

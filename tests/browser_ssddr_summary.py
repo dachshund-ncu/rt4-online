@@ -7,7 +7,7 @@ from browser_ssddr_review import dismiss_calibration_download
 from browser_smoke import wait_for
 
 
-def exercise_summary(browser, url, archive, root, screenshots):
+def exercise_summary(browser, url, archive, root, screenshots, k_archive):
     browser.command("WebDriver:Navigate", url=url)
     instrument(browser)
     review = ReviewBrowser(browser)
@@ -16,8 +16,8 @@ def exercise_summary(browser, url, archive, root, screenshots):
         if screenshots:
             browser.screenshot(screenshots / f"summary-ux-{name}.png")
 
-    def upload():
-        browser.command("WebDriver:ElementSendKeys", id=browser.element("#archive"), text=str(archive))
+    def upload(path=archive):
+        browser.command("WebDriver:ElementSendKeys", id=browser.element("#archive"), text=str(path))
         review.idle()
 
     def start_status(label):
@@ -270,3 +270,28 @@ def exercise_summary(browser, url, archive, root, screenshots):
     workspace_warning()
     print("PASS coverage warning before and after each polarization's range, with none inside or at either endpoint")
     print("PASS LHC-first selectors and lasting one-polarization warning, with no stale warning after a table or BBC change")
+
+    upload(k_archive)
+    review.click("#open-archive")
+    review.wait_scan(0)
+    assert all(22000 < bbc["rest_mhz"] < 23000 for bbc in review.state()["bbcs"])
+    review.click("#accept")
+    review.click("#summary-tab")
+
+    def check_kelvin():
+        browser.until("return !document.querySelector('#confirm').disabled", "K confirmation blocked")
+        assert browser.js("""
+            return !document.querySelector('#calibration-download-dialog').open &&
+                document.querySelector('#use-tables').disabled &&
+                !document.querySelector('#manual-factor').disabled &&
+                document.querySelector('#calibration-status').textContent.includes('stays in K');
+        """)
+
+    check_kelvin()
+    browser.click("#back-workspace")
+    workspace_warning()
+    review.click("#open-archive")
+    check_kelvin()
+    review.click("#confirm")
+    review.wait_scan(0, "RHC")
+    print("PASS K-band summary, resume and confirmation without a calibration prompt")
