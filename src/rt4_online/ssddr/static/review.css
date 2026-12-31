@@ -131,8 +131,16 @@ body:has(> .app-header) { --bar-extra: 16px; }
 #active-tools, .context-actions { display: flex; flex-wrap: wrap; align-items: center; }
 .context-actions { margin-left: auto; gap: 5px; }
 .context-actions + .context-actions { margin-left: 0; }
-.reduction-grid { margin: 0 17px; display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 8px; min-height: 32rem; height: calc(100dvh - 139px - var(--bar-extra, 0px)); }
-.reduction-sidebar { position: relative; min-width: 0; }
+/* Use the space left by the actual header, context and status lines. */
+body:has(#workspace:not([hidden]) .reduction-grid:not([hidden])) { height: 100dvh; }
+body:has(#workspace:not([hidden]) .reduction-grid:not([hidden])) footer { min-height: calc(1lh + 7px); }
+main:has(#workspace:not([hidden]) .reduction-grid:not([hidden])) { min-height: 320px; }
+#workspace:has(.reduction-grid:not([hidden])) { display: flex; flex-direction: column; height: 100%; }
+.context-bar { flex: none; }
+.reduction-grid { margin: 0 17px 6px; flex: 1; min-height: 220px; display: grid; grid-template-columns: 240px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 8px; }
+.reduction-sidebar { display: flex; flex-direction: column; min-width: 0; overflow: auto; }
+.sidebar-tools { overflow: auto; min-height: 100px; scrollbar-gutter: stable; }
+.reduction-grid[data-view="final"] #scan-settings { display: none; }
 .reduction-sidebar p { margin: 3px 4px 6px; }
 #polarization-label { font-weight: 600; }
 .reduction-sidebar section, .plot-toolbar { display: flex; flex-direction: column; align-items: stretch; gap: 3px; padding: 4px 0; border-top: 1px solid var(--line); }
@@ -142,11 +150,14 @@ body:has(> .app-header) { --bar-extra: 16px; }
 .reduction-sidebar .arrows button { padding: 3px 5px; }
 .reduction-sidebar .arrows .icon { width: 25px; height: 25px; flex-basis: 25px; }
 #channel-selection { display: grid; gap: 4px; padding: 2px 4px; }
-.reduction-sidebar .interval-popover { position: absolute; z-index: 3; left: calc(100% + 5px); top: 34%; width: min(22rem, 100vw - 32px); padding: 10px; border: 1px solid var(--outline); border-radius: 8px; background: var(--panel); box-shadow: 0 4px 12px #0006; }
-.popover-title { display: flex; align-items: center; justify-content: space-between; }
-.popover-title button { min-height: unset; }
-.interval-row { display: grid; grid-template-columns: 1fr 1fr auto; align-items: end; gap: 5px; margin: 4px 0; }
-.interval-row input, #fit-options input { width: 85px; }
+#interval-editor { padding: 5px; background: var(--panel); border-radius: 8px; }
+.interval-title { display: flex; align-items: center; justify-content: space-between; }
+.interval-title button { min-height: unset; }
+#intervals { max-height: 13rem; overflow: auto; }
+.interval-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) auto; align-items: end; gap: 4px; padding: 3px; }
+.interval-row:focus-within { background: var(--active); }
+.interval-row input, #fit-options input { width: 100%; }
+#fit-options label { min-width: 0; }
 .interval-row button { padding-inline: 5px; }
 .interval-row label, #fit-options label { display: block; }
 #fit-options { display: flex; gap: 6px; }
@@ -231,17 +242,46 @@ dialog dd { margin: 0; }
 #download[aria-disabled="true"] { pointer-events: none; }
 #members-panel { width: min(72vw, 850px); height: min(45vh, 360px); }
 .screen-reader { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-@media (max-width: 920px) {
-    .reduction-grid { height: auto; }
-    #scan-plots, #summary-plots { flex: auto; }
-    #scan-plots { grid-template-columns: minmax(0, 1fr); grid-template-rows: 29rem 23rem 14rem auto; }
-    #summary-plots { grid-template-rows: 30rem 11rem; }
+/* Keep the detail view first when two legible rows no longer fit.
+   Only the auxiliary plots move below the local fold. */
+.desktop-plots { container-type: size; }
+.plot-status { max-height: 36%; overflow: auto; flex: none; }
+@container (height < 575px) or (width < 700px) {
+    #scan-plots, #summary-plots { overflow: auto; grid-template-columns: minmax(0, 1fr); }
+    #scan-plots { grid-template-rows: max(175px, 100%) 22rem 14rem auto; }
+    #summary-plots { grid-template-rows: max(175px, 100%) 14rem; }
+    .spectral-pair, .spectral-pair:has(#baseline-warning:not([hidden])) {
+        grid-template-rows: auto minmax(0, 3fr) minmax(0, 2fr);
+    }
+    #baseline-warning { grid-row: 1; max-height: 5rem; overflow: auto; }
+    #primary-panel { grid-row: 2; }
+    #overview-panel { grid-row: 3; }
+    .scan-information .menu { top: auto; bottom: 0; }
+}
+@container (height < 410px) {
+    #scan-plots { grid-template-rows: auto max(170px, 100% - 8px) 12rem 22rem 14rem auto; }
+    .spectral-pair { display: contents; }
+    .diagnostics { grid-row: 4; }
+    .stack-group { grid-row: 5; }
+    .scan-information { grid-row: 6; }
+    #primary-panel, #overview-panel { --plot-background: var(--panel); background: var(--panel); }
+}
+@media (max-height: 620px), (max-width: 760px) {
+    .context-bar { margin-block: 3px; gap: 3px; max-height: 5.5rem; overflow: auto; }
+    .context-text { flex-basis: 12rem; }
+}
+@media (max-height: 330px) {
+    .context-bar { max-height: 48px; }
 }
 @media (max-width: 590px) {
+    main:has(#workspace:not([hidden]) .reduction-grid:not([hidden])) { min-height: 510px; }
     .menu button, .menu label { white-space: normal; }
-    .reduction-grid { grid-template-columns: minmax(0, 1fr); }
+    .reduction-grid { min-height: 408px; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(220px, 3fr) minmax(180px, 2fr); }
+    .desktop-plots { grid-row: 1; }
+    .reduction-sidebar { display: block; }
+    .sidebar-tools { overflow: visible; }
     .reduction-sidebar section, .plot-toolbar { flex-flow: row wrap; }
-    .reduction-sidebar .interval-popover { left: 0; top: 96%; flex-direction: column; }
+    #interval-editor { flex-direction: column; }
     .workspace-heading { flex-wrap: wrap; gap: 8px; }
     .workspace-panel { overflow-x: auto; }
     .context-actions { flex-wrap: wrap; }

@@ -1,4 +1,4 @@
-"""RT4-115. Replay the RT4-058 scan and summary states in standalone Firefox."""
+"""Exercise compact editing and replay the RT4-058 scan and summary states in Firefox."""
 
 from pathlib import Path
 
@@ -25,8 +25,14 @@ def check(browser, state):
         const controls = [...panel.querySelectorAll('button, input, select')].filter(e => e.offsetWidth);
         const overflow = controls.filter(e => e.scrollWidth > e.clientWidth + 1 ||
             e.scrollHeight > e.clientHeight + 1 || e.getBoundingClientRect().right > innerWidth);
+        // A scrolled control can lie behind the pinned decision buttons.
+        const clipped = e => {
+            const box = e.getBoundingClientRect(), port = e.closest('.sidebar-tools')?.getBoundingClientRect();
+            return port ? {left: box.left, right: box.right, top: Math.max(port.top, box.top),
+                bottom: Math.min(port.bottom, box.bottom)} : box;
+        };
         const overlap = controls.some((e, i) => controls.slice(i + 1).some(f => {
-            const a = e.getBoundingClientRect(), b = f.getBoundingClientRect();
+            const a = clipped(e), b = clipped(f);
             return Math.min(a.right, b.right) > Math.max(a.left, b.left) + 1 &&
                    Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top) + 1;
         }));
@@ -48,9 +54,60 @@ def check(browser, state):
     return row["x"]
 
 
+def compact(browser, review, integrated):
+    before = review.state()["revision"]
+    browser.click('[data-tool="fit"]')
+    review.ranges([(1, 100), (3900, 4096)])
+    browser.js("""
+        const inputs = document.querySelectorAll('.interval-row input');
+        window.bound = inputs[3];
+        bound.focus();
+    """)
+    browser.key("Left")
+    browser.key("\ue004")  # Tab
+    assert browser.js("return document.activeElement.matches('.interval-row button')")
+    browser.js("bound.focus()")
+    for width, height in ((1366, 768), (1093, 614), (911, 512), (960, 500), (640, 400), (500, 820)):
+        # In the pilot the embedded SSDDR receives only part of the outer height.
+        browser.command("WebDriver:SetWindowRect", width=width, height=height)
+        browser.until("""
+            const c = document.querySelector('#primary'), r = c.getBoundingClientRect();
+            const top = Math.max(0, r.top), bottom = Math.min(innerHeight, r.bottom);
+            return bottom - top > 45 && document.elementFromPoint(r.x + r.width / 2, (top + bottom) / 2) === c &&
+                c.width === Math.round(c.clientWidth * devicePixelRatio);
+        """, "no visible spectrum")
+        assert browser.js("""
+            const q = s => document.querySelector(s), box = s => q(s).getBoundingClientRect();
+            const primary = box('#primary'), editor = box('#interval-editor');
+            const fields = [...document.querySelectorAll('.interval-row input')];
+            const decisions = ['#accept', '#discard', '#reject'].every(s => {
+                const b = box(s);
+                return q(s).contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
+            });
+            return document.activeElement === bound && fields.map(e => e.value).join() === '1,100,3900,4096' &&
+                rendered.primary.markers.flatMap(m => m.bounds).join() === '1,100,3900,4096' &&
+                document.documentElement.scrollWidth === document.documentElement.clientWidth &&
+                (innerWidth <= 590 || (editor.right <= primary.left && box('.reduction-sidebar').width === 240)) &&
+                (innerHeight < 425 || innerWidth <= 590 || decisions);
+        """), (integrated, width, height)
+    browser.command("WebDriver:SetWindowRect", width=1366, height=820)
+    browser.key("Escape")
+    assert browser.js("return document.querySelector('#interval-editor').hidden && !rendered.primary.markers.length")
+    assert review.state()["revision"] == before
+    browser.click('[data-tool="edit"]')
+    review.ranges([(1, 4096), (50, 60)])
+    browser.click(".interval-row:first-child button")
+    assert browser.js("return rendered.primary.markers.flatMap(m => m.bounds).join() === '50,60'")
+    browser.js("document.querySelector('.interval-row input').focus()")
+    browser.key("\ue007")  # Enter
+    review.idle()
+    assert review.reply("edit_scan")["state"]["revision"] > before
+    review.click("#restore-scan")
+    browser.click('[data-tool="fit"]')
+    print("Compact bounds, focus, cancellation and removal verified", integrated)
+
+
 def exercise(browser, home, downloads, integrated):
-    if integrated:
-        return
     instrument(browser)
     review = ReviewBrowser(browser)
     raw = Path(__file__).resolve().parents[2] / "ncu-salsa-rt4/tests/data/archives/g30p398_20160517.tar.bz2"
@@ -60,6 +117,9 @@ def exercise(browser, home, downloads, integrated):
     browser.click("#open-archive")
     review.wait_scan(0)
     review.idle()
+    compact(browser, review, integrated)
+    if integrated:
+        return
     positions = {2560: [], 1366: []}
 
     def record(state):

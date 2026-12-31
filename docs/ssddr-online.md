@@ -88,9 +88,22 @@ Choose the observing mode and BBCs in **Advanced**. The status line above the
 plots shows the applied fit and the current Tsys checks. **Review extrapolation**
 stays visible while the affected fit is displayed. Check the ends of the band
 before accepting the scan. The same area shows the threshold preview or the
-reason a polarization cannot be confirmed. **Interval bounds…** opens a floating
-editor. Close it with **×** to see the plot underneath without discarding the
-selected bounds.
+reason a polarization cannot be confirmed.
+
+On short screens, scroll the tools below the pair decisions and the auxiliary
+plots separately. The active spectrum comes first in compact mode. In a very
+narrow window, the controls follow the plots.
+
+Open **Interval bounds…** for continuum fitting or channel removal. Select
+pairs on the plot or choose **Add numerical interval**. Use **Tab** to move
+between **First** and **Last** and check the markers as you type. Scan channels
+start at 1. Both endpoints include channel centres on the boundary. Enter
+velocities in km/s on the final spectrum. The **×** beside a row removes it.
+The **×** in the heading keeps the draft and closes the editor. **Escape**
+or **Cancel interval edits** restores the draft from when the editor opened.
+**Enter** in a field runs the active operation.
+
+[Compact layout measurements and editor screenshots](../img/rt4-116/README.md)
 
 [Before and after screenshots and geometry measurements](../img/rt4-115/README.md)
 

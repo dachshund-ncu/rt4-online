@@ -73,6 +73,7 @@ let tool = 'fit';
 let selectionMethod = 'click';
 let firstBound = null;
 let pending = [];
+let intervalSnapshot;
 let finalFitPending = [];
 let finalSelectionKey;
 let selectionVersion = 0;
@@ -381,7 +382,7 @@ function paintControls() {
         return;
     }
     const bbc = state.bbcs.find(item => item.slot === settings.bbc);
-    $('polarization-label').textContent = `${pol} · BBC ${settings.bbc ?? '—'}`;
+    $('polarization-label').textContent = `${$('work-title').textContent} · BBC ${settings.bbc ?? '—'}`;
     $('default-note').textContent = settings.bbc ? '' : state.default_note || 'Select the BBC in Advanced.';
     $('default-note').hidden = Boolean(settings.bbc);
     for (const [id, name] of bbcControls) {
@@ -498,7 +499,10 @@ function markers() {
     } else if (tool !== 'fit') {
         for (const bounds of finalFitPending) if (bounds.every(Number.isFinite)) marks.push({tool: 'fit', bounds});
     }
-    for (const bounds of pending) if (bounds.every(Number.isFinite)) marks.push({tool, bounds});
+    for (const interval of pending) {
+        const bounds = interval.filter(Number.isFinite);
+        if (bounds.length) marks.push({tool, bounds});
+    }
     if (firstBound) marks.push({tool, bounds: [firstBound.marker]});
     return marks;
 }
@@ -804,7 +808,7 @@ function changeTool(value, open = false) {
     for (const button of tools) button.setAttribute('aria-pressed', String(button.dataset.tool === tool));
     const editing = tool === 'fit' || tool === 'edit';
     $('channel-selection').hidden = !editing;
-    $('interval-editor').hidden = !open || !editing;
+    setIntervalEditor(false);
     $('edit-bounds').hidden = !editing;
     $('apply-tool').hidden = tool === 'threshold';
     $('threshold-preview').hidden = $('threshold-panel').hidden = tool !== 'threshold';
@@ -814,11 +818,34 @@ function changeTool(value, open = false) {
     $('tool-title').textContent = tool === 'fit' ? 'Continuum intervals' : 'Channel removal intervals';
     $('tool-hint').textContent = mode === 'scan' ? 'Select two channel bounds on the plot.' : 'Select two velocity bounds (km/s) on the plot.';
     renderIntervals();
+    if (open && editing) setIntervalEditor(true);
     if (state && mode === 'scan' && !workspaceVisible) {
         if (tool === 'threshold') paintThreshold();
         if (row().bbc) showDiagnostics(`${state.id}/${pol}`);
         desktopValues();
     }
+}
+
+function setIntervalEditor(open) {
+    $('interval-editor').hidden = !open;
+    $('edit-bounds').setAttribute('aria-expanded', String(open));
+    intervalSnapshot = open ? {
+        bounds: pending.map(pair => [...pair]), firstBound,
+        degree: $('degree').value, edge: $('edge').value
+    } : null;
+    if (open) ($('intervals').querySelector('input') || $('add-interval')).focus();
+}
+
+function cancelIntervals() {
+    if (!intervalSnapshot || busy) return;
+    // Keep the shared final-fit draft array when restoring a cancelled edit.
+    pending.splice(0, pending.length, ...intervalSnapshot.bounds);
+    firstBound = intervalSnapshot.firstBound;
+    $('degree').value = intervalSnapshot.degree;
+    $('edge').value = intervalSnapshot.edge;
+    setIntervalEditor(false);
+    renderIntervals();
+    $('edit-bounds').focus();
 }
 
 function renderIntervals() {
@@ -828,6 +855,7 @@ function renderIntervals() {
         bounds.forEach((value, side) => {
             const label = document.createElement('label'); label.textContent = side ? 'Last' : 'First';
             const input = document.createElement('input'); input.type = 'number';
+            input.setAttribute('aria-label', `Interval ${index + 1}, ${label.textContent}`);
             input.step = mode === 'scan' ? '1' : 'any'; input.value = Number.isFinite(value) ? String(value) : '';
             input.addEventListener('input', () => {
                 selectionVersion++;
@@ -839,7 +867,11 @@ function renderIntervals() {
         });
         const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = '×';
         remove.setAttribute('aria-label', `Remove interval ${index + 1}`);
-        remove.addEventListener('click', () => { pending.splice(index, 1); renderIntervals(); });
+        remove.addEventListener('click', () => {
+            pending.splice(index, 1);
+            renderIntervals();
+            ($('intervals').children[index]?.querySelector('input') || $('add-interval')).focus();
+        });
         group.append(remove);
         return group;
     }));
@@ -863,6 +895,7 @@ function addRange(a, b) {
     }
     pending.push([a, b]);
     renderIntervals();
+    if (intervalSnapshot) $('intervals').lastElementChild.scrollIntoView({block: 'nearest'});
 }
 
 function addBound(value, axis) {
@@ -1025,6 +1058,7 @@ async function command(action, fields = {}, advance = false) {
             } else pending = [];
             firstBound = null;
             renderIntervals();
+            if (intervalSnapshot) setIntervalEditor(true);
         }
         paintControls();
         updateApply();
@@ -1347,14 +1381,29 @@ for (const [id, name] of bbcControls) {
     });
 }
 $('reset-view').addEventListener('click', () => { for (const item of plots) item.reset(); });
-$('edit-bounds').addEventListener('click', () => { $('interval-editor').hidden = !$('interval-editor').hidden; });
+$('edit-bounds').addEventListener('click', () => setIntervalEditor($('interval-editor').hidden));
 $('channel-selection-method').addEventListener('change', event => {
     selectionMethod = event.target.value;
     syncTools();
 });
 $('menu-fit-settings').addEventListener('click', () => changeTool('fit', true));
-$('close-intervals').addEventListener('click', () => { $('interval-editor').hidden = true; });
-$('add-interval').addEventListener('click', () => { if (pending.length < 64) { pending.push([null, null]); renderIntervals(); } });
+$('close-intervals').addEventListener('click', () => {
+    setIntervalEditor(false);
+    $('edit-bounds').focus();
+});
+$('cancel-intervals').addEventListener('click', cancelIntervals);
+$('interval-editor').addEventListener('keydown', event => {
+    if (event.key === 'Enter' && event.target.matches('input')) {
+        event.preventDefault();
+        $('apply-tool').click();
+    }
+});
+$('add-interval').addEventListener('click', () => {
+    if (pending.length >= 64) return;
+    pending.push([null, null]);
+    renderIntervals();
+    $('intervals').lastElementChild.querySelector('input').focus();
+});
 $('default-fit').addEventListener('click', () => {
     command(mode === 'scan' ? 'fit_scan' : 'fit_final', {
         degree: $('degree').valueAsNumber, edge: $('edge').valueAsNumber / 100, defaults: true
@@ -2011,6 +2060,11 @@ $('download-all').addEventListener('click', async () => {
     } finally { busy = false; paintControls(); }
 });
 document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && intervalSnapshot && !workspaceVisible && !event.target.closest('dialog')) {
+        event.preventDefault();
+        cancelIntervals();
+        return;
+    }
     if (workspaceVisible || busy || event.ctrlKey || event.altKey || event.metaKey ||
             event.target.closest('input, select, textarea, dialog, [contenteditable="true"]')) return;
     const key = event.key.toLowerCase();
@@ -2047,3 +2101,13 @@ paintControls();
 automatic.poll();
 if (selectionTools) refreshProducts();
 for (const item of entries.values()) if (isStarting(item)) watchStart(item.id);
+
+// Keep the active field visible within its own scrollport on a DPI or layout change.
+const sidebarTools = document.querySelector('.sidebar-tools');
+new ResizeObserver(() => {
+    const field = document.activeElement;
+    if (!intervalSnapshot || !sidebarTools.contains(field)) return;
+    const rect = field.getBoundingClientRect(), port = sidebarTools.getBoundingClientRect();
+    if (rect.bottom > port.bottom) sidebarTools.scrollTop += rect.bottom - port.bottom;
+    else if (rect.top < port.top) sidebarTools.scrollTop -= port.top - rect.top;
+}).observe(sidebarTools);
