@@ -421,7 +421,8 @@ function paintControls() {
     $('restore-final').hidden = scan;
     $('decision-status').textContent = fitStatus() ? `Current decision · ${decision().status}` : 'Fit a continuum baseline to enable acceptance.';
     const quality = settings.tsys?.[pair];
-    $('tsys-status').textContent = quality?.display || '';
+    $('tsys-status').hidden = !scan || !quality?.display;
+    $('tsys-status').textContent = quality?.display?.replaceAll('\n', ' · ') || '';
     $('tsys-status').title = quality?.summary || '';
     $('tsys-limit').title = quality?.hard_rejected
         ? 'This pair remains rejected at any upper limit. Other pairs can still be reviewed.'
@@ -448,7 +449,8 @@ function paintControls() {
     $('calibration-form').querySelector('button[type="submit"]').disabled = busy;
     const note = bbc && !settings.calibration_band && settings.factor === null
         ? 'The spectrum stays in K unless you enter a manual Jy/K coefficient.' : '';
-    $('calibration-status').hidden = !(settings.calibration_block || note);
+    $('calibration-status').classList.toggle('danger', Boolean(settings.calibration_block));
+    $('calibration-status').hidden = scan || !(settings.calibration_block || note);
     $('calibration-status').textContent = settings.calibration_block || note;
     paintConfirm();
     $('confirm').querySelector('span:last-child').textContent = pol === 'RHC' ? 'Finish reduction' : 'Finish polarization';
@@ -456,7 +458,7 @@ function paintControls() {
     document.querySelector('[data-tool="fit"] span:last-child').textContent = scan ? 'Fit polynomial mode' : 'Fit Polynomial';
     document.querySelector('[data-tool="pan"]').hidden = scan;
     document.querySelector('[data-tool="threshold"]').hidden = !scan;
-    $('threshold-panel').hidden = !scan || tool !== 'threshold';
+    $('threshold-preview').hidden = $('threshold-panel').hidden = !scan || tool !== 'threshold';
     $('reset-view').hidden = scan;
     for (const button of tools) button.disabled = busy || !bbc;
     if (scan && tool === 'threshold') paintThreshold();
@@ -805,7 +807,7 @@ function changeTool(value, open = false) {
     $('interval-editor').hidden = !open || !editing;
     $('edit-bounds').hidden = !editing;
     $('apply-tool').hidden = tool === 'threshold';
-    $('threshold-panel').hidden = tool !== 'threshold';
+    $('threshold-preview').hidden = $('threshold-panel').hidden = tool !== 'threshold';
     $('default-fit').hidden = tool !== 'fit';
     $('fit-options').hidden = tool !== 'fit';
     $('apply-tool').querySelector('span:last-child').textContent = tool === 'edit' ? 'Perform Removal' : mode === 'scan' ? 'Perform Polyfit' : 'Perform Fit';

@@ -145,7 +145,6 @@
               <button type="button" id="tsys-apply">Apply</button>
               <button type="button" id="tsys-auto">Automatic</button>
             </div>
-            <output id="tsys-status" aria-live="polite"></output>
           </section>
           <section id="summary-panel" hidden><button type="button" id="confirm">{{ icon('paper-plane-regular') }}<span>Finish polarization</span></button></section>
           <div class="plot-toolbar" role="group" aria-label="Plot tools">
@@ -155,11 +154,9 @@
             <button type="button" data-tool="pan" aria-pressed="true">{{ icon('magnifying-glass-plus-solid') }}Zoom</button>
           </div>
           <section id="threshold-panel" hidden>
-            <p id="threshold-preview" aria-live="polite"></p>
             <button type="button" id="apply-threshold" title="Apply threshold (A)">Apply threshold</button>
           </section>
           <section id="calibration-panel" hidden>
-            <p id="calibration-status"></p>
             <button type="button" id="use-tables">{{ icon('weight-scale-solid-white') }}<span>Get calibration tables</span></button>
             <button type="button" id="kelvin" class="danger">{{ icon('weight-scale-solid-red') }}Cancel calibrations</button>
             <button type="button" id="manual-factor">{{ icon('gears-solid') }}Set cal coeff manually</button>
@@ -190,10 +187,15 @@
             <div id="fit-options"><label>Fit order <input id="degree" type="number" min="0" max="16" value="1"></label>
               <label>Edge exclusion (%) <input id="edge" type="number" min="0" max="49.99" step="0.01" value="1"></label></div>
           </section>
-          <output id="baseline-support" hidden></output>
-          <p id="default-note" hidden></p>
         </aside>
         <div class="desktop-plots">
+          <div class="plot-status">
+            <output id="baseline-support" hidden></output>
+            <output id="tsys-status" aria-live="polite"></output>
+            <p id="threshold-preview" aria-live="polite" hidden></p>
+            <p id="calibration-status" role="status" hidden></p>
+            <p id="default-note" role="alert" hidden></p>
+          </div>
           <div id="scan-preview-feedback" hidden><span id="scan-preview-note" role="status"></span>
             <button type="button" id="retry-scan-preview" hidden>Retry preview</button>
           </div>
