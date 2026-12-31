@@ -29,9 +29,21 @@ class Failure(Exception):
     """Only fixed diagnostic codes are suitable for the journal."""
 
 
-def require(condition, code):
+@contextmanager
+def diagnostic_field(name):
+    """Only callers' fixed labels may be published, never file paths or TOML keys."""
+    try:
+        yield
+    except (ValueError, OSError, TypeError, RuntimeError) as exc:
+        exc.maintenance_field = name
+        raise
+
+
+def require(condition, code, *, field=None):
     if not condition:
-        raise Failure(code)
+        error = Failure(code)
+        error.maintenance_field = field
+        raise error
 
 
 def usage(path, minimum, extra=0):
@@ -83,8 +95,9 @@ def pinned_repository(cfg, *, create=False, secret=None):
         require(os.path.samestat(repo.stat(), os.fstat(fd)), "MOUNT_MISSING")
         check_device(cfg, os.fstat(fd).st_dev)
         if secret is None:
-            pilot.private_file(cfg["password_file"])
-            password = os.open(cfg["password_file"], os.O_RDONLY | os.O_NOFOLLOW)
+            with diagnostic_field("password_file"):
+                pilot.private_file(cfg["password_file"])
+                password = os.open(cfg["password_file"], os.O_RDONLY | os.O_NOFOLLOW)
             require(os.path.samestat(os.fstat(password), cfg["password_file"].lstat()), "PASSWORD_CHANGED")
             require(os.read(password, 65536).split(b"\n", 1)[0].strip(), "EMPTY_PASSWORD")
         else:

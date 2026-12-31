@@ -33,7 +33,7 @@ def hashes():
 
 
 @pytest.fixture
-def case(tmp_path, monkeypatch):
+def case(tmp_path, monkeypatch, pilot_umask):
     folder = tmp_path / "cache"
     folder.mkdir()
     monkeypatch.setenv("ASTROPY_CACHE_DIR", str(folder))
@@ -444,3 +444,77 @@ for day, following in [('1998-12-31','1999-01-01'), ('2015-06-30','2015-07-01'),
         np.testing.assert_allclose((scale[1:] - scale[:-1]).sec, [1., 1.], atol=1e-10, rtol=0)
         assert (scale.utc.isot == utc.isot).all()
 """], env=env, check=True, timeout=30)
+
+
+def test_iers_history_matrix(case, tmp_path):
+    """RT4-114. The service and interactive maintenance use the same job."""
+    case.root.mkdir()
+    case.active.write_text(case.remote)
+    job = "update-astronomy"
+    missed = "MISSED_UPDATE_ASTRONOMY"
+
+    def profile(enabled):
+        maintenance_file(f"astronomy_update_enabled = {str(enabled).lower()}\n"
+                         "astronomy_check_enabled=true\nhealth_check_enabled=true\nmin_free_bytes=1\n")
+        return jobs.settings()
+
+    def verify(status, source, success, *, disabled=False, overdue=False):
+        cfg = jobs.settings()
+        saved = jobs.read(cfg, job)
+        if status == "NEVER":
+            assert not saved
+        else:
+            assert saved["source"] == source and saved["status"] == status
+            assert saved["success"] == success and saved["finished"] >= success
+        for name in ("status", "health"):
+            report = jobs.run(cfg, name)
+            assert not report["errors"]
+            assert report["jobs"][job] == ("DISABLED" if disabled else status)
+            assert (missed in report["warnings"]) == overdue
+            if saved:
+                for key in ("success", "source", "started", "finished", "status"):
+                    assert report["iers_update"][key] == saved[key]
+            assert jobs.read(cfg, job) == saved
+        return saved
+
+    cfg = profile(True)
+    assert jobs.run(cfg, "check-astronomy")["status"] == "OK"
+    verify("NEVER", None, None, overdue=True)
+    for result in ("OK", "UNCHANGED"):
+        Clock.tick += 1
+        pilot.run(job)
+        verify(result, "manual", jobs.now().isoformat())
+    Clock.tick += 1
+    assert jobs.run(cfg, job)["status"] == "UNCHANGED"
+    success = jobs.now().isoformat()
+    verify("UNCHANGED", "maintenance", success)
+    Clock.tick += 1
+    case.fail = case.pair[0]
+    assert jobs.run(cfg, job)["status"] == "ERROR"
+    failed = verify("ERROR", "maintenance", success)
+    assert failed["offline_ok"] and failed["started"] > success
+    assert "private details" not in json.dumps(failed)
+    case.fail = None
+    cfg = profile(False)
+    assert jobs.run(cfg, job)["status"] == "DISABLED"
+    assert verify("ERROR", "maintenance", success, disabled=True) == failed
+    Clock.tick += 1
+    pilot.run(job)
+    success = jobs.now().isoformat()
+    manual = verify("UNCHANGED", "manual", success, disabled=True)
+    Clock.tick += 1
+    pilot.run("update-leap-seconds")
+    assert jobs.read(cfg, "leap-seconds")
+    assert verify("UNCHANGED", "manual", success, disabled=True) == manual
+    cfg = profile(True)
+    Clock.tick += 1
+    jobs.run(cfg, "check-astronomy")
+    assert verify("UNCHANGED", "manual", success) == manual
+    # Fresh interpreter reads the same persisted record without a transfer.
+    code = ("import json,sys; from pathlib import Path; from rt4_online.maintenance_config import read; "
+            "print(json.dumps(read({'folder': Path(sys.argv[1])}, 'update-astronomy')))")
+    fresh = case.run([sys.executable, "-I", "-c", code, str(cfg["folder"])],
+                     check=True, capture_output=True, timeout=30)
+    assert json.loads(fresh.stdout) == manual
+    Clock.tick += jobs.DEADLINES[job] * 3600
+    assert verify("UNCHANGED", "manual", success, overdue=True) == manual

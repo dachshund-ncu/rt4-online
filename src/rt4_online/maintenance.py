@@ -1,10 +1,12 @@
 """One-shot jobs for the Linux pilot. Scheduling and retries belong to systemd."""
 
 import argparse
-from contextlib import nullcontext
+from contextlib import nullcontext, redirect_stdout
 from datetime import datetime, timezone
 import json
 import os
+import re
+import tomllib
 from pathlib import Path
 import subprocess
 import sys
@@ -237,6 +239,8 @@ def notify(cfg, report):
 
 
 def error_code(exc):
+    if isinstance(exc, pilot.PrivateFileError):
+        return "ValueError"
     if isinstance(exc, Failure):
         return str(exc)
     if isinstance(exc, BlockingIOError) or isinstance(exc.__context__, BlockingIOError):
@@ -248,15 +252,143 @@ def error_code(exc):
     return type(exc).__name__
 
 
+def diagnostic(exc):
+    """Build safe fields for CLI, journal and saved failures from the same cause."""
+    code = "CANCELLED" if isinstance(exc, (KeyboardInterrupt, EOFError)) else error_code(exc)
+    field = getattr(exc, "maintenance_field", None)
+    resource = getattr(exc, "state_resource", None)
+    reason = code
+    if isinstance(exc, pilot.PrivateFileError):
+        reason = exc.reason
+    elif resource and isinstance(exc, (json.JSONDecodeError, UnicodeDecodeError)):
+        reason = "INVALID_STATE_RECORD"
+    elif resource and isinstance(exc, FileExistsError) and resource[1] == "directory":
+        reason = "STATE_TYPE"
+    elif isinstance(exc, tomllib.TOMLDecodeError):
+        reason = "TOML_SYNTAX"
+    elif isinstance(exc, UnicodeDecodeError) and field:
+        reason = "CONFIG_ENCODING"
+    elif hasattr(exc, "archive_reason"):
+        reason = exc.archive_reason
+    elif code in ("TypeError", "ValueError", "RuntimeError") and field:
+        reason = {"notify": "NOTIFY_CONFIG", "repository_id": "REPOSITORY_ID"}.get(field, "INVALID_PATH")
+
+    data = dict(error=code, reason_code=reason)
+    if hasattr(exc, "archive_origin"):
+        data["source"], line = exc.archive_origin
+        if line is not None:
+            data["line"] = line
+    if resource:
+        data.update(stage="file access", field=field or "RT4_ARCHIVE_STATE",
+                    resource=resource[0], resource_type=resource[1])
+    elif reason in ("TOML_SYNTAX", "CONFIG_ENCODING", "INVALID_LIMIT", "INVALID_BOOLEAN",
+                    "UNKNOWN_SETTING", "NOTIFY_CONFIG", "INVALID_CONFIG_PATH"):
+        data.update(stage="configuration", field=field or "configs/maintenance.toml")
+    elif reason == "BUSY":
+        data.update(stage="lock")
+    elif reason.startswith("SYSTEMD_"):
+        data.update(stage="scheduler", field="systemctl --user")
+    elif reason == "RESTIC_MISSING":
+        data.update(stage="dependency", field="restic")
+    elif field or reason in ("ARCHIVE_CONFIG", "REPOSITORY_ID", "SETUP_REQUIRED"):
+        data.update(stage="configuration", field=field or (
+            "RT4_ARCHIVE_ROOT" if reason == "ARCHIVE_CONFIG" else "repository_id"))
+    elif isinstance(exc, (pilot.PrivateFileError, OSError)):
+        data.update(stage="file access")
+    else:
+        data.update(stage="operation")
+
+    if reason == "TOML_SYNTAX":
+        # Python 3.13 only exposes coordinates in the parser-generated suffix.
+        # Extract digits alone, never the message or the input document.
+        if hasattr(exc, "lineno") and hasattr(exc, "colno"):
+            data.update(line=exc.lineno, column=exc.colno)
+        elif match := re.search(r"\(at line ([0-9]+), column ([0-9]+)\)\Z", exc.args[0]):
+            data.update(line=int(match[1]), column=int(match[2]))
+    if reason == "FILE_MODE":
+        data.update(current_mode=f"{exc.mode:04o}", required_mode="0600")
+    elif reason == "STATE_PERMISSIONS":
+        data.update(current_mode=f"{exc.mode:04o}", required_mode="0700")
+    if reason in DETAILS:
+        data["detail"] = DETAILS[reason]
+        data["action"] = action(reason, resource=data.get("resource"))
+    return data
+
+
+DETAILS = {
+    "FILE_MODE": "Group or other permission bits are set.",
+    "FILE_OWNER": "The file owner differs from the pilot user.",
+    "FILE_TYPE": "Expected a regular file.",
+    "FILE_SYMLINK": "A symbolic link is not allowed.",
+    "FILE_LINKS": "The file has more than one hard link.",
+    "CONFIG_ENCODING": "Configuration must use UTF-8.",
+    "TOML_SYNTAX": "Invalid TOML syntax.",
+    "UNKNOWN_SETTING": "Unrecognized maintenance setting.",
+    "INVALID_BOOLEAN": "Expected a TOML boolean.",
+    "INVALID_LIMIT": "Expected a positive integer.",
+    "NOTIFY_CONFIG": "Notification settings are incomplete or invalid.",
+    "INVALID_CONFIG_PATH": "The configuration directory resolves through a link.",
+    "INVALID_PATH": "Expected an absolute path without links or traversal.",
+    "PATH_OVERLAP": "Storage, archive, state or password locations overlap.",
+    "MOUNT_MISSING": "The required backup volume is not mounted at the configured location.",
+    "ARCHIVE_CONFIG": "Archive root is not configured.",
+    "INVALID_REFRESH_INTERVAL": "Expected a nonnegative integer.",
+    "INVALID_UPLOAD_LIMIT": "Expected an integer from 1 through 10000 (at most five digits).",
+    "ARCHIVE_SYNTAX": "Expected KEY=value.",
+    "ARCHIVE_LITERAL": "Expected a literal setting without command substitution or NUL.",
+    "ARCHIVE_UNKNOWN_KEY": "Unrecognized archive setting.",
+    "ARCHIVE_EMPTY": "The archive setting is empty.",
+    "ARCHIVE_READ": "Cannot read the archive configuration.",
+    "ARCHIVE_FILE_TYPE": "Expected a regular archive configuration file.",
+    "ARCHIVE_TARGET": "Broken configuration link or missing target.",
+    "STATE_OVERLAP": "The archive and state directories overlap.",
+    "STATE_PERMISSIONS": "Group or other permission bits are set on the directory.",
+    "STATE_OWNER": "The directory owner differs from the pilot user.",
+    "STATE_TYPE": "Expected a state directory.",
+    "INVALID_STATE_RECORD": "Cannot decode the maintenance JSON record.",
+    "SETUP_REQUIRED": "An active storage job needs a missing setting.",
+    "REPOSITORY_ID": "The repository identity is missing or invalid.",
+    "BACKUP_DIRECTORY_MISSING": "The configured backup directory is unavailable.",
+    "MISSING_PATH": "A required file or directory is missing.",
+    "PERMISSION_DENIED": "Access was denied.",
+    "BUSY": "Another operation holds the required lock.",
+    "RESTIC_MISSING": "The active storage task requires Restic.",
+    "SYSTEMD_USER_UNAVAILABLE": "The systemd user manager is unavailable.",
+    "SYSTEMD_USER_FAILED": "A systemd user command failed.",
+}
+
+
+def show_failure(report):
+    print(f"Maintenance {report['job']} failed during {report['stage']} ({report['reason_code']}).")
+    if report.get("field"):
+        print("Check", report["field"])
+    if report.get("resource"):
+        print(report["resource_type"].capitalize(), report["resource"])
+    if report.get("source"):
+        print("Source", report["source"])
+    if report.get("line"):
+        column = f", column {report['column']}" if "column" in report else ""
+        print(f"Line {report['line']}{column}.")
+    if report.get("detail"):
+        print(report["detail"])
+    if report.get("current_mode"):
+        print(f"Current mode {report['current_mode']}. Required mode {report['required_mode']}.")
+    print(report["action"])
+    if report.get("effect"):
+        print(report["effect"])
+
+
 def manual_update(root, state):
     """Use the same A/B record even without a maintenance configuration or timer."""
     # Bypass only the job switch. Read the same limits and notification policy
     # without resolving backup storage or changing the pilot's selected paths.
     try:
         cfg = options()
-    except (Failure, TypeError) as exc:
-        raise ValueError(f"Invalid configs/maintenance.toml ({error_code(exc)}).") from exc
-    cfg.update(root=root, state=state, folder=pilot.state_directory(state / "maintenance", root))
+    except (Failure, TypeError, ValueError, OSError) as exc:
+        info = diagnostic(exc)
+        raise ValueError(f"Invalid configs/maintenance.toml ({info['reason_code']}). "
+                         f"{info.get('action') or action(info['error'])}") from None
+    cfg.update(root=root, state=state, folder=pilot.state_directory(state / "maintenance", root, location="maintenance"))
     result = run(cfg, "update-astronomy", manual=True)
     if "limit_days" in result:
         print(f"IERS monitoring uses a {result['limit_days']}-day prediction limit "
@@ -307,7 +439,7 @@ def run(cfg, job, selected=None, *, manual=False):
                     save(cfg, job, dict(report, status="ERROR", errors=1, error="INTERRUPTED", finished=now().isoformat()))
                 raise
             except Exception as exc:
-                report.update(error=error_code(exc), errors=1, status="ERROR")
+                report.update(diagnostic(exc), errors=1, status="ERROR")
                 if job == "backup":
                     report.setdefault("technical_status", "FAILED")
                     if report["error"] in ("HISTORY_PATH", "HISTORY_ID", "UNSAFE_ENTRY"):
@@ -327,7 +459,7 @@ def run(cfg, job, selected=None, *, manual=False):
                     report["notification"] = notify(cfg, report)
                 save(cfg, job, report)
     except Exception as exc:
-        report.update(error=error_code(exc), errors=1, status="ERROR", finished=now().isoformat())
+        report.update(diagnostic(exc), errors=1, status="ERROR", finished=now().isoformat())
         if job != "status":
             report["notification"] = notify(cfg, report)
     return report
@@ -367,11 +499,50 @@ def show_status(report):
     if report.get("action") and not report.get("error"):
         print(report["action"])
     if report.get("error"):
-        print("ERROR", report["error"], report.get("action", ""))
+        show_failure(report)
 
 
-def action(error):
+def action(error, *, resource=None):
+    if error == "FILE_MODE" and resource:
+        return (f"Verify ownership and permissions of the file {resource}. "
+                "Use 0600 for the file only. Keep the directory at 0700.")
     return {
+        "FILE_MODE": "Verify ownership. For your own file use chmod 0600. For a managed file contact the administrator.",
+        "FILE_OWNER": "Run as the owning pilot user or contact the administrator. Do not change ownership blindly.",
+        "FILE_TYPE": "Check the installation and supply a private regular file.",
+        "FILE_LINKS": "Use a separate private file with one link.",
+        "FILE_SYMLINK": "Ask the administrator to provision a regular file without links.",
+        "INVALID_CONFIG_PATH": "Use a checkout with a real configs directory.",
+        "INVALID_PATH": "Check the absolute path and remove symlink components from the setting.",
+        "PATH_OVERLAP": "Use separate locations and keep the password outside the backup volume.",
+        "MOUNT_MISSING": "Verify the original volume with its administrator. Do not initialize a replacement.",
+        "CONFIG_ENCODING": "Save the configuration as UTF-8.",
+        "TOML_SYNTAX": "Check quoting and brackets against configs/maintenance.toml.example.",
+        "UNKNOWN_SETTING": "Compare the keys with configs/maintenance.toml.example.",
+        "INVALID_LIMIT": "Use an unquoted integer greater than zero.",
+        "NOTIFY_CONFIG": "Set both an absolute notify executable and a recipient, or omit both.",
+        "ARCHIVE_CONFIG": "Set RT4_ARCHIVE_ROOT to the absolute archive directory.",
+        "INVALID_REFRESH_INTERVAL": "Set RT4_ARCHIVE_REFRESH_INTERVAL to a nonnegative integer in seconds.",
+        "INVALID_UPLOAD_LIMIT": "Set RT4_ARCHIVE_MAX_UPLOAD_FILES to an integer from 1 through 10000.",
+        "ARCHIVE_SYNTAX": "Use one literal KEY=value per line.",
+        "ARCHIVE_LITERAL": "Remove command substitutions and control bytes from the setting.",
+        "ARCHIVE_UNKNOWN_KEY": "Compare the key with configs/archive.conf.example.",
+        "ARCHIVE_EMPTY": "Supply a nonempty value or remove the setting to use the fallback.",
+        "ARCHIVE_READ": "Check read access and parent directory permissions for the pilot user.",
+        "ARCHIVE_FILE_TYPE": "Provide a regular, readable archive.conf file.",
+        "ARCHIVE_TARGET": "Verify that the archive.conf target exists.",
+        "STATE_OVERLAP": "Use separate, non-overlapping archive and state directories.",
+        "STATE_PERMISSIONS": "Verify the state directory owner and mode 0700 with the administrator.",
+        "STATE_OWNER": "Check the pilot account and directory ownership with the administrator.",
+        "STATE_TYPE": "Check the configured directory and its parent with the administrator.",
+        "INVALID_STATE_RECORD": "Review the named record with the administrator before retrying.",
+        "SETUP_REQUIRED": "Review the enabled storage jobs and run maintenance setup.",
+        "REPOSITORY_ID": "Check the pinned repository identity against the recovery record.",
+        "BACKUP_DIRECTORY_MISSING": "Verify the original volume and backup_directory before retrying.",
+        "MISSING_PATH": "Check that the required file or directory exists in this installation.",
+        "PERMISSION_DENIED": "Check pilot user access and parent directory traversal with the administrator.",
+        "BUSY": "Wait for the other operation to finish and retry. Do not delete the lock.",
+        "SYSTEMD_USER_FAILED": "Check systemctl --user status and maintenance schedule before retrying.",
         "TTY_REQUIRED": "Run maintenance setup in an interactive terminal.",
         "INVALID_BOOLEAN": "Use unquoted true or false in configs/maintenance.toml.",
         "FOREIGN_UNIT": "Review existing user units and drop-ins. RT4 will not replace them.",
@@ -424,14 +595,20 @@ def main():
                 show_schedule(info)
             return 0
         if job == "setup":
-            maintenance_setup.setup(settings())
+            with redirect_stdout(sys.stderr) if args.json else nullcontext():
+                maintenance_setup.setup(settings())
+            if args.json:
+                print(json.dumps(dict(job=job, status="OK", errors=0)))
             return 0
         if job not in ("status", "unmount") and not enabled(options(), job):
             report = dict(job=job, status="DISABLED", errors=0, warnings=[])
         elif job in manual:
-            data = recovery.operate(settings(), args)
+            with redirect_stdout(sys.stderr) if args.json else nullcontext():
+                data = recovery.operate(settings(), args)
             if data is not None:
                 print(json.dumps(data))
+            elif args.json:
+                print(json.dumps(dict(job=job, status="OK", errors=0)))
             return 0
         else:
             cfg = settings()
@@ -439,11 +616,15 @@ def main():
             if job == "status":
                 report["schedule"] = scheduler.schedule(cfg)
     except (Exception, KeyboardInterrupt) as exc:
-        code = "CANCELLED" if isinstance(exc, (KeyboardInterrupt, EOFError)) else error_code(exc)
-        report = dict(job=job, status="ERROR", errors=1, error=code)
+        report = dict(job=job, status="ERROR", errors=1, **diagnostic(exc))
+        if job == "install" and (report["stage"] in ("configuration", "lock")
+                                 or report["error"] == "SYSTEMD_USER_UNAVAILABLE"):
+            report["effect"] = "No maintenance timers were installed."
     if report.get("error"):
         report.setdefault("action", action(report["error"]))
-    if job == "status" and sys.stdout.isatty() and not args.json:
+    if report.get("error") and sys.stdout.isatty() and not args.json and job != "status":
+        show_failure(report)
+    elif job == "status" and sys.stdout.isatty() and not args.json:
         show_status(report)
     else:
         print(json.dumps(report, sort_keys=True, indent=2 if job == "status" else None))

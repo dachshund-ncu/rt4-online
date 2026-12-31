@@ -56,6 +56,114 @@ health_check_enabled = false
 
 Leave timers uninstalled or run `maintenance disable` on an existing user schedule. The switch authorizes the command itself. A separate recovery-only installation may turn backup off and restore-test on for an existing repository. An old complete configuration with mount, repository, repository_id, password_file and work and no switches retains all five jobs. When adding switches, set all five explicitly. Omitted switches default to false in new profiles. DISABLED returns 0 before job dependencies, preserves previous results and sends no alarm. Re-enabling restores real age checks.
 
+### Diagnosing a rejected command
+
+The optional `configs/maintenance.toml` belongs to the pilot user. Use a
+regular file with one hard link and mode `0600`. Keep the path free of
+symbolic links. The pilot checks the owner and rejects group or other
+permission bits before reading any switches. Profile B uses the same checks.
+It needs no Restic executable, password, repository, backup mount or sudo.
+Missing configuration disables jobs. An unreadable or invalid configuration
+is an error.
+
+A failed `./start_archive.sh maintenance install` in a terminal can look like this.
+
+```text
+Maintenance install failed during configuration (FILE_MODE).
+Check configs/maintenance.toml
+Group or other permission bits are set.
+Current mode 0644. Required mode 0600.
+Verify ownership. For your own file use chmod 0600. For a managed file contact the administrator.
+No maintenance timers were installed.
+```
+
+Check the directory and file first with
+`stat -c '%U %a %F %h %n' configs configs/maintenance.toml`.
+If this is your own trusted regular file, correct its mode with
+`chmod 0600 configs/maintenance.toml`. Leave administrator-managed
+files to the administrator. Check `maintenance schedule` after correcting
+the problem. Installation and activation are separate operations.
+
+Use `./start_archive.sh maintenance install --json` for automation.
+The same failure returns exit 1 and one JSON document on stdout.
+
+```json
+{
+    "action": "Verify ownership. For your own file use chmod 0600. For a managed file contact the administrator.",
+    "current_mode": "0644",
+    "detail": "Group or other permission bits are set.",
+    "effect": "No maintenance timers were installed.",
+    "error": "ValueError",
+    "errors": 1,
+    "field": "configs/maintenance.toml",
+    "job": "install",
+    "reason_code": "FILE_MODE",
+    "required_mode": "0600",
+    "stage": "configuration",
+    "status": "ERROR"
+}
+```
+
+Redirected failures still use JSON. Existing scripts can continue to
+read `job`, `status`, `errors`, `error` and `action`. Use `reason_code`
+for the specific cause. Optional fields include `stage`, `field`, `detail`,
+`effect`, modes and the one-based TOML `line` and `column` when available.
+An absent location can indicate an error at the end of the document.
+Diagnostics omit offending values and unknown key names. A failed
+preflight leaves existing units alone. If a systemd command fails after
+changes begin, inspect the schedule before retrying.
+
+For archive configuration failures, check `source` before editing the file.
+For example, `INVALID_REFRESH_INTERVAL` with `field` set to
+`RT4_ARCHIVE_REFRESH_INTERVAL`, `source=file` and `line=3` points to the
+third line of the selected archive.conf. With `source=environment`, correct
+or unset the override in the launching environment. There is no file line
+for an override or a built-in default.
+
+For state errors, `field=RT4_ARCHIVE_STATE` identifies the location.
+Check `resource_type` and `resource` before changing anything. For example,
+these are selected fields from `./start_archive.sh maintenance status --json`.
+
+| reason_code | resource_type | resource | current_mode | required_mode |
+| --- | --- | --- | --- | --- |
+| `STATE_PERMISSIONS` | `directory` | `state` | `0755` | `0700` |
+| `FILE_MODE` | `file` | `operation.lock` | `0644` | `0600` |
+| `FILE_MODE` | `file` | `maintenance/health.json` | `0644` | `0600` |
+
+Keep the state directory and its maintenance subdirectory at **0700**.
+Only private files use **0600**. Directories need the owner's search bit.
+Verify ownership first. Do not remove lock files or follow links to repair
+them. The first failed check stops validation. Run status again after
+addressing it. Resource names are logical labels under the state directory.
+Unrecognized log suffixes and record names use a generic label to avoid
+disclosing private text.
+
+| Reason | Cause | Operator action |
+| --- | --- | --- |
+| `FILE_MODE` | Group or other access | Verify ownership before correcting mode |
+| `FILE_OWNER` | UID differs from the pilot user | Check the service account with the administrator |
+| `FILE_TYPE`, `FILE_LINKS`, `FILE_SYMLINK` | Unexpected type or links | Provision a private regular file with one link |
+| `MISSING_PATH`, `PERMISSION_DENIED` | Required file missing or inaccessible | Check the named input and directory traversal permissions |
+| `TOML_SYNTAX`, `CONFIG_ENCODING` | Invalid TOML or encoding | Check quotes and brackets at the reported position and save as UTF-8 |
+| `UNKNOWN_SETTING`, `INVALID_BOOLEAN`, `INVALID_LIMIT` | Unexpected key, quoted switch or invalid threshold | Compare with the example, use bare booleans and positive integers |
+| `NOTIFY_CONFIG` | Incomplete notification settings | Set an absolute executable and recipient together |
+| `ARCHIVE_CONFIG`, `INVALID_PATH`, `INVALID_CONFIG_PATH` | Missing root or unsafe path | Check archive.conf, environment overrides and absolute paths without symlinks |
+| `INVALID_REFRESH_INTERVAL` | Invalid refresh period | Use a nonnegative integer in seconds |
+| `INVALID_UPLOAD_LIMIT` | Invalid upload count | Use 1 through 10000 with at most five digits |
+| `ARCHIVE_SYNTAX`, `ARCHIVE_UNKNOWN_KEY`, `ARCHIVE_EMPTY`, `ARCHIVE_LITERAL` | Invalid setting | Use a known key and a nonempty literal value as in configs/archive.conf.example |
+| `ARCHIVE_READ`, `ARCHIVE_FILE_TYPE`, `ARCHIVE_TARGET` | Cannot open archive.conf | Check that the selected target is a readable regular file and parent directories are accessible |
+| `STATE_OWNER`, `STATE_TYPE` | Wrong directory owner or object type | Verify the pilot account and directory with the administrator |
+| `INVALID_STATE_RECORD` | Unreadable JSON content | Review the named maintenance record with the administrator |
+| `STATE_PERMISSIONS`, `STATE_OVERLAP` | Unsafe state directory | Keep operator-owned state (0700) separate from the archive |
+| `SETUP_REQUIRED`, `REPOSITORY_ID`, `MOUNT_MISSING`, `PATH_OVERLAP` | Missing storage settings, volume or separation | Verify the original repository identity and mount, keep the password off the backup volume |
+| `BUSY` | Another operation owns the lock | Wait and retry. Never remove the lock file |
+| `SYSTEMD_USER_UNAVAILABLE`, `SYSTEMD_USER_FAILED` | User manager unavailable or command failed | Check the user bus and `systemctl --user status`. Manual jobs remain available |
+| `RESTIC_MISSING` | An active storage operation requires Restic | Follow the verified installation procedure below |
+
+A disabled job exits 0. A failed or cancelled operation exits 1.
+A degraded rescue backup retains its dedicated exit 65 when notification
+has not failed. See the history alarms below before retrying a backup.
+
 ### Encrypted storage for C and D
 
 1. Ask for a writable private directory on an already mounted independent volume. Check the volume with the infrastructure owner. By default backup_directory must exist. Setup uses its restic/ child or recognizes a repository directly in that directory by its config file. For a custom layout specify mount and repository explicitly. Use an explicit mount when nested mounts are possible. Never accept a fallback directory. Setup checks the mount, device and opened directory descriptor. It requires a device separate from FITS, state and work.
@@ -162,6 +270,31 @@ Compare the cache path and UTC expiry before and after. The updater uses Astropy
 If a running pilot reports `RELOAD_REQUIRED`, save active sessions and results, wait for reductions to finish and coordinate `./start_archive.sh restart`. Restart clears sessions. Recheck offline. A repeated unchanged download does not clear an outstanding reload for the same pilot. No update interrupts sessions or restarts workers.
 
 #### Job results and resource health
+
+Read `maintenance status --json` and `maintenance health --json` together.
+The latest A/B attempt and last successful verification share the private
+`maintenance/update-astronomy.json` record. Its `success` can precede
+`started` after a failed attempt. Use the following distinctions.
+
+| Result | Meaning for IERS A/B |
+| --- | --- |
+| `NEVER` | Enabled, with no recorded A/B attempt. An offline check alone cannot create a success |
+| `OK` | A verified update with changes advances the success time |
+| `UNCHANGED` | Both tables verified without changed bytes. The success time advances |
+| `WARNING` | Verification completed with warnings. Check coverage and any reload requirement |
+| `ERROR` | The attempt failed. A previous success remains available even when the surviving cache passes offline checks |
+| `DISABLED` | The maintenance switch is off. History is preserved and direct manual updates can still succeed |
+
+With updates enabled, a missing success or one older than eight days
+triggers `MISSED_UPDATE_ASTRONOMY`. A failed latest attempt can instead
+give `FAILED_UPDATE_ASTRONOMY` with a recent success. Re-enabling the job
+uses the stored age. A manual success clears the overdue condition without
+starting a timer. The `maintenance` source identifies the entry point
+shared by the service and an operator invoking that command. It does not
+prove that a timer fired. Check `maintenance schedule` for activation,
+`resources` for the latest observed table health and `iers_update` for
+the attempt. Neither `check-astronomy` nor `update-leap-seconds` resets
+the A/B deadline.
 
 Both A/B commands read `configs/maintenance.toml` on each invocation. The
 prediction age limit is the smaller of `prediction_days` (default 30) and
