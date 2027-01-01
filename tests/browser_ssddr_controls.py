@@ -135,11 +135,23 @@ def exercise(browser, home, downloads, integrated):
     assert "Needs finalization" in browser.js(f"return document.querySelector('{rows[0]}').innerText")
     browser.click(rows[1] + " td")
     review.click("#open-archive")
-    review.wait_scan(0)
-    assert review.state()["polarizations"] == partial
+
+    def check_pair(index, status):
+        review.wait_scan(index)
+        progress = browser.js("return document.querySelector('#pair-progress').innerText")
+        assert progress == f"{status} · 1 accepted\n2 decided · 13 pending"
+        state = review.state()
+        assert state["id"] == ids[1] and state["polarizations"] == partial
+        assert not state["automatic_calibration"]
+        assert browser.js("return document.querySelector('#disable-tables').checked")
+
+    check_pair(2, "Pending")
+    review.select_pair(0)
+    check_pair(0, "Accepted")
     browser.click("#reset-reduction")
     browser.click("#reset-dialog [value=cancel]")
-    assert review.state()["polarizations"] == partial
+    check_pair(0, "Accepted")
+    assert browser.js("return !requests.some(r => r.url.endsWith('/reset'))")
     reset(1)
     start(1)
     review.click("#back-workspace")
