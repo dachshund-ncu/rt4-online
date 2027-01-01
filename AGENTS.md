@@ -1,5 +1,12 @@
 # RT4 Online
 
+## RT4 VO Git workflow
+
+- Before editing, run `git status --short --branch` and `git fetch origin`. Preserve existing work. Use a separate worktree if switching branches would mix unrelated changes.
+- For each new task, create a dedicated branch from the freshly fetched `origin/main` with `git switch --no-track -c <task-branch> origin/main`. If the fetch fails or the remote tip cannot be verified, report the problem before starting from a stale checkout.
+- For follow-ups, continue on the existing PR branch. Check it against its remote and fast-forward if behind. Preserve local commits and report any divergence before rewriting history.
+- Push the task branch and open or update its PR against `main`. Never push directly to `main`. Merge only after explicit PI approval for that PR.
+
 [RT4 Online](https://github.com/dachshund-ncu/rt4-online) contains Archive, RT4SV++ Online and SSDDR Online. The distribution is `rt4-online`. The only implementation lives in `src/rt4_online/`. Use `importlib.metadata.version("rt4-online")` for application provenance. Keep the checkout name independent of imports and operator paths.
 
 - Use the existing Linux pilot in `rt4_online.pilot` for `rt4-online`, `python -m rt4_online` and `./start_archive.sh`. Use Python 3.13 for the pilot. Preserve the private state, configuration and cache contracts in the [migration guide](docs/rt4-online-0-5-0-migration.md). Never carry private worker pickle files across installations.
