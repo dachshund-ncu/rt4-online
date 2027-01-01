@@ -5,6 +5,7 @@ Copyright (c) 2022 Jamnik zagłady. See factory/SSDDR-LICENSE.txt.
 """
 
 from dataclasses import asdict, dataclass
+import json
 import pickle
 from time import perf_counter
 
@@ -106,6 +107,12 @@ def proposal(labels, settings, *, final=False):
                 rfi=classes["rfi"] if settings.repair_rfi and not reason else ())
 
 
+class NoAcceptedScans(ReviewError):
+    def __init__(self, pol, bbc, reasons):
+        self.issue = dict(pol=pol, bbc=bbc, reasons=reasons)
+        super().__init__(f"No scans accepted for {pol}. " + " · ".join(list(dict.fromkeys(reasons))[:2]))
+
+
 def reduce_scans(prepared, row, pol, model, settings, checkpoint, timings):
     row.max_tsys_k = settings.max_tsys_k
     pending, reviews = [], []
@@ -147,8 +154,8 @@ def reduce_scans(prepared, row, pol, model, settings, checkpoint, timings):
         decision.edits = (review["rfi"],) if review["rfi"] else ()
         review["support"] = _runs(trace.fit.fit.mask, offset=1, inclusive=True)
     if not contributions:
-        reasons = dict.fromkeys(item.get("fallback") or item["reason"] for item in reviews)
-        raise ReviewError(f"No scans accepted for {pol}. " + " · ".join(list(reasons)[:2]))
+        reasons = [item.get("fallback") or item["reason"] for item in reviews]
+        raise NoAcceptedScans(pol, row.bbc, reasons)
     checkpoint()
     stack = science.stack_scans(prepared, row.bbc, contributions, max_tsys_k=row.max_tsys_k)
     row.order = list(stack.accepted)
@@ -258,7 +265,12 @@ def run_candidate(directory, producer_release):
     from .observing import read_prepared
     prepared = read_prepared(directory / "review", workspace.metadata)
     verify_binding(prepared, workspace)
-    product, timings = reduce_automatic(prepared, workspace, settings, checkpoint, progress)
+    try:
+        product, timings = reduce_automatic(prepared, workspace, settings, checkpoint, progress)
+    except NoAcceptedScans as exc:
+        # Keep the failed candidate private. Only its diagnostic crosses the worker boundary.
+        (directory / "issue.json").write_text(json.dumps(exc.issue))
+        raise
     checkpoint()
     progress("Writing FITS")
     write_product(product, directory / "result.fits", producer_release)

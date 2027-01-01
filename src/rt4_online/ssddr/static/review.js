@@ -249,6 +249,53 @@ function paintEntryActions() {
     $('download').disabled = $('menu-export').disabled = busy || !item?.completed;
 }
 
+function needsReview(item) {
+    return item.job?.status === 'failed' || ['failed', 'cancelled'].includes(item.automatic?.status) ||
+        item.automatic?.warning || item.automatic?.needs_review || item.grid_warning || item.needs_finalization ||
+        Object.keys(item.calibration_warnings || {}).length || (item.prepared && restDetails(item).warnings.length);
+}
+
+function showIssue(item) {
+    const attempt = item.automatic;
+    const issue = attempt?.issue;
+    const info = attempt?.mode_info;
+    $('issue-title').textContent = [item.filename, issue?.pol, issue && 'BBC ' + issue.bbc].filter(Boolean).join(' · ');
+    const lines = [item.job?.error, attempt?.status === 'cancelled' && 'Cancelled', info && modeDetails(info)];
+    if (issue?.reasons) {
+        lines.push('No accepted pairs', ...issue.reasons.map((reason, i) => `Pair ${i + 1} · ${reason}`));
+    } else lines.push(attempt?.error);
+    if (attempt?.status === 'failed') lines.push(item.prepared
+        ? 'The failed attempt did not replace the previous reduction.'
+        : 'No draft was saved. Start manual reduction from LHC to review the RAW.');
+    lines.push(attempt?.warning, item.grid_warning, ...Object.keys(item.calibration_warnings || {}).map(name => calibrationEpochMessage(item, name)));
+    $('issue-details').textContent = lines.filter(Boolean).join('\n\n');
+    $('issue-dialog').showModal();
+}
+
+function filterArchive() {
+    const review = $('needs-review').checked;
+    let first, count = 0;
+    for (const line of $('archive-rows').rows) {
+        const item = entries.get(line.dataset.observation);
+        const issue = needsReview(item);
+        if (issue) count++;
+        line.hidden = review && !issue;
+        if (!line.hidden && !first) first = item;
+    }
+    const selected = entries.get(selectedEntry);
+    if (!selected || (review && !needsReview(selected))) {
+        selectedEntry = first?.id;
+        openWhenReady = undefined;
+    }
+    $('issue-count').textContent = '(' + count + ')';
+    $('empty-review').hidden = !review || !!first;
+    paintArchiveSelection();
+}
+
+for (const input of document.querySelectorAll('[name=queue-filter]')) {
+    input.addEventListener('change', filterArchive);
+}
+
 function paintArchive() {
     const items = [...entries.values()];
     $('archive-rows').replaceChildren(...items.map(item => {
@@ -258,7 +305,8 @@ function paintArchive() {
         const lifecycle = ['Not started', 'In progress', 'Completed'][statusIndex];
         const label = item.prepared && autoLabel ? lifecycle + ' · ' + autoLabel : autoLabel || jobLabel || lifecycle;
         const cells = [item.filename, label,
-            observingLabel(item), item.source || '',
+            item.mode_info?.label || item.automatic?.mode_info?.label ||
+                (item.automatic?.status === 'failed' ? 'Unresolved' : observingLabel(item)), item.source || '',
             item.needs_finalization ? 'Needs finalization' : item.stage === 'Export' ? 'Final spectra' : item.stage ?
                 `${item.stage} · ${item.summary ? 'Final-spectrum editing' : 'Scan selection'}` : '',
             item.automatic_calibration ? 'On' : item.calibrated ? 'Override' : 'Off'];
@@ -270,7 +318,7 @@ function paintArchive() {
             element.textContent = cell;
             line.append(element);
         }
-        line.cells[2].title = modeDetails(item.mode_info);
+        line.cells[2].title = modeDetails(item.mode_info || item.automatic?.mode_info);
         if (selectionTools) {
             if (item.completed) line.cells[4].append(item.calibrated ? ' · Jy' : ' · K');
             const check = document.createElement('input');
@@ -281,11 +329,21 @@ function paintArchive() {
         }
         const statusCell = line.cells[1];
         statusCell.firstChild.before($('archive-status-icons').content.children[statusIndex].cloneNode());
-        if (item.automatic?.error || item.automatic?.warning) {
+        const problem = item.automatic?.error || item.automatic?.warning || item.job?.error || item.grid_warning;
+        if (problem) {
+            const issue = item.automatic?.issue;
             const hint = document.createElement('div');
             hint.className = 'auto-failure';
-            hint.textContent = item.automatic.error || item.automatic.warning;
-            line.cells[4].append(hint);
+            const applied = item.automatic?.mode_info?.label;
+            const context = item.prepared && applied && applied !== item.mode_info?.label ? 'Attempt ' + applied : '';
+            const reason = issue?.reasons ? 'No accepted pairs · ' + issue.reasons[0].split(' · ')[0].replace(/^Scan \d+, BBC slot \d+, /, '') : problem;
+            const brief = reason.length > 130 ? reason.slice(0, 129) + '…' : reason;
+            hint.textContent = [context, issue?.pol, issue && 'BBC ' + issue.bbc, brief].filter(Boolean).join(' · ');
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = issue ? 'Review ' + issue.pol : 'Review issue';
+            button.addEventListener('click', () => showIssue(item));
+            line.cells[4].append(hint, button);
         }
         if (item.prepared) {
             const issues = restDetails(item).warnings;
@@ -309,7 +367,7 @@ function paintArchive() {
     const pending = items.filter(item => !item.prepared && !isStarting(item) && !reducing(item)).length;
     const queued = items.filter(item => item.job?.status === 'queued' || (!item.prepared && item.automatic?.status === 'queued')).length;
     $('workspace-counts').textContent = `Not started ${pending}   ·   Queued ${queued}   ·   In progress ${items.length - completed - pending - queued}   ·   Completed ${completed}`;
-    paintArchiveSelection();
+    filterArchive();
     paintSelection();
 }
 
@@ -382,7 +440,9 @@ function paintControls() {
         return;
     }
     const bbc = state.bbcs.find(item => item.slot === settings.bbc);
-    $('polarization-label').textContent = `${$('work-title').textContent} · BBC ${settings.bbc ?? '—'}`;
+    $('polarization-label').textContent = scan
+        ? `${pol} · BBC ${settings.bbc ?? '—'} · Pair ${selected().number}/${state.pairs.length}`
+        : `${$('work-title').textContent} · BBC ${settings.bbc ?? '—'}`;
     $('default-note').textContent = settings.bbc ? '' : state.default_note || 'Select the BBC in Advanced.';
     $('default-note').hidden = Boolean(settings.bbc);
     for (const [id, name] of bbcControls) {
@@ -411,7 +471,13 @@ function paintControls() {
     }
     renderedObservation = state.id;
     $('pairs-tab').disabled = busy;
-    $('summary-tab').querySelector('span:last-child').textContent = `Finish ${pol}`;
+    if (scan) {
+        const pending = pendingPairs(settings);
+        const status = decision().status;
+        $('pair-progress').textContent = (status === 'undecided' ? 'Pending' : status === 'accepted' ? 'Accepted' : 'Rejected') +
+            ` · ${settings.order.length} accepted\n${state.pairs.length - pending.length} decided · ${pending.length} pending`;
+        $('next-pending').disabled = busy || !pending.some(item => item.id !== pair);
+    }
     $('summary-tab').disabled = busy || !settings.order.length;
     $('decision-panel').hidden = !scan;
     $('summary-panel').hidden = scan;
@@ -454,7 +520,7 @@ function paintControls() {
     $('calibration-status').hidden = scan || !(settings.calibration_block || note);
     $('calibration-status').textContent = settings.calibration_block || note;
     paintConfirm();
-    $('confirm').querySelector('span:last-child').textContent = pol === 'RHC' ? 'Finish reduction' : 'Finish polarization';
+    $('confirm').querySelector('span:last-child').textContent = `Confirm ${pol}`;
     $('stack-order').textContent = settings.order.map(id => state.pairs.find(item => item.id === id).number).join(' → ') || 'No accepted pairs';
     document.querySelector('[data-tool="fit"] span:last-child').textContent = scan ? 'Fit polynomial mode' : 'Fit Polynomial';
     document.querySelector('[data-tool="pan"]').hidden = scan;
@@ -908,7 +974,7 @@ function addBound(value, axis) {
     }
 }
 
-function navigate(stage, view = 'scan') {
+function navigate(stage, view = 'scan', resuming = false) {
     if (!state || busy) return;
     workspaceVisible = false;
     const previous = mode;
@@ -921,8 +987,12 @@ function navigate(stage, view = 'scan') {
     if (previous !== mode || mode !== 'scan') clearPlots();
     changeTool(mode === 'combined' ? 'pan' : 'fit');
     paintControls();
-    if (mode === 'final' && row().calibration_block) command('summary');
+    if (!resuming && mode === 'final' && row().calibration_block) command('summary');
     else preview();
+}
+
+function pendingPairs(settings) {
+    return state.pairs.filter(item => (settings.decisions[item.id]?.status ?? 'undecided') === 'undecided');
 }
 
 function resume() {
@@ -933,7 +1003,18 @@ function resume() {
         const restorePol = previousMode !== 'combined' && previousPol && (previousPol === 'LHC' || state.rhc_unlocked);
         const name = restorePol ? previousPol : state.stage;
         if (name === 'Export') navigate('Export');
-        else navigate(name, state.polarizations[name].summary && previousMode !== 'scan' ? 'final' : 'scan');
+        else {
+            const settings = state.polarizations[name];
+            const view = settings.summary && previousMode !== 'scan' ? 'final' : 'scan';
+            if (view === 'scan') {
+                const pending = pendingPairs(settings);
+                const remembered = viewMemory().pairs[name];
+                const index = state.pairs.findIndex(item => item.id === remembered);
+                const next = pending.find(item => item.number > index) || pending[0];
+                if (next) viewMemory().pairs[name] = next.id;
+            }
+            navigate(name, view, true);
+        }
     }
 }
 
@@ -1138,6 +1219,7 @@ form.addEventListener('submit', async event => {
     event.preventDefault();
     const item = entries.get(selectedEntry);
     if (busy || !item || reducing(item) || submittingStarts.has(item.id)) return;
+    if (!item.prepared) document.querySelector('[name=queue-filter][value=all]').checked = true;
     openWhenReady = item.id;
     if (isStarting(item)) {
         watchStart(item.id);
@@ -1228,7 +1310,10 @@ async function addArchives(files) {
                 const {entry} = await json(form.action, {method: 'POST', headers, body: data}, undefined,
                     (url, options) => sendArchive(url, options, label));
                 entries.set(entry.id, entry);
-                if (added === 0) selectedEntry = entry.id;
+                if (added === 0) {
+                    document.querySelector('[name=queue-filter][value=all]').checked = true;
+                    selectedEntry = entry.id;
+                }
                 added++;
                 paintArchive();
             } catch (error) {
@@ -1275,7 +1360,7 @@ document.addEventListener('drop', event => {
 });
 
 function selectEntry(event) {
-    if (event.target.closest('input')) return false;
+    if (event.target.closest('input, button')) return false;
     const id = event.target.closest('tr[data-observation]')?.dataset.observation;
     if (busy || !id) return false;
     if (selectedEntry !== id) openWhenReady = undefined;
@@ -1360,6 +1445,10 @@ $('pairs-tab').addEventListener('click', () => navigate(pol));
 $('summary-tab').addEventListener('click', () => row().summary ? navigate(pol, 'final') : command('summary'));
 $('pair-list').addEventListener('click', event => selectPair(event.target.closest('[data-pair]')?.dataset.pair));
 $('previous-pair').addEventListener('click', () => advancePair(-1));
+$('next-pending').addEventListener('click', () => {
+    const pending = pendingPairs(row());
+    selectPair((pending.find(item => item.number > selected().number) || pending[0])?.id);
+});
 $('next-pair').addEventListener('click', () => advancePair(1));
 $('retry-scan-preview').addEventListener('click', preview);
 for (const [id, name] of bbcControls) {

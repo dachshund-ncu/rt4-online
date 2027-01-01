@@ -35,6 +35,8 @@ class Member:
     timings: dict = field(default_factory=dict)
     directory: Path | None = None
     mode_info: dict | None = None
+    issue: dict | None = None
+    needs_review: bool = False
 
     def cancel(self):
         if self.status in ("queued", "running"):
@@ -48,7 +50,7 @@ class Member:
 
     def payload(self):
         return dict(id=self.identifier, revision=self.revision, status=self.status, mode=self.mode, mode_info=self.mode_info,
-                    error=self.error, warning=self.warning, timings=self.timings, rest_policy=self.rest_policy)
+                    error=self.error, issue=self.issue, needs_review=self.needs_review, warning=self.warning, timings=self.timings, rest_policy=self.rest_policy)
 
 
 @dataclass
@@ -144,6 +146,7 @@ class Batch:
             entry = entries.get(item.identifier)
             updates.append(dict(**item.payload(), entry=entry.outline() if entry else None))
         return dict(id=self.identifier, model=VERSION, manifest=MANIFEST_SHA256, total=len(self.members),
+                    review=sum(item.status == "completed" and item.needs_review for item in self.members),
                     completed=counts["completed"], failed=counts["failed"], cancelled=counts["cancelled"],
                     skipped=self.skipped, done=self.done, cancelling=self.cancelling, cursor=finished,
                     current_id=self.current.identifier if self.current else None,
@@ -224,6 +227,13 @@ class Batch:
                 pickle.dump((workspace, self.settings), stream, protocol=pickle.HIGHEST_PROTOCOL)
             status = worker.run(directory)
             if status:
+                diagnostic = directory / "issue.json"
+                if diagnostic.exists():
+                    item.issue = json.loads(diagnostic.read_bytes())
+                elif (directory / "stage").exists():
+                    pol = (directory / "stage").read_text().partition(" ")[0]
+                    if pol in POLARIZATIONS:
+                        item.issue = dict(pol=pol, bbc=workspace.polarizations[pol].bbc)
                 return worker_failure(directory, status, "Automatic reduction failed. Check the server log.")
             with (directory / "candidate.pickle").open("rb") as stream:
                 workspace, timings = pickle.load(stream)
@@ -248,6 +258,7 @@ class Batch:
             if workspace.export_block or not 0 < candidate.result.stat().st_size <= MAX_FITS_BYTES:
                 raise ReviewError("Automatic reduction did not produce a valid FITS.")
             candidate.update(workspace)
+            item.needs_review = bool(notes or candidate.metadata["calibration_warnings"] or workspace.grid_warning)
             candidate.download_token(ttl)
             with reviews.lock:
                 if not self.valid(reviews, original, item):

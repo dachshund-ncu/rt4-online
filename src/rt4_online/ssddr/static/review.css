@@ -97,7 +97,7 @@ body:has(> .app-header) { --bar-extra: 16px; }
 .workspace-panel, .plot-group, .context-bar, .export-panel { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
 .workspace-panel { display: flex; flex-direction: column; min-width: 0; width: 100%; padding: 11px; }
 .workspace-panel > p { margin: 6px 0 8px; }
-.archive-list { flex: 1; min-height: 0; overflow: auto; }
+.archive-list { flex: 1; min-height: 7rem; overflow: auto; }
 .workspace-panel table { width: 100%; text-align: left; border-collapse: separate; border-spacing: 0 1px; }
 .workspace-panel :is(th,td) { padding: 7px 5px; }
 .workspace-panel th { position: sticky; top: 0; font-weight: 600; background: var(--header); }
@@ -322,3 +322,14 @@ dialog dd { margin: 0; }
 #properties-data { gap: 5px; margin-bottom: 12px; }
 
 #tsys-limit { width: 100%; }
+
+.review-filter { margin-block: 5px; }
+#workspace-counts { margin-right: auto; }
+#issue-dialog { width: min(46rem, 94vw); }
+#issue-details { max-height: 58dvh; overflow: auto; white-space: pre-wrap; }
+#issue-title, #issue-details { overflow-wrap: anywhere; }
+#pair-progress { text-align: center; white-space: pre-line; font-size: .92em; }
+#next-pending { font-size: .94em; }
+@media (max-width: 590px) {
+    #pair-progress { flex: 1 1 10rem; }
+}

@@ -39,7 +39,8 @@ class Start:
 
     def payload(self):
         wait = None if self.started_at is None else (self.started_at - self.queued_at) * 1000
-        return dict(status=self.status, rest_policy=self.rest_policy, queue_wait_ms=wait)
+        return dict(status=self.status, rest_policy=self.rest_policy, queue_wait_ms=wait,
+                    error=self.error[0] if self.error else None)
 
 
 @dataclass
@@ -91,7 +92,7 @@ class Review:
         completed = workspace.export_block is None
         previously_final = self.metadata.get("completed") or self.metadata.get("needs_finalization", False)
         self.metadata = dict(
-            mode_info=meta.get("mode_info"),
+            mode_info=meta.get("mode_info"), grid_warning=workspace.grid_warning,
             rest=meta.get("rest"), source=meta.get("source"), utc=meta.get("utc"), mjd=meta.get("mjd"),
             bbcs=meta.get("bbcs", []), pair_count=len(meta.get("pairs", ())),
             selected_bbc={name: row.bbc for name, row in workspace.polarizations.items()},
