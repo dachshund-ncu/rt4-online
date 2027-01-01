@@ -82,17 +82,17 @@
                     </div>
                     <div id="rotation" class="toolbar" hidden>
                         <label>Channels <input class="control" type="number" id="rotate-step" min="0" value="1"></label>
-                        <button type="button" class="control" id="rotate-plus" title="Move toward lower channel numbers">Rotate +</button>
-                        <button type="button" class="control" id="rotate-minus" title="Move toward higher channel numbers">Rotate −</button>
+                        <button type="button" class="control" id="rotate-plus" title="Lower channels (+3 moves 100 to 97), regardless of velocity axis">Rotate +</button>
+                        <button type="button" class="control" id="rotate-minus" title="Higher channels (−3 moves 100 to 103), regardless of velocity axis">Rotate −</button>
                         <label><input id="rotate-both" type="checkbox" checked> Rotate L/RHC together</label>
                         <label><input id="rotate-range" type="checkbox"> Epoch range</label>
                         <label>From <input class="control" type="number" id="rotate-first" min="1" disabled></label>
                         <label>To <input class="control" type="number" id="rotate-last" min="1" disabled></label>
-                        <button type="button" class="control" id="rotate-undo">Undo last</button>
-                        <button type="button" class="control" id="rotate-restore">Restore original</button>
+                        <button type="button" class="control" id="rotate-undo">Undo rotation</button>
+                        <button type="button" class="control" id="rotate-undo_all">Undo all rotations…</button>
                         <button type="button" class="control" id="rotate-recalculate">Recalculate I/V</button>
                         <button type="button" class="control" id="rotate-save">Save in session…</button>
-                        <button type="button" class="control" id="rotate-export">Download FITS</button>
+                        <button type="button" class="control" id="rotate-export" title="Download a masked FITS or ZIP copy. Keeps edits and undo history.">Download FITS</button>
                         <div id="rotate-summary"></div>
                         <div role="status" id="rotate-result"></div>
                     </div>

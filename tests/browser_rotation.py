@@ -59,10 +59,18 @@ def verify(browser, count, screenshot, downloads):
     assert js("return samples('LHC')") == original[1:] + original[:1], js("return button('result').textContent")
     js("selectPol('V')")
     browser.choose_observation(2)
+    assert js("return button('undo').disabled && !button('undo_all').disabled")
     js("selectPol('LHC')")
     browser.choose_observation(1)
     assert js("return samples('LHC')[23]") == original[24]
+    assert js("return button('undo').title.includes('Epoch 1 · Last +1 ch · LHC + RHC')")
     browser.screenshot(screenshot)
+    js("button('step').value = 8195; tap('both'); selectPol('V'); tap('undo')")
+    browser.until("return finished() && button('undo_all').disabled", "Undo after changing tools")
+    assert js("return samples('LHC')") == original
+    js("tap('both'); button('step').value = 1; tap('plus')")
+    browser.until("return finished()", "Restore first rotation")
+
     js("tap('minus'); for(let i=0;i<6;i++) {tap('plus'); tap('minus');}")
     browser.until("return finished()", "Rapid consecutive rotations")
     assert js("return samples('LHC')") == original
@@ -99,10 +107,20 @@ def verify(browser, count, screenshot, downloads):
         browser.click("#rotate-export")
         wait_for(lambda: (downloads / "rotated.zip").is_file(), "FITS ZIP")
         browser.until("return finished()", "Export")
-    browser.click("#rotate-restore")
-    browser.until("return finished()", "Restore")
+    js("tap('range')")
+    assert js("return !button('undo_all').disabled && !button('undo').disabled")
+    js("window.confirm = text => {window.question = text; return false;}; tap('undo_all')")
+    assert js("return question.includes(arguments[0] + ' observations') && !button('undo').disabled", count)
+    browser.choose_observation(2)
+    js("tap('undo')")
+    browser.until("return finished() && button('undo').disabled", "Undo only the active range member")
+    assert js("return !button('undo_all').disabled && mapPlot.data.samples.at('LHC',0,23)") == original[24]
+    assert js("return button('first').value === '2' && button('last').value === '2'")
+    js("window.confirm = () => true; tap('undo_all')")
+    browser.until("return finished() && button('undo_all').disabled", "Undo outside selection")
+    browser.choose_observation(1)
     assert js("return Array.from(mapPlot.data.samples.row('LHC',0))") == original
-    js("tap('range'); tap('plus')")
+    js("tap('plus')")
     browser.until("return finished()", "Single edit before saving")
     js("""
         window.confirm = text => {window.question = text; return false;};
@@ -113,12 +131,20 @@ def verify(browser, count, screenshot, downloads):
     browser.until("return finished() && button('save').disabled && !button('export').disabled", "Session save")
     assert js("return mapPlot.data.samples.at('LHC',0,23)") == 0
     assert js("return mapPlot.data.samples.at('LHC',0,24)") == original[25]
+    assert js("return button('undo').disabled && button('summary').textContent.includes('Base Session save')")
+    js("button('step').value = 3; tap('plus')")
+    browser.until("return finished() && !button('undo').disabled", "Post-save shift")
+    js("tap('undo')")
+    browser.until("return finished() && button('undo_all').disabled", "Stop at session save")
+    assert js("return mapPlot.data.samples.at('LHC',0,23)") == 0
+    assert js("return mapPlot.data.samples.at('LHC',0,24)") == original[25]
     browser.click("#rotate-export")
     wait_for(lambda: (downloads / "rotated.fits").is_file(), "Single verified product")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dpr", type=float, default=1)
     parser.add_argument("--count", type=int, default=5)
     parser.add_argument("--screenshot", type=Path)
     parser.add_argument("--launcher", type=Path, default=Path(sys.executable).with_name("rt4fv"))
@@ -131,6 +157,7 @@ def main():
         profile.mkdir()
         (profile / "user.js").write_text(f"""
 user_pref("marionette.port", {remote});
+user_pref("layout.css.devPixelsPerPx", "{args.dpr}");
 user_pref("network.proxy.type", 1);
 user_pref("network.proxy.http", "127.0.0.1");
 user_pref("network.proxy.http_port", 1);
@@ -159,6 +186,18 @@ user_pref("browser.helperApps.neverAsk.saveToDisk", "application/zip,application
             browser.command("WebDriver:Navigate", url=url)
             browser.until(PLOTS_READY, "Dynamic viewer startup")
             verify(browser, args.count, args.screenshot, root)
+            for width, height in ((1366, 768), (1920, 1080), (2560, 1440)):
+                chrome = browser.js("return [outerWidth-innerWidth,outerHeight-innerHeight]")
+                browser.command("WebDriver:SetWindowRect", width=round(width/args.dpr) + chrome[0],
+                                height=round(height/args.dpr) + chrome[1])
+                geometry = browser.js("""
+                    const panel = document.getElementById('rotation');
+                    const chart = document.getElementById('dynamic-spectrum-chart');
+                    return [innerWidth, innerHeight, devicePixelRatio,
+                        panel.scrollWidth - panel.clientWidth, panel.clientHeight, chart.clientHeight];
+                """)
+                print("layout", geometry)
+                assert geometry[3] <= 1 and min(geometry[4:]) > 0
             browser.command("WebDriver:DeleteSession")
             print("PASS", args.count)
 
