@@ -63,7 +63,7 @@ async function startViewer(url, previous = null) {
     const noVisibleSamples = "No visible samples to fit.";
     const analyzePeriodicity = byId("analyze-periodicity");
     const analyzePeriodicityControl = byId("analyze-periodicity-control");
-    const periodicity = bindPeriodicity(signal);
+    const periodicity = bindPeriodicity(signal, () => workspaces.light.selectedTrace);
     const lightGroup = byId("light-group");
     const lightCameras = new Map();
     const openVelocityAverage = byId("open-velocity-average");
@@ -809,6 +809,7 @@ async function startViewer(url, previous = null) {
     }
 
     function selectTrace(workspace, uid) {
+        if (workspace === workspaces.light && workspace.selectedTrace !== uid) periodicity.invalidate();
         workspace.selectedTrace = uid;
         if (workspace.chart) workspace.chart.selectedTrace = uid;
     }

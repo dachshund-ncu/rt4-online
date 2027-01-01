@@ -16,6 +16,10 @@ Click anywhere inside the GLS plotting area to select the trial nearest the clic
 
 The phase-offset slider and numeric field share a value from zero to one cycle. The numeric field accepts precise typed offsets. Changes to the period, offset or UTC MJD anchor refold the prepared observations. **Show two cycles** repeats the plotted samples and error bars one cycle later on a 0–2 axis. Closing the dialog returns to the selected trace and its existing plot range.
 
+Editing the period, anchor, offset or normalization hides the previous fold and disables **Export tables (ZIP)**. The viewer refolds after a short pause in typing. Tab, Enter or leaving the field applies a valid edit immediately. Editing the anchor resets the offset to zero. If the fold fails, correct the inputs or choose **Fold** to try again. The periodogram and sampling window stay available throughout.
+
+Changing the search bounds, samples per peak, weighting or calibration clears all three results. Choose **Compute** to run the new search. The ZIP becomes available once the fold matches the selected trace and the current search and fold settings.
+
 ## Comparing successive cycles
 
 In **Folded Light Curve**, check **Normalize each cycle (min–max)** to

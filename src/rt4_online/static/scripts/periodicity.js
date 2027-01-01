@@ -1,6 +1,6 @@
 "use strict";
 
-function bindPeriodicity(signal) {
+function bindPeriodicity(signal, selectedTrace) {
     const get = name => document.getElementById(`periodicity-${name}`);
     const dialog = get("dialog");
     const searchForm = get("search");
@@ -53,9 +53,9 @@ function bindPeriodicity(signal) {
         setExpanded(false);
         expand.disabled = true;
         if (!active) return;
-        const {controller, endpoint, charts, offsetTimer} = active;
+        const {controller, endpoint, charts, foldTimer} = active;
         active = null;
-        clearTimeout(offsetTimer);
+        clearTimeout(foldTimer);
         controller.abort();
         results.hidden = true;
         compute.disabled = exportButton.disabled = true;
@@ -203,7 +203,7 @@ function bindPeriodicity(signal) {
     }
 
     function drawWindow(state) {
-        const weighted = weightedWindow.checked;
+        const weighted = state.weightedWindow = weightedWindow.checked;
         drawSearch(state.charts.window, state.periods, weighted ? state.search.weighted_window : state.search.ordinary_window,
             "Window power", weighted ? "Weighted window" : "Ordinary window", "#9164bf");
     }
@@ -228,32 +228,76 @@ function bindPeriodicity(signal) {
         peakSelect.replaceChildren(new Option("Other period", ""), ...options);
         foldInput.period_days.value = search.peaks[0]?.period ?? search.period[0];
         if (!state.phaseAnchorEdited) foldInput.phase_anchor_mjd.value = search.phase_anchor_mjd;
-        state.fold = null;
+        state.anchor = foldInput.phase_anchor_mjd.value;
         state.charts.fold.setData([], {x: {title: "Phase (cycles)"}, y: {title: "Amplitude"}}, false, {range: [0, 1]});
         state.charts.fold.frame.reset();
         expand.disabled = exportButton.disabled = true;
     }
 
+    function matches(options, result) {
+        return options && result && Object.entries(options).every(([key, value]) => result[key] === value);
+    }
+
+    function searchOptions() {
+        if (!searchForm.checkValidity()) return null;
+        const options = {
+            minimum_period_days: Number(searchInput.minimum_period_days.value),
+            maximum_period_days: Number(searchInput.maximum_period_days.value),
+            samples_per_peak: Number(searchInput.samples_per_peak.value),
+            weighted: searchInput.weighted.checked,
+            calibration: searchInput.calibration.checked,
+            calibration_fraction: searchInput.calibration.checked ? Number(searchInput.calibration_percent.value) / 100 : .1,
+        };
+        return options.minimum_period_days > 0 && options.maximum_period_days > options.minimum_period_days &&
+            options.samples_per_peak > 0 ? options : null;
+    }
+
+    function currentSearch(state, search) {
+        return selectedTrace() === state.uid && search.provenance.curve_label === state.source.label &&
+            matches(searchOptions(), {...search.grid, ...search.settings});
+    }
+
+    function clearSearch(state) {
+        state.searchRequest?.abort();
+        state.searchRequest = null;
+        cancelFold(state);
+        state.search = state.fold = state.previousFold = null;
+        results.hidden = true;
+        expand.disabled = true;
+        if (dialog.hasAttribute("data-expanded")) setExpanded(false);
+        compute.disabled = false;
+    }
+
+    function searchEdited() {
+        searchInput.calibration_percent.disabled = searchInput.calibration.disabled || !searchInput.calibration.checked;
+        if (!active?.endpoint || (!active.search && !active.searchRequest)) return;
+        clearSearch(active);
+        status.textContent = "Search settings changed. Choose Compute to update the results.";
+    }
+    on(searchForm, "input", searchEdited);
+    on(searchForm, "change", searchEdited);
+
     on(searchForm, "submit", async event => {
         event.preventDefault();
         const state = active;
         if (!state?.endpoint || compute.disabled) return;
-        const requestSignal = state.controller.signal;
+        clearSearch(state);
+        const options = searchOptions();
+        if (!options) {
+            status.textContent = "Enter positive periods in increasing order and positive samples per peak.";
+            return;
+        }
+        const controller = state.searchRequest = new AbortController();
+        const requestSignal = AbortSignal.any([state.controller.signal, controller.signal]);
         compute.disabled = true;
         status.textContent = "Computing periodogram and spectral window…";
-        const options = {
-            minimum_period_days: searchInput.minimum_period_days.valueAsNumber,
-            maximum_period_days: searchInput.maximum_period_days.valueAsNumber,
-            samples_per_peak: searchInput.samples_per_peak.valueAsNumber,
-            weighted: searchInput.weighted.checked,
-            calibration: searchInput.calibration.checked,
-            calibration_fraction: searchInput.calibration.checked ? searchInput.calibration_percent.valueAsNumber / 100 : .1,
-        };
         try {
             const search = await scienceArrays.read(`${state.endpoint}/search`, {...state.expected, kind: "periodicity-search"},
                 requestSignal, post(options));
             if (requestSignal.aborted) return;
-            state.foldRequest?.abort();
+            if (!matches(options, searchOptions()) || !currentSearch(state, search)) {
+                throw new Error("The result does not match the current search. Choose Compute again.");
+            }
             state.search = search;
             showSearch(state);
             status.textContent = `${search.frequency.length} trials · ${search.settings.weighted ? "Weighted" : "Unweighted"} · ` +
@@ -262,7 +306,10 @@ function bindPeriodicity(signal) {
         } catch (error) {
             if (!requestSignal.aborted) status.textContent = error.message;
         } finally {
-            if (!requestSignal.aborted) compute.disabled = false;
+            if (!requestSignal.aborted) {
+                state.searchRequest = null;
+                compute.disabled = false;
+            }
         }
     });
 
@@ -317,50 +364,77 @@ function bindPeriodicity(signal) {
         foldInput.phase_offset.value = offsetSlider.value = value;
     }
 
-    function queueOffsetFold() {
-        clearTimeout(active.offsetTimer);
-        active.foldRequest?.abort();
-        exportButton.disabled = true;
-        if (foldForm.checkValidity()) active.offsetTimer = setTimeout(refold, 80);
+    function foldOptions(state) {
+        // Read decimal strings to retain the full precision of typed and grid periods.
+        const period = Number(foldInput.period_days.value);
+        const anchor = Number(foldInput.phase_anchor_mjd.value);
+        const offset = Number(foldInput.phase_offset.value);
+        if (!foldForm.checkValidity() || !(period > 0) || !Number.isFinite(anchor + offset * period)) return null;
+        return {search_id: state.search.search_id, period_days: period, phase_anchor_mjd: anchor,
+            phase_offset: offset, normalize_each_cycle: normalize.checked};
     }
 
-    async function refold() {
+    function matchesFold(options, fold) {
+        return fold && matches(options, {...fold, normalize_each_cycle: Boolean(fold.cycle_summary)}) &&
+            fold.phase_reference_mjd === options.phase_anchor_mjd + options.phase_offset * options.period_days;
+    }
+
+    function cancelFold(state) {
+        clearTimeout(state.foldTimer);
+        state.foldRequest?.controller.abort();
+        state.foldRequest = null;
+        exportButton.disabled = true;
+        get("fold").style.visibility = "hidden";
+    }
+
+    async function refold(delay = 0) {
         const state = active;
         if (!state?.search) return;
-        clearTimeout(state.offsetTimer);
-        state.foldRequest?.abort();
-        exportButton.disabled = true;
-        // Read the decimal strings so a trial or typed period retains Float64 precision.
+        const options = foldOptions(state);
+        if (options) offsetSlider.value = options.phase_offset;
+        if (matchesFold(options, state.fold) || matches(options, state.foldRequest?.options)) return;
+        cancelFold(state);
+        // Keep the last successful arrays only as a cache for offset-only refolds.
+        if (state.fold) state.previousFold = state.fold;
+        state.fold = null;
         const period = Number(foldInput.period_days.value);
         state.period = period > 0 ? period : undefined;
         const peak = state.search.peaks.findIndex(peak => peak.period === period);
         peakSelect.value = peak < 0 ? "" : String(peak);
         for (const key of ["gls", "window"]) state.charts[key].frame.schedule(false);
-        if (!foldForm.reportValidity()) return;
-        const controller = state.foldRequest = new AbortController();
-        const requestSignal = AbortSignal.any([state.controller.signal, controller.signal]);
-        const expected = {...state.expected, kind: "periodicity-fold", searchId: state.search.search_id,
-            usedCount: state.search.used_index.length};
-        const options = {
-            period_days: period, phase_anchor_mjd: Number(foldInput.phase_anchor_mjd.value),
-            phase_offset: Number(foldInput.phase_offset.value), search_id: expected.searchId,
-        };
-        // The last normalized response belongs to this search. Offset-only
-        // changes need just SALSA phases, never new extrema or a new search.
-        const reuse = normalize.checked && state.fold?.cycle_summary &&
-            state.fold.period_days === period && state.fold.phase_anchor_mjd === options.phase_anchor_mjd;
-        expected.normalize = options.normalize_each_cycle = normalize.checked && !reuse;
-        expected.foldOptions = options;
+        if (!options) {
+            foldStatus.textContent = "Enter a positive period, a finite UTC MJD and an offset from 0 to 1.";
+            return;
+        }
         foldStatus.textContent = "Folding…";
+        if (delay) {
+            state.foldTimer = setTimeout(() => refold(), delay);
+            return;
+        }
+        const controller = new AbortController();
+        state.foldRequest = {controller, options};
+        const requestSignal = AbortSignal.any([state.controller.signal, controller.signal]);
+        const previous = state.previousFold;
+        const reuse = options.normalize_each_cycle && previous?.cycle_summary &&
+            previous.period_days === period && previous.phase_anchor_mjd === options.phase_anchor_mjd;
+        const request = {...options, normalize_each_cycle: options.normalize_each_cycle && !reuse};
+        const expected = {...state.expected, kind: "periodicity-fold", searchId: options.search_id,
+            usedCount: state.search.used_index.length, normalize: request.normalize_each_cycle, foldOptions: request};
         try {
-            const fold = await scienceArrays.read(`${state.endpoint}/fold`, expected, requestSignal, post(options));
+            const response = await scienceArrays.read(`${state.endpoint}/fold`, expected, requestSignal, post(request));
             if (requestSignal.aborted) return;
-            const changed = Boolean(state.fold?.cycle_summary) !== normalize.checked;
-            state.fold = reuse ? {...state.fold, ...fold} : fold;
+            if (!currentSearch(state, state.search)) return searchEdited();
+            const fold = reuse ? {...previous, ...response} : response;
+            if (!matches(options, foldOptions(state)) || !matchesFold(options, fold)) {
+                throw new Error("The result does not match the current parameters. Choose Fold again.");
+            }
+            const changed = Boolean(previous?.cycle_summary) !== options.normalize_each_cycle;
+            state.fold = fold;
+            state.previousFold = null;
             drawFold(state);
             if (changed) state.charts.fold.frame.setRange({y: null});
             foldStatus.textContent = `${fold.period_days} days · Phase zero at UTC MJD ${fold.phase_reference_mjd}`;
-            const summary = state.fold.cycle_summary;
+            const summary = fold.cycle_summary;
             if (summary) {
                 const {represented, normalized, singleton, constant, observations} = summary;
                 if (!normalized) foldStatus.textContent += " · No cycle has two distinct measurements.";
@@ -368,39 +442,42 @@ function bindPeriodicity(signal) {
                     ` (${singleton} singleton, ${constant} constant) · ${observations} observations normalized · ` +
                     `${fold.phase.length - observations} unavailable. Incomplete sampling may distort the profile.`;
             }
+            get("fold").style.visibility = "";
             expand.disabled = exportButton.disabled = false;
         } catch (error) {
-            if (!requestSignal.aborted) foldStatus.textContent = error.message;
+            if (!requestSignal.aborted) {
+                state.fold = null;
+                foldStatus.textContent = error.message;
+            }
+        } finally {
+            if (!requestSignal.aborted) state.foldRequest = null;
         }
     }
 
     on(get("rows"), "toggle", () => { if (get("rows").open && active?.search) excludedRows(); });
     on(weightedWindow, "change", () => drawWindow(active));
-    on(searchInput.calibration, "change", () => {
-        searchInput.calibration_percent.disabled = searchInput.calibration.disabled || !searchInput.calibration.checked;
-    });
     on(foldForm, "submit", event => { event.preventDefault(); refold(); });
     on(peakSelect, "change", () => {
         if (peakSelect.value !== "") setPeriod(active.search.peaks[Number(peakSelect.value)].period);
     });
-    on(foldInput.period_days, "change", refold);
-    on(foldInput.phase_anchor_mjd, "change", () => {
-        if (!foldInput.phase_anchor_mjd.validity.valid) return;
-        active.phaseAnchorEdited = true;
-        setOffset(0);
-        refold();
-    });
-    on(offsetSlider, "input", () => {
-        setOffset(offsetSlider.value);
-        queueOffsetFold();
-    });
-    on(offsetSlider, "change", refold);
-    on(foldInput.phase_offset, "input", () => {
-        if (foldInput.phase_offset.validity.valid) offsetSlider.value = foldInput.phase_offset.value;
-        queueOffsetFold();
-    });
-    on(foldInput.phase_offset, "change", refold);
-    on(normalize, "change", refold);
+    function editFold({target, type}) {
+        if (!active?.search) return;
+        if (target === foldInput.phase_anchor_mjd && target.value !== active.anchor) {
+            active.phaseAnchorEdited = true;
+            active.anchor = target.value;
+            if (target.validity.valid) setOffset(0);
+        }
+        if (target === offsetSlider) setOffset(target.value);
+        refold(type === "input" ? (target === offsetSlider ? 80 : 200) : 0);
+    }
+    for (const field of [foldInput.period_days, foldInput.phase_anchor_mjd, foldInput.phase_offset, offsetSlider]) {
+        on(field, "input", editFold);
+        on(field, "change", editFold);
+        on(field, "blur", editFold);
+    }
+    on(normalize, "input", () => refold());
+    on(normalize, "change", () => refold());
+
     on(twoCycles, "change", () => {
         if (!active.fold) return;
         drawFold(active);
@@ -409,6 +486,13 @@ function bindPeriodicity(signal) {
     on(dialog, "close", () => { if (!dialog.open) close(); });
     on(document.getElementById("close-periodicity"), "click", () => dialog.close());
     signal.addEventListener("abort", close, {once: true});
-    on(exportButton, "click", () => downloadPeriodicity(active, weightedWindow.checked));
+    on(exportButton, "click", () => {
+        const state = active;
+        if (!dialog.open || !state?.search) return;
+        if (!currentSearch(state, state.search)) return searchEdited();
+        if (!matchesFold(foldOptions(state), state.fold)) return refold();
+        if (state.weightedWindow !== weightedWindow.checked) drawWindow(state);
+        downloadPeriodicity(state, state.weightedWindow);
+    });
     return {open, invalidate};
 }
