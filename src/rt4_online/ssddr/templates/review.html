@@ -60,7 +60,12 @@
             <button type="button" id="disable-all" title="Calibrated observations will need to be finalized again">Disable calibration for all observations</button>
           </div>
           <div id="rest-help"></div>
-          <p id="workspace-counts"></p>
+          <div class="workspace-tools review-filter">
+            <span id="workspace-counts"></span>
+            <label><input type="radio" name="queue-filter" value="all" checked> All observations</label>
+            <label title="Warnings, failures and cancellations. Reduce all still uses the full workspace."><input type="radio" name="queue-filter" id="needs-review" value="issues"> Needs review <span id="issue-count"></span></label>
+          </div>
+          <small>Drafts survive refresh in this live session only. Download FITS before leaving or restarting the server.</small>
           <div id="batch-panel" hidden>
             <div class="workspace-tools">
               <strong id="batch-counts" role="status"></strong>
@@ -93,6 +98,7 @@
             <p id="selection-note" role="status" hidden></p>
           </div>
           {% endif %}
+          <p id="empty-review" hidden>No observations need review.</p>
           <div class="archive-list"><table role="grid" aria-label="Observation entries"><thead><tr><th>Archive</th><th>Status</th><th>Mode</th><th>Source</th><th>Stage / FITS / Warning</th><th>Calibration</th></tr></thead><tbody id="archive-rows"></tbody></table></div>
           <template id="archive-status-icons">{{ icon('play-solid') }}{{ icon('chart-line-solid') }}{{ icon('check-solid') }}</template>
           <template id="archive-calibration-warning"><div class="calibration-warning">{{ warning_icon() }}<span></span></div></template>
@@ -113,7 +119,7 @@
     </section>
     <section id="workspace" hidden aria-label="Manual reduction workspace">
       <div class="context-bar" role="group" aria-label="Reduction controls">
-        <button id="back-workspace" type="button" class="primary">{{ icon('house-solid') }}Back to workspace</button>
+        <button id="back-workspace" title="Keep this draft in the live session only." type="button" class="primary">{{ icon('house-solid') }}Back to workspace</button>
         <span id="observation" class="context-text"></span>
         <button type="button" id="show-proposals" hidden>{{ icon('robot-solid') }}Automatic decisions</button>
         <button id="rest-warning" type="button" hidden></button>
@@ -134,14 +140,15 @@
         <aside class="reduction-sidebar">
           <p id="polarization-label"></p>
           <section id="decision-panel">
-            <div class="arrows"><button type="button" id="previous-pair" aria-label="Previous scan">{{ icon('arrow-left-solid') }}</button><button type="button" id="next-pair" aria-label="Next scan">{{ icon('arrow-right-solid') }}</button></div>
-            <button type="button" id="accept">{{ icon('check-solid') }}Add to stack</button>
-            <button type="button" id="discard" class="danger">{{ icon('xmark-solid') }}Discard from stack</button>
-            <button type="button" id="reject" class="danger">{{ icon('trash-can-solid') }}Remove from stack</button>
+            <div class="arrows"><button type="button" id="previous-pair" aria-label="Previous scan">{{ icon('arrow-left-solid') }}</button><button type="button" id="next-pending" title="Go to the next pair without a decision, wrapping at the end.">Next pending</button><button type="button" id="next-pair" aria-label="Next scan">{{ icon('arrow-right-solid') }}</button></div>
+            <div id="pair-progress" role="status"></div>
+            <button type="button" id="accept" title="Accept the current pair into the stack and advance (K).">{{ icon('check-solid') }}Accept pair</button>
+            <button type="button" id="discard" title="Reject this pair, removing any contribution, and advance (D)." class="danger">{{ icon('xmark-solid') }}Reject pair</button>
+            <button type="button" id="reject" title="Remove the accepted pair, mark it rejected and stay here." class="danger">{{ icon('trash-can-solid') }}Remove from stack</button>
           </section>
           <div class="sidebar-tools">
             <section id="scan-settings">
-              <button type="button" id="summary-tab">{{ icon('flag-checkered-solid') }}<span>Finish LHC</span></button>
+              <button type="button" id="summary-tab" title="Review the stack before confirming this polarization (N).">{{ icon('flag-checkered-solid') }}<span>Review stack</span></button>
               <label for="tsys-limit">Tsys limit (K, 0 automatic)</label>
               <input id="tsys-limit" type="number" min="0" max="1000000" step="any" value="0">
               <div class="arrows">
@@ -149,7 +156,7 @@
                 <button type="button" id="tsys-auto">Automatic</button>
               </div>
             </section>
-            <section id="summary-panel" hidden><button type="button" id="confirm">{{ icon('paper-plane-regular') }}<span>Finish polarization</span></button></section>
+            <section id="summary-panel" hidden><button type="button" id="confirm">{{ icon('paper-plane-regular') }}<span>Confirm LHC</span></button></section>
             <div class="plot-toolbar" role="group" aria-label="Plot tools">
               <button type="button" data-tool="fit" aria-pressed="false">{{ icon('chart-line-solid') }}<span>Fit polynomial mode</span></button>
               <button type="button" data-tool="edit" aria-pressed="false">{{ icon('eraser-solid') }}Remove channels</button>
@@ -304,7 +311,11 @@
   </form></dialog>
   <dialog id="properties-dialog"><h2>Observation properties</h2><dl id="properties-data"></dl><button type="button" data-close="properties-dialog">Close</button></dialog>
   <dialog id="members-dialog"><h2 id="members-heading">Pair members</h2>{{ plot('members-panel', 'members-plot', 'Native pair members') }}<button type="button" data-close="members-dialog">Close</button></dialog>
-  <dialog id="help-dialog"><h2>Manual reduction shortcuts</h2><dl><dt>Left / Right</dt><dd>Previous / next scan</dd><dt>K / D</dt><dd>Add to stack / discard from stack</dd><dt>F / R / Z</dt><dd>Fit polynomial / remove channels / zoom</dd><dt>1–9 / T</dt><dd>Apply a polynomial fit of degree 1–9 / 10</dd><dt>I</dt><dd>Automatic mode in scan review / zoom in the summary</dd><dt>A</dt><dd>Apply the previewed threshold</dd><dt>Enter</dt><dd>Apply active edit</dd><dt>B</dt><dd>Set default range</dd></dl><button type="button" data-close="help-dialog">Close</button></dialog>
+  <dialog id="issue-dialog" aria-labelledby="issue-title"><form method="dialog">
+    <h2 id="issue-title"></h2><div id="issue-details"></div>
+    <div class="dialog-actions"><button>Close</button></div>
+  </form></dialog>
+  <dialog id="help-dialog"><h2>Manual reduction shortcuts</h2><dl><dt>Left / Right</dt><dd>Previous / next scan</dd><dt>K / D</dt><dd>Accept pair / Reject pair</dd><dt>N</dt><dd>Review stack during pair selection. Confirm LHC or Confirm RHC in the summary.</dd><dt>Remove from stack</dt><dd>Reject an accepted pair without advancing. Next pending skips decided pairs.</dd><dt>F / R / Z</dt><dd>Fit polynomial / remove channels / zoom</dd><dt>1–9 / T</dt><dd>Apply a polynomial fit of degree 1–9 / 10</dd><dt>I</dt><dd>Automatic mode in scan review / zoom in the summary</dd><dt>A</dt><dd>Apply the previewed threshold</dd><dt>Enter</dt><dd>Apply active edit</dd><dt>B</dt><dd>Set default range</dd></dl><button type="button" data-close="help-dialog">Close</button></dialog>
   <script type="application/json" id="initial">{{ initial | tojson }}</script>
 </body>
 </html>

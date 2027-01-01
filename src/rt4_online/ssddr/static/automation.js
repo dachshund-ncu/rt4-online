@@ -72,9 +72,10 @@ export function automation({entries, review, headers, json, refresh, error, sele
             }
         }
         $('batch-panel').hidden = false;
-        $('batch-counts').textContent = batch.completed + ' / ' + batch.total + ' completed · ' +
-            batch.failed + ' failed · ' + batch.skipped + ' skipped · ' + batch.cancelled + ' cancelled';
-        $('batch-current').textContent = batch.done ? 'Finished' : batch.cancelling ? 'Cancelling…'
+        $('batch-counts').textContent = `Total ${batch.total} · Successful ${batch.completed - batch.review} · ` +
+            `With warnings ${batch.review} · Failed ${batch.failed} · Cancelled ${batch.cancelled} · Skipped ${batch.skipped}`;
+        const outcome = batch.cancelled ? 'Stopped' : batch.failed || batch.review ? 'Review required' : 'Complete';
+        $('batch-current').textContent = batch.done ? outcome : batch.cancelling ? 'Cancelling…'
             : [batch.current, batch.stage].filter(Boolean).join(' · ');
         $('batch-progress').max = batch.total;
         $('batch-progress').value = batch.cursor;

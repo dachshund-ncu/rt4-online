@@ -193,7 +193,7 @@ def exercise_summary(browser, url, archive, root, screenshots, k_archive):
 
     def finish():
         count = browser.js("return requests.filter(x => x.request.action === 'confirm').length")
-        assert browser.js("return document.querySelector('#confirm').textContent.trim()") == "Finish reduction"
+        assert browser.js("return document.querySelector('#confirm').textContent.trim()") == "Confirm RHC"
         browser.click("#confirm")
         browser.until("return document.querySelector('#work-title').textContent === 'Final spectra'", "Finish reduction did not open Final spectra")
         assert browser.js("return requests.filter(x => x.request.action === 'confirm').length") == count + 1

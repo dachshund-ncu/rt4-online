@@ -66,13 +66,18 @@ def exercise(browser, home, downloads, integrated):
         """, policy)
         browser.click("#auto-submit")
         browser.until("return !document.querySelector('#auto-dialog').open && "
-                      "document.querySelector('#batch-current').textContent !== 'Finished' && "
+                      "!document.querySelector('#cancel-batch').hidden && "
                       "!document.querySelector('#batch-panel').hidden", "batch did not start")
 
-    def finished(counts):
-        browser.until("return document.querySelector('#batch-current').textContent === 'Finished'", "batch stuck")
+    def finished(total, failed=0, skipped=0, cancelled=0):
+        browser.until("return document.querySelector('#cancel-batch').hidden", "batch stuck")
         result = browser.js("return document.querySelector('#batch-counts').textContent")
-        assert result.startswith(counts), result
+        counts = {field.rsplit(" ", 1)[0]: int(field.rsplit(" ", 1)[1]) for field in result.split(" · ")}
+        assert [counts[key] for key in ("Total", "Failed", "Skipped", "Cancelled")] == [
+            total, failed, skipped, cancelled], counts
+        assert counts["Successful"] + counts["With warnings"] + failed + cancelled == total
+        if failed:
+            assert browser.js("return document.querySelector('#batch-current').textContent") == "Review required"
         print("integrated" if integrated else "standalone", result, flush=True)
 
     def viewer():
@@ -116,13 +121,13 @@ def exercise(browser, home, downloads, integrated):
         switch_frame(browser, "ssddr")
     browser.js("location.reload()")
     browser.until("return !!document.querySelector('#batch-panel:not([hidden])')", "no progress after refresh")
-    finished("2 / 3 completed · 1 failed")
+    finished(3, failed=1)
     assert browser.js("return document.querySelector('.auto-failure').textContent.includes('calibration')")
     assert "ON/OFF · Manual" in browser.js(f"return document.querySelector('{rows[2]}').textContent")
     instrument(browser)
     choose(0)
     start(policy="endpoint")
-    finished("1 / 1 completed · 0 failed · 2 skipped")
+    finished(1, skipped=2)
     assert browser.js("return !!document.querySelector('#archive-rows .calibration-warning')")
     browser.click("#open-archive")
     browser.until("return !!window.rendered?.['combined-plot']", "missing combined preview")
@@ -165,7 +170,7 @@ def exercise(browser, home, downloads, integrated):
     (home / "hold").touch()
     start(all=True, policy="none")
     browser.click("#cancel-batch")
-    finished("0 / 2 completed · 0 failed · 3 skipped · 2 cancelled")
+    finished(2, skipped=3, cancelled=2)
     start(all=True, policy="none")
     choose(4)
     browser.click("#remove-archive")
@@ -173,7 +178,7 @@ def exercise(browser, home, downloads, integrated):
     choose(3)
     browser.click("#reset-reduction")
     browser.click("#confirm-reset")
-    finished("0 / 2 completed · 0 failed · 3 skipped · 2 cancelled")
+    finished(2, skipped=3, cancelled=2)
     (home / "hold").unlink()
     browser.click("#download-all")
     browser.until("return document.querySelector('#fits-collection-dialog').open", "missing partial warning")
@@ -184,7 +189,7 @@ def exercise(browser, home, downloads, integrated):
     archive.unlink()
     review.idle()
     start(all=True, policy="none")
-    finished("1 / 1 completed · 0 failed · 3 skipped")
+    finished(1, skipped=3)
     if integrated:
         browser.until("return document.querySelectorAll('#archive-rows input:enabled').length === 4", "products")
         for i in [1, 3]:
@@ -215,8 +220,8 @@ def exercise(browser, home, downloads, integrated):
         browser.screenshot(Path(folder) / f"{integrated}-confirmation.png")
     browser.click("#auto-submit")
     browser.until("return !document.querySelector('#auto-dialog').open && "
-                  "document.querySelector('#batch-current').textContent !== 'Finished'", "replacement did not start")
-    finished("1 / 1 completed · 0 failed · 3 skipped")
+                  "!document.querySelector('#cancel-batch').hidden", "replacement did not start")
+    finished(1, skipped=3)
     browser.click("#open-archive")
     browser.until("return !!window.rendered?.['combined-plot'] && !document.querySelector('#export-view').hidden",
                   "replacement missing")
