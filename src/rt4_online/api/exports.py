@@ -6,6 +6,7 @@ from io import BytesIO, StringIO
 from math import isfinite
 from pathlib import PurePath
 from sys import float_info
+from typing import NamedTuple
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from astropy.time import Time
@@ -32,6 +33,14 @@ LIGHT_FIELDS = {
     "velocity_integral": ("first", "last", "velocity_min", "velocity_max"),
     **{key: ("first", "last", "velocity_min", "velocity_max", "polarization") for key in PROFILE_FIELDS},
 }
+
+
+class AmplitudeSelection(NamedTuple):
+    velocities: tuple[float, ...]
+    endpoints: tuple[str, str] | None
+
+    def span(self, dataset):
+        return epoch_slice(dataset, *self.endpoints) if self.endpoints else (0, len(dataset.observation_ids))
 
 
 def filename_label(label):
@@ -241,7 +250,7 @@ def physical_table(dataset, start, stop, result, extension, separator, include_i
             operation = "arithmetic mean of inclusive native channel centers, with per-observation RMS"
             rule = "arithmetic_mean_inclusive_native_centers"
             propagation = result["rms_scope"]
-            suffix = f"averaged_velocity_{lower!r}_to_{upper!r}"
+            suffix = f"averaged_velocity_{lower!r}_to_{upper!r}{range_suffix(dataset, start, stop)}"
     else:
         labels.extend(("requested_velocity_km_s", "native_channel", "native_velocity_km_s"))
         velocity = result["requested_velocity"]
@@ -250,7 +259,7 @@ def physical_table(dataset, start, stop, result, extension, separator, include_i
         operation = "covered native bin, with midpoint ties going to the higher velocity"
         rule = "covered_native_bin_midpoint_ties_higher"
         propagation = "native_channel_noise"
-        suffix = f"lc_at_velocity_{velocity!r}"
+        suffix = f"lc_at_velocity_{velocity!r}{range_suffix(dataset, start, stop)}"
     if include_iso:
         labels.insert(0, "time_in_isoformat")
     convention = "radio_LSRK_SALSA_RT4"
@@ -380,6 +389,14 @@ def validate_selection(kind, selection, extension, separator, include_iso):
                 fields = LIGHT_FIELDS["single_velocity" if single else "velocity_average"]
             else:
                 fields = LIGHT_FIELDS["velocity_integral"]
+            endpoints = None
+            if len(fields) <= 2 and isinstance(entry, dict) and "observation_range" in entry:
+                entry = entry.copy()
+                span = entry.pop("observation_range")
+                if (not isinstance(span, dict) or set(span) != {"first", "last"} or
+                        not all(isinstance(value, str) for value in span.values())):
+                    raise ViewerError("invalid_export_selection", "Specify both observation IDs.", 400)
+                endpoints = (span["first"], span["last"])
             bounds = fields[2:4] if len(fields) >= 4 else fields
             if (not isinstance(entry, dict) or set(entry) != set(fields) or
                 any(type(entry[key]) is not str for key in fields if key not in bounds) or
@@ -391,7 +408,7 @@ def validate_selection(kind, selection, extension, separator, include_iso):
                 if entry["polarization"] not in POLARIZATIONS:
                     raise ViewerError("invalid_export_selection", "Choose I, V, LHC or RHC.", 400)
                 values += (operation,)
-            entries.append(values)
+            entries.append(AmplitudeSelection(values, endpoints) if len(fields) <= 2 else values)
             continue
         if (kind == "light" and type(entry) is int) or (kind in ("spectrum", "spectrum-preview") and type(entry) is str):
             entries.append(entry)
@@ -420,17 +437,16 @@ def export_estimate(dataset, kind, ids):
         rows = []
         compute = retained = 0
         for entry in ids:
-            count = len(dataset.observation_ids)
-            if len(entry) >= 4:
+            if isinstance(entry, AmplitudeSelection):
+                start, stop = entry.span(dataset)
+                count = stop - start
+                cost = velocity_average_estimate(dataset.max_channel_count, count) if len(entry.velocities) == 2 else count * 768
+            else:
                 start, stop = epoch_slice(dataset, *entry[:2])
                 count = stop - start
                 cost = integration_estimate(dataset.max_channel_count, count)
                 if len(entry) == 6:
                     retained += count * 192
-            elif len(entry) == 2:
-                cost = velocity_average_estimate(dataset.max_channel_count, count)
-            else:
-                cost = count * 768
             rows.append(count)
             compute = max(compute, cost)
         compute += retained
@@ -459,6 +475,13 @@ def export_estimate(dataset, kind, ids):
 def scientific_export(dataset, kind, selection, extension, separator=",", include_iso=False, *, model="auto"):
     """Format the selected observations or channels, independent of plot state."""
     ids = validate_selection(kind, selection, extension, separator, include_iso)
+
+    # A legacy full-series request and an explicit full range denote one table.
+    if kind == "physical-light":
+        full = (dataset.observation_ids[0], dataset.observation_ids[-1])
+        ids = list(dict.fromkeys(entry._replace(endpoints=None)
+                                 if isinstance(entry, AmplitudeSelection) and entry.endpoints == full else entry
+                                 for entry in ids))
 
     def files():
         if kind == "light":
@@ -489,9 +512,11 @@ def scientific_export(dataset, kind, selection, extension, separator=",", includ
                     if len(entry) == 4:
                         flux_windows.add(key)
         for i, entry in enumerate(ids):
-            if kind == "physical-light" and len(entry) < 4:
-                result = physical_light_curve(dataset, entry[0]) if len(entry) == 1 else velocity_average(dataset, *entry)
-                yield entry, physical_table(dataset, 0, len(dataset.observation_ids), result, extension, separator, include_iso)
+            if isinstance(entry, AmplitudeSelection):
+                start, stop = entry.span(dataset)
+                compute = physical_light_curve if len(entry.velocities) == 1 else velocity_average
+                result = compute(dataset, *entry.velocities, start, stop)
+                yield entry, physical_table(dataset, start, stop, result, extension, separator, include_iso)
                 continue
             if isinstance(entry, str):
                 yield entry, spectrum_table(dataset, entry, kind == "spectrum-preview", extension, separator)

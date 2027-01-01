@@ -107,7 +107,9 @@ or on the selected interval curve. See the [control guide and verification](docs
 
 Use **Export native table…** in Dynamic Spectrum to download all active epochs or the current **Analysis bounds** as CSV tables in a ZIP. In **Single Spectrum**, use **Compare** to type a reference velocity or click the plot. Each visible trace reports its own channel, actual velocity, amplitude and unit. [Instructions, screenshots and column definitions](docs/rt4-066-067/README.md)
 
-Choose **Add flux & profile curves…** in Dynamic Spectrum. Set the velocity window, inclusive epoch range and polarization, then choose any combination of integrated flux density (default), velocity centroid, FWHM and peak velocity. Each becomes a separate Light Curve trace. To reuse a physical interval, choose **Integrate velocity** and use **Add flux & profile curves…** in Diagnostics. Repeat for other windows. [Selection rules, numerical checks and examples](docs/rt4-050-051.md)
+When collecting or directly exporting a light curve, **Full time range** includes every observation even while zoomed. Choose **Current viewport** for visible time cells or **Custom range** for inclusive UTC MJD limits. Check the actual dates and observation count before confirming. In **Light Curve**, hover for precise dates and use Export to download one numbered curve or the whole collection. Each curve retains its own observations for downloads and periodicity. [Time selection, screenshots and verification](docs/rt4-126.md)
+
+Choose **Add flux & profile curves…** in Dynamic Spectrum. Set the velocity window, time range and polarization, then choose any combination of integrated flux density (default), velocity centroid, FWHM and peak velocity. Each becomes a separate Light Curve trace. To reuse a physical interval, choose **Integrate velocity** and use **Add flux & profile curves…** in Diagnostics. Repeat for other windows. [Selection rules, numerical checks and examples](docs/rt4-050-051.md)
 
 For I, LHC and RHC a finite, strictly positive native peak must reach five times the
 RMS. At zero RMS a positive peak qualifies, while a maximum of zero in a

@@ -27,7 +27,7 @@ from .analysis import (average_estimate, averaged_spectrum, diagnostic_data, dia
                        velocity_average_estimate)
 from .profile_intervals import intervals, request_options
 from .binary import ARRAY_MEDIA_TYPE, array_packet
-from .exports import EXPORT_KINDS, export_estimate, scientific_export, validate_selection
+from .exports import AmplitudeSelection, EXPORT_KINDS, export_estimate, scientific_export, validate_selection
 from .native_export import native_zip, selection as native_selection
 from .periodicity import defaults, fold_data, search_data, search_grid, trace_snapshot
 from .services import (POLARIZATIONS, axis_conventions, circular_samples, light_curve_data, matrix_data, native_map_data, observation, physical_series,
@@ -316,6 +316,12 @@ def dynamic_spectrum(dataset_id, revision):
                           lambda: matrix_data(data, pol))
 
 
+def curve_slice(data):
+    if "first" in request.args or "last" in request.args:
+        return epoch_slice(data, request.args.get("first"), request.args.get("last"))
+    return 0, len(data.observation_ids)
+
+
 @bp.get("/light-curve")
 def light_curve(dataset_id, revision):
     data = owned_dataset(dataset_id, revision)
@@ -324,13 +330,15 @@ def light_curve(dataset_id, revision):
         raise ViewerError("invalid_velocity", "Enter a finite velocity in km/s.", 400)
     epochs = len(data.observation_ids)
     if request.args.get("layout") == "native":
+        start, stop = curve_slice(data)
+
         def produce():
-            result = physical_light_curve(data, velocity)
+            result = physical_light_curve(data, velocity, start, stop)
             if request.args.get("transport") == "circular":
-                return circular_samples(result, data._spectra)
+                return circular_samples(result, data._spectra[start:stop])
             return result
 
-        return array_response(dataset_id, revision, "physical-light", BASE + epochs * 768, produce)
+        return array_response(dataset_id, revision, "physical-light", BASE + (stop - start) * 768, produce)
     # SALSA constructs typed columns and a table. Packing strided columns may copy them.
     axes = BASE + data.max_channel_count * 64
     return array_response(dataset_id, revision, "light", axes + epochs * 768,
@@ -368,9 +376,10 @@ def average_velocity(dataset_id, revision):
     data = owned_dataset(dataset_id, revision)
     lower = request.args.get("velocity_min", type=float)
     upper = request.args.get("velocity_max", type=float)
-    estimate = BASE + velocity_average_estimate(data.max_channel_count, len(data.observation_ids))
+    start, stop = curve_slice(data)
+    estimate = BASE + velocity_average_estimate(data.max_channel_count, stop - start)
     return aggregate_response(dataset_id, revision, "velocity-average", estimate,
-                              lambda: velocity_average(data, lower, upper))
+                              lambda: velocity_average(data, lower, upper, start, stop))
 
 
 def mutation_revision(dataset_id, revision):
@@ -533,7 +542,8 @@ def export_data(dataset_id, revision, kind):
             response = send_file(body, mimetype=mime, as_attachment=True, download_name=name, conditional=False)
             response.content_length = stream.getbuffer().nbytes
             response.headers["RT4-Dataset-Velocity-Axes"] = ",".join(axis_conventions(dataset._spectra))
-            noise_sizes = {len(entry) for entry in ids} if kind == "physical-light" else None
+            noise_sizes = {len(entry.velocities) if isinstance(entry, AmplitudeSelection) else len(entry)
+                           for entry in ids} if kind == "physical-light" else None
             if kind != "tsys" and (noise_sizes is None or noise_sizes):
                 common = kind in ("light", "spectrum-preview") or (
                     kind == "spectrum" and any(isinstance(entry, str) for entry in ids))

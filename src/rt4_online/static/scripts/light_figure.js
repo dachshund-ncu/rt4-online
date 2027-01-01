@@ -15,7 +15,7 @@ function lightCaption(ctx, chart, width, controls = 0, maxRows = Infinity) {
     const items = [{text: [custom && title, axis].filter(Boolean).join(" · "), bold: true}];
     if (!traces.length) items.push({text: "No visible curves"});
     else if (!controls || chart.showLegend) {
-        for (const trace of traces) items.push({trace, text: numberedCurve(trace.id, trace.name.replace(/^Integral · /, ""))});
+        for (const trace of traces) items.push({trace, text: numberedCurve(trace.id, trace.name)});
     }
     const size = controls ? 13 : 15;
     const step = size + 7, start = controls ? 15 : 13;
@@ -103,7 +103,7 @@ function syncLightKey(chart, cells) {
             node.append(button);
         }
         button.dataset.source = trace.id;
-        button.title = `Use ${numberedCurve(trace.id, trace.name)} for periodicity`;
+        button.title = `Use ${numberedCurve(trace.id, trace.detail ?? trace.name)} for periodicity`;
         button.setAttribute("aria-label", button.title);
         button.setAttribute("aria-pressed", trace.id === chart.selectedTrace);
         Object.assign(button.style, {left: x - 3 + "px", top: y - 10 + "px", width: width + 6 + "px"});

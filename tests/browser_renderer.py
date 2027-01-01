@@ -185,7 +185,7 @@ def verify(browser, url, screenshots, expected_ratio=None, require_webgl=True):
         """)
         browser.pointer([{"type": "pointerMove", "x": x, "y": y},
                          {"type": "pointerDown", "button": 2}, {"type": "pointerUp", "button": 2}])
-        browser.click(f"#dynamic-menu [data-add={kind}]")
+        browser.add_sample(kind)
         browser.until("return document.querySelector('#workspace-action').textContent.startsWith('Curve added')",
                       "Context menu did not add the binary curve")
         assert browser.js("return document.querySelector('#dynamic-spectrum-chart').scientificPlot.selection") == selected

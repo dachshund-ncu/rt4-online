@@ -287,10 +287,10 @@ def covered_channel(axis, velocity):
     return right if velocity >= midpoint else left
 
 
-def physical_light_curve(dataset, velocity):
+def physical_light_curve(dataset, velocity, start=0, stop=None):
     if not isfinite(velocity):
         raise ViewerError("invalid_velocity", "Enter a finite velocity in km/s.", 400)
-    spectra, warnings = physical_series(dataset)
+    spectra, warnings = physical_series(dataset, start, stop)
     count = len(spectra)
     channel = np.full(count, np.nan)
     sampled = np.full(count, np.nan)
@@ -308,7 +308,7 @@ def physical_light_curve(dataset, velocity):
     return {
         "axes": {"velocity": velocity_metadata(spectra, native=True), "time": TIME},
         "amplitude_unit": unit_contract(series_units(spectra)),
-        "observation_ids": list(dataset.observation_ids),
+        "observation_ids": list(dataset.observation_ids[start:stop]),
         "mjd": np.asarray([s.mjd for s in spectra], dtype=np.float64),
         "warnings": warnings,
         "requested_velocity": velocity,

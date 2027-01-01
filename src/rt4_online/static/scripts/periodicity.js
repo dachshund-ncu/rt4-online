@@ -77,7 +77,7 @@ function bindPeriodicity(signal, selectedTrace) {
         dialog.close();
     }
 
-    async function open({uid, data, polarization, name, operation}, dataset) {
+    async function open({uid, data, polarization, name, detail, operation}, dataset) {
         close();
         searchForm.reset();
         foldForm.reset();
@@ -85,24 +85,24 @@ function bindPeriodicity(signal, selectedTrace) {
         compute.disabled = exportButton.disabled = true;
         results.hidden = true;
         get("trace").textContent = name;
+        get("trace").title = detail;
         status.textContent = "Reading collected trace…";
         foldStatus.textContent = "";
         const controller = new AbortController();
         const requestSignal = controller.signal;
         const integral = operation === "velocity_integral";
         const diagnostic = Object.hasOwn(scienceArrays.profileLabels, operation);
-        const ranged = integral || diagnostic;
         for (const field of [searchInput.weighted, searchInput.calibration]) {
             field.disabled = diagnostic;
             if (diagnostic) field.checked = false;
         }
         if (diagnostic) get("trace").textContent += " · Unweighted (uncertainty unavailable)";
-        const range = data.epoch_range;
+        const start = dataset.observations.findIndex(row => row.id === data.observation_ids[0]);
         const source = {
-            label: name, polarization, source_type: operation,
+            label: detail, polarization, source_type: operation,
             ...(integral ? {integration_model: data.integration_model} : {}),
             unit: diagnostic ? "km/s" : integral ? data.integrated_unit : data.amplitude_unit.unit,
-            ...(ranged ? {observation_range: {first: range.first.id, last: range.last.id}} : {}),
+            observation_range: {first: data.observation_ids[0], last: data.observation_ids.at(-1)},
             velocity_selection: operation === "single_velocity" ? {velocity: data.requested_velocity} :
                 {velocity_min: data.velocity_bounds[0], velocity_max: data.velocity_bounds[1]},
             observation_ids: data.observation_ids.slice(), mjd: Array.from(data.mjd),
@@ -113,9 +113,9 @@ function bindPeriodicity(signal, selectedTrace) {
             ["native_velocity", "native_channel", "velocity_start", "velocity_end", "channel_count"]
                 .map(key => [key, data[key]?.slice()]));
         const state = active = {
-            uid, controller, source, sampled,
-            observations: ranged ? dataset.observations.slice(range.first_epoch - 1, range.last_epoch)
-                : dataset.observations,
+            uid, controller, source, sampled, name,
+            subset: data.observation_ids.length !== dataset.observations.length,
+            observations: dataset.observations.slice(start, start + data.observation_ids.length),
             expected: {datasetId: dataset.dataset_id, revision: dataset.revision, observationIds: source.observation_ids,
                 source, integrationMethod: data.integration_method},
         };
@@ -341,7 +341,7 @@ function bindPeriodicity(signal, selectedTrace) {
                 `Normalized stored error ${format(fold.normalized_stored_uncertainty[i])}`].join("\n");
         }
         state.charts.fold.setData([{
-            name: search.provenance.curve_label, color: "#bf497a", points: true, connected: false,
+            name: state.name, detail: source.label, color: "#bf497a", points: true, connected: false,
             // A phase just below one can round to two after the addition.
             x: repeat ? x.concat(x.map(phase => Math.min(1 + phase, 2 - Number.EPSILON))) : x,
             y: repeat ? y.concat(y) : y,

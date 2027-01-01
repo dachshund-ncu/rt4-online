@@ -53,14 +53,12 @@ def trace_snapshot(dataset, body):
     profile = operation in PROFILE_FIELDS
     ranged = integral or profile
     start, stop = 0, len(dataset.observation_ids)
-    if ranged:
+    if ranged or "observation_range" in body:
         interval = body.get("observation_range")
         if (not isinstance(interval, dict) or set(interval) != {"first", "last"} or
                 not all(isinstance(value, str) for value in interval.values())):
-            raise ViewerError("invalid_periodicity", "Specify the profile or integrated trace's observation range.", 400)
+            raise ViewerError("invalid_periodicity", "Specify the trace observation range.", 400)
         start, stop = epoch_slice(dataset, interval["first"], interval["last"])
-    elif "observation_range" in body:
-        raise ViewerError("invalid_periodicity", "Only profiles and integrated traces support observation subsets.", 400)
     ids = dataset.observation_ids[start:stop]
     if body.get("observation_ids") != list(ids):
         raise ViewerError("invalid_periodicity", "The trace observations differ from this dataset revision.", 400)
@@ -122,13 +120,14 @@ def trace_snapshot(dataset, body):
     return TraceSnapshot(source, ids, {
         "curve_label": label, "polarization": pol, "amplitude_unit": unit,
         "unit_warnings": warnings,
+        "observation_range": {"first": ids[0], "last": ids[-1]}, "first_epoch": start + 1, "last_epoch": stop,
+        "source_first_mjd": float(times[0]), "source_last_mjd": float(times[-1]),
+        "source_observations": len(ids), "source_available": int(np.isfinite(values).sum()),
         "source_type": operation, "velocity_selection": selection,
-        **({**PHYSICAL_INTEGRATION, **policy, "observation_range": interval, "first_epoch": start + 1,
-            "last_epoch": stop, "spectral_amplitude_unit": amplitude, "integrated_unit": unit} if integral else {}),
+        **({**PHYSICAL_INTEGRATION, **policy, "spectral_amplitude_unit": amplitude, "integrated_unit": unit} if integral else {}),
         "velocity_unit": "km/s", "velocity_convention": "radio LSRK", "time_scale": "UTC MJD",
         "uncertainty_model": source.uncertainty_model,
-        **({"observation_range": interval, "first_epoch": start + 1, "last_epoch": stop,
-            "velocity_bounds_convention": PHYSICAL_INTEGRATION["velocity_bounds_convention"],
+        **({"velocity_bounds_convention": PHYSICAL_INTEGRATION["velocity_bounds_convention"],
             "spectral_amplitude_unit": amplitude, "profile_method": profile_method(pol),
             **dataset.noise_provenance()}
            if profile else dataset.noise_provenance(salsa=single)),

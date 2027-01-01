@@ -1,17 +1,22 @@
 "use strict";
 
-function bindDownloads(selectionFor, signal) {
+function bindDownloads(selectionFor, time, signal) {
     const dialog = document.getElementById("export-dialog");
     const form = document.getElementById("export-form");
     const error = document.getElementById("export-error");
     const submit = form.querySelector("[type=submit]");
     const {format, separator, include_iso: iso} = form.elements;
+    const member = form.elements.member;
     let selection;
     let request;
 
     document.querySelectorAll("[data-export]").forEach(button => button.addEventListener("click", () => {
         selection = selectionFor(button.dataset.export);
         if (!selection) return;
+        time.reset(Boolean(selection.resolve));
+        member.parentElement.hidden = !selection.labels || selection.labels.length < 2;
+        member.replaceChildren(new Option("All collected curves", ""),
+            ...(selection.labels ?? []).map((label, index) => new Option(label, index)));
         document.getElementById("export-iso").hidden = !selection.timeSeries;
         error.textContent = "";
         dialog.showModal();
@@ -23,6 +28,14 @@ function bindDownloads(selectionFor, signal) {
     form.addEventListener("submit", async event => {
         event.preventDefault();
         if (submit.disabled) return;
+        let values = selection.values;
+        if (selection.resolve) {
+            const span = time.read();
+            if (!span) return;
+            values = selection.resolve(span);
+        }
+        if (member.value) values = [values[Number(member.value)]];
+        time.field.disabled = true;
         error.textContent = "";
         submit.disabled = true;
         const controller = new AbortController();
@@ -34,7 +47,7 @@ function bindDownloads(selectionFor, signal) {
                 body: JSON.stringify({
                     integration_model: selection.integrationModel,
                     format: format.value, separator: separator.value,
-                    include_iso: selection.timeSeries && iso.checked, selection: selection.values,
+                    include_iso: selection.timeSeries && iso.checked, selection: values,
                 }),
                 signal: AbortSignal.any([signal, controller.signal]),
             });
@@ -55,6 +68,7 @@ function bindDownloads(selectionFor, signal) {
         } catch (failure) {
             if (!signal.aborted && !controller.signal.aborted) error.textContent = failure.message;
         } finally {
+            time.field.disabled = time.field.hidden;
             submit.disabled = false;
             request = null;
         }

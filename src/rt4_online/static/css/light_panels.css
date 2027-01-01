@@ -1,4 +1,8 @@
 #light-layout-bar {border-top: 1px solid var(--outline)}
+.curve-time {margin-block: .75rem; min-width: 0}
+.curve-time output {display: block; margin-top: .5rem; overflow-wrap: anywhere}
+.curve-time input {width: 12rem; max-width: 100%}
+#export-form select[name=member] {max-width: min(36rem, 75vw); margin-bottom: .75rem}
 #light-source {margin-inline-start:auto; overflow-wrap:anywhere}
 #light-panels:not([hidden]) {
     display:grid;
