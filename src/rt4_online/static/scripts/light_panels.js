@@ -163,7 +163,7 @@ function bindLightPanels(workspace, signal, calendar, makeTrace, error) {
                     if (workspace.hidden.has(t.id)) continue;
                     const i = lightNearest(t, cursor, tolerance);
                     if (i < 0) {
-                        details.push(`MJD ${cursor.toFixed(7)} · No nearby measurement · ${t.name}`);
+                        details.push(`MJD ${cursor.toFixed(7)} · No nearby measurement · ${numberedCurve(t.id, t.detail ?? t.name)}`);
                         continue;
                     }
                     // Keep all observations at the nearest MJD in the stacked readout.
@@ -172,7 +172,7 @@ function bindLightPanels(workspace, signal, calendar, makeTrace, error) {
                         const e = t.error?.[j];
                         const sigma = t.interval ? " · " + t.interval.tip(j) :
                             Number.isFinite(e) && e >= 0 ? ` ± ${e.toPrecision(5)}` : "";
-                        details.push(`MJD ${t.x[j]} · ${t.y[j].toPrecision(8)} ${t.group.unit}${sigma} · ${t.name}`);
+                        details.push(`MJD ${t.x[j]} · ${t.y[j].toPrecision(8)} ${t.group.unit}${sigma} · ${numberedCurve(t.id, t.detail ?? t.name)}`);
                     }
                 }
             }

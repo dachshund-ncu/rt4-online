@@ -85,11 +85,11 @@ def velocity_average_estimate(width, count):
     return width * 96 + count * 896
 
 
-def velocity_average(dataset, lower, upper):
+def velocity_average(dataset, lower, upper, offset=0, stop=None):
     if lower is None or upper is None or not isfinite(lower) or not isfinite(upper) or lower > upper:
         raise ViewerError("invalid_velocity_interval", "Enter finite From and To velocities with From at or below To.", 400)
     requested = VelocityInterval(lower, upper)
-    spectra, warnings = physical_series(dataset)
+    spectra, warnings = physical_series(dataset, offset, stop)
     count = len(spectra)
     amplitude = {pol: np.full(count, np.nan) for pol in POLARIZATIONS}
     rms = {pol: np.full(count, np.nan) for pol in POLARIZATIONS}
@@ -98,7 +98,7 @@ def velocity_average(dataset, lower, upper):
     channels = np.zeros(count, dtype=np.float64)
     coverage = ["unavailable"] * count
     for index, spectrum in enumerate(spectra):
-        identity = ObservationIdentity(dataset.observation_ids[index], index, spectrum.fits_original_fname)
+        identity = ObservationIdentity(dataset.observation_ids[offset + index], offset + index, spectrum.fits_original_fname)
         record = spectrum.to_record(identity=identity)
         row, = average_over_velocity(SpectralDataset((record,)), requested).rows
         selected = row.selected
@@ -113,7 +113,7 @@ def velocity_average(dataset, lower, upper):
         "operation": "average over velocity",
         "axes": {"time": TIME, "velocity": velocity_metadata(spectra, native=True)},
         "amplitude_unit": unit_contract(series_units(spectra)),
-        "observation_ids": list(dataset.observation_ids),
+        "observation_ids": list(dataset.observation_ids[offset:stop]),
         "mjd": np.asarray([s.mjd for s in spectra], dtype=np.float64),
         "warnings": warnings,
         "velocity_bounds": [lower, upper],

@@ -95,8 +95,11 @@ def exercise(tmp, paths):
                 browser.click("#open-velocity-integral")
                 browser.js("""
                     const fields = document.getElementById("velocity-average-form").elements;
-                    fields.first.value = arguments[0];
-                    fields.last.value = arguments[1];
+                    const x=document.getElementById("dynamic-spectrum-chart").scientificPlot.x;
+                    fields.timeMode.value="custom";
+                    fields.startMjd.value=x[arguments[0]-1];
+                    fields.endMjd.value=x[arguments[1]-1];
+                    fields.timeMode.dispatchEvent(new Event("change",{bubbles:true}));
                 """, start, stop)
                 browser.click("#velocity-average-form [type=submit]")
                 browser.until("return !document.getElementById('velocity-average-dialog').open",

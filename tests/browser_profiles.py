@@ -79,7 +79,7 @@ def verify_profiles(browser, downloads, captures, count, profile_window=None):
     click("#collect-diagnostics")
     assert js("""
         const f=document.getElementById('velocity-average-form').elements;
-        return f.polarization.value==='V' && +f.first.value===1 && +f.last.value===arguments[0] &&
+        return f.polarization.value==='V' && f.timeMode.value==="full" && f.lower.form.querySelector("output").textContent.endsWith(arguments[0]+" obs.") &&
             new FormData(f.lower.form).getAll("quantity").join()==="velocity_integral";
     """, count)
     js("""
@@ -108,7 +108,10 @@ def verify_profiles(browser, downloads, captures, count, profile_window=None):
         js("""
             const f=document.getElementById('velocity-average-form');
             f.elements.lower.value=arguments[0]; f.elements.upper.value=arguments[1];
-            f.elements.first.value=2; f.elements.last.value=Number(f.elements.last.max)-1;
+            const x=document.getElementById("dynamic-spectrum-chart").scientificPlot.x;
+            f.elements.timeMode.value="custom";
+            f.elements.startMjd.value=x[1]; f.elements.endMjd.value=x.at(-2);
+            f.elements.timeMode.dispatchEvent(new Event("change",{bubbles:true}));
             for (const q of f.elements.quantity) q.checked=false;
             f.requestSubmit();
         """, lo, hi)

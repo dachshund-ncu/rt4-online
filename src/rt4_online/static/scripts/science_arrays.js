@@ -150,6 +150,8 @@ const scienceArrays = (() => {
             p.amplitude_unit !== source.unit || !object(p.velocity_selection) ||
             Object.keys(p.velocity_selection).length !== Object.keys(source.velocity_selection).length ||
             Object.entries(source.velocity_selection).some(([key, value]) => p.velocity_selection[key] !== value)) throw invalid();
+        if (source.observation_range && (p.observation_range?.first !== source.observation_range.first ||
+            p.observation_range?.last !== source.observation_range.last)) throw invalid();
         if (source.source_type === "velocity_integral" &&
             (p.integration_model !== source.integration_model || p.integrated_unit !== source.unit || p.integration_method !== integrationMethod ||
              p.observation_range?.first !== source.observation_range.first ||

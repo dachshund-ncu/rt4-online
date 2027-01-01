@@ -136,7 +136,7 @@ def verify_year_display(browser, url):
     assert browser.js("return document.getElementById('observation-readout').textContent") == expected
 
     browser.heatmap_click(3, 1245, button=2)
-    browser.click("#dynamic-menu [data-add=light]")
+    browser.add_sample("light")
     browser.click("#tab-light")
     browser.until("""
         const p = document.getElementById('light-workspace-chart').scientificPlot;
@@ -258,7 +258,7 @@ def verify_workspace_layout(browser, downloads):
         browser.choose_observation(ordinal)
         for key, title in (("spectrum", "Single Spectrum"), ("light", "Light Curve")):
             browser.heatmap_click(0, channel, button=2)
-            browser.click(f"#dynamic-menu [data-add={key}]")
+            browser.add_sample(key)
             browser.until(f"return document.getElementById('workspace-action').textContent === 'Curve added to {title} View.'",
                           f"Could not collect the {key} trace")
 
@@ -692,8 +692,8 @@ def verify_native(browser, downloads, paths):
     browser.click("#open-velocity-integral")
     assert browser.js("""
         const f = document.getElementById('velocity-average-form').elements;
-        return [+f.lower.value, +f.upper.value, +f.first.value, +f.last.value, f.polarization.value];
-    """) == [lower, upper, 1, 5, "I"]
+        return [+f.lower.value, +f.upper.value, f.timeMode.value, f.lower.form.querySelector("output").textContent.endsWith("5 obs."), f.polarization.value];
+    """) == [lower, upper, "full", True, "I"]
     browser.click("#velocity-average-form [type=submit]")
     browser.until("return !document.getElementById('velocity-average-dialog').open", "Integral not collected")
     browser.click("#tab-light")

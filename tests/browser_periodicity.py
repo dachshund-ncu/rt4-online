@@ -286,7 +286,7 @@ def verify_normalization(browser, downloads, kind, original, search_tables, scre
                     "velocity_selection", "weighted", "calibration", "calibration_fraction",
                     "minimum_period_days", "maximum_period_days", "samples_per_peak"):
             assert meta[key] == scan[0][key] == sampling[0][key]
-        assert meta["curve_label"] == browser.js("return document.getElementById('periodicity-trace').textContent")
+        assert meta["curve_label"] == browser.js("return document.getElementById('periodicity-trace').title")
         values = browser.js("""
             const f = document.getElementById('periodicity-fold-controls').elements;
             return [Number(f.period_days.value), Number(f.phase_anchor_mjd.value), Number(f.phase_offset.value)];
@@ -413,11 +413,11 @@ def verify_constant_cycle(browser, downloads, paths):
     upload(browser, [*paths[:-1], repeated])
     browser.zoom_channel(1245)
     browser.heatmap_click(0, 1245, button=2)
-    browser.click("#dynamic-menu [data-add=light]")
+    browser.add_sample("light")
     browser.until("return document.querySelector('#light-workspace-tools [data-count]').textContent === '1 curve'",
                   "Missing constant-cycle fixture")
     browser.heatmap_click(1, 1246, button=2)
-    browser.click("#dynamic-menu [data-add=light]")
+    browser.add_sample("light")
     browser.until("return document.querySelector('#light-workspace-tools [data-count]').textContent === '2 curves'",
                   "Missing neighboring trace")
     browser.click("#tab-light")
@@ -468,7 +468,7 @@ def verify(browser, downloads, paths, screenshots, mixed_rest=False):
     browser.zoom_channel(1245)
     browser.heatmap_click(0, 1245, exact=True)
     browser.heatmap_click(0, 1245, button=2)
-    browser.click("#dynamic-menu [data-add=light]")
+    browser.add_sample("light")
     browser.until("return document.querySelector('#light-workspace-tools [data-count]').textContent === '1 curve'",
                   "The single-channel trace never arrived")
     browser.click("#open-velocity-average")
@@ -888,7 +888,7 @@ def verify_integrals(browser, downloads, paths, *, genuine, panels=None):
     """)
     browser.click("#reset-zoom")
     browser.heatmap_click(0, 1024, button=2)
-    browser.click("#dynamic-menu [data-add=light]")
+    browser.add_sample("light")
     browser.until("return document.querySelector('#light-workspace-tools [data-count]').textContent === '1 curve'",
                   "Single velocity missing")
     windows = [(-4.25, -3.9), (-2.7, -2.25), (-8., 3.)]
@@ -898,9 +898,11 @@ def verify_integrals(browser, downloads, paths, *, genuine, panels=None):
         assert browser.js("""
             const f = document.getElementById('velocity-average-form').elements;
             if (arguments[2]) {
-                if (+f.first.value !== 1 || +f.last.value !== arguments[3]) return false;
-                f.first.value = 2;
-                f.last.value = arguments[3] - 1;
+                const x=document.getElementById("dynamic-spectrum-chart").scientificPlot.x;
+                if (f.timeMode.value !== "full" || x.length !== arguments[3]) return false;
+                f.timeMode.value="custom";
+                f.startMjd.value=x[1]; f.endMjd.value=x.at(-2);
+                f.timeMode.dispatchEvent(new Event("change",{bubbles:true}));
                 f.polarization.value = arguments[4];
             }
             f.lower.value = arguments[0];
@@ -987,7 +989,7 @@ def verify_integrals(browser, downloads, paths, *, genuine, panels=None):
     wait_fold(browser)
     (meta, trials), (window_meta, window), (fold_meta, folded) = download(browser, downloads)
     assert meta["curve_label"] == window_meta["curve_label"] == fold_meta["curve_label"] == snapshot["label"]
-    assert meta["curve_label"] == browser.js("return document.getElementById('periodicity-trace').textContent")
+    assert meta["curve_label"] == browser.js("return document.getElementById('periodicity-trace').title")
     assert len(trials) == len(window) and meta["integrated_unit"] == unit and meta["source_type"] == "velocity_integral"
     assert meta["observation_range"] == snapshot["observation_range"]
     for row, orig in zip(folded, tables[0], strict=True):

@@ -138,7 +138,7 @@ def verify(browser, url, screenshots, downloads, ratio=None):
     assert browser.js("return document.querySelector('#diagnostic-integrated-chart').scientificPlot.traces[0].connected")
     if screenshots:
         browser.screenshot(screenshots / "integrated-light-curve.png")
-    file = download(browser, downloads, "integrated", "txt", include_iso=True)
+    file = download(browser, downloads, "integrated", "txt", include_iso=True, epochs=(2, 3))
     assert file.name == "cepa_integrated_from_1238_to_1253_epochs_2_to_3.txt"
     assert "# SALSA inclusive channel bounds: 1238 to 1253\n" in file.read_text()
     # Recompute after changing only the map camera, including both endpoint channels.
@@ -150,7 +150,7 @@ def verify(browser, url, screenshots, downloads, ratio=None):
         return document.querySelector('#tab-diagnostics').getAttribute("aria-selected") === "true" &&
             document.getElementById("integration-range").textContent.includes("Sampled channels 1238–1253");
     """, "Zoomed map did not produce the original sampled range")
-    assert download(browser, downloads, "integrated", "txt", include_iso=True).read_bytes() == file.read_bytes()
+    assert download(browser, downloads, "integrated", "txt", include_iso=True, epochs=(2, 3)).read_bytes() == file.read_bytes()
     print("Firefox passed explicit integration bounds, integrated samples, uncertainty and connected points.")
     if ratio is not None:
         assert browser.js("return devicePixelRatio") == ratio

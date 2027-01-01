@@ -265,7 +265,7 @@ class LinePlot {
         if (!match) return null;
         const {trace, index} = match;
         return [
-            trace.name,
+            trace.detail ? numberedCurve(trace.id, trace.detail) : trace.name,
             trace.xLabel ? `${trace.xLabel}: ${trace.x[index]}` :
                 trace.mjd ? `Time: ${trace.mjd[index]} MJD UTC` : `Velocity: ${trace.x[index]} km/s`,
             ...(trace.interval ? [trace.interval.tip(index)] : []),

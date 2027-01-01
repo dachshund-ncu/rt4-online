@@ -54,7 +54,7 @@ def prepare(browser, url):
     browser.zoom_channel(1245)
     for kind in ("spectrum", "light"):
         context(browser)
-        browser.click(f"#dynamic-menu [data-add={kind}]")
+        browser.add_sample(kind)
         browser.until(f"return document.querySelector('#{kind}-workspace-tools [data-count]').textContent === '1 curve'",
                       "Missing trace")
     browser.click("#tab-diagnostics")

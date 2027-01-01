@@ -131,6 +131,12 @@ class Browser:
     def click(self, selector):
         self.command("WebDriver:ElementClick", id=self.element(selector))
 
+    def add_sample(self, key):
+        self.click(f"#dynamic-menu [data-add={key}]")
+        if key == "light":
+            assert self.js("return document.querySelector('#sample-form').elements.timeMode.value === 'full'")
+            self.click("#sample-form [type=submit]")
+
     def option(self, group, selector):
         self.click(f'[popovertarget="{group}"]')
         self.until(f"return !!document.querySelector('#{group}:popover-open {selector}')?.getClientRects().length",
@@ -335,7 +341,7 @@ def smoke(browser, url, screenshots, bad_file):
     browser.click('#dynamic-menu [data-add="spectrum"]')
     browser.until("return document.querySelector('#workspace-action').textContent.includes('Curve added')", "Spectrum add did not finish")
     browser.heatmap_click(column=2, channel=1246, button=2)
-    browser.click('#dynamic-menu [data-add="light"]')
+    browser.add_sample("light")
     browser.until("return document.querySelector('#workspace-action').textContent.includes('Light Curve View.')", "Light curve add did not finish")
     assert_selected_sample(browser, "I", 1)
     browser.click("#tab-spectrum")
@@ -348,7 +354,7 @@ def smoke(browser, url, screenshots, bad_file):
     browser.click("#tab-light")
     browser.until("""
         const p = document.querySelector('#light-workspace-chart').scientificPlot;
-        return p.traces.length === 1 && p.traces[0].name.startsWith("Channel 1246 ·") && p.traces[0].points && p.frame.canvas.width > 1;
+        return p.traces.length === 1 && p.traces[0].name.startsWith("Flux density · Channel 1246 ·") && p.traces[0].points && p.frame.canvas.width > 1;
     """, "Added channel did not render independently")
     screenshot("parity-light-curve")
     browser.click("#tab-dynamic")
@@ -599,7 +605,7 @@ def assert_color_range(browser, logarithmic=False):
     """.replace("arguments[0]", json.dumps(logarithmic)), "The rendered color range did not match the visible cells")
 
 
-def download(browser, folder, kind, extension, *, separator=",", include_iso=False):
+def download(browser, folder, kind, extension, *, separator=",", include_iso=False, epochs=None):
     before = set(folder.iterdir())
     browser.click(f'[data-export="{kind}"]')
     browser.js("""
@@ -610,6 +616,15 @@ def download(browser, folder, kind, extension, *, separator=",", include_iso=Fal
         fields.separator.value = separator;
         fields.include_iso.checked = includeIso;
     """, extension, separator, include_iso)
+    if epochs:
+        browser.js("""
+            const f = document.getElementById('export-form').elements;
+            const x = document.getElementById('dynamic-spectrum-chart').scientificPlot.x;
+            f.timeMode.value = 'custom';
+            f.startMjd.value = x[arguments[0]-1];
+            f.endMjd.value = x[arguments[1]-1];
+            f.timeMode.dispatchEvent(new Event('change', {bubbles:true}));
+        """, *epochs)
     browser.click("#export-form [type=submit]")
     return wait_for(lambda: next((path for path in set(folder.iterdir()) - before
                                   if path.suffix != ".part" and path.stat().st_size), None),
@@ -866,7 +881,7 @@ def smoke_phase_1d(browser, downloads, screenshots):
         browser.heatmap_click(column, channel)
         for kind in ("spectrum", "light"):
             browser.heatmap_click(column, channel, button=2)
-            browser.click(f'#dynamic-menu [data-add="{kind}"]')
+            browser.add_sample(kind)
             name = "Single Spectrum View" if kind == "spectrum" else "Light Curve View"
             browser.until(f"return document.querySelector('#workspace-action').textContent.includes('Curve added to {name}.')",
                           f"{name} did not receive the selected curve")

@@ -37,7 +37,7 @@ def verify(browser, url, downloads, *, compatible, screenshots=None, analyze=Fal
             browser.key("Up")
         for key in (["spectrum", "light"] if ordinal < 4 else ["spectrum"]):
             browser.heatmap_click(0, channel, button=2)
-            browser.click(f"#dynamic-menu [data-add={key}]")
+            browser.add_sample(key)
             wait_count(key, ordinal)
 
     browser.js("""
@@ -61,7 +61,7 @@ def verify(browser, url, downloads, *, compatible, screenshots=None, analyze=Fal
         for ordinal in range(1, 8):
             for key in ("spectrum", "light"):
                 browser.heatmap_click(0, channel, button=2)
-                browser.click(f"#dynamic-menu [data-add={key}]")
+                browser.add_sample(key)
                 wait_count(key, ordinal)
         for key in ("spectrum", "light"):
             verify_batch(browser, key, active, screenshots, analyze=analyze and key == "light" and active == 5)
@@ -74,7 +74,7 @@ def verify(browser, url, downloads, *, compatible, screenshots=None, analyze=Fal
         browser.key("Up")
         for key in ("spectrum", "light"):
             browser.heatmap_click(0, channel, button=2)
-            browser.click(f"#dynamic-menu [data-add={key}]")
+            browser.add_sample(key)
             wait_count(key, ordinal)
     for key in ("spectrum", "light"):
         browser.click(f"#tab-{key}")

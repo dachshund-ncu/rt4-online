@@ -1,5 +1,21 @@
 {% extends "base.html" %}
 {% from "_loader.html" import icon, loader %}
+{% macro curve_time() %}
+<fieldset class="curve-time" hidden disabled>
+    <div class="flex flex-wrap items-center gap-2">
+        <label>Time range
+            <select name="timeMode" class="control">
+                <option value="viewport">Current viewport</option>
+                <option value="full" selected>Full time range</option>
+                <option value="custom">Custom range</option>
+            </select>
+        </label>
+        <label hidden>Start MJD UTC <input class="control" type="number" step="any" name="startMjd" disabled></label>
+        <label hidden>End MJD UTC <input class="control" type="number" step="any" name="endMjd" disabled></label>
+    </div>
+    <output aria-live="polite"></output>
+</fieldset>
+{% endmacro %}
 {% block content %}
 <main id="viewer" data-dataset-url="{{ dataset_url or '' }}">
     {% if dataset_url %}
@@ -286,6 +302,16 @@
         <button type="button" data-add="light">Add to Light Curve View</button>
         <button type="button" id="flag-selected">{{ icon('flag') }} Flag selected observation</button>
     </div>
+    <dialog id="sample-dialog" aria-labelledby="sample-heading">
+        <h2 id="sample-heading">Add to Light Curve</h2>
+        <form id="sample-form">
+            {{ curve_time() }}
+            <div class="flex justify-end gap-2 mt-3">
+                <button class="control" type="button" id="cancel-sample">Cancel</button>
+                <button class="control primary" type="submit">Add to Light Curve</button>
+            </div>
+        </form>
+    </dialog>
     <dialog id="velocity-average-dialog" aria-labelledby="velocity-average-heading">
         <h2 id="velocity-average-heading">Average over velocity</h2>
         <form id="velocity-average-form">
@@ -293,11 +319,9 @@
                 <label>From (km/s) <input name="lower" type="number" step="any" class="control" required autofocus></label>
                 <label>To (km/s) <input name="upper" type="number" step="any" class="control" required></label>
             </div>
+            {{ curve_time() }}
             <fieldset id="integral-options" hidden disabled>
-                <legend>Inclusive observation range</legend>
                 <div class="flex flex-wrap items-center gap-3">
-                    <label>First epoch <input class="control" type="number" name="first" min="1" required></label>
-                    <label>Last epoch <input class="control" type="number" name="last" min="1" required></label>
                     <label>Polarization <select class="control" name="polarization">
                         <option>I</option><option>V</option><option>LHC</option><option>RHC</option>
                     </select></label>
@@ -348,6 +372,8 @@
     <dialog id="export-dialog" aria-labelledby="export-heading">
         <h2 id="export-heading">Export Scientific Data</h2>
         <form id="export-form">
+            {{ curve_time() }}
+            <label hidden>Curves <select name="member" class="control"></select></label>
             <div class="flex flex-wrap items-center gap-3">
                 <label>Format
                     <select class="control" name="format" data-shortcut="export-format">
