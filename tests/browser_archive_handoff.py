@@ -251,14 +251,14 @@ def exercise(browser, url, root, state, *, g111_mode, replacements=False):
         !document.querySelector('#archive-rows input').disabled
     """, "Cannot access completed row")
     browser.click("#archive-rows tr:first-child input")
-    assert browser.js("return document.querySelector('#batch-current').textContent") != "Finished"
+    assert browser.js("return !document.querySelector('#cancel-batch').hidden")
     monitor()
     browser.click("#archive-selected")
     staged(["Duplicate"])
     browser.click("#import-cancel")
     reducer()
     browser.click("#clear-selected")
-    wait_for(lambda: browser.js("return document.querySelector('#batch-current').textContent === 'Finished'"),
+    wait_for(lambda: browser.js("return !document.querySelector('#dismiss-batch').hidden"),
              "Automatic reductions unfinished", timeout=120)
     print(browser.js("return document.querySelector('#batch-counts').textContent"), flush=True)
     # Exercise the genuine endpoint coverage warning on the G12 product.
@@ -270,8 +270,9 @@ def exercise(browser, url, root, state, *, g111_mode, replacements=False):
         policy.value = 'endpoint'; policy.dispatchEvent(new Event('change'));
     """)
     browser.click("#auto-submit")
-    browser.until("""return document.querySelector('#batch-current').textContent === 'Finished' &&
-        document.querySelector('#batch-counts').textContent.startsWith('1 / 1') &&
+    browser.until("""return !document.querySelector('#dismiss-batch').hidden &&
+        document.querySelector('#batch-current').textContent === 'Review required' &&
+        document.querySelector('#batch-counts').textContent.startsWith('Total 1 · Successful 0 · With warnings 1') &&
         !!document.querySelector('#archive-rows .calibration-warning') &&
         !document.querySelector('#archive-reduced').disabled""", "Endpoint reduction failed")
     files = downloads(browser, url, root.parent)

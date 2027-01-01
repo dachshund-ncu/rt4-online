@@ -105,8 +105,10 @@ def progress(batch):
 @bp.post("/<batch>/confirm")
 def confirm(batch):
     data = request.get_json(silent=True) if request.content_length else None
+    if not current_app.config["ARCHIVE_ALLOW_UPLOADS"]:
+        raise ViewerError("read_only", "Archive uploads are disabled.", 403)
     if isinstance(data, dict) and data.get("confirm") == "replace":
-        if not (current_app.config["ARCHIVE_ALLOW_UPLOADS"] and current_app.config["ARCHIVE_ALLOW_REPLACEMENTS"]):
+        if not current_app.config["ARCHIVE_ALLOW_REPLACEMENTS"]:
             raise ViewerError("read_only", "Observation replacement is disabled.", 403)
         if set(data) != {"revision", "selected", "confirm"}:
             raise ViewerError("confirmation", "Confirm replacements separately from additions and lists.", 400)

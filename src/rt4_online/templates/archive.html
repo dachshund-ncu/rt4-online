@@ -27,6 +27,8 @@
                     {% set choice = archive_choices[id] %}
                     {% set names = [choice.source_label, choice.display_label or "", choice.transition_label] %}
                     <span class="muted" data-id="{{ id }}" data-band="{{ band or '' }}"
+                          data-count="{{ choice.members|length }}" data-excluded="{{ choice.excluded_count|tojson }}"
+                          data-frequencies="{{ choice.summary.frequencies_hz|tojson }}"
                           data-terms='{{ (names + choice.summary.aliases|list + choice.summary.catalogue_ids|list)|tojson }}'>
                         {% if band %}<b>{{ band }}</b> · {% endif %}{{ choice.source_label }} · {{ choice.transition_label }}
                     </span>
@@ -35,7 +37,9 @@
             </label>
             {% endfor %}
         </fieldset>
-        <p role="status" id="archive-empty" hidden>No matching datasets.</p>
+        <p role="status" id="archive-empty" hidden>No matching datasets.
+            <button type="button" class="control" id="clear-search">Clear search</button>
+        </p>
         {% else %}
         <p>No enabled datasets in this index.</p>
         {% endif %}
@@ -54,12 +58,19 @@
                     <div id="archive-aliases" role="group" aria-label="FITS OBJECT aliases"></div>
                 </div>
             </details>
+            <button type="button" class="control" id="restore-objects" hidden>All OBJECTs</button>
         </div>
         <div class="archive-heading">
-            <h2 aria-live="polite"></h2>
+            <div id="archive-selection" role="status">
+                <h2></h2>
+                <div id="selection-scope"></div>
+                <div id="selection-count"></div>
+            </div>
             <div class="archive-actions">
+                <button type="button" class="control" id="check-flags" hidden>Check flags</button>
                 <button type="button" class="control" id="download-fits" disabled>Download FITS</button>
-                <form id="archive-form" method="post" action="{{ url_for('main.open_archive') }}">
+                <form id="archive-form" data-catalogue="{{ catalogue_stamp }}"
+                      data-flags="{{ url_for('main.flag_counts') }}" method="post" action="{{ url_for('main.open_archive') }}">
                     <input type="hidden" name="csrf" value="{{ csrf }}">
                     <input type="hidden" name="revision" value="{{ revision }}">
                     <input type="hidden" name="dataset_id">
@@ -67,7 +78,6 @@
                 </form>
             </div>
         </div>
-        {% if generated %}<p class="muted">Opening uses the latest published index.</p>{% endif %}
         {% if revision %}<p class="muted">Opening this dataset will replace your current workspace.</p>{% endif %}
         <p id="archive-status" role="status"></p>
         {% include "_archive_download.html" %}

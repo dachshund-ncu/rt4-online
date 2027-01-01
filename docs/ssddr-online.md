@@ -53,6 +53,12 @@ Successful rows have a FITS file immediately. Use **Resume reduction** and **Aut
 
 The CPU models ship with the application and initialize on first automatic use. See [settings, model identity, review and scientific verification](ssddr-online-automation.md) and [local automatic capacity measurements](ssddr-online-automation-benchmarks.md).
 
+## Return from RT4SV++ Online
+
+In the integrated viewer select an observation and choose **Back to source FITS**. SSDDR checks the original reduction and opens its final spectra, even if another row was active. This action is available for products opened directly from SSDDR. If the reference has expired or changed, review the reduction again in SSDDR.
+
+Viewer rotations and analysis stay in the viewer. To publish the original FITS, stage it in SSDDR and verify the Archive review separately.
+
 ## Add reductions to Archive
 
 These actions appear in the integrated pilot when [archive ingestion](archive-ingestion.md#operator-setup) is enabled and writable. They use the FITS already prepared by manual confirmation or automatic reduction. No download step is needed.
@@ -61,7 +67,7 @@ These actions appear in the integrated pilot when [archive ingestion](archive-in
 2. Check the counts for a partial selection. Continue with the ready observations or cancel. With no ready observations the button stays disabled. Finish unfinished reductions, inspect failed jobs or use **Download FITS** to renew an expired link. Reselect any result whose reduction changed.
 3. For an existing staged batch, choose **Append to batch**, **Discard previous batch** or **Cancel**. Discard replaces the previous staging only when the new transfer succeeds. Appending checks the combined selection for conflicts.
 4. Archive opens **Add observations** in the same window. Check filenames, intensity units, calibration warnings and proposed destinations. Use **Inspect** for the full FITS cards and any calibration coverage details. Verify new source names and approve each new source or band. You can add a [Desktop flag list](archive-ingestion.md#importing-flagged_obsdat) for a new band. Rejected RAW scans and stack decisions never create archive exclusions.
-5. For an eligible new reduction of a live observation, follow the separate [replacement review](archive-ingestion.md#replace-existing-observations). Staging alone never replaces live data. For additions choose **Import selected** or **Import all ready**, check the exact selection and choose **Confirm import** to publish. **Keep for later** closes review and preserves the private batch for up to 30 minutes idle. **Cancel** discards the staging. The original reductions remain available under their ordinary expiry rules in either case.
+5. For an eligible new reduction of a live observation, follow the separate [replacement review](archive-ingestion.md#replace-existing-observations). Staging alone never replaces live data. For additions choose **Add selected** or **Add all new**, check the exact selection and choose **Confirm addition** to publish. **Keep for later** closes review and preserves the private batch for up to 30 minutes idle. **Cancel** discards the staging. The original reductions remain available under their ordinary expiry rules in either case.
 
 The archive batch owns its snapshot. If you change a reduction afterwards, remove its old staged copy and transfer the new result explicitly. A transfer error leaves you in SSDDR. Return to the mounted reduction or viewer with the top bar. Explicitly opening an archive dataset replaces the current viewer revision. See [handoff verification and timings](archive-handoff-verification.md).
 

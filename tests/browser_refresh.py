@@ -53,7 +53,8 @@ def prepare(browser, url):
     browser.until(PLOT + "return plot.data.polarization === 'V'", "Polarization failed")
     browser.zoom_channel(1245)
     for kind in ("spectrum", "light"):
-        context(browser)
+        # The map midpoint can be an unpickable gap after the exclusion.
+        browser.heatmap_click(column=(size - 1) // 2, channel=1245, button=2)
         browser.add_sample(kind)
         browser.until(f"return document.querySelector('#{kind}-workspace-tools [data-count]').textContent === '1 curve'",
                       "Missing trace")

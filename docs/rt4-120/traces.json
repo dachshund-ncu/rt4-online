@@ -1,0 +1,286 @@
+{
+  "before": {
+    "S1": [
+      [
+        "[href=\"#archive\"]",
+        7
+      ],
+      [
+        "#archive-form button[type=submit]",
+        24
+      ],
+      [
+        "wait viewer",
+        252
+      ],
+      [
+        "#integrate-interval",
+        57
+      ],
+      [
+        "wait integral",
+        58
+      ],
+      [
+        "[data-export=\"integrated\"]",
+        58
+      ],
+      [
+        "#export-form [type=submit]",
+        54
+      ],
+      [
+        "wait TXT",
+        114
+      ]
+    ],
+    "S3b": [
+      [
+        "wait upload",
+        261
+      ],
+      [
+        "#disable-all",
+        59
+      ],
+      [
+        "#open-archive",
+        55
+      ],
+      [
+        "wait RAW",
+        2503
+      ],
+      [
+        "#accept",
+        57
+      ],
+      [
+        "#discard",
+        62
+      ],
+      [
+        "#back-workspace",
+        62
+      ],
+      [
+        "#open-archive",
+        57
+      ],
+      [
+        "wait resume",
+        63
+      ],
+      [
+        "#summary-tab",
+        64
+      ],
+      [
+        "#confirm",
+        57
+      ],
+      [
+        "wait LHC",
+        64
+      ],
+      [
+        "#accept",
+        54
+      ],
+      [
+        "#summary-tab",
+        61
+      ],
+      [
+        "#confirm",
+        56
+      ],
+      [
+        "wait RHC",
+        60
+      ],
+      [
+        "#open-viewer",
+        54
+      ],
+      [
+        "wait viewer",
+        197
+      ],
+      [
+        "[href=\"#ssddr\"]",
+        9
+      ],
+      [
+        "#archive-product",
+        54
+      ],
+      [
+        "wait staging",
+        56
+      ],
+      [
+        "#import-check",
+        56
+      ],
+      [
+        "#import-groups input[type=checkbox]",
+        54
+      ],
+      [
+        "#import-all",
+        56
+      ],
+      [
+        "#import-commit",
+        57
+      ],
+      [
+        "wait import",
+        58
+      ]
+    ]
+  },
+  "after": {
+    "S1": [
+      [
+        "[href=\"#archive\"]",
+        8
+      ],
+      [
+        "#archive-form button[type=submit]",
+        26
+      ],
+      [
+        "wait viewer",
+        224
+      ],
+      [
+        "#integrate-interval",
+        56
+      ],
+      [
+        "wait integral",
+        58
+      ],
+      [
+        "[data-export=\"integrated\"]",
+        61
+      ],
+      [
+        "#export-form [type=submit]",
+        57
+      ],
+      [
+        "wait TXT",
+        121
+      ]
+    ],
+    "S3b": [
+      [
+        "wait upload",
+        254
+      ],
+      [
+        "#disable-all",
+        58
+      ],
+      [
+        "#open-archive",
+        58
+      ],
+      [
+        "wait RAW",
+        2865
+      ],
+      [
+        "#accept",
+        65
+      ],
+      [
+        "#discard",
+        78
+      ],
+      [
+        "#back-workspace",
+        64
+      ],
+      [
+        "#open-archive",
+        61
+      ],
+      [
+        "wait resume",
+        92
+      ],
+      [
+        "#summary-tab",
+        60
+      ],
+      [
+        "#confirm",
+        59
+      ],
+      [
+        "wait LHC",
+        67
+      ],
+      [
+        "#accept",
+        54
+      ],
+      [
+        "#summary-tab",
+        55
+      ],
+      [
+        "#confirm",
+        59
+      ],
+      [
+        "wait RHC",
+        69
+      ],
+      [
+        "#open-viewer",
+        61
+      ],
+      [
+        "wait viewer",
+        261
+      ],
+      [
+        "#back-source-fits",
+        61
+      ],
+      [
+        "#archive-product",
+        54
+      ],
+      [
+        "wait staging",
+        64
+      ],
+      [
+        "#import-check",
+        58
+      ],
+      [
+        "#import-groups input[type=checkbox]",
+        54
+      ],
+      [
+        "#import-all",
+        61
+      ],
+      [
+        "#import-commit",
+        61
+      ],
+      [
+        "wait import",
+        63
+      ]
+    ]
+  }
+}

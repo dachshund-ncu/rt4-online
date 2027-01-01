@@ -210,6 +210,7 @@ def test_interrupted_recovery(tree, tmp_path, app, monkeypatch, committed):
     ids = [user.add(path) for path in files]
     user.review()
     original_index = index.read_bytes()
+    original_flags = (band / "flagged_obs.dat").read_bytes()
     install = replacement.install
 
     class Interrupted(BaseException):
@@ -234,6 +235,8 @@ def test_interrupted_recovery(tree, tmp_path, app, monkeypatch, committed):
         assert (band / name).read_bytes() == (files if committed else SAMPLES)[i].read_bytes()
     outcome, = tmp_path.glob("index.zip.versions/*/outcome.json")
     assert json.loads(outcome.read_bytes())["outcome"] == ("committed" if committed else "rolled_back")
+    assert (band / "flagged_obs.dat").read_bytes() == original_flags
+    assert sorted(p.read_bytes() for p in outcome.parent.glob("*.fits")) == sorted(p.read_bytes() for p in SAMPLES[:2])
     archive_live.refresh(root, index)
     assert document(index)["stats"]["fits_files"] == 2
 

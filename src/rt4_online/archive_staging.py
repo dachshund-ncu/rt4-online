@@ -106,6 +106,8 @@ class Batch:
     touched: float = field(default_factory=monotonic)
     entries: dict = field(default_factory=dict)
     flags: dict = field(default_factory=dict)
+    product_checks: dict = field(default_factory=dict, repr=False)
+    snapshot_only: set = field(default_factory=set)
     flag_slots: int = 0
     sizes: dict = field(default_factory=dict)
     reserved: int = 0
@@ -124,6 +126,15 @@ class Batch:
     def generation(self):
         # Bind an append/discard decision to this exact private file selection.
         return sha256((self.path.name + "".join(self.sizes)).encode()).hexdigest()
+
+    def verify_products(self, selected):
+        # A reviewed live reference going stale needs another review. Staging
+        # remains independent, with its own immutable bytes and digest.
+        for key in selected:
+            if key in self.product_checks and key not in self.snapshot_only and not self.product_checks[key]():
+                self.revision = None
+                raise ViewerError("product_changed", "Source FITS changed or expired. Refresh review to verify "
+                                  "the staged copy or transfer the current product from SSDDR.", 409)
 
     def idle(self, now):
         return not self.transfers and not self.operation and now - self.touched >= RETENTION
@@ -245,6 +256,7 @@ class Imports:
                     batch.flag_slots -= 1
                 else:
                     del batch.entries[key]
+                batch.product_checks.pop(key, None)
                 batch.revision = None
             else:
                 raise ViewerError("import_missing", "File unavailable. Refresh review.", 404)
@@ -301,6 +313,7 @@ class Imports:
                     if batch.cancelled:
                         raise ViewerError("cancelled", "Import cancelled.", 409)
                     target.entries, target.sizes = target.entries | staged, target.sizes | sizes
+                    target.product_checks.update({key: product.current for key, product in zip(sizes, products, strict=True)})
                     target.revision = None
                     if replace:
                         target.reserved = total
@@ -439,6 +452,7 @@ class Imports:
             started = monotonic()
             names = {} if names is None else names
             inventory, rows, groups = self.catalogue.review(batch.entries, names)
+            batch.snapshot_only = {key for key, current in batch.product_checks.items() if not current()}
             batch.groups = groups
             batch.names = names
             batch.revision = uuid4().hex
@@ -451,7 +465,8 @@ class Imports:
             events.info("Import review transaction=%s peer=%s received=%d counts=%s lookup=%.3fs",
                         batch.revision, peer, len(rows), json.dumps(Counter(r["status"] for r in rows)), duration)
             public = {key: {k: v for k, v in group.items() if k != "parent"} for key, group in groups.items()}
-            return dict(rows=rows, groups=public, flags=self.flag_review(batch, rows, groups),
+            return dict(rows=rows, groups=public, snapshot_only=sorted(batch.snapshot_only),
+                        flags=self.flag_review(batch, rows, groups),
                         identification_policy=IDENTIFICATION_POLICY,
                         revision=batch.revision, transition_digest=inventory.registry.digest, lookup_seconds=duration)
 
@@ -472,6 +487,7 @@ class Imports:
         with self.lock:
             for key in selected:
                 del batch.entries[key]
+                batch.product_checks.pop(key, None)
                 batch.reserved -= batch.sizes.pop(key)
                 rmtree(batch.path / key, ignore_errors=True)
         result["remaining"] = True
@@ -488,6 +504,7 @@ class Imports:
             inventory = self.catalogue.current
             if (inventory is None or batch.version != inventory.version or not self.available()):
                 stale()
+            batch.verify_products(selected)
             batch.progress = ("Checking archive", 0)
             try:
                 with self.resources.begin("load", memory=512 * MiB):
@@ -543,6 +560,7 @@ class Imports:
                 group = approved.get(batch.datasets[item])
                 label = batch.entries[item]["header"]["OBJECT"]
                 sources.add(group["name"] if group else inventory.locations[label])
+            batch.verify_products(selected)
             events.info("Import requested transaction=%s peer=%s selected=%d datasets=%s sources=%s",
                         revision, peer, len(selected), sorted(keys), sorted(sources))
             with self.resources.begin("load", memory=512 * MiB):

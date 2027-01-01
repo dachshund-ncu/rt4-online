@@ -1,7 +1,9 @@
 """Session-bound handoff of current SSDDR downloads to the viewer or archive staging."""
 
+from collections.abc import Callable
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
+from functools import partial
 import os
 from pathlib import Path
 import re
@@ -14,7 +16,7 @@ from werkzeug.exceptions import RequestEntityTooLarge
 
 from .api.services import physical_series
 from .datasets import ViewerError
-from .main.routes import admit, check_mutation
+from .main.routes import admit, check_mutation, current_revision
 
 
 def references(identifier, limit):
@@ -66,7 +68,7 @@ def open_product(viewer, reviews, owner, identifier, export_filename):
         return jsonify(opened=True)
 
 
-def checked_product(entries, selected, index, *, bulk=True):
+def checked_product(entries, selected, index, *, verify_file=True):
     identifier, revision, token = selected[index]
     entry = entries.get(identifier)
     label = f"Selection {index + 1}"
@@ -76,7 +78,7 @@ def checked_product(entries, selected, index, *, bulk=True):
         raise ViewerError("unavailable", f"{label} is no longer current or has expired. Review the selection.", 404)
     if str(entry.revision) != revision:
         raise ViewerError("stale", f"{label} changed. Reopen its final spectra.", 409)
-    if bulk and not entry.matches_download():
+    if verify_file and not entry.matches_download():
         raise ViewerError("stale", f"{label} was replaced. Reopen its final spectra.", 409)
     return entry, label
 
@@ -92,7 +94,7 @@ def admit_products(reviews, owner, selected, export_filename, expected, *, bulk)
             physical_series(dataset)
         with reviews.workspace(owner) as entries:
             for index, source in enumerate(sources):
-                entry, label = checked_product(entries, selected, index, bulk=bulk)
+                entry, label = checked_product(entries, selected, index)
                 opened = os.fstat(source.stream.fileno())
                 if not os.path.samestat(opened, entry.result.stat()):
                     raise ViewerError("stale", f"{label} was replaced. Reopen its final spectra.", 409)
@@ -103,13 +105,43 @@ def admit_products(reviews, owner, selected, export_filename, expected, *, bulk)
     with ExitStack() as stack:
         with reviews.workspace(owner) as entries:
             for index in range(len(selected)):
-                entry, label = checked_product(entries, selected, index, bulk=bulk)
+                # Preserve single-file decoder errors. Always verify file identity at publication.
+                entry, label = checked_product(entries, selected, index, verify_file=bulk)
                 try:
                     stream = stack.enter_context(entry.result.open("rb"))
                 except OSError:
                     raise ViewerError("unavailable", f"{label} could not be opened.", 503) from None
                 sources.append(FileStorage(stream, export_filename(entry)))
-        admit(expected, sources, publish_guard=publish_guard)
+        admit(expected, sources, publish_guard=publish_guard, products=selected)
+
+
+def source_product(viewer, reviews, owner, product_reference, export_filename):
+    """Resolve the current viewer observation in the authenticated reducer workspace."""
+    if request.mimetype != "application/x-www-form-urlencoded":
+        return jsonify(error="Send the viewer observation and revision."), 415
+    with viewer.request_context(request.environ.copy()):
+        request.max_content_length = 4096
+        try:
+            if (set(request.form) != {"csrf", "revision", "observation"} or
+                    any(len(request.form.getlist(k)) != 1 for k in request.form)):
+                raise ViewerError("invalid_request", "Select one viewer observation.", 400)
+            expected = check_mutation()
+            with reviews.workspace(owner) as entries:
+                active = current_revision()
+                if not active or active.revision != expected:
+                    raise ViewerError("stale", "Viewer changed. Reopen the source FITS from SSDDR.", 409)
+                ref = active.source_products.get(request.form["observation"])
+                if not ref or request.form["observation"] not in active.dataset.observation_ids:
+                    raise ViewerError("unavailable", "No SSDDR source FITS for this observation.", 404)
+                entry, _ = checked_product(entries, [ref], 0)
+                reference = product_reference(entry)
+                if not reference or not reference["remaining_ms"]:
+                    raise ViewerError("unavailable", "Source FITS expired. Verify it again in SSDDR.", 404)
+                return jsonify(state=entry.payload(), product=reference, filename=export_filename(entry))
+        except ViewerError as exc:
+            return jsonify(error=str(exc), kind=exc.code), exc.status
+        except (OSError, ValueError):
+            return jsonify(error="Source FITS unavailable. Verify it again in SSDDR."), 409
 
 
 @dataclass(frozen=True)
@@ -118,6 +150,7 @@ class Product:
     name: str
     identity: os.stat_result
     provenance: dict
+    current: Callable[[], bool]
 
     @contextmanager
     def open(self):
@@ -135,7 +168,8 @@ def transfer_products(imports, workspace, reviews, owner, selected, export_filen
             entry, _ = checked_product(entries, selected, index)
             provenance = dict(calibration="Calibrated" if entry.metadata["calibrated"] else "Uncalibrated",
                               calibration_warnings=entry.metadata.get("calibration_warnings", {}))
-            products.append(Product(entry.result, export_filename(entry), entry.download_stat, provenance))
+            products.append(Product(entry.result, export_filename(entry), entry.download_stat, provenance,
+                                    partial(reviews.product_current, owner, *selected[index])))
     elapsed = monotonic() - started
 
     @contextmanager

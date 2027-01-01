@@ -11,3 +11,23 @@
 #fits-chooser label, #fits-chooser button { cursor: pointer; }
 #fits-chooser input { accent-color: var(--accent); }
 #fits-chooser [data-message]:not(:empty) { margin-top: 8px; color: var(--warning); }
+
+#archive-selection { flex: 1 1 400px; min-width: 0; overflow-wrap: anywhere; }
+#selection-scope { color: var(--muted); font-size: 13px; }
+#selection-count { font-weight: 600; font-variant-numeric: tabular-nums; }
+#archive-empty button { margin-top: 6px; }
+#import-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 8px; }
+#import-actions section {
+    flex: 1 1 auto; background: var(--surface); padding: 8px; border-radius: 8px;
+    border-inline-start: 3px solid var(--accent);
+}
+#import-actions section:not([hidden]) { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+#import-actions strong { margin-inline-end: auto; }
+#import-actions button, #import-clear { font-variant-numeric: tabular-nums; }
+#import-actions #import-replacements { border-color: var(--warning); }
+#import-replacements button:not(:first-of-type), #import-list button[data-replace] {
+    border-color: var(--warning);
+}
+#import-list td, #import-list th { padding: 4px 6px; }
+#import-confirm li { white-space: pre-line; overflow-wrap: anywhere; padding-block: 5px; }
+#import-confirm[data-replace] #import-commit { background: #aa343a; color: white; }

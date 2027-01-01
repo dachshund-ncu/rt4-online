@@ -974,7 +974,7 @@ function addBound(value, axis) {
     }
 }
 
-function navigate(stage, view = 'scan', resuming = false) {
+function navigate(stage, view = 'scan', resuming = false, plots = null) {
     if (!state || busy) return;
     workspaceVisible = false;
     const previous = mode;
@@ -987,7 +987,8 @@ function navigate(stage, view = 'scan', resuming = false) {
     if (previous !== mode || mode !== 'scan') clearPlots();
     changeTool(mode === 'combined' ? 'pan' : 'fit');
     paintControls();
-    if (!resuming && mode === 'final' && row().calibration_block) command('summary');
+    if (plots) showPlots(plots);
+    else if (!resuming && mode === 'final' && row().calibration_block) command('summary');
     else preview();
 }
 
@@ -2008,6 +2009,43 @@ if (archiveProduct) {
     };
     $('archive-selected').onclick = () => transferToArchive(transferSelection(false));
     $('archive-reduced').onclick = () => transferToArchive(transferSelection(true));
+}
+
+if (window.frameElement?.viewerCredentials) {
+    window.frameElement.restoreProduct = async (body, valid) => {
+        if (busy || document.querySelector('dialog[open]')) {
+            throw new Error('Finish the current SSDDR action first.');
+        }
+        busy = true;
+        ++requestNumber;
+        paintControls();
+        let combined;
+        try {
+            await previewJob;
+            const result = await json(`${review}/source`, {method: 'POST', headers, body}, valid);
+            if (!valid()) return false;
+            // Do not run prepareProduct here. A return must never export or renew a product.
+            combined = await callEntry(result.state, 'preview', {view: 'combined'}, valid);
+            if (!valid()) return false;
+            if (!combined.product?.remaining_ms || combined.product.token !== result.product.token) {
+                throw new Error('Source FITS changed or expired.');
+            }
+            if (state && !workspaceVisible) Object.assign(viewMemory(), {pol, mode});
+            clearPlots();
+            scanCache.clear();
+            stackCache.clear();
+            rememberState(combined.state);
+            selectedEntry = state.id;
+            $('exported-name').value = result.filename;
+            setProduct(combined.product);
+            message('');
+        } finally {
+            busy = false;
+            paintControls();
+        }
+        navigate('Export', 'combined', false, combined.plots);
+        return true;
+    };
 }
 
 async function prepareProduct(result, valid) {

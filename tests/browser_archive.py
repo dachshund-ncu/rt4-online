@@ -105,6 +105,21 @@ runpy.run_path(sys.argv[0], run_name="__main__")
 """
 
 
+def laptop(browser):
+    browser.command("WebDriver:SetWindowRect", width=1366, height=768)
+    x, y = browser.js("return [outerWidth - innerWidth, outerHeight - innerHeight]")
+    browser.command("WebDriver:SetWindowRect", width=1366 + x, height=768 + y)
+    browser.until("return innerWidth === 1366 && innerHeight === 768", "Unexpected viewport")
+
+
+def capture(browser, directory, name):
+    if directory:
+        directory.mkdir(parents=True, exist_ok=True)
+        browser.js("window.painted=false; requestAnimationFrame(()=>requestAnimationFrame(()=>window.painted=true))")
+        browser.until("return window.painted", "Waiting for paint")
+        browser.screenshot(directory / (name + ".png"))
+
+
 def choose_archive(browser):
     browser.click("#open-archive")
     browser.until("return location.pathname === '/archive' && !!document.querySelector('#archive:not([hidden])')",

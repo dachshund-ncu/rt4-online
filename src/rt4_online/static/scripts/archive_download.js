@@ -64,9 +64,12 @@ function bindArchiveDownload(page, selection) {
     }
 
     async function load() {
+        request?.abort();
         const current = request = new AbortController();
+        const ids = selection();
         const params = new URLSearchParams({csrf: page.querySelector("#archive-form").elements.csrf.value});
-        for (const id of selection()) params.append("dataset_id", id);
+        const headers = {"X-Archive-Catalogue": page.querySelector("#archive-form").dataset.catalogue};
+        for (const id of ids) params.append("dataset_id", id);
         rows = [];
         descending = false;
         from.value = through.value = "";
@@ -74,9 +77,9 @@ function bindArchiveDownload(page, selection) {
         message.textContent = "Loading observations…";
         select(() => false);
         try {
-            const response = await fetch(dialog.dataset.list, {method: "POST", body: params, signal: current.signal});
+            const response = await fetch(dialog.dataset.list, {method: "POST", body: params, headers, signal: current.signal});
             const data = await response.json();
-            if (current !== request) return;
+            if (current !== request || !dialog.open || selection() !== ids) return;
             if (!response.ok) return failed(data.error.message);
             fields = params;
             fields.set("selection", data.selection);
@@ -91,7 +94,11 @@ function bindArchiveDownload(page, selection) {
     trigger.onclick = () => { dialog.showModal(); load(); };
     reload.onclick = load;
     find("[data-close]").onclick = () => dialog.close();
-    dialog.onclose = () => request?.abort();
+    dialog.onclose = () => {
+        if (dialog.open) return;
+        request?.abort();
+        request = null;
+    };
     find("[data-all]").onclick = () => select(() => true);
     find("[data-clear]").onclick = () => select(() => false);
     find("[data-range]").onclick = () => select(item => {
@@ -113,6 +120,7 @@ function bindArchiveDownload(page, selection) {
     };
     dialog.append(frame);
     save.onclick = () => {
+        if (selection().join() !== fields.getAll("dataset_id").join()) return failed("Selection changed. Refresh the list.");
         const form = document.createElement("form");
         form.method = "post";
         form.action = dialog.dataset.download;

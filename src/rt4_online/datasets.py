@@ -466,7 +466,8 @@ def _decode_dataset(sources, sizes, max_samples, reservation, directory, noise_e
         for spectrum, fields in zip(spectra, properties, strict=True):
             spectrum.viewer_properties = fields
         transitions.add(None)
-    for spectrum, template in zip(spectra, templates, strict=True):
+    for index, (spectrum, template) in enumerate(zip(spectra, templates, strict=True)):
+        spectrum.viewer_input_index = index
         spectrum.rotation_template = template
         spectrum.fits_input = None
         for array in (spectrum.velocity_table, spectrum.i_tab, spectrum.v_tab, spectrum.lhc_tab, spectrum.rhc_tab):

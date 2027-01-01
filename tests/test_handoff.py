@@ -287,3 +287,59 @@ def test_bulk_cannot_substitute_a_renewed_product(ready):
     assert p.client.post(BULK, headers=p.headers, data=original).status_code == 404
     assert viewer_url(p.client) == p.previous
     assert p.client.post(BULK, headers=p.headers, data=selection(p)).json == {"opened": True}
+
+
+def test_return_matches_exact_occurrence_and_both_sessions(ready):
+    p = ready
+    second = another_product(p)
+    assert 'id="back-source-fits"' not in p.client.get("/viewer").text
+    form = selection(p)
+    form["selection"].reverse()
+    assert p.client.post(BULK, headers=p.headers, data=form).status_code == 200
+    url = viewer_url(p.client)
+    page = p.client.get("/viewer").text
+    assert 'id="back-source-fits"' in page and second.download not in page
+    assert str(second.path) not in page
+    rows = p.client.get(url).json["observations"]
+    assert rows[0]["filename"] == rows[1]["filename"] and rows[0]["mjd"] == rows[1]["mjd"]
+    endpoint = "/ssddr/review/source"
+    data = dict(csrf=form["csrf"], revision=url.split("/")[-1])
+    for row, entry in zip(rows, [second, p.entry], strict=True):
+        data["observation"] = row["id"]
+        result = p.client.post(endpoint, headers=p.headers, data=data)
+        assert result.status_code == 200
+        assert result.json["state"]["id"] == entry.identifier
+        assert result.json["product"]["token"] == entry.download
+        assert str(entry.path) not in result.text
+    for changes, status in [({"revision": ""}, 409), ({"observation": "foreign"}, 404),
+                            ({"csrf": ""}, 403), ({"path": "/tmp/file"}, 400)]:
+        assert p.client.post(endpoint, headers=p.headers, data=data | changes).status_code == status
+    other = p.app.test_client()
+    _, headers = credentials(other)
+    assert other.post(endpoint, headers=headers, data=data).status_code == 403
+    assert p.client.post(endpoint, headers=headers, data=data).status_code == 403
+    assert viewer_url(p.client) == url
+
+
+@pytest.mark.parametrize("change", ["expired", "revised", "replaced", "removed", "renewed"])
+def test_source_reference_cannot_follow_another_product(ready, change):
+    p = ready
+    assert p.client.post(p.url, headers=p.headers, data=p.form).status_code == 200
+    url = viewer_url(p.client)
+    original = p.client.get(url).json["observations"]
+    with p.reviews.lock:
+        if change == "expired":
+            p.entry.download_deadline = 0
+        elif change == "revised":
+            p.entry.revision += 1
+        elif change == "removed":
+            p.reviews._remove(p.entry.identifier)
+        elif change == "renewed":
+            p.entry.download_deadline = 0
+            p.entry.download_token(60)
+        else:
+            p.entry.result.write_bytes(SAMPLES[-1].read_bytes())
+    response = p.client.post("/ssddr/review/source", headers=p.headers, data=dict(
+        csrf=p.form["csrf"], revision=url.split("/")[-1], observation=original[0]["id"]))
+    assert response.status_code in (404, 409) and "state" not in response.json
+    assert p.client.get(url).json["observations"] == original
