@@ -15,12 +15,13 @@ from astropy.io import fits
 import pytest
 
 from rt4_online import archive_history as history, archive_live, archive_replacement, pilot
+from rt4_online.archive_pilot import dataset_id
 from test_archive_import import Client
 from test_archive_live import document, tree
 from test_archive_replacement import app, change
 from test_molecule import execute, local, report
 from test_pilot import launcher, settings_files
-from test_viewer import SAMPLES
+from test_viewer import SAMPLES, amended
 
 
 def samples(band, *, checksum=True):
@@ -384,8 +385,6 @@ def test_multi_file_restore_and_broken_lineage(batch, monkeypatch):
 
 @pytest.mark.parametrize("value, display", [("N/A", "N/A"), ("/private/secret", "[redacted]")])
 def test_free_text_label_is_not_a_path(local, monkeypatch, capsys, value, display):
-    from test_viewer import amended
-
     state, band = local
     monkeypatch.setenv("HOME", str(state.parent))
     path = amended(band, MOLECULE=value)
@@ -400,3 +399,135 @@ def test_free_text_label_is_not_a_path(local, monkeypatch, capsys, value, displa
     assert json.loads(text)["products"][0]["previous_labels"] == [[1, display]]
     execute(state, restore=folder.name)
     assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize("source", ["CepA_HW2", "CepA/HW2", r"CepA\HW2", "Cep A (HW2) +1.5, v-2"])
+def test_object_explicit_restore(local, monkeypatch, source):
+    state, band = local
+    monkeypatch.setenv("HOME", str(state.parent))
+    target = amended(band, OBJECT=source, MOLECULE="ch3oh 6668")
+    other = band / "other.fits"
+    other.write_bytes(SAMPLES[1].read_bytes())
+    flags = band / "flagged_obs.dat"
+    flags.write_bytes(b"# Preserve\r\nchanged.fits\r\n")
+    before = snapshot(band)
+    pilot.run("molecule-report")
+    execute(state, source=[source])
+    folder, = (state / "index.zip.versions").iterdir()
+    assert target.read_bytes() != before[target][1]
+    execute(state, restore=folder.name, source=[source])
+    after = snapshot(band)
+    assert after[target][1] == before[target][1]
+    assert after[other] == before[other] and after[flags] == before[flags]
+    restored, prior = history.discover(band.parents[1], state / "index.zip")
+    assert restored.restore == prior.transaction == folder.name
+    for entry in (restored, prior):
+        assert entry.outcome == "committed"
+        row, = history.matches(entry, source=source)
+        assert row["dataset"] == dataset_id(source, "CH3OH 6668")
+        assert row["previous"]["header"]["OBJECT"] == row["new"]["header"]["OBJECT"] == source
+
+
+@pytest.mark.parametrize("source, display", [
+    ("CepA/HW2", "CepA/HW2"),
+    ("Cep A / HW2", "Cep A / HW2"),
+    ("/private/secret", "[redacted]"),
+    ("file='/private/secret'", "[redacted]"),
+    ("../private/secret", "[redacted]"),
+])
+def test_object_history_preview(local, monkeypatch, capsys, source, display):
+    state, band = local
+    monkeypatch.setenv("HOME", str(state.parent))
+    target = amended(band, OBJECT=source, MOLECULE="ch3oh 6668")
+    amended(band, "control.fits", OBJECT="CepA_HW2", MOLECULE="ch3oh 6668")
+    pilot.run("molecule-report")
+    execute(state)
+    folder, = (state / "index.zip.versions").iterdir()
+    before = snapshot(state, band)
+    capsys.readouterr()
+    simulate(monkeypatch, filters=["--list", "--source", source, "--json"])
+    listing = capsys.readouterr().out
+    summary, = json.loads(listing)["transactions"]
+    assert summary["transaction"] == folder.name and summary["outcome"] == "committed"
+    assert summary["sources"] == [display] and summary["matched"] == 1 and summary["files"] == 2
+    simulate(monkeypatch, filters=["--show", folder.name, "--source", source.lower(), "--json"])
+    inspection = capsys.readouterr().out
+    details = json.loads(inspection)
+    assert details["available"] and details["eligible"] == 1
+    product, = [p for p in details["products"] if p["eligible"]]
+    assert product["source"] == display and product["backup_verified"]
+    assert product["current_sha256"] == product["new_sha256"] == sha256(target.read_bytes()).hexdigest()
+    simulate(monkeypatch, "1", "", filters=["--source", source])
+    terminal = capsys.readouterr().out
+    assert f"OBJECT {display}" in terminal and "1 eligible" in terminal and "Cancelled" in terminal
+    assert "secret" not in listing + inspection + terminal
+    assert snapshot(state, band) == before
+
+
+def test_historical_transition_label(tree, tmp_path, monkeypatch):
+    from test_archive_write import pilot_app
+
+    root, index, _ = tree
+    registry = tmp_path / "transitions.yaml"
+    registry.write_text('"CH3OH 6/7": {sub_cat: m_band, frequency_range: [6652518000, 6684518000]}\n')
+    with monkeypatch.context() as patch:
+        patch.setenv("RT4_ARCHIVE_TRANSITIONS_FILE", str(registry))
+        archive_live.refresh(root, index)
+        application = pilot_app(tree, ARCHIVE_ALLOW_UPLOADS=True, ARCHIVE_ALLOW_REPLACEMENTS=True)
+        try:
+            user = Client(application)
+            item = user.add(change(tmp_path))
+            user.review()
+            assert user.confirm(item, confirm="replace").status_code == 200
+        finally:
+            application.extensions["imports"].close()
+    entry, = history.discover(root, index)
+    assert entry.outcome == "committed" and entry.operation == history.REPLACE
+    row, = entry.records
+    assert row["dataset"] == dataset_id("cepa", "CH3OH 6/7")
+    for incoming in ("subdir/file.fits", r"subdir\file.fits"):
+        with pytest.raises(ValueError):
+            history.validate_product(dict(row, incoming=incoming), history.REPLACE)
+    details = history.preview(root, index, {}, entry, entry.records).details
+    product, = details["products"]
+    assert product["transition"] == "CH3OH 6/7" and product["backup_verified"]
+    assert not details["available"]
+
+
+def test_history_rejects_unsafe_paths_and_ids(batch):
+    state, band, _, folder = batch
+    root, index = band.parents[1], state / "index.zip"
+    row = history.read_transaction(root, index, folder.name).records[0]
+    for destination in ("/private/file.fits", "109.871+2.114/m_band/../file.fits",
+                        r"109.871+2.114/m_band/bad\file.fits"):
+        with pytest.raises(ValueError):
+            history.validate_product(dict(row, destination=destination), history.NORMALIZE)
+    with pytest.raises(ValueError):
+        history.validate_product(dict(row, backup="../file.fits"), history.NORMALIZE)
+    with pytest.raises(ValueError):
+        history.validate_product(dict(row, identified_transition="CH3OH 6/7"), history.NORMALIZE)
+    for tx in ("../" + folder.name, folder.name[:-1], "g" * 32):
+        with pytest.raises(ValueError):
+            history.read_transaction(root, index, tx)
+
+
+def test_unsafe_metadata_never_reaches_history_output(batch, monkeypatch, capsys):
+    _, _, _, folder = batch
+    manifest = folder / "manifest.json"
+    data = json.loads(manifest.read_bytes())
+    row = data["observations"][0]
+    source, transition = "secret\x1b[2J", "line=/private/secret"
+    row["identified_transition"] = transition
+    row["dataset"] = dataset_id(source, transition)
+    for version in (row["previous"], row["new"]):
+        version["header"]["OBJECT"] = source
+    manifest.write_text(json.dumps(data))
+    capsys.readouterr()
+    simulate(monkeypatch, filters=["--show", folder.name, "--json"])
+    output = capsys.readouterr().out
+    product = json.loads(output)["products"][0]
+    assert product["source"] == product["transition"] == "[redacted]"
+    assert not product["eligible"] and "secret" not in output
+    simulate(monkeypatch, "1", "")
+    terminal = capsys.readouterr().out
+    assert "[redacted]" in terminal and "secret" not in terminal and "\x1b" not in terminal

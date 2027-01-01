@@ -12,7 +12,7 @@ import stat
 from fitsio import FITS
 
 from . import archive_replacement as replacement
-from .archive import SHA256, SOURCE, unique_fields, upload_file_limit
+from .archive import SHA256, SOURCE, has_text, unique_fields, upload_file_limit
 from .archive_import import inode, verify_staged
 from .archive_live import fingerprint, publication_lock
 from .archive_pilot import dataset_id
@@ -39,24 +39,34 @@ def timestamp(value):
     return instant.astimezone(timezone.utc)
 
 
-def safe_text(value):
+def safe_component(value):
     return isinstance(value, str) and value.isprintable() and "/" not in value and "\\" not in value
+
+
+def display_metadata(value):
+    """Redact terminal controls and apparent paths only in operator output."""
+    # Keep separators inside labels (CepA/HW2) and between terms (Cep A / HW2).
+    path = re.search(r"""(?:^|[\s=:'"(\[])(?:~|\.{1,2})?[/\\]\S""", value)
+    if not value.isprintable() or value.startswith(("/", "\\")) or path:
+        return "[redacted]"
+    return value
 
 
 def validate_product(row, operation):
     path = Path(row["destination"])
     require(len(path.parts) >= 3 and str(path) == row["destination"] and SOURCE.fullmatch(path.parts[0])
             and valid_sub_cat(path.parts[1]) and FITS_NAME.search(path.name)
-            and all(safe_text(part) and part != ".." for part in path.parts))
+            and all(safe_component(part) and part != ".." for part in path.parts))
     require(TX.fullmatch(row["id"]) and row["backup"] == row["id"] + ".fits")
     require(isinstance(row["flagged"], bool) and len(row["folder"]) == 2)
     if operation == REPLACE:
-        require(safe_text(row["incoming"]) and FITS_NAME.search(row["incoming"]))
+        require(safe_component(row["incoming"]) and FITS_NAME.search(row["incoming"]))
     else:
         require("incoming" not in row)
     source = row["previous"]["header"]["OBJECT"]
-    require(safe_text(source) and source and safe_text(row["identified_transition"])
-            and row["dataset"] == dataset_id(source, row["identified_transition"]))
+    transition = row["identified_transition"]
+    # Match the writer's identity using the original labels, including any separators.
+    require(has_text(source) and has_text(transition) and row["dataset"] == dataset_id(source, transition))
     for version in (row["previous"], row["new"]):
         require(version["header"]["OBJECT"] == source and SHA256.fullmatch(version["sha256"])
                 and type(version["size_bytes"]) is int and version["size_bytes"] > 0)
@@ -104,7 +114,7 @@ class Transaction:
                     utc=self.utc.isoformat() if self.utc else None, restoration=status,
                     files=len(self.records), matched=len(matches),
                     destinations=[r["destination"] for r in matches],
-                    sources=sorted({r["previous"]["header"]["OBJECT"] for r in matches}))
+                    sources=sorted({display_metadata(r["previous"]["header"]["OBJECT"]) for r in matches}))
 
 
 def document(path):
@@ -249,12 +259,12 @@ def check_file(root, folder, row, active, normalization):
             reasons.append("current MOLECULE report does not verify this version")
     except INVALID:
         reasons.append("destination missing, unsafe or inaccessible")
-    # Keep raw values for verification only. Avoid rendering terminal control
-    # characters or absolute paths embedded in historical free-text cards.
+    # Only sanitize the presentation copy after checking the original values.
+    for key in ("source", "transition"):
+        item[key] = display_metadata(item[key])
     for key in ("previous_labels", "new_labels"):
         for pair in item[key]:
-            if not pair[1].isprintable() or re.search(r"(?:^|[\s=:])[/\\]", pair[1]):
-                pair[1] = "[redacted]"
+            pair[1] = display_metadata(pair[1])
     return item, evidence
 
 
