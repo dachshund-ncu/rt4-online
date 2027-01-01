@@ -1845,6 +1845,7 @@ async function startViewer(url, previous = null) {
         state.polarization = byId("polarization").value;
         on(byId("polarization"), "change", event => {
             state.polarization = event.target.value;
+            rotation.render();
             recolorPreviews();
             loadMatrix();
         });

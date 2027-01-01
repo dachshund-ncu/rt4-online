@@ -54,7 +54,7 @@ class Dataset:
     noise_estimator: str = CLIPPED_NOISE
     archive_transition: str | None = None
     registry: Registry | None = field(default_factory=local_registry, repr=False)
-    rotation_history: tuple = field(default=(), repr=False, compare=False)
+    rotation_history: dict = field(default_factory=dict, repr=False, compare=False)
     _resolutions: dict = field(init=False, repr=False, compare=False)
     _desktop_noise_cache: dict = field(default_factory=dict, init=False, repr=False, compare=False)
 

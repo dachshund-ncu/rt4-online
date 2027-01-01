@@ -206,8 +206,8 @@ def archive_flags(dataset_id, revision, local):
             else:
                 edited = flags.edited(request.form.getlist("excluded"))
             dataset = edited.active_dataset()
-            if any(hasattr(original.spectrum(key), "rotation") for key in edited.excluded):
-                raise ViewerError("unsaved_rotation", "Save or restore edited spectra before excluding them.", 409)
+            if edited.excluded.intersection(original.rotation_history):
+                raise ViewerError("unsaved_rotation", "Save or undo rotations before excluding these observations.", 409)
             if isinstance(edited.source, ArchiveCollection):
                 physical_series(dataset)
             result = replace_revision(revision, dataset, flags=edited, expected_entry=active)
@@ -556,7 +556,9 @@ def export_data(dataset_id, revision, kind):
 
 def rotation_status(data):
     dirty = [i for i, row in enumerate(data._spectra) if hasattr(row, "rotation")]
-    return dict(dirty=dirty, undo=bool(data.rotation_history),
+    # Ordinals are only a compact projection for this exact revision.
+    undo = {data.observation_index(k): (v.channels, v.pol) for k, v in data.rotation_history.items()}
+    return dict(dirty=dirty, undo=undo, count=len(undo),
                 saved=[i for i, row in enumerate(data._spectra) if isinstance(row.rotation_template, bytes)],
                 independent=[i for i in dirty if data._spectra[i].rotation.i is not None])
 
@@ -578,7 +580,7 @@ def rotation_patch(before, data, key, saved):
                 color=numbers(color), rms=numbers(rms))
 
 
-def rotation_request(data):
+def rotation_request():
     request.max_content_length = min(request.max_content_length or 4096, 4096)
     body = request.get_json(silent=True)
     if not isinstance(body, dict) or not isinstance(body.get("action"), str):
@@ -588,7 +590,11 @@ def rotation_request(data):
         # No public rotation write permission exists before RT4-065.
         raise ViewerError("read_only", "Archive rotation writes are disabled.", 403)
     fields = {"action"}
-    if action != "undo":
+    if action == "undo":
+        fields.add("observation_id")
+        if not isinstance(body.get("observation_id"), str):
+            raise ViewerError("invalid_target", "Select one observation to undo.", 400)
+    elif action != "undo_all":
         fields.update(("first", "last"))
         if not all(isinstance(body.get(k), str) for k in ("first", "last")):
             raise ViewerError("invalid_range", "Select an observation or an explicit range.", 400)
@@ -597,10 +603,10 @@ def rotation_request(data):
         if (type(body.get("channels")) is not int or abs(body["channels"]) > 2**53 - 1
                 or body.get("pol") not in (*POLARIZATIONS, "both")):
             raise ViewerError("invalid_rotation", "Select a polarization and a whole channel count.", 400)
-    if action == "save":
+    if action in ("save", "undo_all"):
         fields.add("confirm")
         if body.get("confirm") is not True:
-            raise ViewerError("confirmation", "Confirm the final masked workspace products.", 400)
+            raise ViewerError("confirmation", "Confirm the requested operation.", 400)
     if set(body) != fields:
         raise ViewerError("invalid_edit", "Unexpected spectrum operation fields.", 400)
     return body
@@ -610,15 +616,16 @@ def rotation_request(data):
 def rotate(dataset_id, revision):
     active = mutation_revision(dataset_id, revision)
     data = active.dataset
-    body = rotation_request(data)
+    body = rotation_request()
     action = body["action"]
-    if action == "undo":
-        keys = tuple(data.rotation_history[-1]) if data.rotation_history else ()
+    keys = rotation.selected(data, body)
+    memory = BASE + len(data._spectra) * 512
+    # Undo-all borrows the immutable base spectra. Reserve for patch metadata
+    # and serialization without charging for another copy of every array.
+    if action == "undo_all":
+        memory += 4096 * len(keys)
     else:
-        keys = rotation.selected(data, body)
-    if any(key not in data._index for key in keys):
-        raise ViewerError("excluded", "Restore excluded observations before undoing this edit.", 409)
-    memory = BASE + len(data._spectra) * 512 + sum(96 * len(data.spectrum(k).i_tab) for k in keys)
+        memory += sum(96 * len(data.spectrum(k).i_tab) for k in keys)
     writing = action in ("save", "export")
     scratch = 0
     if writing:
@@ -636,8 +643,8 @@ def rotate(dataset_id, revision):
             if action == "save":
                 saved = {k: rotation.product(data.spectrum(k)) for k in keys}
                 # Saved rows start a new baseline. Other unsaved rows retain undo.
-                history = tuple({k: v for k, v in op.items() if k not in saved} for op in data.rotation_history)
-                candidate = rotation.update(data, saved, tuple(op for op in history if op))
+                history = {k: v for k, v in data.rotation_history.items() if k not in saved}
+                candidate = rotation.update(data, saved, history)
             else:
                 candidate, keys = rotation.edit(data, body)
             patches = [rotation_patch(data, candidate, key, action == "save") for key in keys]

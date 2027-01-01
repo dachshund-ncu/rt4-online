@@ -18,7 +18,7 @@ FIELDS = {"I": "i_tab", "V": "v_tab", "LHC": "lhc_tab", "RHC": "rhc_tab"}
 RMS = ("rmsIhc", "rmsVhc", "rmsLhc", "rmsRhc")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Shifts:
     left: int = 0
     right: int = 0
@@ -110,6 +110,12 @@ def materialize(current, state):
 
 
 def selected(dataset, body):
+    if body["action"] == "undo":
+        key = body["observation_id"]
+        dataset.observation_index(key)
+        return (key,)
+    if body["action"] == "undo_all":
+        return tuple(dataset.rotation_history)
     first = dataset.observation_index(body["first"])
     last = dataset.observation_index(body["last"])
     if first > last:
@@ -129,33 +135,62 @@ def update(dataset, changes, history):
     return result
 
 
+@dataclass(frozen=True, slots=True)
+class Step:
+    """Immutable stack node. Revisions share all unchanged tails, never samples."""
+    channels: int
+    pol: str
+    before: Shifts
+    previous: "Step | None"
+
+
+def hand_history(head):
+    # Explicit recalculation discards independent I/V, even when interleaved
+    # with circular edits. No later undo may silently resurrect those rows.
+    kept = []
+    while head:
+        if head.pol not in ("I", "V"):
+            kept.append(head)
+        head = head.previous
+    for step in reversed(kept):
+        head = Step(step.channels, step.pol, Shifts(step.before.left, step.before.right), head)
+    return head
+
+
 def edit(dataset, body):
     action = body["action"]
-    history = dataset.rotation_history
-    if action == "undo":
-        if not history:
-            raise ViewerError("no_undo", "There is no unsaved rotation to undo.")
-        targets, history = history[-1], history[:-1]
-    else:
-        targets, previous = {}, {}
-        for key in selected(dataset, body):
-            row = dataset.spectrum(key)
-            old = shifts(row)
-            if action == "rotate":
-                new = old.turn(body["pol"], body["channels"], len(row.velocity_table))
-            elif action == "restore":
-                new = ORIGINAL
-            elif action == "recalculate":
-                new = Shifts(old.left, old.right)
-            else:
-                raise ViewerError("invalid_action", "Unknown spectrum edit.", 400)
-            if new != old:
-                previous[key], targets[key] = old, new
-        if not targets:
-            return dataset, ()
-        history = (*history, previous)
-    changes = {key: materialize(dataset.spectrum(key), state) for key, state in targets.items()}
-    return update(dataset, changes, history), tuple(changes)
+    history = dataset.rotation_history.copy()
+    changes = {}
+    for key in selected(dataset, body):
+        row = dataset.spectrum(key)
+        old = shifts(row)
+        head = history.get(key)
+        if action == "rotate":
+            new = old.turn(body["pol"], body["channels"], len(row.velocity_table))
+            if new == old:
+                continue
+            head = Step(body["channels"], body["pol"], old, head)
+        elif action == "recalculate":
+            if old.i is None:
+                continue
+            new = Shifts(old.left, old.right)
+            head = hand_history(head)
+        elif action == "undo":
+            if not head:
+                raise ViewerError("no_undo", "This observation has no unsaved rotation.")
+            new, head = head.before, head.previous
+        elif action == "undo_all":
+            new, head = ORIGINAL, None
+        else:
+            raise ViewerError("invalid_action", "Unknown spectrum edit.", 400)
+        if head:
+            history[key] = head
+        else:
+            history.pop(key, None)
+        changes[key] = materialize(row, new)
+    if not changes:
+        return dataset, ()
+    return update(dataset, changes, history or {}), tuple(changes)
 
 
 def original_bytes(row):

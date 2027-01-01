@@ -17,6 +17,7 @@ from test_archive import digest, entries, open_request, pilot
 from test_archive_import import Client
 from test_archive_live import KEY, config, document, tree
 from test_archive_write import Session, operator, pilot_app
+from test_rotation import operate
 from test_transitions import M, X, X_CARDS, X_KEY, policy
 from test_viewer import SAMPLES, dataset_url, upload
 
@@ -34,6 +35,42 @@ def variant(path, label, i=0, *, short=False, **cards):
             table.data = table.data[:1024].copy()
         hdus.writeto(path)
     return path
+
+
+@pytest.mark.parametrize("selection", [[KEY], [KEY, OTHER]])
+def test_undo_all_loaded_collection_only(tree, selection):
+    root, index, band = tree
+    variant(band / "alias.fits", "CepA", 2)
+    other_band = root / "111.111+2.222" / "m_band"
+    variant(other_band / "other.fits", "CepA_HW2", 3)
+    refresh(root, index)
+    app = create_app(config=config(root, index, (KEY, OTHER, THIRD)))
+    before = {path: path.read_bytes() for path in root.rglob("*.fits")}
+
+    def edited(keys, folder=band.parent.name):
+        client = app.test_client()
+        client.get("/archive")
+        assert open_request(client, keys).status_code == 200
+        url = dataset_url(client)
+        manifest = client.get(url).json
+        assert manifest["archive_source"] == folder
+        assert len(manifest["observations"]) == len(keys)  # flagged a.fits stays excluded
+        result = operate(client, url, "rotate", 0, len(keys) - 1, channels=5, pol="both")
+        assert result.json["rotation"]["count"] == len(keys)
+        return client, result.json["dataset_url"]
+
+    active, url = edited(selection)
+    others = [edited(selection), edited([THIRD], other_band.parent.name)]
+    manifest = active.get(url).json
+    assert [row["source"] for row in manifest["observations"]] == ["cepa", "CepA"][:len(selection)]
+    result = operate(active, url, "undo_all", confirm=True).json
+    assert len(result["patches"]) == len(selection)
+    assert not result["rotation"]["undo"]
+    assert active.get(result["dataset_url"]).json["archive_source"] == band.parent.name
+    for client, other_url in others:
+        assert dataset_url(client) == other_url
+        assert client.get(other_url).json["rotation"]["count"] > 0
+    assert all(path.read_bytes() == original for path, original in before.items())
 
 
 def test_native_union_and_export(tree, monkeypatch):

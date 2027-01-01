@@ -12,6 +12,20 @@ function bindRotation(state, on, signal, apply) {
     const step = control("step");
     const toggle = control("toggle");
     const polarization = () => together.checked ? "both" : state.polarization;
+    const polName = pol => pol === "both" ? "LHC + RHC" : pol;
+    const describe = ([k, pol]) => (k > 0 ? "+" : "") + k + " ch · " + polName(pol);
+
+    function undoAllDetails() {
+        const {archive_source, rotation} = state.dataset;
+        const scope = archive_source ? "for archive source " + archive_source : "in the entire loaded dataset";
+        const affected = rotation.count === 1 ? "1 observation" : rotation.count + " observations";
+        const collection = archive_source ? " in the loaded collection" : "";
+        const question = "Undo all unsaved rotations " + scope + "?\n\nThis will affect " +
+            affected + collection + ", including any outside the current view.\n\nSession saves will be preserved.";
+        return {question, label: "Rotations undone " + scope + " · " + affected};
+    }
+
+    let indexed, dirtySet, savedSet, independentSet;
     let queue = Promise.resolve(), pending = 0;
     range.checked = false;
     status.textContent = "";
@@ -27,21 +41,37 @@ function bindRotation(state, on, signal, apply) {
         first.max = last.max = state.observationIds.length;
         first.disabled = last.disabled = !range.checked;
         if (!range.checked) first.value = last.value = active;
-        const {dirty, independent, saved, undo} = state.dataset.rotation;
-        const included = i => first.valueAsNumber <= i + 1 && i + 1 <= last.valueAsNumber;
-        const count = dirty.filter(included).length;
-        const blocked = independent.some(included);
-        const pol = together.checked ? "LHC + RHC" : state.polarization;
-        control("summary").textContent = "Active " + active + " · Epochs " + first.value + "–" + last.value +
-            " · " + pol + " · ±" + step.value + " ch · " + count + " edited here" +
+        const {dirty, independent, saved, undo, count} = state.dataset.rotation;
+        // Selection changes are frequent. Index once per immutable revision.
+        if (indexed !== state.dataset.rotation) {
+            indexed = state.dataset.rotation;
+            dirtySet = new Set(dirty);
+            savedSet = new Set(saved);
+            independentSet = new Set(independent);
+        }
+        const a = first.valueAsNumber, b = last.valueAsNumber;
+        const included = i => a <= i + 1 && i + 1 <= b;
+        const edited = range.checked ? dirty.filter(included).length : Number(dirtySet.has(active - 1));
+        const blocked = range.checked ? independent.some(included) : independentSet.has(active - 1);
+        const downloadable = edited || (range.checked ? saved.some(included) : savedSet.has(active - 1));
+        const previous = undo[active - 1];
+        const target = "Epoch " + active + " · Last " + (previous ? describe(previous) : "none");
+        const base = savedSet.has(active - 1) ? "Session save" : "Opened FITS";
+        const scope = range.checked ? "Epochs " + first.value + "–" + last.value : "Active epoch";
+        control("summary").textContent = target + " · Base " + base +
+            (range.checked ? " · " + scope + " · " + edited + " edited" : "") +
+            " · Next ±" + step.value + " ch " + polName(polarization()) +
             (blocked ? " · Independent I/V · Recalculate before writing FITS" : "") +
-            (pending ? " · Pending " + pending : " · Archive writes disabled");
+            (pending ? " · Pending " + pending : "");
         document.getElementById("rotation-count").textContent = dirty.length ? dirty.length + " unsaved" : "";
-        control("undo").disabled = pending || !undo;
-        control("restore").disabled = pending || !count;
+        control("undo").disabled = pending || !previous;
+        control("undo").title = target + " · " + state.observations.get(state.id).filename;
+        control("undo_all").disabled = pending || !count;
+        control("undo_all").title = undoAllDetails().question;
         control("recalculate").disabled = pending || !blocked;
-        control("save").disabled = pending || !count || blocked;
-        control("export").disabled = pending || blocked || !(count || saved.some(included));
+        control("save").disabled = pending || !edited || blocked;
+        control("save").title = scope + " · " + edited + " edited FITS · Private session only. Archive writes disabled.";
+        control("export").disabled = pending || blocked || !downloadable;
     }
 
     async function send(body, label) {
@@ -67,15 +97,22 @@ function bindRotation(state, on, signal, apply) {
             const result = await response.json();
             if (signal.aborted) return;
             if (result.patches.length) apply(result);
-            status.textContent = result.patches.length ? label + " · " + result.patches.length +
-                " changed · Collected analyses cleared" : "No change";
+            status.textContent = result.patches.length ? label + " · Analyses cleared" : "No change";
         }
     }
 
     function submit(action, sign) {
         const body = {action};
         let label = action === "rotate" ? (sign > 0 ? "Rotate +" : "Rotate −") : control(action).textContent;
-        if (action !== "undo") {
+        if (action === "undo") {
+            body.observation_id = state.id;
+            label += " · Epoch " + state.observations.get(state.id).ordinal;
+        } else if (action === "undo_all") {
+            const details = undoAllDetails();
+            if (!confirm(details.question)) return;
+            label = details.label;
+            body.confirm = true;
+        } else {
             const a = first.valueAsNumber, b = last.valueAsNumber;
             if (!first.value || !last.value || !first.checkValidity() || !last.checkValidity() || a > b)
                 return status.textContent = "Choose an ordered range of epoch numbers.";
@@ -86,13 +123,16 @@ function bindRotation(state, on, signal, apply) {
                     return status.textContent = "Use a whole, nonnegative channel count.";
                 body.channels = sign * step.valueAsNumber;
                 body.pol = polarization();
-                label += step.value + " ch · " + (body.pol === "both" ? "LHC + RHC" : body.pol);
+                label += step.value + " ch · " + polName(body.pol);
             }
-            label += " · Epochs " + a + "–" + b;
+            label += a === b ? " · Epoch " + a : " · Epochs " + a + "–" + b;
+            if (action === "recalculate" &&
+                !confirm("Replace independent I/V in epochs " + a + "–" + b +
+                    " with values derived from LHC and RHC? This discards their independent rotations.")) return;
             if (action === "save") {
                 const count = state.dataset.rotation.dirty.filter(i => a <= i + 1 && i + 1 <= b).length;
                 if (!confirm("Save " + count + " edited FITS in epochs " + a + "–" + b +
-                    "? This masks edges and resets undo for these spectra. Download copies before closing the session.")) return;
+                    " in this session only? This masks edges and ends undo for these spectra. The archive stays unchanged. Download copies before closing.")) return;
                 body.confirm = true;
             }
         }
@@ -106,7 +146,7 @@ function bindRotation(state, on, signal, apply) {
     on(panel, "input", render);
     on(control("plus"), "click", () => submit("rotate", 1));
     on(control("minus"), "click", () => submit("rotate", -1));
-    for (const action of ["undo", "restore", "recalculate", "save", "export"])
+    for (const action of ["undo", "undo_all", "recalculate", "save", "export"])
         on(control(action), "click", () => submit(action));
     return {render, ready() { toggle.disabled = false; render(); }};
 }

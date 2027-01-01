@@ -12,7 +12,7 @@ import pytest
 from rt4_online import create_app, rotation
 from rt4_online.api.analysis import integrated_light_curve
 from rt4_online.datasets import ViewerError, load_dataset
-from test_viewer import SAMPLES, dataset_url, upload
+from test_viewer import SAMPLES, dataset_url, mutation, upload
 
 
 @pytest.fixture
@@ -24,7 +24,9 @@ def operate(client, url, action, first=0, last=None, **options):
     body = dict(action=action, **options)
     with client.session_transaction() as state:
         token = state["csrf"]
-    if action not in ("undo", "archive"):
+    if action == "undo":
+        body["observation_id"] = client.get(url).json["observations"][first]["id"]
+    elif action not in ("undo_all", "archive"):
         rows = client.get(url).json["observations"]
         body.update(first=rows[first]["id"], last=rows[first if last is None else last]["id"])
     return client.post(url + "/rotation", json=body, headers={"X-CSRF-Token": token})
@@ -147,8 +149,10 @@ def test_stokes_session_and_range(app, tmp_path):
                 assert new[1].data["Pol 1"][24] == 0  # originally masked padding moved inward
                 assert np.array_equal(new[1].data["Pol 1"][25:-24], old[1].data["Pol 1"][24:-25])
     url = operate(a, url, "undo").json["dataset_url"]
-    assert a.get(url).json["rotation"]["independent"] == [0]
-    url = operate(a, url, "restore", 0, 1).json["dataset_url"]
+    # Recalculation discarded the independent edit. Undo now targets the hand.
+    assert not a.get(url).json["rotation"]["independent"]
+    assert a.get(url).json["rotation"]["dirty"] == [1]
+    url = operate(a, url, "undo_all", confirm=True).json["dataset_url"]
     assert not a.get(url).json["rotation"]["dirty"]
     assert dataset_url(b) == before and not b.get(before).json["rotation"]["dirty"]
 
@@ -226,7 +230,7 @@ def test_profile_cache_and_mask_after_undo():
     assert updated["profile"]["peak_velocity"][0] != original["profile"]["peak_velocity"][0]
     assert updated["profile"]["velocity_centroid"][0] != original["profile"]["velocity_centroid"][0]
     assert native_map_data(edited)["color_rms"]["LHC"][0] == edited.spectrum(key).rmsLhc
-    restored, _ = rotation.edit(edited, dict(action="undo"))
+    restored, _ = rotation.edit(edited, dict(action="undo", observation_id=key))
     again = measure(restored)
     for group in ("profile", "amplitude", "rms", "independent", "hanning"):
         for field in original[group]:
@@ -263,3 +267,120 @@ def test_returned_impulse_and_frozen_pair(tmp_path):
     assert not np.array_equal(moved.rhc_tab, original.rhc_tab)
     with pytest.raises(ViewerError, match="Recalculate"):
         rotation.product(moved)
+
+
+def test_interleaved_native_histories(tmp_path):
+    paths = [impulse(tmp_path, n) for n in (2048, 4096)]
+    base = load_dataset([*paths, paths[0]])
+    a, b, c = base.observation_ids
+    assert len({row.mjd for row in base._spectra}) == 1
+    data = base
+
+    def turn(key, k, pol="both", last=None):
+        nonlocal data
+        data, _ = rotation.edit(data, dict(action="rotate", channels=k, first=key, last=last or key, pol=pol))
+
+    def undo(key):
+        nonlocal data
+        data, changed = rotation.edit(data, dict(action="undo", observation_id=key))
+        assert changed == (key,)
+
+    def verify(key, k):
+        for field in rotation.FIELDS.values():
+            values = getattr(base.spectrum(key), field)
+            expected = values[(np.arange(values.size) + k) % values.size]
+            np.testing.assert_array_equal(getattr(data.spectrum(key), field), expected)
+
+    turn(a, 5)
+    turn(b, 3)
+    turn(a, -2)
+    turn(c, -8195)
+    undo(b)
+    verify(b, 0)
+    verify(a, 3)
+    undo(a)
+    verify(a, 5)
+    undo(a)
+    verify(a, 0)
+    verify(c, -8195)
+    undo(c)
+    turn(a, 5, last=c)
+    undo(b)
+    for key in (a, c):
+        verify(key, 5)
+    verify(b, 0)
+    snapshots = []
+    for pol, k in [("V", -4097), ("I", 9), ("LHC", 12), ("both", -4), ("RHC", -7)]:
+        snapshots.append(data.spectrum(a))
+        turn(a, k, pol)
+    for row in reversed(snapshots):
+        undo(a)
+        assert rotation.shifts(data.spectrum(a)) == rotation.shifts(row)
+        for field in rotation.FIELDS.values():
+            np.testing.assert_array_equal(getattr(data.spectrum(a), field), getattr(row, field))
+    data, changed = rotation.edit(data, dict(action="undo_all"))
+    assert set(changed) == {a, c} and not data.rotation_history
+    assert data._spectra == base._spectra
+
+
+def test_save_boundary_and_filtered_undo(app, monkeypatch):
+    client = app.test_client()
+    upload(client, *SAMPLES[:3])
+    url = dataset_url(client)
+    ids = [row["id"] for row in client.get(url).json["observations"]]
+    with client.session_transaction() as state:
+        owner = state["workspace"]
+
+    def current():
+        return app.extensions["workspaces"].current(owner, None).dataset
+
+    original = current()
+    url = operate(client, url, "rotate", 1, 2, channels=5, pol="both").json["dataset_url"]
+    working = current()
+    assert operate(client, url, "undo_all").status_code == 400
+    assert operate(client, url, "save", 1, 2, confirm=False).status_code == 400
+    assert operate(client, url, "export", 1, 2).status_code == 200
+    assert operate(client, url, "export", 1).status_code == 200
+    product = rotation.product
+
+    def fail_second(row):
+        if row is working._spectra[2]:
+            raise OSError("second product failed")
+        return product(row)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rotation, "product", fail_second)
+        assert operate(client, url, "save", 1, 2, confirm=True).status_code == 422
+    assert current() is working and len(current().rotation_history) == 2
+    url = operate(client, url, "save", 1, confirm=True).json["dataset_url"]
+    saved = current().spectrum(ids[1])
+    assert not saved.lhc_tab[23] and saved.lhc_tab[24] == original.spectrum(ids[1]).lhc_tab[29]
+    assert operate(client, url, "undo", 1).status_code == 422
+    url = operate(client, url, "rotate", 1, channels=3, pol="both").json["dataset_url"]
+    url = operate(client, url, "undo", 1).json["dataset_url"]
+    assert current().spectrum(ids[1]) is saved
+    assert set(current().rotation_history) == {ids[2]}
+    url = mutation(client, url + "/session-flags", selected=ids[0]).json["dataset_url"]
+    assert current().observation_ids == tuple(ids[1:])
+    assert client.get(url).json["rotation"]["undo"] == {"1": [5, "both"]}
+    url = operate(client, url, "undo_all", confirm=True).json["dataset_url"]
+    assert current().observation_ids == tuple(ids[1:])
+    assert current()._spectra == (saved, original.spectrum(ids[2]))
+    assert not current().rotation_history
+    assert operate(client, url, "archive").status_code == 403
+
+
+def test_explicit_target_and_no_global_fallback(app):
+    client = app.test_client()
+    upload(client, *SAMPLES[:2])
+    url = operate(client, dataset_url(client), "rotate", 1, channels=-7, pol="V").json["dataset_url"]
+    with client.session_transaction() as state:
+        headers = {"X-CSRF-Token": state["csrf"]}
+    assert client.post(url + "/rotation", json={"action": "undo"}, headers=headers).status_code == 400
+    assert operate(client, url, "undo", 0).json["error"]["code"] == "no_undo"
+    assert operate(client, url, "restore").status_code == 400
+    assert dataset_url(client) == url
+    assert client.get(url).json["rotation"]["undo"] == {"1": [-7, "V"]}
+    new_url = operate(client, url, "undo", 1).json["dataset_url"]
+    assert client.get(url).status_code == 404
+    assert not client.get(new_url).json["rotation"]["undo"]
