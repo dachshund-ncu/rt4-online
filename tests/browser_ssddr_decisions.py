@@ -92,8 +92,20 @@ def manual(browser, home, downloads, integrated):
             assert browser.js("return document.querySelector('#next-pending').disabled")
             progress("Accepted · 1 accepted\n15 decided · 0 pending")
         review.click("#summary-tab")
+        # The final preview can still be loading after the workspace becomes idle.
+        browser.until(f"""
+            const confirm = document.querySelector('#confirm');
+            return document.querySelector('#work-title').textContent === '{pol} · Stack summary' &&
+                !document.querySelector('#summary-panel').hidden &&
+                confirm.getClientRects().length > 0 && !confirm.disabled;
+        """, f"{pol} summary did not become ready for confirmation")
         assert browser.js("return document.querySelector('#confirm').innerText.trim()") == "Confirm " + pol
         review.click("#confirm")
+    browser.until("""
+        const download = document.querySelector('#download');
+        return !document.querySelector('#export-view').hidden &&
+            download.getClientRects().length > 0 && !download.disabled;
+    """, "FITS download did not become available after confirming RHC")
     path = download_result(browser, downloads)
     with fits.open(path) as product:
         assert product[1].header["TUNIT1"] == product[1].header["TUNIT2"] == "K"
@@ -128,7 +140,9 @@ def mixed(browser, home, downloads, integrated):
     browser.click("#download-all")
     browser.until("return document.querySelector('#fits-collection-dialog').open", "partial collection")
     browser.click("#confirm-fits-collection")
-    archive = wait_for(lambda: next(downloads.glob("*.zip"), None), "ZIP")
+    archive = downloads / "ssddr-fits.zip"
+    wait_for(lambda: archive.is_file() and archive.stat().st_size and not list(downloads.glob("*.part")),
+             "Firefox did not finish downloading the FITS collection")
     with ZipFile(archive) as result:
         assert len(result.namelist()) == 2 and result.testzip() is None
     archive.unlink()
