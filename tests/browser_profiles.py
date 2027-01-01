@@ -2,7 +2,6 @@
 from csv import DictReader
 from io import StringIO
 from shutil import copyfile
-from time import sleep
 from zipfile import ZipFile
 
 from browser_periodicity import download, select_trace, wait_fold
@@ -20,7 +19,8 @@ def verify_profiles(browser, downloads, captures, count, profile_window=None):
     """
 
     def shot(name):
-        sleep(.25)
+        js("window.painted=false; requestAnimationFrame(() => requestAnimationFrame(() => window.painted=true))")
+        browser.until("return window.painted", "Profile layout did not paint")
         browser.screenshot(captures / (name + ".png"))
 
     def change(name, value):
@@ -94,7 +94,7 @@ def verify_profiles(browser, downloads, captures, count, profile_window=None):
         return requests.at(-1).name.includes("profile_only=1") &&
             document.querySelector('#light-workspace-tools [data-count]').textContent==='4 curves';
     """)
-    click("#light-workspace-tools [data-clear]")
+    browser.option("light-options", "[data-clear]")
     click("#tab-dynamic")
     js("document.querySelector('#open-velocity-average').click()")
     js("""

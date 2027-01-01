@@ -403,9 +403,9 @@ def verify_velocity_average(browser, downloads, spectra, observation_ids):
 
     browser.click("#tab-light")
     browser.click("#light-workspace-tools [popovertarget=trace-manager]")
-    assert browser.js("""
+    assert browser.js(r"""
         const labels = [...document.querySelectorAll('#trace-manager-list li > label:first-child')];
-        return labels.length === 5 && labels.filter(label => label.textContent.startsWith('Mean ·')).length === 3;
+        return labels.length === 5 && labels.filter(label => /^\[[0-9]+\] Mean ·/.test(label.textContent)).length === 3;
     """)
     browser.key("Escape")
     with ZipFile(download(browser, downloads, "light", "csv", include_iso=True)) as bundle:
@@ -532,12 +532,12 @@ def verify_native(browser, downloads, paths):
     assert timing["samples"] == sum(timing["counts"])
     assert timing["mask"] and timing["columns"] == [2, 3, None] and timing["gapAlpha"] == 0, timing
     assert timing["cutoffs"] == [mjd[3] + 15, mjd[4] - 15] and timing["covered"] == [3, 4], timing
-    browser.click("#mask-gaps")
+    browser.option("display-options", "#mask-gaps")
     browser.until("""
         const p = document.getElementById('dynamic-spectrum-chart').scientificPlot;
         return p.time.at((p.x[3] + p.x[4]) / 2) === 4;
     """, "Disabling the mask did not restore the time cell")
-    browser.click("#mask-gaps")
+    browser.option("display-options", "#mask-gaps")
 
     channel = 400
     requested = float(spectra[0].velocity_table[channel])
@@ -651,6 +651,10 @@ def verify_native(browser, downloads, paths):
         return {x:[...trace.x], y:[...trace.y], rms:[...trace.error]};
     """)
     assert integrated["x"] == mjd
+    browser.click("#integration-sampling")
+    spans = browser.js("return document.getElementById('sampled-epochs').textContent").splitlines()
+    browser.click("#sampling-dialog button")
+    assert len(spans) == len(mjd)
     assert_year_axis(browser, "diagnostic-integrated-chart")
     lower, upper = spectra[0].velocity_table[[350, 455]]
     rows = read_csv(download(browser, downloads, "integrated", "csv"))
@@ -662,6 +666,7 @@ def verify_native(browser, downloads, paths):
         native = axis[mask]
         assert float(row["velocity_min_km_s"]) == lower and float(row["velocity_max_km_s"]) == upper
         assert int(row["native_channel_count"]) == len(native)
+        assert f"E{index + 1} ·" in spans[index] and f"· {len(native)} centers ·" in spans[index]
         assert row["value_unit"] == "Jy km/s"
         if len(native) < 2:
             assert all(row[field] == "nan" for field in ("I", "I_error", "sampled_min_km_s", "sampled_max_km_s"))
@@ -808,7 +813,7 @@ def verify_tables(browser, downloads, paths, screenshots):
         return [times[50],times[95]];
     """)
     print("Three-trace input through layout, median/p95 ms", latency)
-    browser.click("#spectrum-workspace-tools [data-remove]")
+    browser.option("spectrum-options", "[data-remove]")
     assert len(browser.js(read_rows)) == 2
     assert browser.js("return comparisonRequests") == []
     browser.click("#tab-dynamic")

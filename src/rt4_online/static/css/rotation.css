@@ -13,3 +13,17 @@
 #rotate-summary { flex-basis: 100%; }
 #rotate-result:empty, #rotation-count:empty { display: none; }
 #rotation-count, #rotate-result { font-weight: 600; }
+
+#rotate-toggle[aria-expanded=true] {background:var(--selected);font-weight:600}
+#rotation:not([hidden]) + .scientific-tools > :not(#scientific-range, #range-menu) {display:none}
+#rotation:not([hidden]) + .scientific-tools summary {min-height:22px;padding-block:0}
+#rotation:not([hidden]) + .scientific-tools {padding-block:1px}
+#workspace:has(#rotation-count:not(:empty)) #tab-dynamic:not([aria-selected=true]) {flex-wrap:wrap}
+#workspace:has(#rotation-count:not(:empty)) #tab-dynamic:not([aria-selected=true])::after {
+    content:"Unsaved";
+    color:var(--warning);
+    font-weight:600;
+}
+@media (max-width:850px) {
+    #workspace:has(#rotation-count:not(:empty)) #tab-dynamic:not([aria-selected=true])::after {content:"•"}
+}

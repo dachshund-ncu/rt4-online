@@ -321,7 +321,7 @@ def verify(browser, downloads, paths, screenshots, mixed_rest=False):
     assert browser.js(hint + """
         return button.disabled && wrapper.tabIndex === 0 && !visible &&
             wrapper.getAttribute('aria-describedby') === tip.id &&
-            tip.textContent === 'Open Manage traces… and select a light curve to analyze.';
+            tip.textContent === 'Select a curve with available samples in the legend or Manage traces…';
     """)
     x, y = browser.js(hint + """
         const r = wrapper.getBoundingClientRect();
@@ -342,7 +342,13 @@ def verify(browser, downloads, paths, screenshots, mixed_rest=False):
     """)
 
     for index, trace_type in enumerate(["single_velocity", "velocity_average"]):
-        select_trace(browser, index + 1)
+        original = workspace_state(browser, "light")
+        key = f'#light-workspace-chart .light-key[data-source="{original["traces"][index]}"]'
+        browser.until(f"return !!document.querySelector('{key}')", "Missing measured key")
+        browser.click(key)
+        browser.until(f"""return document.querySelector('{key}').getAttribute("aria-pressed") === "true" """,
+                      "Clicked source not indicated")
+        assert workspace_state(browser, "light") == {**original, "selected": original["traces"][index]}
         assert browser.js(hint + """
             return !button.disabled && !visible &&
                 !wrapper.hasAttribute('tabindex') && !wrapper.hasAttribute('aria-describedby');
@@ -368,6 +374,15 @@ def verify(browser, downloads, paths, screenshots, mixed_rest=False):
             enter_number(browser, "#periodicity-search [name=calibration_percent]", 12)
         browser.click("#periodicity-search [type=submit]")
         wait_fold(browser)
+        browser.click("#periodicity-expand")
+        browser.until("""
+            const dialog = document.querySelector('#periodicity-dialog');
+            const plot = document.querySelector('#periodicity-fold');
+            const rect = plot.getBoundingClientRect();
+            return rect.top >= dialog.getBoundingClientRect().top && rect.bottom <= innerHeight &&
+                rect.height > 0 && Math.abs(rect.height - plot.scientificPlot.frame.height) < 2;
+        """, "Expanded phase did not fit")
+        browser.click("#periodicity-expand")
         assert browser.js("return document.querySelector('#periodicity-row-summary').textContent") == "10 of 12 rows used"
         browser.click("#periodicity-row-summary")
         browser.until("""
@@ -506,7 +521,8 @@ def verify(browser, downloads, paths, screenshots, mixed_rest=False):
                   "The neighboring trace did not open a fresh snapshot")
     assert browser.js("""
         const trace = document.getElementById('light-workspace-chart').scientificPlot.traces[0];
-        return document.getElementById('periodicity-trace').textContent === trace.name &&
+        const label = document.getElementById('periodicity-trace').textContent;
+        return label.startsWith('[' + (Number(trace.id)+1) + '] ') && label.includes(trace.name) &&
             document.getElementById('periodicity-results').hidden &&
             document.getElementById('periodicity-export').disabled &&
             !document.getElementById('periodicity-fold').scientificPlot &&
@@ -521,13 +537,61 @@ def verify(browser, downloads, paths, screenshots, mixed_rest=False):
                   "The replacement velocity average did not arrive")
     browser.click("#tab-light")
     select_trace(browser, 2)
-    browser.click("#light-workspace-tools [data-remove]")
+    browser.option("light-options", "[data-remove]")
     assert workspace_state(browser, "light") == {**remaining, "selected": None}
     assert browser.js(hint + """
         return button.disabled && wrapper.tabIndex === 0 && wrapper.getAttribute('aria-describedby') === tip.id;
     """)
     verify_invalidation(browser)
+    verify_profile_keys(browser)
     print("Both offset controls, two cycles, and ZIP export passed with one GLS search per collected trace.")
+
+
+def verify_profile_keys(browser):
+    """The synthetic S2 line has no half-height crossing inside this interval."""
+    browser.click("#tab-dynamic")
+    browser.click("#open-velocity-integral")
+    browser.js("""
+        const f = document.getElementById('velocity-average-form').elements;
+        f.lower.value = -4.25;
+        f.upper.value = -3.90;
+        for (const q of f.quantity) q.checked = true;
+    """)
+    browser.click("#velocity-average-form [type=submit]")
+    browser.until("return document.querySelector('#light-workspace-tools [data-count]').textContent === '4 curves'",
+                  "S2 quantities not collected")
+    browser.click("#tab-light")
+    browser.js("""
+        const layout = document.getElementById("light-layout");
+        layout.value = "stacked";
+        layout.dispatchEvent(new Event('change'));
+    """)
+    browser.until("return document.querySelectorAll('#light-panels .light-key').length === 4",
+                  "Missing stacked keys")
+    source = "return document.getElementById('light-source').textContent"
+    for name in ("Velocity centroid", "Peak velocity (Vmax)", "FWHM", "Integral"):
+        selector = f'#light-panels .light-key[title*="{name}"]'
+        if name == "Velocity centroid":
+            browser.js("document.querySelector(arguments[0]).focus()", selector)
+            browser.key(" ")
+        else:
+            browser.click(selector)
+        browser.until(f"""return document.querySelector('{selector}').getAttribute("aria-pressed") === "true" """,
+                      f"No selected {name} key")
+        label = browser.js(source)
+        assert f"{name} · I · [-4.25, -3.9] km/s" in label
+        assert ("No available samples" in label) == (name == "FWHM")
+        assert browser.js("return document.getElementById('analyze-periodicity').disabled") == (name == "FWHM")
+        assert not workspace_state(browser, "light")["hidden"]
+    browser.click("#light-sampling")
+    assert len(browser.js("return document.getElementById('sampled-epochs').textContent").splitlines()) == 12
+    browser.click("#sampling-dialog button")
+    browser.js("""
+        const layout = document.getElementById("light-layout");
+        layout.value = "single";
+        layout.dispatchEvent(new Event('change'));
+    """)
+    browser.option("light-options", "[data-clear]")
 
 
 def verify_invalidation(browser):
@@ -568,6 +632,7 @@ def verify_invalidation(browser):
         select_trace(browser, 2)
         browser.click(manage)
         browser.click("#trace-manager-list li:nth-child(2) input[type=checkbox]")
+        assert "Hidden" in browser.js("return document.getElementById('light-source').textContent")
         browser.click("#trace-manager-list li:first-child [name=remove-trace]")
         browser.key("Escape")
         original = workspace_state(browser, "light")
@@ -754,7 +819,9 @@ def verify_integrals(browser, downloads, paths, *, genuine, panels=None):
     assert snapshot["observation_ids"] == [row["observation_id"] for row in tables[0]]
     browser.click("#periodicity-search [type=submit]")
     wait_fold(browser)
-    (meta, trials), (_, window), (_, folded) = download(browser, downloads)
+    (meta, trials), (window_meta, window), (fold_meta, folded) = download(browser, downloads)
+    assert meta["curve_label"] == window_meta["curve_label"] == fold_meta["curve_label"] == snapshot["label"]
+    assert meta["curve_label"] == browser.js("return document.getElementById('periodicity-trace').textContent")
     assert len(trials) == len(window) and meta["integrated_unit"] == unit and meta["source_type"] == "velocity_integral"
     assert meta["observation_range"] == snapshot["observation_range"]
     for row, orig in zip(folded, tables[0], strict=True):
@@ -820,14 +887,14 @@ def verify_integrals(browser, downloads, paths, *, genuine, panels=None):
             p.traces.length === 1 && p.traces[0].id === arguments[0] && !p.selectedTrace && !p.hidden.size;
     """, traces[1][0])
     browser.key("Escape")
-    browser.click("#light-workspace-tools [data-remove]")
+    browser.option("light-options", "[data-remove]")
     assert workspace_state(browser, "light")["traces"] == ordinary["traces"]
     assert workspace_state(browser, "light")["range"] == ordinary["range"]
     browser.click("#tab-dynamic")
     add(windows[0], 3, pol="V")
     browser.click("#tab-light")
     assert browser.js(plot + "return p.traces[0].name.includes('Integral · V')")
-    browser.click("#light-workspace-tools [data-clear]")
+    browser.option("light-options", "[data-clear]")
     browser.click("#tab-dynamic")
     assert browser.js("return integralErrors") == []
     browser.js("window.holdIntegral = true")

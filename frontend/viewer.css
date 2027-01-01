@@ -258,7 +258,7 @@
   #header-table-container :is(th, td) { width: 50%; padding: 5px 11px; vertical-align: top; overflow-wrap: anywhere; }
   #header-table-container tr:nth-child(even) { background: var(--panel); }
   #header-table-container td[aria-selected="true"] { background: var(--accent); color: var(--on-accent); }
-  #trace-manager {
+  #trace-manager, .tool-options {
     position: fixed;
     inset: auto;
     margin: 0;
@@ -269,6 +269,14 @@
     border-radius: 10px;
     box-shadow: 0 3px 12px #0005;
   }
+  .tool-options:popover-open {
+    display: grid;
+    gap: 9px;
+    padding: 12px;
+    width: max-content;
+    font-size: 13px;
+  }
+  #sampling-dialog pre { margin-top: 12px; max-height: 65dvh; overflow: auto; font-size: 13px; }
   #trace-manager-list { overflow: auto; max-height: min(320px, calc(100dvh - 80px)); font-size: 13px; }
   #trace-manager-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 5px 8px; }
   #trace-manager-list li + li { border-top: 1px solid var(--outline); }
@@ -439,6 +447,10 @@
   #archive-flags label { padding: 4px; overflow-wrap: anywhere; }
   #archive-flags label:has(:checked) { background: var(--surface); font-weight: 650; }
   #periodicity-dialog { width: min(1120px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); }
+  #periodicity-dialog[open] { display: flex; flex-direction: column; }
+  #periodicity-body { overflow: auto; }
+  #periodicity-dialog[data-expanded] :is(#periodicity-search, #periodicity-rows, .periodicity-plots) { display: none; }
+  #periodicity-dialog[data-expanded] #periodicity-fold { height: clamp(210px, 44dvh, 680px); }
   #periodicity-dialog h2 { margin: 0; }
   #periodicity-dialog h3 { font-weight: 650; }
   #periodicity-dialog .plot-status { min-height: 0; }
@@ -457,6 +469,11 @@
   #periodicity-dialog .periodicity-plots .scientific-plot { height: clamp(176px, 24dvh, 224px); }
   #periodicity-dialog .toolbar { padding-inline: 5px; }
   .status-bar { min-height: 31px; border-top: 1px solid var(--outline); background: var(--panel); padding: 5px 10px; font-size: 12px; }
+  @media (min-width: 851px) and (max-width: 1500px) {
+    .workspace { grid-template-columns: 90px minmax(0, 1fr); }
+    .view-navigation button { flex-direction: column; padding: 8px 2px; text-align: center; }
+    .view-navigation .view-label { white-space: normal; }
+  }
   @media (max-width: 850px) {
     .workspace { height: auto; grid-template-columns: 44px minmax(0, 1fr); min-height: 0; }
     .view-navigation button { justify-content: center; padding-inline: 0; }

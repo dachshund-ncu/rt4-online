@@ -93,6 +93,11 @@ def verify(browser, url, screenshots, downloads, ratio=None):
     browser.zoom_channel(channel=1247, half_width=8)
     browser.heatmap_click(column=2, channel=1252, exact=True)
     browser.key("g")
+    bounds = "return document.getElementById('scientific-range').textContent"
+    selected = browser.js(bounds)
+    assert "Ref E2 ch 1238–1253 inclusive" in selected
+    browser.click("#reset-zoom")
+    assert browser.js(bounds) == selected
     browser.click("#integrate-interval")
     browser.until("""
         const node = document.querySelector('#diagnostic-integrated-chart');
@@ -109,6 +114,10 @@ def verify(browser, url, screenshots, downloads, ratio=None):
     assert integrated["points"] == 2 and integrated["selected"] == 1252, integrated
     assert "Bounds 1238–1253 (inclusive)" in integrated["range"], integrated
     assert "Sampled channels 1238–1253" in integrated["range"], integrated
+    browser.click("#integration-sampling")
+    rows = browser.js("return document.getElementById('sampled-epochs').textContent").splitlines()
+    assert len(rows) == 2 and all("ch 1238–1253" in row and "km/s" in row for row in rows)
+    browser.click("#sampling-dialog button")
     assert integrated["title"].endswith("× km/s)") and all(value > 0 for value in integrated["error"]), integrated
     assert all(np.isfinite(integrated["values"]))
     assert "pi confirmed rt4 history" in integrated["range"]
@@ -132,6 +141,16 @@ def verify(browser, url, screenshots, downloads, ratio=None):
     file = download(browser, downloads, "integrated", "txt", include_iso=True)
     assert file.name == "cepa_integrated_from_1238_to_1253_epochs_2_to_3.txt"
     assert "# SALSA inclusive channel bounds: 1238 to 1253\n" in file.read_text()
+    # Recompute after changing only the map camera, including both endpoint channels.
+    browser.click("#tab-dynamic")
+    browser.zoom_channel(channel=1247, half_width=3)
+    assert browser.js(bounds) == selected
+    browser.click("#integrate-interval")
+    browser.until("""
+        return document.querySelector('#tab-diagnostics').getAttribute("aria-selected") === "true" &&
+            document.getElementById("integration-range").textContent.includes("Sampled channels 1238–1253");
+    """, "Zoomed map did not produce the original sampled range")
+    assert download(browser, downloads, "integrated", "txt", include_iso=True).read_bytes() == file.read_bytes()
     print("Firefox passed explicit integration bounds, integrated samples, uncertainty and connected points.")
     if ratio is not None:
         assert browser.js("return devicePixelRatio") == ratio
@@ -177,6 +196,8 @@ def verify_late_integration(browser):
     browser.click("#integrate-interval")
     browser.until("return !!window.releaseIntegration", "The integration result did not reach the browser")
     browser.key("b")
+    browser.click("#range-menu summary")
+    browser.click("#reset-range")
     browser.click("#integrate-interval")
     current = """
         const plot = document.querySelector('#diagnostic-integrated-chart').scientificPlot;

@@ -201,10 +201,10 @@ def verify(browser, url, screenshots, expected_ratio=None, require_webgl=True):
         expected = (f"[{selected['column']}] {FitsSpectrum(str(SAMPLES[selected['column']])).isotime} · I" if kind == "spectrum" else
                     f"Channel {selected['channel'] + 1} · {FitsSpectrum(str(SAMPLES[0])).velocity_table[selected['channel']]:.4f} km/s · I")
         assert details["name"] == expected, details
-        browser.click(f"#{kind}-workspace-tools [data-legend]")
+        browser.option(f"{kind}-options", "[data-legend]")
         assert not browser.js("return document.getElementById(arguments[0]).scientificPlot.showLegend",
                               f"{kind}-workspace-chart")
-        browser.click(f"#{kind}-workspace-tools [data-remove]")
+        browser.option(f"{kind}-options", "[data-remove]")
         assert browser.js("return document.getElementById(arguments[0]).scientificPlot.traces.length",
                           f"{kind}-workspace-chart") == 0
         browser.click("#tab-dynamic")
@@ -349,7 +349,7 @@ def verify_ranges(browser, url, duplicate=False):
     browser.command("WebDriver:SetWindowRect", width=1440, height=920)
     browser.command("WebDriver:Navigate", url=url)
     browser.until(PLOTS_READY, "Range fixture did not render")
-    browser.click("#mask-gaps")
+    browser.option("display-options", "#mask-gaps")
     browser.zoom_channel(1245)
     column = 2 if duplicate else 1
     browser.heatmap_click(column, 1245, exact=True)
@@ -505,6 +505,10 @@ def verify_ranges(browser, url, duplicate=False):
         assert camera() != before
         check_outside(analysis, directions)
 
+    def clear_analysis():
+        browser.click("#range-menu summary")
+        browser.click("#reset-range")
+
     for key, action, x, y, direction in [
         ("l", "first-epoch", [column,count-1], full_y, ("x",0)),
         ("p", "last-epoch", [0,column], full_y, ("x",1)),
@@ -517,11 +521,15 @@ def verify_ranges(browser, url, duplicate=False):
         check(x,y)
         escape_bounds((x,y), [direction])
         browser.key("b")
+        check(full_x, full_y, (x, y))
+        clear_analysis()
         check(full_x, full_y)
         browser.click("#range-menu summary")
         browser.click(f'#range-menu [data-bound="{action}"]')
         check(x,y)
         browser.click("#reset-zoom")
+        check(full_x, full_y, (x, y))
+        clear_analysis()
         check(full_x,full_y)
 
     browser.key("l")
@@ -529,12 +537,15 @@ def verify_ranges(browser, url, duplicate=False):
     check([column,count-1],[channel,2047])
     escape_bounds(([column,count-1],[channel,2047]), [("x",0),("y",0)])
     browser.click('#dynamic-spectrum-chart [data-plot-action="reset"]')
-    check(full_x,full_y)
+    check(full_x,full_y, ([column,count-1],[channel,2047]))
+    clear_analysis()
     browser.key("p")
     browser.key("g")
     check([0,column],[0,channel])
     escape_bounds(([0,column],[0,channel]), [("x",1),("y",1)])
     browser.key("b")
+    check(full_x,full_y, ([0,column],[0,channel]))
+    clear_analysis()
     check(full_x,full_y)
     # A shortcut changes one boundary of an already zoomed camera, not the other axis.
     browser.zoom_channel(1245)
@@ -544,6 +555,8 @@ def verify_ranges(browser, url, duplicate=False):
     assert before["y"] == after["y"] and before["x"][1] == after["x"][1]
     browser.click("#range-menu summary")
     browser.click("#reset-range")
+    assert camera() == after
+    browser.click("#reset-zoom")
     check(full_x,full_y)
     print(f"Unrestricted wheel/pan after each shortcut, combined restrictions, both resets and full packet/texture reuse passed ({'duplicate' if duplicate else 'irregular'} epochs).")
 
@@ -553,7 +566,7 @@ def verify_box_zoom(browser, url, ratio=1):
     browser.command("WebDriver:SetWindowRect", width=1440, height=920)
     browser.command("WebDriver:Navigate", url=url)
     browser.until(PLOTS_READY, "Box zoom fixture did not render")
-    browser.click("#mask-gaps")
+    browser.option("display-options", "#mask-gaps")
     browser.until(PLOTS_READY, "Box zoom fixture did not render")
     assert browser.js("return devicePixelRatio") == ratio
     plot = "document.getElementById('dynamic-spectrum-chart').scientificPlot"

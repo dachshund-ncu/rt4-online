@@ -96,6 +96,15 @@ Select an observation with **Choose observation…**, the dynamic spectrum, or t
 
 Once the map loads, switching between I, V, LHC and RHC works locally. The first map includes both circular polarizations and may take longer to load. Stokes V uses (RHC − LHC) / 2.
 
+Use **Display…** for log colors, gap masking and the palette. **D/G** set
+the lower and upper physical limits and **L/P** set the first and last
+epoch. **Reset Zoom** or **B** keeps these limits. **Analysis bounds →
+Reset analysis range** keeps the camera. **Integrate reference channels**
+uses one-based inclusive channels on compatible grids. The readout names
+the reference epoch. **Integrate km/s** selects native centers in the
+physical interval on each grid. Check **Sampled ranges…** in Diagnostics
+or on the selected interval curve. See the [control guide and verification](docs/rt4-119.md).
+
 Use **Export native table…** in Dynamic Spectrum to download all active epochs or the current **Analysis bounds** as CSV tables in a ZIP. In **Single Spectrum**, use **Compare** to type a reference velocity or click the plot. Each visible trace reports its own channel, actual velocity, amplitude and unit. [Instructions, screenshots and column definitions](docs/rt4-066-067/README.md)
 
 Choose **Add flux & profile curves…** in Dynamic Spectrum. Set the velocity window, inclusive epoch range and polarization, then choose any combination of integrated flux density (default), velocity centroid, FWHM and peak velocity. Each becomes a separate Light Curve trace. To reuse a physical interval, choose **Integrate velocity** and use **Add flux & profile curves…** in Diagnostics. Repeat for other windows. [Selection rules, numerical checks and examples](docs/rt4-050-051.md)
@@ -107,7 +116,7 @@ when signal samples exist. In the absence of finite samples, the status is
 `unavailable`. Signed Stokes V retains its own diagnostics. Keep the signed
 area and peak amplitude when using the exported profile status.
 
-For blended lines, centroid and width describe the observed profile within the window. The dominant peak can switch components. A missing half-height crossing leaves FWHM unavailable for that epoch. Select a trace in **Manage traces…** to analyze its period. Velocity diagnostics use unweighted GLS even when experimental intervals are displayed. Integrated flux retains propagated uncertainty and optional weighting.
+For blended lines, centroid and width describe the observed profile within the window. The dominant peak can switch components. A missing half-height crossing leaves FWHM unavailable for that epoch. Click a numbered legend entry or select a trace in **Manage traces…** to analyze its period. Velocity diagnostics use unweighted GLS even when experimental intervals are displayed. Integrated flux retains propagated uncertainty and optional weighting.
 
 **Experimental profile intervals (RT4-069).** In Light Curve, select a centroid,
 FWHM or peak velocity in **Manage traces…** and choose **Intervals…**. Choose
@@ -160,8 +169,12 @@ In **Light Curve**, choose **Layout → Stacked** to compare single-channel
 and velocity-average flux densities with integrated flux. **Side by side**
 uses one row, and **Grid** expands in two columns. Scroll within the
 figure on smaller screens. **Single** is the default and keeps its own
-zoom. The **Analysis** label identifies the periodicity source selected
-in **Manage traces…**.
+zoom. Click a numbered key or use **Manage traces…** to select the
+**Analysis** source. **Curve tools…** contains the legend switch, Remove
+Last and Clear. **Analyze periodicity… → Compute → Expand phase** gives the
+folded curve more room. **Export tables (ZIP)** saves the periodogram,
+spectral window and phase-folded samples. Use **Export figure…** in Light
+Curve for PNG or PDF.
 
 Automatic panels separate quantities and different declared units.
 Fully undeclared measurements share a labelled unknown scale within a

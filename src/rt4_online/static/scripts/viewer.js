@@ -111,6 +111,7 @@ async function startViewer(url, previous = null) {
             "header-table-container", "scientific-range", "channel-readout", "observation-readout", "trace-manager-list"]) {
             byId(id).replaceChildren();
         }
+        byId("integration-sampling").hidden = true;
         byId("integration-range").textContent = "Use an integration action in Dynamic Spectrum.";
         observationOptions.replaceChildren();
         actionStatus.textContent = "Session flags updated. Collected curves and analysis were cleared.";
@@ -124,14 +125,18 @@ async function startViewer(url, previous = null) {
             tab.setAttribute("aria-selected", String(tab === button));
             tab.tabIndex = tab === button ? 0 : -1;
         }
+        for (const options of panels.querySelectorAll(".tool-options:popover-open")) options.hidePopover();
         panels.dataset.view = view;
         panels.setAttribute("aria-labelledby", button.id);
         panels.querySelectorAll("[data-panel]").forEach(panel =>
             panel.toggleAttribute("data-active", panel.dataset.panel === view));
         byId("polarization").parentElement.hidden = view !== "dynamic";
+        byId("open-observations").hidden = byId("open-properties").hidden = Boolean(workspaces[view]);
+        byId("active-filename-badge").hidden = Boolean(workspaces[view]);
+        byId("observation-readout").hidden = byId("channel-readout").hidden = Boolean(workspaces[view]);
         byId("reset-zoom-label").textContent = workspaces[view] ? "Set default range" : "Reset Zoom";
         reset.title = workspaces[view] ? "Fit visible traces" :
-            view === "dynamic" ? "Fit the complete dynamic spectrum and reset analysis bounds" : "Fit the plots in this view";
+            view === "dynamic" ? "Fit the complete dynamic spectrum without changing analysis bounds" : "Fit the plots in this view";
         if (actionStatus.textContent === noVisibleSamples) actionStatus.textContent = "";
         closeMenu();
         rangeMenu.open = false;
@@ -172,7 +177,7 @@ async function startViewer(url, previous = null) {
         move: moveSelection,
         dynamicActive: () => !workspacePanel.hidden && panels.dataset.view === "dynamic" &&
             plots.dynamic.ready && !plots.dynamic.node.hidden,
-        blocked: () => !menu.hidden || rangeMenu.open || traceManager.matches(":popover-open"),
+        blocked: () => !menu.hidden || rangeMenu.open || document.querySelector(":popover-open"),
         cancelZoom: () => !workspacePanel.hidden && (figure.cancelZoom() || allPlots.some(({node, chart}) =>
             node.getClientRects().length && chart?.frame.cancelZoom())),
     }, signal);
@@ -588,19 +593,31 @@ async function startViewer(url, previous = null) {
     on(byId("integrate-interval"), "click", () => integrate(false));
     on(byId("integrate-velocity"), "click", () => integrate(true));
 
+    function showSampling(data) {
+        const first = data.epoch_range?.first_epoch ?? 1;
+        byId("sampled-epochs").textContent = Array.from(data.mjd, (mjd, i) => {
+            const count = data.channel_count?.[i];
+            const channels = data.sampled_channels ? "ch " + data.sampled_channels.join("–") : count + " centers";
+            const span = count === 0 ? "No coverage" : `${data.velocity_start[i]} to ${data.velocity_end[i]} km/s`;
+            return `E${first + i} · MJD ${mjd} · ${channels} · ${span}`;
+        }).join("\n");
+        byId("sampling-dialog").showModal();
+    }
+    on(byId("integration-sampling"), "click", () => showSampling(diagnostics.integrated.data));
+    on(byId("light-sampling"), "click", () => {
+        const {curves, selectedTrace} = workspaces.light;
+        showSampling(curves.find(c => c.uid === selectedTrace).data);
+    });
+
     async function integrate(physical) {
         const plot = diagnostics.integrated;
         const {endpoint, ...epochs} = selectedEpochRange();
-        const map = plots.dynamic.chart;
-        const axis = map.rows[epochs.firstEpoch - 1];
         const [velocityMin, velocityMax] = state.selectionBounds?.y ?? fullSelectionBounds().y;
         let lower, upper;
         if (!physical) {
-            const bounds = state.selectionBounds?.y;
-            lower = bounds ? plotGeometry.bin(axis.edges, bounds[0]) + 1 : 1;
-            upper = bounds ? plotGeometry.bin(axis.edges, bounds[1]) + 1 : axis.centers.length;
+            [lower, upper] = referenceChannels(epochs.firstEpoch - 1);
             if (lower < 1 || upper < lower) {
-                actionStatus.textContent = "Choose ordered channel bounds.";
+                actionStatus.textContent = "Choose ordered channel bounds inside the first selected epoch’s velocity coverage.";
                 return;
             }
         }
@@ -620,6 +637,7 @@ async function startViewer(url, previous = null) {
             if (requestSignal.aborted) return;
             applyIntegralModel(data);
             plot.data = data;
+            byId("integration-sampling").hidden = false;
             byId("collect-diagnostics").disabled = !physical;
             byId("collect-diagnostics").title = physical ? "Use this velocity window and epoch range" :
                 "Use Integrate velocity to collect a physical window";
@@ -633,7 +651,7 @@ async function startViewer(url, previous = null) {
                 const [a, b] = data.sampled_channels;
                 const span = [data.velocity_start[0], data.velocity_end[0]].map(value => value.toFixed(4)).join(" to ");
                 byId("integration-range").textContent =
-                    `${epochsLabel} · Bounds ${lower}–${upper} (inclusive) · Sampled channels ${a}–${b} · ${span} km/s`;
+                    `${epochsLabel} · Bounds ${lower}–${upper} (inclusive) · Sampled channels ${a}–${b} · Ref E${epochs.firstEpoch} ${span} km/s`;
             }
             selectView(byId("tab-diagnostics"));
             drawDiagnostics();
@@ -733,7 +751,8 @@ async function startViewer(url, previous = null) {
         const focused = traceList.contains(document.activeElement) ? document.activeElement : null;
         const rows = workspace.curves.map(({uid, name, color, operation, polarization}) => {
             const row = document.createElement("li");
-            const description = `${name} (trace ${uid})`;
+            const label = workspace === workspaces.light ? numberedCurve(uid, name) : name;
+            const description = workspace === workspaces.light ? label : `${name} (trace ${uid})`;
             const trace = document.createElement("label");
             const selection = document.createElement("input");
             selection.type = "radio";
@@ -745,7 +764,7 @@ async function startViewer(url, previous = null) {
             swatch.className = "trace-swatch";
             swatch.style.backgroundColor = color;
             swatch.setAttribute("aria-hidden", "true");
-            trace.append(selection, swatch, name);
+            trace.append(selection, swatch, label);
 
             const visibility = document.createElement("label");
             const checkbox = document.createElement("input");
@@ -789,6 +808,23 @@ async function startViewer(url, previous = null) {
         }
     }
 
+    function selectTrace(workspace, uid) {
+        workspace.selectedTrace = uid;
+        if (workspace.chart) workspace.chart.selectedTrace = uid;
+    }
+
+    on(panels, "click", event => {
+        const key = event.target.closest(".light-key");
+        if (!key) return;
+        const workspace = workspaces.light;
+        const uid = key.dataset.source;
+        if (!workspace.curves.some(curve => curve.uid === uid)) return;
+        selectTrace(workspace, uid);
+        updatePeriodicityControl();
+        workspace.chart?.frame.schedule();
+        figure.refresh();
+    });
+
     on(traceList, "change", event => {
         const workspace = workspaces[panels.dataset.view];
         const {type, name, value, checked} = event.target;
@@ -809,8 +845,7 @@ async function startViewer(url, previous = null) {
             return;
         }
         if (type === "radio") {
-            workspace.selectedTrace = value;
-            if (workspace.chart) workspace.chart.selectedTrace = value;
+            selectTrace(workspace, value);
             if (workspace === workspaces.light) {
                 updatePeriodicityControl();
                 const group = lightDimension(workspace.curves.find(curve => curve.uid === value));
@@ -823,6 +858,7 @@ async function startViewer(url, previous = null) {
         } else {
             if (checked) workspace.hidden.delete(value);
             else workspace.hidden.add(value);
+            if (workspace === workspaces.light) updatePeriodicityControl();
             if (actionStatus.textContent === noVisibleSamples) actionStatus.textContent = "";
         }
         workspace.chart?.frame.schedule();
@@ -830,14 +866,23 @@ async function startViewer(url, previous = null) {
         else updateComparison();
     });
 
+    function analysisLabel(curve) {
+        const {unit, title} = lightPanelGroup(curve);
+        const quantity = curve.operation === "single_velocity" ? title + " · " : "";
+        return numberedCurve(curve.uid, `${quantity}${curve.name} · ${unit}`);
+    }
+
     function updatePeriodicityControl() {
         const {curves, selectedTrace} = workspaces.light;
         const active = curves.find(curve => curve.uid === selectedTrace);
-        byId("profile-open").disabled = !active || !isProfile(active.operation);
+        byId("light-sampling").hidden = !active?.data.velocity_start;
+        byId("profile-open").disabled = byId("profile-open").hidden = !active || !isProfile(active.operation);
         workspaces.light.intervalURL = state.dataset?.integration_url;
-        const disabled = !active;
-        analyzePeriodicity.title = active?.name ?? "";
-        byId("light-source").textContent = active ? `Analysis · ${active.name}` : "No analysis source selected";
+        const disabled = !active || !scienceArrays.values(active.data, active.polarization, active.operation).some(Number.isFinite);
+        const hidden = workspaces.light.hidden.has(selectedTrace);
+        const status = (hidden ? " · Hidden" : "") + (disabled ? " · No available samples" : "");
+        analyzePeriodicity.title = active ? analysisLabel(active) + status : "";
+        byId("light-source").textContent = active ? "Analysis · " + analyzePeriodicity.title : "No analysis source selected";
         analyzePeriodicity.disabled = disabled;
         if (disabled) {
             analyzePeriodicityControl.tabIndex = 0;
@@ -853,7 +898,7 @@ async function startViewer(url, previous = null) {
         const curve = curves.find(({uid}) => uid === selectedTrace);
         if (curve) {
             if (traceManager.matches(":popover-open")) traceManager.hidePopover();
-            periodicity.open(curve, state.dataset);
+            periodicity.open({...curve, name: analysisLabel(curve)}, state.dataset);
         }
     });
 
@@ -1123,6 +1168,7 @@ async function startViewer(url, previous = null) {
         byId("collect-diagnostics").disabled = true;
         for (const id of ["diagnostic-epochs", "diagnostics-status", "tsys-status", "trace-manager-list"])
             byId(id).replaceChildren();
+        byId("integration-sampling").hidden = true;
         byId("integration-range").textContent = "Use an integration action in Dynamic Spectrum.";
         loadMatrix();
         const active = state.observations.get(state.id);
@@ -1258,7 +1304,7 @@ async function startViewer(url, previous = null) {
             if (requestSignal.aborted || !intervalDialog.open || workspace.generation !== generation) return;
             const counts = [];
             for (const operation of quantities) {
-                const label = profileLabels[operation] ?? "Integral";
+                const label = operation === "peak_velocity" ? "Peak velocity (Vmax)" : profileLabels[operation] ?? "Integral";
                 const name = integral
                     ? `${label} · ${polarization} · [${velocityMin}, ${velocityMax}] km/s · Epochs ${first}–${last}`
                     : `Mean · ${velocityMin} to ${velocityMax} km/s · ${polarization}`;
@@ -1370,6 +1416,14 @@ async function startViewer(url, previous = null) {
         items.style.left = `${left}px`;
         items.style.top = `${top}px`;
     }
+    for (const group of panels.querySelectorAll(".tool-options")) {
+        on(group, "toggle", () => {
+            if (group.matches(":popover-open")) placePopup(group.previousElementSibling, group);
+        });
+        on(group, "click", event => {
+            if (event.target.closest("button")) group.hidePopover();
+        });
+    }
     on(rangeMenu, "toggle", () => {
         if (rangeMenu.open) placePopup(rangeSummary, rangeSummary.nextElementSibling);
     });
@@ -1393,6 +1447,7 @@ async function startViewer(url, previous = null) {
     for (const type of ["resize", "scroll"]) on(window, type, () => {
         closeMenu();
         rangeMenu.open = false;
+        for (const group of panels.querySelectorAll(".tool-options:popover-open")) placePopup(group.previousElementSibling, group);
         if (traceManager.matches(":popover-open")) {
             placePopup(workspaces[panels.dataset.view].tools.querySelector("[popovertarget]"), traceManager);
         }
@@ -1557,12 +1612,6 @@ async function startViewer(url, previous = null) {
                 change: (frame, axes) => {
                     if (axes.includes("x")) linkRange(frame.manual.x ? frame.range.x : null, "epochRange", "light");
                     if (axes.includes("y")) linkRange(frame.manual.y ? frame.range.y : null, "velocityRange", "spectrum");
-                    // Reset Zoom (toolbar, global button, double-click or B)
-                    // restores both scientific intervals. Ordinary navigation does not.
-                    if (axes.includes("x") && axes.includes("y") && !frame.manual.x && !frame.manual.y) {
-                        state.selectionBounds = null;
-                        showScientificRange();
-                    }
                     fitLinkedPreviews(axes.map(axis => axis === "x" ? "light" : "spectrum"));
                     scheduleColorUpdate();
                 },
@@ -1664,9 +1713,18 @@ async function startViewer(url, previous = null) {
         return {x: [0, rows.length - 1], y: [lower, upper]};
     }
 
+    function referenceChannels(epoch) {
+        const axis = plots.dynamic.chart.rows[epoch];
+        const bounds = state.selectionBounds?.y;
+        return bounds ? bounds.map(v => plotGeometry.bin(axis.edges, v) + 1) : [1, axis.centers.length];
+    }
+
     function showScientificRange() {
         const {x, y} = state.selectionBounds ?? fullSelectionBounds();
-        byId("scientific-range").textContent = `Epochs ${x[0] + 1}–${x[1] + 1} · ${y[0].toFixed(4)} to ${y[1].toFixed(4)} km/s`;
+        const channels = referenceChannels(x[0]);
+        const reference = channels.includes(0) ? "outside coverage" : `ch ${channels.join("–")} inclusive`;
+        byId("scientific-range").textContent = `Epochs ${x[0] + 1}–${x[1] + 1} · Ref E${x[0] + 1} ${reference} · ` +
+            `${y[0].toFixed(4)} to ${y[1].toFixed(4)} km/s`;
     }
 
     function selectedEpochRange(start, end) {
@@ -1784,7 +1842,7 @@ async function startViewer(url, previous = null) {
         state.selectionBounds = null;
         if (rangeMenu.open) rangeSummary.focus();
         rangeMenu.open = false;
-        plots.dynamic.chart.frame.reset();
+        showScientificRange();
     });
 
     setPlotControls("dynamic", false);

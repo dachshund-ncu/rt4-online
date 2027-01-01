@@ -1,5 +1,7 @@
 # RT4SV++ Online Stage 2 workspace layout
 
+See the [current controls and measurements](rt4-119.md) for the rotation layout, range resets and phase expansion. **Curve tools…** groups Show legend, Remove Last and Clear. In Light Curve, click a numbered legend entry to select the analysis source directly.
+
 Dynamic Spectrum, Single Spectrum, Light Curve and Diagnostics use a compact left rail. Up and Down move between views when the rail has focus. The existing map shortcuts still select epochs and channels when the Dynamic Spectrum has focus. At narrow widths the rail uses icons with accessible text labels. This follows the west-side navigation in Desktop 2.20. [Desktop navigation](https://github.com/dachshund-ncu/rt4svpp/blob/5c4a3b8f91e8a17c22dbd86469270536a6723077/UI/vbox_main.cpp)
 
 **Choose observation…** opens a scrollable picker whose entries show the observation ordinal, filename and UTC time. It selects by the existing revision-scoped observation ID. Files observed at the same MJD remain separately selectable. Choosing an epoch without coverage keeps the requested velocity, reports the lack of coverage and leaves the epoch's spectrum and metadata available. **Properties…** opens the selected observation's existing metadata table over the current plot. Close or Escape returns focus to the button. Selected cells and text ranges can still be copied. [Desktop Properties popup](https://github.com/dachshund-ncu/rt4svpp/blob/5c4a3b8f91e8a17c22dbd86469270536a6723077/UI/contentviewer.cpp)

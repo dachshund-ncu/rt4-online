@@ -17,6 +17,7 @@ function bindPeriodicity(signal) {
     const twoCycles = get("two-cycles");
     const results = get("results");
     const exportButton = get("export");
+    const expand = get("expand");
     const csrf = document.querySelector('input[name="csrf"]').value;
     const headers = {"Content-Type": "application/json", "X-CSRF-Token": csrf};
     const post = data => ({method: "POST", headers, body: JSON.stringify(data)});
@@ -40,7 +41,17 @@ function bindPeriodicity(signal) {
         fetch(endpoint, {method: "DELETE", headers, keepalive: true}).catch(() => {});
     }
 
+    function setExpanded(value) {
+        dialog.toggleAttribute("data-expanded", value);
+        expand.setAttribute("aria-pressed", value);
+        expand.textContent = value ? "Show all plots" : "Expand phase";
+        get("body").scrollTop = 0;
+    }
+    on(expand, "click", () => setExpanded(!dialog.hasAttribute("data-expanded")));
+
     function close() {
+        setExpanded(false);
+        expand.disabled = true;
         if (!active) return;
         const {controller, endpoint, charts, offsetTimer} = active;
         active = null;
@@ -220,7 +231,7 @@ function bindPeriodicity(signal) {
         state.fold = null;
         state.charts.fold.setData([], {x: {title: "Phase (cycles)"}, y: {title: "Amplitude"}}, false, {range: [0, 1]});
         state.charts.fold.frame.reset();
-        exportButton.disabled = true;
+        expand.disabled = exportButton.disabled = true;
     }
 
     on(searchForm, "submit", async event => {
@@ -357,7 +368,7 @@ function bindPeriodicity(signal) {
                     ` (${singleton} singleton, ${constant} constant) · ${observations} observations normalized · ` +
                     `${fold.phase.length - observations} unavailable. Incomplete sampling may distort the profile.`;
             }
-            exportButton.disabled = false;
+            expand.disabled = exportButton.disabled = false;
         } catch (error) {
             if (!requestSignal.aborted) foldStatus.textContent = error.message;
         }

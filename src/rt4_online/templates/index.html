@@ -69,7 +69,7 @@
                         <option>I</option><option>V</option><option>LHC</option><option>RHC</option>
                     </select>
                 </label>
-                <button id="reset-zoom" class="control" type="button" title="Fit the complete dynamic spectrum and reset analysis bounds" disabled>{{ icon('maximize') }} <span id="reset-zoom-label">Reset Zoom</span></button>
+                <button id="reset-zoom" class="control" type="button" data-shortcut="reset-zoom" title="Fit the complete dynamic spectrum without changing analysis bounds" disabled>{{ icon('maximize') }} <span id="reset-zoom-label">Reset Zoom</span></button>
                 <span id="active-filename-badge" class="truncate muted"></span>
             </div>
             <div id="view-panels" class="plot-grid" data-view="dynamic" role="tabpanel" aria-labelledby="tab-dynamic">
@@ -97,11 +97,14 @@
                         <div role="status" id="rotate-result"></div>
                     </div>
                     <div class="toolbar scientific-tools">
-                        <label><input id="log-colors" type="checkbox" disabled> Log colors</label>
-                        <label><input id="mask-gaps" type="checkbox" checked disabled> Mask gaps &gt; 30 d</label>
-                        <label>Palette
-                            <select class="control" id="color-palette" disabled></select>
-                        </label>
+                        <button class="control" type="button" popovertarget="display-options">Display…</button>
+                        <div id="display-options" class="tool-options" popover>
+                            <label><input id="log-colors" type="checkbox" disabled> Log colors</label>
+                            <label><input id="mask-gaps" type="checkbox" checked disabled> Mask gaps &gt; 30 d</label>
+                            <label>Palette
+                                <select class="control" id="color-palette" disabled></select>
+                            </label>
+                        </div>
                         <details id="range-menu">
                             <summary class="control">Analysis bounds</summary>
                             <div>
@@ -109,14 +112,14 @@
                                 <button type="button" data-bound="last-epoch" data-shortcut="last-epoch">Set last epoch</button>
                                 <button type="button" data-bound="lower-velocity" data-shortcut="lower-velocity">Set lower velocity</button>
                                 <button type="button" data-bound="upper-velocity" data-shortcut="upper-velocity">Set upper velocity</button>
-                                <button type="button" id="reset-range" data-shortcut="reset-range">Restore full analysis bounds</button>
+                                <button type="button" id="reset-range" title="Keep the current zoom">Reset analysis range</button>
                             </div>
                         </details>
                         <button id="average-epochs" type="button" class="control" disabled>Average epochs</button>
                         <button id="open-velocity-average" class="control" type="button" aria-haspopup="dialog" disabled>Average over velocity…</button>
                         <button id="open-velocity-integral" class="control" type="button" aria-haspopup="dialog" disabled>Add flux &amp; profile curves…</button>
-                        <button id="integrate-velocity" type="button" class="control" title="Integrate each observation over native channel centers inside the selected velocity bounds, including the endpoints" disabled>Integrate velocity</button>
-                        <button id="integrate-interval" type="button" class="control" title="On compatible grids, integrate the channels strictly inside the reference channel bounds" disabled>Integrate reference channels</button>
+                        <button id="integrate-velocity" type="button" class="control" title="Integrate each observation over native channel centers inside the selected velocity bounds, including the endpoints" disabled>Integrate km/s</button>
+                        <button id="integrate-interval" type="button" class="control" title="Compatible grids only. Integrate both endpoint channels (one-based) using the first selected epoch as reference." disabled>Integrate reference channels</button>
                         <span id="scientific-range" class="muted text-xs" role="status"></span>
                     </div>
                     <p id="dynamic-status" class="plot-status" role="status">Loading dynamic spectrum…</p>
@@ -144,9 +147,12 @@
                     <h2 class="section-bar">{{ title }} View</h2>
                     <div class="toolbar flex flex-wrap items-center gap-2" id="{{ key }}-workspace-tools">
                         <button class="control" type="button" popovertarget="trace-manager" disabled>Manage traces…</button>
-                        <button class="control" type="button" data-remove disabled>Remove Last</button>
-                        <button class="control" type="button" data-clear disabled>Clear</button>
-                        <label><input type="checkbox" data-legend checked disabled> Show legend</label>
+                        <button class="control" type="button" popovertarget="{{ key }}-options" disabled>Curve tools…</button>
+                        <div class="tool-options" id="{{ key }}-options" popover>
+                            <label><input type="checkbox" data-legend checked disabled> Show legend</label>
+                            <button class="control" type="button" data-remove disabled>Remove Last</button>
+                            <button class="control" type="button" data-clear disabled>Clear</button>
+                        </div>
                         {% if key == 'spectrum' %}
                         <button class="control" type="button" id="compare" aria-expanded="false" aria-controls="comparison" disabled>Compare</button>
                         {% else %}
@@ -155,10 +161,10 @@
                         </label>
                         <label><input type="checkbox" data-connect disabled> Connect points</label>
                         <button class="control" type="button" id="profile-open" aria-haspopup="dialog" disabled
-                                title="Select a centroid, FWHM or peak velocity in Manage traces">Intervals…</button>
+                                title="Intervals for the selected centroid, FWHM or peak velocity">Intervals…</button>
                         <span id="analyze-periodicity-control" tabindex="0" aria-describedby="analyze-periodicity-hint">
                             <button id="analyze-periodicity" class="control" type="button" aria-haspopup="dialog" disabled>Analyze periodicity…</button>
-                            <span id="analyze-periodicity-hint" class="plot-tooltip" role="tooltip">Open Manage traces… and select a light curve to analyze.</span>
+                            <span id="analyze-periodicity-hint" class="plot-tooltip" role="tooltip">Select a curve with available samples in the legend or Manage traces…</span>
                         </span>
                         {% endif %}
                         <button class="control" type="button" data-export="{{ key }}" disabled>Export…</button>
@@ -228,6 +234,7 @@
                                         <option value="hanning_single_pass_trapezoid_v1">Hanning ×1</option>
                                     </select>
                                 </label>
+                                <button id="integration-sampling" class="control" type="button" hidden>Sampled ranges…</button>
                                 <button id="collect-diagnostics" class="control" type="button" aria-haspopup="dialog" disabled>Add flux &amp; profile curves…</button>
                                 <button class="control" data-export="integrated" type="button" disabled>Export…</button>
                             </div>
@@ -299,7 +306,7 @@
                     <label><input name="quantity" type="checkbox" value="velocity_integral" checked> Integrated flux density</label>
                     <label><input name="quantity" type="checkbox" value="velocity_centroid"> Velocity centroid</label>
                     <label><input name="quantity" type="checkbox" value="fwhm"> FWHM</label>
-                    <label><input name="quantity" type="checkbox" value="peak_velocity"> Peak velocity</label>
+                    <label><input name="quantity" type="checkbox" value="peak_velocity"> Peak velocity (Vmax)</label>
                 </div>
                 <p class="muted mt-3">Uses native channel centers within the window. Flux and centroid require at least two centers. Emission requires a positive native peak ≥ 5 RMS. One channel suffices for detection. Stokes V retains signed diagnostics. Missing RMS leaves profile velocities and widths undefined. Blended components can shift the centroid and width, and the dominant peak can switch components.</p>
             </fieldset>
@@ -312,6 +319,13 @@
         </form>
     </dialog>
     {% include "_periodicity.html" %}
+    <dialog id="sampling-dialog" aria-labelledby="sampling-title">
+        <form method="dialog" class="flex items-center justify-between gap-2">
+            <h2 id="sampling-title">Sampled native centers</h2>
+            <button type="submit" class="control">Close</button>
+        </form>
+        <pre id="sampled-epochs"></pre>
+    </dialog>
     <dialog id="native-dialog" aria-labelledby="native-heading">
         <h2 id="native-heading">Export native dynamic spectrum</h2>
         <form id="native-form">

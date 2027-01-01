@@ -1,12 +1,14 @@
 # RT4SV++ Online periodicity analysis
 
-In **Light Curve**, use the active radio button in **Manage traces…** to select a collected single-velocity, velocity-averaged, integrated or profile trace, then choose **Analyze periodicity…**. The dialog keeps the selected trace's original observation IDs, UTC MJD, amplitudes, units, stored RMS and radio LSRK velocity selection. A trace can be analyzed while hidden. The analysis uses the full collected trace, including epochs on both sides of any gaps masked in Dynamic Spectrum.
+In **Light Curve**, click a numbered legend entry or use the radio button in **Manage traces…** to select a collected single-velocity, velocity-averaged, integrated or profile trace, then choose **Analyze periodicity…**. The dialog keeps the selected trace's original observation IDs, UTC MJD, amplitudes, units, stored RMS and radio LSRK velocity selection. A trace can be analyzed while hidden. The analysis uses the full collected trace, including epochs on both sides of any gaps masked in Dynamic Spectrum.
 
 For [centroid, FWHM and peak velocity](rt4-050-051.md), the stored value is in km/s. No uncertainty estimator is available. The dialog uses equal weights, disables relative calibration and omits error bars. The folded CSV retains missing measurements and rejection reasons. Its `amplitude` column contains the selected velocity measurement. Uncertainty columns contain `nan`. Selecting a period, displaying two cycles and normalizing each cycle work as for flux. The ZIP name includes the quantity, polarization and search ID.
 
 For [integrated curves](rt4-044-integrated-light-curves.md), the source contains only the collected epoch interval. Folding uses the stored signed integral and its propagated uncertainty, with the same optional relative calibration term. The folded CSV retains every source epoch, including unavailable or excluded rows. Its generic amplitude and stored RMS fields carry the integrated unit identified in the metadata.
 
 The **Remove** checkboxes mark entries for deletion only. Removing the active source clears its selection and disables **Analyze periodicity…**. Select a surviving trace explicitly to open a fresh analysis. Closing the dialog releases the interactive snapshot. Save a ZIP before closing if you need to keep the result.
+
+The selected key is underlined. Its number stays with the curve across panel moves and removals. Check **Analysis** for the selected quantity, polarization, interval and units. Hiding the source leaves it selected and marks it **Hidden**. A trace with no available samples cannot start an analysis. The search applies its usual validity and duplicate-time checks.
 
 Set the period bounds in days and choose **Compute**. The GLS periodogram sits above the sampling window. Their plotting areas line up and share horizontal zoom, pan and reset. The ordinary window is the default. A weighted search also makes the window calculated with its GLS weights available.
 
@@ -48,7 +50,9 @@ significance calculations are unchanged.
 
 ## Export
 
-**Export all…** downloads a ZIP (`rt4-periodicity.zip` for amplitude and flux curves) with `rt4-periodogram.csv`, `rt4-spectral-window.csv` and `rt4-folded-curve.csv`. The two periodogram tables include `frequency_day^-1` and `period_days` for every evaluated trial across the full search range. The window member follows the ordinary or weighted selector. The folded member has one row per source observation, even in the two-cycle view. It includes the original per-epoch amplitudes and RMS, normalized weights and effective uncertainties for admitted rows, phase, sampled velocity bounds and channel counts. It also includes the native channel number for a single-velocity trace.
+Use **Expand phase** after computing a fold. **Show all plots** restores the periodogram and spectral window with the same settings. For images, use the plot image control or **Export figure…** in Light Curve.
+
+**Export tables (ZIP)** downloads a ZIP (`rt4-periodicity.zip` for amplitude and flux curves) with `rt4-periodogram.csv`, `rt4-spectral-window.csv` and `rt4-folded-curve.csv`. The two periodogram tables include `frequency_day^-1` and `period_days` for every evaluated trial across the full search range. The window member follows the ordinary or weighted selector. The folded member has one row per source observation, even in the two-cycle view. It includes the original per-epoch amplitudes and RMS, normalized weights and effective uncertainties for admitted rows, phase, sampled velocity bounds and channel counts. It also includes the native channel number for a single-velocity trace.
 
 The browser builds the archive from the current search and fold results. Leading `#` lines carry JSON metadata values for the dataset revision, curve, units, velocity request, search grid, weighting, row counts and phase anchor. The folded CSV adds the active period, offset and effective phase reference. Skip the leading comments when reading the table with a CSV parser. An undefined numeric field is written as `nan`.
 

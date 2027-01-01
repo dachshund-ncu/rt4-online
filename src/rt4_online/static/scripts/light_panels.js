@@ -338,7 +338,7 @@ function bindLightPanels(workspace, signal, calendar, makeTrace, error) {
         const current = curve.value;
         choice.replaceChildren(...model.panels.map((p, i) => new Option(`${i + 1}. ${p.title} (${p.ids.length})`, i)));
         choice.selectedIndex = Math.min(index, model.panels.length - 1);
-        curve.replaceChildren(...Array.from(model.traces.values(), t => new Option(t.name, t.id)));
+        curve.replaceChildren(...Array.from(model.traces.values(), t => new Option(numberedCurve(t.id, t.name), t.id)));
         if (model.traces.has(current)) curve.value = current;
         selectPanel();
         destinations();

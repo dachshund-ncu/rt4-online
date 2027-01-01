@@ -131,6 +131,14 @@ class Browser:
     def click(self, selector):
         self.command("WebDriver:ElementClick", id=self.element(selector))
 
+    def option(self, group, selector):
+        self.click(f'[popovertarget="{group}"]')
+        self.until(f"return !!document.querySelector('#{group}:popover-open {selector}')?.getClientRects().length",
+                   f"{group} did not expose {selector}")
+        self.click(f"#{group} {selector}")
+        if self.js("return document.getElementById(arguments[0]).matches(':popover-open')", group):
+            self.key("Escape")
+
     def files(self, *paths):
         self.command("WebDriver:ElementSendKeys", id=self.element("#fits-input"), text="\n".join(map(str, paths)))
 
@@ -396,11 +404,11 @@ def smoke(browser, url, screenshots, bad_file):
     browser.until("return document.activeElement.matches('#trace-manager-list input[type=checkbox]:checked')",
                   "Keyboard activation did not restore the focused curve")
     browser.click("#trace-manager [popovertargetaction=hide]")
-    browser.click("#spectrum-workspace-tools [data-legend]")
+    browser.option("spectrum-options", "[data-legend]")
     browser.until("return document.querySelector('#spectrum-workspace-chart').scientificPlot.legend.length === 0", "Legend toggle did not hide the legend")
-    browser.click("#spectrum-workspace-tools [data-remove]")
+    browser.option("spectrum-options", "[data-remove]")
     browser.until("return document.querySelector('#spectrum-workspace-chart').scientificPlot.traces.length === 2", "Remove Last did not remove the last trace")
-    browser.click("#spectrum-workspace-tools [data-clear]")
+    browser.option("spectrum-options", "[data-clear]")
     browser.until("return document.querySelector('#spectrum-workspace-chart').scientificPlot.traces.length === 0", "Clear did not empty the canvas")
     browser.click("#tab-dynamic")
     assert browser.js("return performance.getEntriesByType('resource').filter(e => e.name.includes('/api/')).length") == calls
@@ -712,7 +720,7 @@ def smoke_phase_1d(browser, downloads, screenshots):
         const p = document.querySelector('#light-curve-chart').scientificPlot;
         return [[...p.traces[0].x], [...p.traces[0].y], p.frame.range.x];
     """) == previous_light
-    browser.click("#log-colors")
+    browser.option("display-options", "#log-colors")
     assert_color_range(browser, True)
     assert browser.js("""
         const p = document.querySelector('#dynamic-spectrum-chart').scientificPlot;
@@ -763,7 +771,7 @@ def smoke_phase_1d(browser, downloads, screenshots):
     """)
     assert_selected_sample(browser, "V", 1)
     assert_color_range(browser, True)
-    browser.click("#log-colors")
+    browser.option("display-options", "#log-colors")
     assert_color_range(browser)
     browser.js("""
         const palette = document.querySelector('#color-palette');
@@ -783,9 +791,9 @@ def smoke_phase_1d(browser, downloads, screenshots):
         return frame.range.x[1] === frame.defaults.x[1] && frame.range.x[0] >= frame.defaults.x[0];
     """)
     assert_color_range(browser)
-    browser.click("#log-colors")
+    browser.option("display-options", "#log-colors")
     assert_color_range(browser, True)
-    browser.click("#log-colors")
+    browser.option("display-options", "#log-colors")
     browser.click("#reset-zoom")
     assert_color_range(browser)
     screenshot("linear-thermal")
@@ -822,6 +830,8 @@ def smoke_phase_1d(browser, downloads, screenshots):
     browser.key("b")
     browser.until("return !document.querySelector('#dynamic-spectrum-chart').scientificPlot.frame.manual.y",
                   "B did not restore the full heat map range")
+    browser.click("#range-menu summary")
+    browser.click("#reset-range")
     assert_color_range(browser)
     browser.click("#open-help")
     browser.until("return document.querySelector('#shortcut-help[open]').textContent.includes('Ctrl+Alt+H')",
@@ -990,7 +1000,7 @@ def assert_scientific_bounds(browser):
             chart('light-curve-chart').range.x.join() === map.range.x.join() &&
             chart('spectrum-chart').range.x.join() === map.range.y.join();
     """)
-    assert browser.js(bounds).startswith("Epochs 1–5 · ")
+    assert browser.js(bounds) == selected
     browser.click('#dynamic-spectrum-chart [data-plot-action="zoom"]')
     start, finish = browser.js("""
         const node = document.getElementById('dynamic-spectrum-chart');
@@ -1013,6 +1023,11 @@ def assert_scientific_bounds(browser):
             chart('light-curve-chart').range.x.join() === map.range.x.join() &&
             chart('spectrum-chart').range.x.join() === map.range.y.join();
     """)
+    camera = "return document.getElementById('dynamic-spectrum-chart').scientificPlot.frame.range"
+    zoomed = browser.js(camera)
+    browser.click("#range-menu summary")
+    browser.click("#reset-range")
+    assert browser.js(camera) == zoomed
     browser.click("#reset-zoom")
     assert browser.js(bounds).startswith("Epochs 1–5 · ")
     # Reapply the selected cell bounds for the following keyboard wrap check.

@@ -9,6 +9,8 @@
    - **Local files** follow the same rule as Desktop. Undo covers the **entire loaded dataset** in this session, whether FITS OBJECT labels match or differ. The viewer does not group files by astronomical source.
    - **Archive** undo covers only the collection loaded in this session. The prompt names the archive source when the archive provides a reliable identity. A collection can include several OBJECT aliases. Without that identity the prompt says **entire loaded dataset**. Unloaded observations, other collections, other sessions and archive files stay unchanged.
 
+**Rotate** switches between editing and the normal analysis tools. **Analysis bounds** stays available. It is independent of the rotation **Epoch range**. Closing the tools or changing scientific tabs keeps the target, edits and undo history. Return to **Dynamic Spectrum → Rotate** to save or download.
+
 ## Save or download
 
 - **Save in session** confirms the number of edited files in the chosen range. It verifies all selected masked products together. Only a successful batch establishes new private baselines and ends undo for those observations. If cancelled or any product fails, all selected edits and histories survive. An earlier successful save in another range remains in effect.
