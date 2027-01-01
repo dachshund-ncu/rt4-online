@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from io import BytesIO
 import json
 from pathlib import Path
@@ -1055,26 +1056,42 @@ def test_detector_exception_is_not_a_fallback(monkeypatch):
         observing.prepare_modes(None, None, "auto")
 
 
-@pytest.mark.parametrize("operation", ["accept", "preview", "export"])
-def test_ready_during_preparation_cleanup(online, monkeypatch, operation):
-    app, *_ = online
-    client, headers = open_online(app)
-    neighbor = calibrated_entry(client, headers) if operation == "export" else None
+@contextmanager
+def preparation_cleanup(monkeypatch, *, fail=False):
     cleaning, resume = Event(), Event()
     runners = []
 
     class PausedCleanup(review_routes.TemporaryDirectory):
         def __exit__(self, *args):
-            if (Path(self.name) / "tuning.json").exists():
-                runners.append(current_thread())
-                cleaning.set()
-                assert resume.wait(5)
-            return super().__exit__(*args)
+            if not (Path(self.name) / "tuning.json").exists():
+                return super().__exit__(*args)
+            runners.append(current_thread())
+            cleaning.set()
+            assert resume.wait(5)
+            super().__exit__(*args)
+            if fail:
+                raise OSError(13, "injected cleanup failure", self.name)
 
-    monkeypatch.setattr(review_routes, "TemporaryDirectory", PausedCleanup)
-    entry = checked(add(client, headers), "entry")
-    checked(call(client, headers, entry, "open"), "entry", 202)
-    try:
+    with monkeypatch.context() as patch:
+        patch.setattr(review_routes, "TemporaryDirectory", PausedCleanup)
+        try:
+            yield cleaning
+        finally:
+            resume.set()
+            for runner in runners:
+                runner.join(5)
+                assert not runner.is_alive()
+    assert len(runners) == 1
+
+
+@pytest.mark.parametrize("operation", ["accept", "preview", "export"])
+def test_ready_during_preparation_cleanup(online, monkeypatch, operation):
+    app, *_ = online
+    client, headers = open_online(app)
+    neighbor = calibrated_entry(client, headers) if operation == "export" else None
+    with preparation_cleanup(monkeypatch) as cleaning:
+        entry = checked(add(client, headers), "entry")
+        checked(call(client, headers, entry, "open"), "entry", 202)
         assert cleaning.wait(5)
         response = client.get(f"/review/{entry['id']}/open", headers=headers)
         state = checked(response, "state")
@@ -1092,11 +1109,65 @@ def test_ready_during_preparation_cleanup(online, monkeypatch, operation):
             rejected = action(client, headers, accepted, "LHC", "reject", pair="prepared.0")
             assert not rejected["polarizations"]["LHC"]["order"]
             assert not checked(call(client, headers, rejected, "reset"), "entry")["prepared"]
-    finally:
-        resume.set()
-        for runner in runners:
-            runner.join(5)
-            assert not runner.is_alive()
+
+
+def test_ready_after_cleanup_error(online, monkeypatch, caplog):
+    app, root, *_ = online
+    client, headers = open_online(app)
+    with preparation_cleanup(monkeypatch, fail=True) as cleaning:
+        entry = checked(add(client, headers), "entry")
+        checked(call(client, headers, entry, "open"), "entry", 202)
+        url = f"/review/{entry['id']}/open"
+        assert cleaning.wait(5)
+        before = client.get(url, headers=headers)
+        state = checked(before, "state")
+        assert state["job"]["status"] == "ready" and state["prepared"]
+    after = client.get(url, headers=headers)
+    assert checked(after, "state") == state
+    assert after.json == before.json and str(root) not in after.text
+    assert "preparation cleanup" in caplog.text and "injected cleanup failure" in caplog.text
+    result = call(client, headers, state, "preview", pol="LHC", view="scan", pair="prepared.0")
+    assert checked(result, "state") == state
+    assert prepare(client, headers).json["state"]["id"] != state["id"]
+
+
+@pytest.mark.parametrize("failure", ["worker", "exception", "publication"])
+@pytest.mark.parametrize("cleanup_error", [False, True])
+def test_preparation_failure_survives_cleanup(online, monkeypatch, caplog, failure, cleanup_error):
+    from rt4_online.ssddr.workspace_storage import Review
+
+    app, root, *_ = online
+    client, headers = open_online(app)
+    diagnostic = "Invalid preparation input"
+
+    def reject(directory, *args, **kwargs):
+        if failure == "exception":
+            raise review_routes.ReviewError(diagnostic)
+        (directory / "error.txt").write_text(diagnostic)
+        return 2
+
+    def fail_publication(self, workspace):
+        raise OSError("injected publication failure")
+
+    if failure == "publication":
+        monkeypatch.setattr(Review, "update", fail_publication)
+    else:
+        monkeypatch.setattr(review_routes, "run_worker", reject)
+    with preparation_cleanup(monkeypatch, fail=cleanup_error) as cleaning:
+        entry = checked(add(client, headers), "entry")
+        checked(call(client, headers, entry, "open"), "entry", 202)
+        assert cleaning.wait(5)
+    response = client.get(f"/review/{entry['id']}/open", headers=headers)
+    publication = failure == "publication"
+    failed = checked(response, "entry", 500 if publication else 422)
+    assert not failed["prepared"] and failed["job"]["status"] == "failed"
+    assert str(root) not in response.text and "injected" not in response.text
+    if publication:
+        assert "injected publication failure" in caplog.text
+        assert "Could not prepare" in response.json["error"]
+    else:
+        assert response.json["error"] == diagnostic
+    assert ("preparation cleanup" in caplog.text) == cleanup_error
 
 
 @pytest.fixture

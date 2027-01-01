@@ -1,6 +1,6 @@
 """Revision-checked HTTP operations and the lifetime of private workspaces."""
 
-from contextlib import closing, ExitStack
+from contextlib import closing, contextmanager, ExitStack
 from copy import deepcopy
 from io import BytesIO
 import json
@@ -407,9 +407,23 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
                 interactive_waiting = False
                 available.notify_all()
 
+    @contextmanager
+    def preparation_directory():
+        cleanup = ExitStack()
+        directory = Path(cleanup.enter_context(TemporaryDirectory(dir=root, prefix="job-")))
+        try:
+            yield directory
+        finally:
+            # Only directory teardown is secondary. Keep the published result,
+            # returned worker diagnostic or exception from the preparation body.
+            try:
+                cleanup.close()
+            except OSError:
+                app.logger.warning("SSDDR preparation cleanup failed for %s. Check workspace permissions "
+                                   "and residual files after shutdown.", directory.name, exc_info=True)
+
     def prepare_entry(original, start, view_worker, reservation):
-        with TemporaryDirectory(dir=root, prefix="job-") as temporary:
-            directory = Path(temporary)
+        with preparation_directory() as directory:
             with reviews.current(original.owner, original.identifier) as entry:
                 if entry is not original or entry.start is not start:
                     return
