@@ -5,7 +5,7 @@ from pathlib import Path
 import pickle
 from queue import Queue
 import re
-from threading import Event
+from threading import Event, current_thread
 from time import monotonic, sleep
 from zipfile import ZipFile
 
@@ -83,22 +83,34 @@ def add(client, headers, calibration="off"):
                              **({"table_calibration": calibration} if calibration else {})})
 
 
+def checked(response, field, status=200, *, kind=None):
+    assert response.mimetype == "application/json", (response.status_code, response.mimetype)
+    body = response.json
+    assert isinstance(body, dict), (response.status_code, type(body))
+    assert (response.status_code, body.get("kind")) == (status, kind), body
+    assert isinstance(body.get(field), str if field in ("download", "error") else dict), body
+    return body[field]
+
+
+def export_url(client, headers, state):
+    return checked(call(client, headers, state, "export"), "download")
+
+
 def prepare(client, headers, calibration="off"):
     response = add(client, headers, calibration)
-    if response.status_code != 200:
-        return response
-    entry = response.json["entry"]
-    response = call(client, headers, entry, "open")
-    assert response.status_code == 202
+    entry = checked(response, "entry")
+    checked(call(client, headers, entry, "open"), "entry", 202)
     return wait_start(client, headers, entry)
 
 
-def wait_start(client, headers, entry, timeout=5):
+def wait_start(client, headers, entry, timeout=5, *, expected="state", status=200):
     deadline = monotonic() + timeout
     while monotonic() < deadline:
         response = client.get(f"/review/{entry['id']}/open", headers=headers)
         if response.status_code != 202:
+            assert checked(response, expected, status)["id"] == entry["id"]
             return response
+        assert checked(response, "entry", 202)["job"]["status"] in ("queued", "preparing")
         sleep(0.01)
     pytest.fail("Queued reduction did not finish")
 
@@ -110,8 +122,7 @@ def call(client, headers, state, operation="command", **data):
 
 def action(client, headers, state, pol, name, **data):
     response = call(client, headers, state, action=name, pol=pol, **data)
-    assert response.status_code == 200, response.json
-    return response.json["state"]
+    return checked(response, "state")
 
 
 @pytest.mark.parametrize(("exception", "kind"), [(BaselineSupportError, "baseline_rejected"), (ValueError, None)])
@@ -130,7 +141,8 @@ def test_rejected_baseline_keeps_committed_fit_and_stack(online, monkeypatch, ex
     monkeypatch.setattr(ssddr.ViewWorker, "run", lambda self, directory: worker.view(directory, "test"))
     response = call(client, headers, state, action="fit_scan", pol="LHC", pair="prepared.0", parts=["scan"],
                     degree=10, edge=.01, bounds=[[2000, 2020]])
-    assert response.status_code == 422 and response.json == {"kind": kind, "error": diagnostic}
+    assert checked(response, "error", 422, kind=kind) == diagnostic
+    assert response.json == {"kind": kind, "error": diagnostic}
     assert call(client, headers, state, "open").json["state"] == state
 
 
@@ -141,7 +153,7 @@ def test_defaults_override_stage_order_and_removed_replay(online):
     assert "Historical — exact replay" in page
     assert "replay" not in page.replace("Historical — exact replay", "")
     assert client.post("/reduce").status_code == 404
-    assert prepare(client, {}).status_code == 403
+    assert add(client, {}).status_code == 403
     state = prepare(client, headers).json["state"]
     assert state["polarizations"]["LHC"]["bbc"] == 2
     assert state["polarizations"]["RHC"]["bbc"] is None
@@ -212,7 +224,7 @@ def test_current_download_is_revoked_when_one_polarization_changes(online):
         state = action(client, headers, state, pol, "accept", pair="prepared.0")
         state = action(client, headers, state, pol, "summary")
         state = action(client, headers, state, pol, "confirm")
-    download = call(client, headers, state, "export").json["download"]
+    download = export_url(client, headers, state)
     assert client.get(download).data == b"mock FITS"
     assert open_online(app)[0].get(download).status_code == 404
     state = action(client, headers, state, "RHC", "reject", pair="prepared.1")
@@ -221,7 +233,7 @@ def test_current_download_is_revoked_when_one_polarization_changes(online):
     assert not state["polarizations"]["RHC"]["confirmed"]
     assert call(client, headers, state, "export").status_code == 422
     state = action(client, headers, state, "RHC", "confirm")
-    download = call(client, headers, state, "export").json["download"]
+    download = export_url(client, headers, state)
     assert client.get(download).data == b"mock FITS"
     state = action(client, headers, state, "RHC", "reject", pair="prepared.0")
     assert state["polarizations"]["LHC"]["confirmed"]
@@ -421,7 +433,7 @@ def test_zip_includes_only_completed_entries_and_resolves_filename_collisions(on
             state = action(client, headers, state, pol, "confirm")
         completed.append(state)
     add(client, headers)
-    first, second = [call(client, headers, state, "export").json["download"] for state in completed]
+    first, second = [export_url(client, headers, state) for state in completed]
 
     def zip_names(plan=None):
         response = client.post("/review/fits.zip", headers=headers, json=plan)
@@ -568,7 +580,7 @@ def test_disable_all_is_private_persistent_and_revokes_manual_overrides(online):
     other, other_headers = open_online(app)
     foreign = add(other, other_headers, None).json["entry"]
     ready = calibrated_entry(client, headers, "off")
-    url = call(client, headers, ready, "export").json["download"]
+    url = export_url(client, headers, ready)
     pending = add(client, headers, None).json["entry"]
     partial = prepare(client, headers, None).json["state"]
     partial = action(client, headers, partial, "LHC", "accept", pair="prepared.0")
@@ -604,19 +616,19 @@ def test_reset_keeps_only_raw_and_preference(online):
     client, headers = open_online(app)
     ready = calibrated_entry(client, headers)
     neighbor = prepare(client, headers).json["state"]
-    url = call(client, headers, ready, "export").json["download"]
+    url = export_url(client, headers, ready)
     directory = root / ("review-" + ready["id"])
     raw = directory / "observation.tar.bz2"
     inode = raw.stat().st_ino
     assert call(client, {}, ready, "reset").status_code == 403
-    assert call(client, headers, dict(ready, revision=0), "reset").status_code == 409
+    checked(call(client, headers, dict(ready, revision=0), "reset"), "error", 409, kind="stale")
     assert client.get(url).status_code == 200
-    reset = call(client, headers, ready, "reset").json["entry"]
+    reset = checked(call(client, headers, ready, "reset"), "entry")
     assert reset["id"] == ready["id"] and reset["revision"] > ready["revision"]
     assert reset["automatic_calibration"] and not reset["prepared"] and reset["job"] is None
     assert list(directory.iterdir()) == [raw] and raw.stat().st_ino == inode
     assert client.get(url).status_code == 404
-    assert call(client, headers, neighbor, "open").json["state"] == neighbor
+    assert checked(call(client, headers, neighbor, "open"), "state") == neighbor
     assert call(client, headers, reset, "open").status_code == 202
     fresh = wait_start(client, headers, reset).json["state"]
     assert fresh["automatic_calibration"] and fresh["revision"] > reset["revision"]
@@ -677,7 +689,7 @@ def test_pending_preparations_follow_bulk_and_reset(online, reset_running):
     if not reset_running:
         assert not wait_start(client, headers, running).json["state"]["automatic_calibration"]
     for item in reset:
-        fresh = wait_start(client, headers, item).json["entry"]
+        fresh = wait_start(client, headers, item, expected="entry").json["entry"]
         assert fresh["job"] is None and not fresh["prepared"] and not fresh["automatic_calibration"]
 
 
@@ -715,13 +727,13 @@ def test_tsys_restore_invalidates_stack_and_is_private(online, monkeypatch):
     assert "tsys_readings" not in state
     assert "Scan 2" in state["polarizations"]["LHC"]["tsys"]["prepared.0"]["reason"]
     denied = dict(pol="LHC", action="accept", pair="prepared.0")
-    assert call(first, auth, state, **denied).status_code == 422
+    checked(call(first, auth, state, **denied), "error", 422)
     state = action(first, auth, state, "LHC", "tsys_limit", max_tsys_k=71)
     state = action(first, auth, state, "LHC", "accept", pair="prepared.0")
     assert state["polarizations"]["LHC"]["order"] == ["prepared.0"]
     for client, headers in ((first, auth), (second, other_auth)):
         other = prepare(client, headers).json["state"]
-        assert call(client, headers, other, **denied).status_code == 422
+        checked(call(client, headers, other, **denied), "error", 422)
     assert call(second, other_auth, state, pol="LHC", action="tsys_limit", max_tsys_k=99).status_code != 200
     reset = action(first, auth, state, "LHC", "tsys_limit", max_tsys_k=0)
     assert not reset["polarizations"]["LHC"]["order"] and reset["export_block"]
@@ -799,9 +811,7 @@ def test_upload_nonfinite_tsys_is_scoped_to_one_pair_and_slot(tmp_path):
             assert state["polarizations"][pol]["order"] == [pair]
             state = action(client, headers, state, pol, "summary")
             state = action(client, headers, state, pol, "confirm")
-        response = call(client, headers, state, "export")
-        assert response.status_code == 200, response.json
-        download = client.get(response.json["download"])
+        download = client.get(export_url(client, headers, state))
         assert download.status_code == 200
         dest = tmp_path / "download.fits"
         dest.write_bytes(download.data)
@@ -823,9 +833,7 @@ def test_upload_nonfinite_tsys_is_scoped_to_one_pair_and_slot(tmp_path):
             sleep(.05)
         assert batch["done"] and batch["completed"] == 1, batch
         current = batch["updates"][0]["entry"]
-        export = call(client, headers, current, "export")
-        assert export.status_code == 200, export.json
-        with fits.open(BytesIO(client.get(export.json["download"]).data)) as hdus:
+        with fits.open(BytesIO(client.get(export_url(client, headers, current)).data)) as hdus:
             assert (hdus[1].header["TSYS1"], hdus[1].header["TSYS2"]) == (33., 30.)
             assert hdus["RT4TUNE"].data["SCAN"].tolist() == [3, 4, 1, 2, 3, 4]
     finally:
@@ -962,8 +970,8 @@ def test_mixed_mode_raw_queue_and_resume(tmp_path):
         for index, item in enumerate(updates[:3]):
             state = call(client, headers, item["entry"], "open").json["state"]
             assert state["mode_info"] == item["mode_info"]
-            exported = call(client, headers, state, "export")
-            with fits.open(BytesIO(client.get(exported.json["download"]).data)) as hdus:
+            exported = export_url(client, headers, state)
+            with fits.open(BytesIO(client.get(exported).data)) as hdus:
                 assert hdus[1].header["TUNMODE"] == ("on_off" if index == 1 else "frequency_switch")
                 assert len(hdus[1].data) == (4096 if index == 1 else 2048)
             if index == 1:
@@ -972,7 +980,7 @@ def test_mixed_mode_raw_queue_and_resume(tmp_path):
                 assert call(client, headers, manual, "open").json["state"]["mode_info"] == manual["mode_info"]
                 changed = action(client, headers, manual, "LHC", "observing_mode", mode="frequency-switch", discard=True)
                 assert changed["mode_info"]["conflict"] and not changed["completed"]
-                assert client.get(exported.json["download"]).status_code != 200
+                assert client.get(exported).status_code != 200
                 resumed = action(client, headers, changed, "LHC", "observing_mode", mode="auto")
                 assert resumed["observing_mode"] == "on-off"
         fs = updates[0]["entry"]
@@ -990,8 +998,8 @@ def test_mixed_mode_raw_queue_and_resume(tmp_path):
         assert item["status"] == "completed", item["error"]
         assert item["mode_info"]["conflict"] and item["mode_info"]["effective"] == "on_off"
         assert item["mode_info"]["detection"] == fs["mode_info"]["detection"]
-        exported = call(client, headers, item["entry"], "export")
-        with fits.open(BytesIO(client.get(exported.json["download"]).data)) as hdus:
+        exported = export_url(client, headers, item["entry"])
+        with fits.open(BytesIO(client.get(exported).data)) as hdus:
             assert hdus[1].header["TUNMODE"] == "on_off" and len(hdus[1].data) == 4096
     finally:
         app.extensions["ssddr_storage"].cleanup()
@@ -1045,3 +1053,116 @@ def test_detector_exception_is_not_a_fallback(monkeypatch):
     monkeypatch.setattr(observing, "detect_observing_mode", broken)
     with pytest.raises(RuntimeError, match="detector error"):
         observing.prepare_modes(None, None, "auto")
+
+
+@pytest.mark.parametrize("operation", ["accept", "preview", "export"])
+def test_ready_during_preparation_cleanup(online, monkeypatch, operation):
+    app, *_ = online
+    client, headers = open_online(app)
+    neighbor = calibrated_entry(client, headers) if operation == "export" else None
+    cleaning, resume = Event(), Event()
+    runners = []
+
+    class PausedCleanup(review_routes.TemporaryDirectory):
+        def __exit__(self, *args):
+            if (Path(self.name) / "tuning.json").exists():
+                runners.append(current_thread())
+                cleaning.set()
+                assert resume.wait(5)
+            return super().__exit__(*args)
+
+    monkeypatch.setattr(review_routes, "TemporaryDirectory", PausedCleanup)
+    entry = checked(add(client, headers), "entry")
+    checked(call(client, headers, entry, "open"), "entry", 202)
+    try:
+        assert cleaning.wait(5)
+        response = client.get(f"/review/{entry['id']}/open", headers=headers)
+        state = checked(response, "state")
+        assert state["job"]["status"] == "ready"
+        if neighbor:
+            url = export_url(client, headers, neighbor)
+            download = client.get(url)
+            assert download.status_code == 200 and download.data == b"mock FITS"
+        elif operation == "preview":
+            result = call(client, headers, state, "preview", pol="LHC", view="scan", pair="prepared.0")
+            assert checked(result, "state") == state
+        else:
+            accepted = action(client, headers, state, "LHC", "accept", pair="prepared.0")
+            assert accepted["polarizations"]["LHC"]["order"] == ["prepared.0"]
+            rejected = action(client, headers, accepted, "LHC", "reject", pair="prepared.0")
+            assert not rejected["polarizations"]["LHC"]["order"]
+            assert not checked(call(client, headers, rejected, "reset"), "entry")["prepared"]
+    finally:
+        resume.set()
+        for runner in runners:
+            runner.join(5)
+            assert not runner.is_alive()
+
+
+@pytest.fixture
+def background_acquisitions(monkeypatch):
+    acquisitions = []
+    lock = ssddr.Lock
+
+    class Slot:
+        def __init__(self):
+            self.lock = lock()
+
+        def acquire(self, *args, **kwargs):
+            result = self.lock.acquire(*args, **kwargs)
+            if result and current_thread().name.startswith("ssddr-reductions-"):
+                acquisitions.append(current_thread())
+            return result
+
+        def release(self):
+            self.lock.release()
+
+        def locked(self):
+            return self.lock.locked()
+
+    monkeypatch.setattr(ssddr, "Lock", Slot)
+    return acquisitions
+
+
+def test_empty_queue_does_not_reacquire_slot(background_acquisitions, online):
+    app, *_ = online
+    client, headers = open_online(app)
+    prepare(client, headers)
+    runner = background_acquisitions[0]
+    runner.join(5)
+    assert not runner.is_alive()
+    assert background_acquisitions == [runner]
+
+
+def test_busy_during_real_preparation_then_worker_failure_and_recovery(online, monkeypatch):
+    app, *_ = online
+    client, headers = open_online(app)
+    state = prepare(client, headers).json["state"]
+    other, token = open_online(app)
+    entry = checked(add(other, token), "entry")
+    running, resume = Event(), Event()
+
+    def fail(*args, **kwargs):
+        running.set()
+        assert resume.wait(5)
+        raise RuntimeError("controlled preparation failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(review_routes, "run_worker", fail)
+        checked(call(other, token, entry, "open"), "entry", 202)
+        try:
+            assert running.wait(5)
+            response = call(client, headers, state, action="accept", pol="LHC", pair="prepared.0")
+            checked(response, "error", 409, kind="busy")
+            assert checked(call(client, headers, state, "open"), "state") == state
+        finally:
+            resume.set()
+        failure = wait_start(other, token, entry, expected="entry", status=500)
+        assert failure.json["entry"]["job"]["status"] == "failed"
+        assert "Could not prepare" in failure.json["error"]
+    accepted = action(client, headers, state, "LHC", "accept", pair="prepared.0")
+    assert accepted["revision"] == state["revision"] + 1
+    checked(call(client, headers, state, action="accept", pol="LHC", pair="prepared.0"), "state", 409, kind="stale")
+    checked(call(other, token, entry, "open"), "entry", 202)
+    fresh = wait_start(other, token, entry).json["state"]
+    checked(call(other, token, fresh, "export"), "error", 422)

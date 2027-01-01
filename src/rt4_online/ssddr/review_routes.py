@@ -1,6 +1,6 @@
 """Revision-checked HTTP operations and the lifetime of private workspaces."""
 
-from contextlib import closing, nullcontext
+from contextlib import closing, ExitStack
 from copy import deepcopy
 from io import BytesIO
 import json
@@ -10,7 +10,7 @@ from secrets import compare_digest, token_hex
 from shutil import rmtree
 from subprocess import TimeoutExpired
 from tempfile import TemporaryDirectory, TemporaryFile
-from threading import Lock, Thread
+from threading import Condition, Thread
 from time import monotonic
 from weakref import finalize
 from zipfile import ZipFile
@@ -58,7 +58,10 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
     download_ttl = app.config["SSDDR_DOWNLOAD_TTL"]
     queue_capacity = app.config["SSDDR_QUEUE_CAPACITY"]
     runners = set()
-    interactive_turn = Lock()
+    # Queue selection and nonblocking slot reservations share the publication
+    # lock. Condition waits always drop it so the current owner can finish.
+    available = Condition(reviews.lock)
+    interactive_waiting = runner_waiting = False
     # Keep interactive requests serialized on the first slot. Extra slots only
     # run initial reductions for queued observations.
     active, interactive_worker = slots[0]
@@ -314,26 +317,45 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
         runners.remove(index)
         return None
 
+    def needs_first_slot():
+        return bool(reviews.pending) or (len(slots) == 1 and any(not b.done for b in reviews.batches.values()))
+
+    def reserve_job(index):
+        nonlocal runner_waiting
+        with available:
+            if index == 0 and needs_first_slot():
+                # A request already waiting for an automatic candidate gets
+                # the next turn. Later requests cannot starve this runner.
+                runner_waiting = True
+                try:
+                    available.wait_for(lambda: not interactive_waiting and not active.locked())
+                finally:
+                    runner_waiting = False
+            job = next_job(index)
+            # One runner per index. Never reserve a worker for an empty poll.
+            if job and not slots[index][0].acquire(blocking=False):
+                raise RuntimeError("Reduction slot already reserved")
+            return job
+
+    def release_slot(slot):
+        with available:
+            slot.release()
+            if slot is active:
+                available.notify_all()
+
     def run_starts(index):
         slot_lock, view_worker = slots[index]
-        while True:
-            # Give an interactive request waiting for this entry to finish
-            # priority over the next background entry on a single-slot server.
-            with interactive_turn if index == 0 else nullcontext():
-                slot_lock.acquire()
-            try:
-                with reviews.lock:
-                    job = next_job(index)
-                    if job is None:
-                        return
-                    entry, start, batch = job
+        while job := reserve_job(index):
+            entry, start, batch = job
+            with ExitStack() as reservation:
+                reservation.callback(release_slot, slot_lock)
                 began = monotonic()
                 error = None
                 try:
                     if batch:
                         error = batch.run(reviews, entry, view_worker, astronomy_dir, download_ttl)
                     else:
-                        error = prepare_entry(entry, start, view_worker)
+                        error = prepare_entry(entry, start, view_worker, reservation)
                 except TimeoutExpired:
                     error = ("Reducing the observation exceeded the time limit.", 504)
                 except ReviewError as exc:
@@ -342,6 +364,7 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
                     app.logger.exception("SSDDR Online could not prepare the observation")
                     error = ("Could not prepare the observation. Check the server log.", 500)
                 finally:
+                    reservation.close()
                     elapsed = monotonic() - began
                     events.info("SSDDR %s status=%d elapsed=%.3fs", "automation" if batch else "preparation",
                                 error[1] if error else 200, elapsed)
@@ -364,23 +387,27 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
                             if error is not None:
                                 start.error, start.status = error, "failed"
                             reviews._release(entry.owner)
-            finally:
-                slot_lock.release()
 
     def acquire_interactive():
-        # At most one Waitress thread waits for the current candidate.
-        if not interactive_turn.acquire(blocking=False):
-            return False
-        try:
-            return active.acquire(timeout=2 if any_running() else 0)
-        finally:
-            interactive_turn.release()
+        nonlocal interactive_waiting
+        with available:
+            # A queued start may be cancelled or taken by another worker
+            # while the runner waits. An empty queue has no claim on the turn.
+            if interactive_waiting or (runner_waiting and needs_first_slot()):
+                return False
+            if active.acquire(blocking=False):
+                return True
+            if not any(batch.current for batch in reviews.batches.values()):
+                return False
+            # At most one Waitress thread waits for a batch candidate.
+            interactive_waiting = True
+            try:
+                return available.wait_for(lambda: active.acquire(blocking=False), timeout=2)
+            finally:
+                interactive_waiting = False
+                available.notify_all()
 
-    def any_running():
-        with reviews.lock:
-            return any(batch.current for batch in reviews.batches.values())
-
-    def prepare_entry(original, start, view_worker):
+    def prepare_entry(original, start, view_worker, reservation):
         with TemporaryDirectory(dir=root, prefix="job-") as temporary:
             directory = Path(temporary)
             with reviews.current(original.owner, original.identifier) as entry:
@@ -427,6 +454,9 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
                     rmtree(snapshot, ignore_errors=True)
                     initial.unlink(missing_ok=True)
                     raise
+                # No more worker calls. Return the slot before exposing the
+                # prepared revision, even if temporary-file cleanup takes time.
+                reservation.close()
                 start.status = "ready"
 
     def run_view(view_worker, directory, workspace, view, pol, index, parts):
@@ -507,7 +537,7 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
                 with reviews.hold(owner):
                     return scientific_request(owner, identifier, operation, body)
             finally:
-                active.release()
+                release_slot(active)
         except ReviewError as exc:
             return failure(str(exc), 422)
         except (OverflowError, RecursionError):
@@ -801,7 +831,7 @@ def register_review(app, root, astronomy_dir, defaults, slots, *, viewer=None):
             app.logger.exception("SSDDR Online could not produce the FITS collection")
             return failure("Workspace storage is unavailable. Check the server log.", 500)
         finally:
-            active.release()
+            release_slot(active)
 
     @app.get("/review/<identifier>/fits/<token>")
     def review_download(identifier, token):

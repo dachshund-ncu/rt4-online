@@ -1,5 +1,6 @@
 """Factory contract, scheduler isolation and late candidate publication."""
 
+from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -17,7 +18,7 @@ from rt4_online.ssddr import automation, review_routes, segmentation
 from rt4_online.ssddr.batch import Batch
 from rt4_online.ssddr.calibration_tables import TableFiles
 from rt4_online.ssddr.workspace import ReviewError, Workspace, apply_table, transition
-from test_ssddr_online import META, add, call, open_online
+from test_ssddr_online import META, add, call, checked, export_url, online, open_online, prepare
 
 
 URL = "/review/automation"
@@ -161,7 +162,7 @@ def submit(client, headers, items, key="batch", **options):
 def completed(client, headers):
     deadline = monotonic() + 6
     while monotonic() < deadline:
-        status = client.get(URL, headers=headers).json["batch"]
+        status = checked(client.get(URL, headers=headers), "batch")
         if status["done"]:
             return status
         sleep(.01)
@@ -229,7 +230,7 @@ def test_failed_and_cancelled_replacements_leave_original_current(controlled):
     assert submit(client, headers, [item]).status_code == 202
     entry = completed(client, headers)["updates"][0]["entry"]
     starts.get(timeout=3)
-    link = call(client, headers, entry, "export").json["download"]
+    link = export_url(client, headers, entry)
     assert submit(client, headers, [entry], "implicit").status_code == 422
     assert submit(client, headers, [entry], "fail", replace=True, settings=dict(max_tsys_k=1)).status_code == 202
     assert completed(client, headers)["failed"] == 1
@@ -590,3 +591,59 @@ def test_mode_precedence_in_reduce_all(controlled):
     assert [item["mode"] for item in updates] == ["frequency-switch", "auto", "on-off"]
     assert [starts.get(timeout=1)[1].metadata["observing_mode"] for _ in entries] == [
         "frequency-switch", "auto", "on-off"]
+
+
+@pytest.fixture
+def interactive_wait(monkeypatch):
+    waiting = Event()
+
+    class ObservedCondition(review_routes.Condition):
+        def wait_for(self, predicate, timeout=None):
+            # Observe the bounded interactive wait without replacing the wait.
+            if timeout is not None:
+                waiting.set()
+            return super().wait_for(predicate, timeout)
+
+    monkeypatch.setattr(review_routes, "Condition", ObservedCondition)
+    return waiting
+
+
+@pytest.mark.parametrize("online", [1, 2], indirect=True)
+def test_interactive_turn_between_automatic_candidates(interactive_wait, online, monkeypatch):
+    app, *_ = online
+    client, headers = open_online(app)
+    state = prepare(client, headers).json["state"]
+    owner, token = open_online(app)
+    entries = [checked(add(owner, token), "entry") for _ in range(2)]
+    running, release = Event(), Event()
+    order = []
+    original = ssddr.ViewWorker.run
+
+    def automatic(batch, reviews, entry, worker, *args):
+        order.append(entry.identifier)
+        running.set()
+        assert release.wait(5)
+        return "controlled failure", 422
+
+    def view(worker, directory):
+        order.append("interactive")
+        return original(worker, directory)
+
+    monkeypatch.setattr(review_routes.Batch, "run", automatic)
+    monkeypatch.setattr(ssddr.ViewWorker, "run", view)
+    checked(submit(owner, token, entries), "batch", 202)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        try:
+            assert running.wait(5)
+            future = pool.submit(call, client, headers, state, "preview", pol="LHC", view="scan", pair="prepared.0")
+            if app.config["SSDDR_WORKERS"] == 1:
+                assert interactive_wait.wait(5)
+                checked(call(owner, token, entries[0], "export"), "error", 409, kind="busy")
+            else:
+                assert checked(future.result(timeout=3), "state") == state
+                assert not interactive_wait.is_set()
+        finally:
+            release.set()
+        assert checked(future.result(timeout=3), "state") == state
+    assert completed(owner, token)["failed"] == 2
+    assert order == [entries[0]["id"], "interactive", entries[1]["id"]]
