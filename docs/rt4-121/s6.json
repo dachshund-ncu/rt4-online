@@ -1,0 +1,70 @@
+{
+  "before": [
+    {
+      "case": "refresh",
+      "ms": 776,
+      "exit": 0,
+      "diagnostic": null,
+      "confirmation": false
+    },
+    {
+      "case": "preview",
+      "ms": 834,
+      "exit": 0,
+      "diagnostic": null,
+      "confirmation": false
+    },
+    {
+      "case": "apply",
+      "ms": 833,
+      "exit": 0,
+      "diagnostic": null,
+      "confirmation": true
+    },
+    {
+      "case": "restore",
+      "ms": 768,
+      "exit": 0,
+      "diagnostic": null,
+      "confirmation": true
+    },
+    {
+      "case": "roundtrip",
+      "byte_identical": true
+    }
+  ],
+  "after": [
+    {
+      "case": "refresh",
+      "ms": 749,
+      "exit": 0,
+      "diagnostic": null,
+      "confirmation": false
+    },
+    {
+      "case": "preview",
+      "ms": 710,
+      "exit": 0,
+      "diagnostic": null,
+      "confirmation": false
+    },
+    {
+      "case": "apply",
+      "ms": 791,
+      "exit": 0,
+      "diagnostic": null,
+      "confirmation": true
+    },
+    {
+      "case": "restore",
+      "ms": 792,
+      "exit": 0,
+      "diagnostic": null,
+      "confirmation": true
+    },
+    {
+      "case": "roundtrip",
+      "byte_identical": true
+    }
+  ]
+}

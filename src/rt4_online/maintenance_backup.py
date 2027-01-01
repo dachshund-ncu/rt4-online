@@ -469,7 +469,8 @@ def verify_transaction(folder, source_root, scratch, changes, result):
     history_check(originals == {p.name for p in folder.glob("*.fits")}, "HISTORY_INCOMPLETE")
 
 
-def check_chain(active, records):
+def history_head(records):
+    """Validate the version sequence independently of where the active FITS is stored."""
     normalizations = {}
     last_time = head = None
     for stamp, previous, current, transaction, operation, restore, outcome in sorted(records, key=lambda row: row[0]):
@@ -482,6 +483,11 @@ def check_chain(active, records):
                 history_check(restore in normalizations, "HISTORY_INCOMPLETE")
                 history_check(normalizations[restore] == (previous, current), "HISTORY_CHAIN")
         last_time, head = stamp, current
+    return head
+
+
+def check_chain(active, records):
+    head = history_head(records)
     history_check(active.is_file() and digest(active) == head, "HISTORY_HEAD")
 
 

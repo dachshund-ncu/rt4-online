@@ -1,0 +1,56 @@
+$ ./start_archive.sh history --since 2027-01-01 --source cepa
+  1. 2027-01-01T20:36:15.623122+00:00  normalize-molecule  committed
+     b608669ef71f4b95b945ac3a4eb367db  verify in preview
+     1 of 1 FITS  109.871+2.114/m_band/second.fits
+     OBJECT  cepa
+  2. 2027-01-01T20:36:14.765075+00:00  normalize-molecule  committed
+     b441a57cbfea4f33a55c456674e54959  verify in preview
+     1 of 1 FITS  109.871+2.114/m_band/sample.fits
+     OBJECT  cepa
+Transaction number [Enter to quit]: 2
+
+normalize-molecule  2027-01-01T20:36:14.765075+00:00  committed
+Transaction  b441a57cbfea4f33a55c456674e54959
+
+109.871+2.114/m_band/sample.fits  OBJECT cepa
+  CH3OH 6668  flagged at transaction time
+  Spectral digest  unchanged
+  Previous  cf9f28c42a9d661e02f0412821a91961eccc6723b8158016dba9f8da11da9643
+  Recorded  6bb92519fa2edc2f35297911b6de80947f338597bc851a19f5c3848b3b3019a3
+  Live      6bb92519fa2edc2f35297911b6de80947f338597bc851a19f5c3848b3b3019a3
+  Backup    a1fbe39bc1174bedb5061de765684d88.fits verified
+  Previous MOLECULE  HDU 0 'ch3oh 6668', HDU 1 'ch3oh 6668'
+  Recorded MOLECULE  HDU 0 'CH3OH 6668', HDU 1 'CH3OH 6668'
+
+1 FITS in transaction, 1 matching, 1 eligible for CLI restoration.
+Restore the verified originals for the matching files only.
+Save current FITS as a new version and refresh the index. Flags stay unchanged.
+Restore 1 FITS? [y/N] (b for list):
+Cancelled. No changes.
+
+$ ./start_archive.sh history --since 2027-01-01 --product sample.fits
+  1. 2027-01-01T20:36:14.765075+00:00  normalize-molecule  committed
+     b441a57cbfea4f33a55c456674e54959  verify in preview
+     1 of 1 FITS  109.871+2.114/m_band/sample.fits
+     OBJECT  cepa
+Transaction number [Enter to quit]: 1
+
+normalize-molecule  2027-01-01T20:36:14.765075+00:00  committed
+Transaction  b441a57cbfea4f33a55c456674e54959
+
+109.871+2.114/m_band/sample.fits  OBJECT cepa
+  CH3OH 6668  flagged at transaction time
+  Spectral digest  unchanged
+  Previous  cf9f28c42a9d661e02f0412821a91961eccc6723b8158016dba9f8da11da9643
+  Recorded  6bb92519fa2edc2f35297911b6de80947f338597bc851a19f5c3848b3b3019a3
+  Live      6bb92519fa2edc2f35297911b6de80947f338597bc851a19f5c3848b3b3019a3
+  Backup    a1fbe39bc1174bedb5061de765684d88.fits verified
+  Previous MOLECULE  HDU 0 'ch3oh 6668', HDU 1 'ch3oh 6668'
+  Recorded MOLECULE  HDU 0 'CH3OH 6668', HDU 1 'CH3OH 6668'
+
+1 FITS in transaction, 1 matching, 1 eligible for CLI restoration.
+Restore the verified originals for the matching files only.
+Save current FITS as a new version and refresh the index. Flags stay unchanged.
+Restore 1 FITS? [y/N] (b for list): yes
+Committed MOLECULE transaction 85dca969866b473ba5b710929883b324
+Modified FITS: 1
