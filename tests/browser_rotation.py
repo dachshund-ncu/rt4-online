@@ -111,6 +111,7 @@ def verify(browser, count, screenshot, downloads):
     assert js("return !button('undo_all').disabled && !button('undo').disabled")
     js("window.confirm = text => {window.question = text; return false;}; tap('undo_all')")
     assert js("return question.includes(arguments[0] + ' observations') && !button('undo').disabled", count)
+    assert js("return question.startsWith('Undo all unsaved rotations in the entire loaded dataset?')")
     browser.choose_observation(2)
     js("tap('undo')")
     browser.until("return finished() && button('undo').disabled", "Undo only the active range member")
@@ -142,9 +143,123 @@ def verify(browser, count, screenshot, downloads):
     wait_for(lambda: (downloads / "rotated.fits").is_file(), "Single verified product")
 
 
+SCOPE_SERVER = """
+from pathlib import Path
+import sys
+from waitress import serve
+from rt4_online import create_app
+app = create_app(config=dict(ARCHIVE_ROOT=Path.cwd()/"input",
+    ARCHIVE_INDEX=Path.cwd()/"index.zip", ARCHIVE_ENABLE_ALL=True))
+serve(app, host="127.0.0.1", port=int(sys.argv[1]))
+"""
+
+
+def scope_inputs(root, fixtures):
+    from rt4_online.archive_live import refresh
+    from test_archive_collections import variant
+
+    band = root / "input/109.871+2.114/m_band"
+    variant(band / "first.fits", "cepa", 0)
+    variant(band / "second.fits", "CepA", 1)
+    refresh(root / "input", root / "index.zip")
+    names = ("g30p398_57525988.fits", "g24p148_57755369.fits")
+    if fixtures:
+        return [fixtures.resolve() / name for name in names]
+    return [variant(root / name, name.split("_")[0], i) for i, name in enumerate(names)]
+
+
+def verify_scope(browser, url, paths):
+    js = browser.js
+    # Mixed OBJECT uploads with both baselines, identical labels, then archive aliases.
+    for files, save_first in ((paths, False), (paths, True), (SAMPLES[:2], False), (None, False)):
+        archive = files is None
+        browser.command("WebDriver:DeleteAllCookies")
+        browser.command("WebDriver:Navigate", url=url + ("archive" if archive else ""))
+        if archive:
+            assert js("return document.querySelectorAll('#archive-aliases :checked').length") == 2
+            browser.click("#archive-form button")
+        else:
+            browser.files(*files)
+            browser.click("#submit-files")
+        browser.until(PLOTS_READY, "Load pair")
+        browser.click("#rotate-toggle")
+        js("""
+            window.plot = document.querySelector('#dynamic-spectrum-chart').scientificPlot;
+            window.button = key => document.getElementById('rotate-' + key);
+            window.finished = () => !button('summary').textContent.includes('Pending');
+            window.rows = () => [0,1].map(i => Array.from(plot.data.samples.row('LHC',i)));
+            window.camera = () => [plot.selection, plot.frame.range];
+            window.rotate = step => {button('step').value = step; button('plus').click();};
+        """)
+        browser.choose_observation(1)
+        if save_first:
+            original = js("return rows()[0]")
+            js("rotate(1)")
+            browser.until("return finished()", "Initial edit")
+            browser.click("#rotate-save")
+            browser.command("WebDriver:AcceptAlert")
+            browser.until("return finished() && button('summary').textContent.includes('Session save')", "Save")
+            assert js("return rows()[0]") != original
+        baseline = js("return rows()")
+        js("rotate(5)")
+        browser.until("return finished()", "First edit")
+        browser.choose_observation(2)
+        js("rotate(3)")
+        browser.until("return finished()", "Second edit")
+        shifted = [row[n:] + row[:n] for row, n in zip(baseline, (5, 3))]
+        assert js("return rows()") == shifted
+        full = js("return camera()[1].x")
+        browser.click("#range-menu summary")
+        browser.click('[data-bound="first-epoch"]')
+        camera = js("return camera()")
+        assert camera[1]["x"] != full
+        scope = "for archive source 109.871+2.114" if archive else "in the entire loaded dataset"
+        collection = " in the loaded collection" if archive else ""
+        prompt = (f"Undo all unsaved rotations {scope}?\n\nThis will affect 2 observations{collection}, "
+                  "including any outside the current view.\n\nSession saves will be preserved.")
+        assert js("return button('undo_all').title") == prompt
+        revision = js("return document.querySelector('#viewer').dataset.datasetUrl")
+        for answer in ("Dismiss", "Accept"):
+            browser.click("#rotate-undo_all")
+            assert browser.command("WebDriver:GetAlertText")["value"] == prompt
+            browser.command("WebDriver:" + answer + "Alert")
+            browser.until("return finished()", "Undo confirmation")
+            assert js("return camera()") == camera
+            if answer == "Dismiss":
+                assert js("return rows()") == shifted
+                assert js("return document.querySelector('#viewer').dataset.datasetUrl") == revision
+                assert js("return button('undo').title.includes('Last +3 ch') && button('undo_all').title") == prompt
+        assert js("return rows()") == baseline
+        assert js("return button('undo_all').disabled && button('undo').disabled")
+        assert scope in js("return button('result').textContent")
+        print("PASS", scope, [p.name for p in files] if files else "aliases", "saved", save_first)
+
+    # Limit the same archive source to one OBJECT before opening it.
+    browser.command("WebDriver:DeleteAllCookies")
+    browser.command("WebDriver:Navigate", url=url + "archive")
+    browser.click("#object-filter summary")
+    browser.click("#archive-aliases input:checked")
+    browser.click("#object-filter summary")
+    browser.click("#archive-form button")
+    browser.until(PLOTS_READY, "One archive alias")
+    browser.click("#rotate-toggle")
+    browser.click("#rotate-plus")
+    browser.until("return !document.querySelector('#rotate-undo_all').disabled", "One affected observation")
+    browser.click("#rotate-undo_all")
+    question = browser.command("WebDriver:GetAlertText")["value"]
+    assert question.startswith("Undo all unsaved rotations for archive source 109.871+2.114?")
+    assert "1 observation in the loaded collection" in question
+    browser.command("WebDriver:AcceptAlert")
+    browser.until("return document.querySelector('#rotate-result').textContent.includes('Rotations undone')",
+                  "Undo single alias")
+    print("PASS single archive alias")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dpr", type=float, default=1)
+    parser.add_argument("--scope", action="store_true", help="Exercise mixed uploads and archive aliases")
+    parser.add_argument("--fixtures", type=Path, help="Directory with the G30.398 and G24.148 FITS pair")
     parser.add_argument("--count", type=int, default=5)
     parser.add_argument("--screenshot", type=Path)
     parser.add_argument("--launcher", type=Path, default=Path(sys.executable).with_name("rt4fv"))
@@ -168,8 +283,13 @@ user_pref("browser.download.folderList", 2);
 user_pref("browser.download.dir", {json.dumps(work)});
 user_pref("browser.helperApps.neverAsk.saveToDisk", "application/zip,application/fits");
 """)
-        paths = [str(copyfile(SAMPLES[i % len(SAMPLES)], root / f"epoch-{i:04d}.fits"))
-                 for i in range(args.count)]
+        if args.scope:
+            paths = scope_inputs(root, args.fixtures)
+            server = [sys.executable, "-c", SCOPE_SERVER, str(port)]
+        else:
+            paths = [str(copyfile(SAMPLES[i % len(SAMPLES)], root / f"epoch-{i:04d}.fits"))
+                     for i in range(args.count)]
+            server = [str(args.launcher.absolute()), "--no-browser", "--port", str(port), *paths]
 
         def connect():
             try:
@@ -178,12 +298,17 @@ user_pref("browser.helperApps.neverAsk.saveToDisk", "application/zip,application
             except OSError:
                 return None
 
-        with process([str(args.launcher.absolute()), "--no-browser", "--port", str(port), *paths], root / "server", root),              process(["firefox", "--headless", "--no-remote", "--profile", str(profile), "--marionette", "about:blank"],
+        with process(server, root / "server", root), \
+                process(["firefox", "--headless", "--no-remote", "--profile", str(profile), "--marionette", "about:blank"],
                      root / "firefox", root), wait_for(connect, "Firefox startup") as channel:
             channel.settimeout(120)
             browser = Browser(channel)
             browser.command("WebDriver:SetWindowRect", width=1600, height=1050)
             browser.command("WebDriver:Navigate", url=url)
+            if args.scope:
+                verify_scope(browser, url, paths)
+                browser.command("WebDriver:DeleteSession")
+                return
             browser.until(PLOTS_READY, "Dynamic viewer startup")
             verify(browser, args.count, args.screenshot, root)
             for width, height in ((1366, 768), (1920, 1080), (2560, 1440)):

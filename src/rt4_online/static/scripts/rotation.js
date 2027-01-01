@@ -14,7 +14,17 @@ function bindRotation(state, on, signal, apply) {
     const polarization = () => together.checked ? "both" : state.polarization;
     const polName = pol => pol === "both" ? "LHC + RHC" : pol;
     const describe = ([k, pol]) => (k > 0 ? "+" : "") + k + " ch · " + polName(pol);
-    const source = () => state.dataset.archive_source || state.dataset.rotation.source || "Current dataset";
+
+    function undoAllDetails() {
+        const {archive_source, rotation} = state.dataset;
+        const scope = archive_source ? "for archive source " + archive_source : "in the entire loaded dataset";
+        const affected = rotation.count === 1 ? "1 observation" : rotation.count + " observations";
+        const collection = archive_source ? " in the loaded collection" : "";
+        const question = "Undo all unsaved rotations " + scope + "?\n\nThis will affect " +
+            affected + collection + ", including any outside the current view.\n\nSession saves will be preserved.";
+        return {question, label: "Rotations undone " + scope + " · " + affected};
+    }
+
     let indexed, dirtySet, savedSet, independentSet;
     let queue = Promise.resolve(), pending = 0;
     range.checked = false;
@@ -57,7 +67,7 @@ function bindRotation(state, on, signal, apply) {
         control("undo").disabled = pending || !previous;
         control("undo").title = target + " · " + state.observations.get(state.id).filename;
         control("undo_all").disabled = pending || !count;
-        control("undo_all").title = source() + " · " + count + " observations across all epochs";
+        control("undo_all").title = undoAllDetails().question;
         control("recalculate").disabled = pending || !blocked;
         control("save").disabled = pending || !edited || blocked;
         control("save").title = scope + " · " + edited + " edited FITS · Private session only. Archive writes disabled.";
@@ -98,8 +108,9 @@ function bindRotation(state, on, signal, apply) {
             body.observation_id = state.id;
             label += " · Epoch " + state.observations.get(state.id).ordinal;
         } else if (action === "undo_all") {
-            if (!confirm("Undo all rotations for " + source() + "? " + state.dataset.rotation.count +
-                " observations, including epochs outside the range. Session saves are kept.")) return;
+            const details = undoAllDetails();
+            if (!confirm(details.question)) return;
+            label = details.label;
             body.confirm = true;
         } else {
             const a = first.valueAsNumber, b = last.valueAsNumber;

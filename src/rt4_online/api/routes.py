@@ -558,7 +558,7 @@ def rotation_status(data):
     dirty = [i for i, row in enumerate(data._spectra) if hasattr(row, "rotation")]
     # Ordinals are only a compact projection for this exact revision.
     undo = {data.observation_index(k): (v.channels, v.pol) for k, v in data.rotation_history.items()}
-    return dict(dirty=dirty, undo=undo, count=len(undo), source=data.export_source_label,
+    return dict(dirty=dirty, undo=undo, count=len(undo),
                 saved=[i for i, row in enumerate(data._spectra) if isinstance(row.rotation_template, bytes)],
                 independent=[i for i in dirty if data._spectra[i].rotation.i is not None])
 
