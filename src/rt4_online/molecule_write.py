@@ -11,7 +11,7 @@ import re
 import sys
 from shutil import copyfile
 from tempfile import TemporaryDirectory
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 from astropy.io import fits
 from fitsio import FITS
@@ -137,16 +137,12 @@ def permission(values, root, record):
 
 
 def originals(index, root, transaction):
-    folder = replacement.history(index, root, transaction)
-    manifest = json.loads((folder / "manifest.json").read_bytes())
-    if (
-        manifest.get("operation") != "normalize-molecule"
-        or manifest["root"] != str(root)
-        or manifest["transaction"] != transaction
-        or json.loads((folder / "outcome.json").read_bytes())["outcome"] != "committed"
-    ):
+    from .archive_history import NORMALIZE, discover
+
+    entry = next((t for t in discover(root, index) if t.transaction == transaction), None)
+    if not entry or entry.operation != NORMALIZE or entry.outcome != "committed":
         raise ValueError("Expected a committed normalization for this archive")
-    return {r["destination"]: (folder / (UUID(r["id"]).hex + ".fits"), r) for r in manifest["observations"]}
+    return entry.originals(root, index)
 
 
 def selection(options, products, backups, *, display=None):
@@ -171,7 +167,8 @@ def selection(options, products, backups, *, display=None):
         if options.restore:
             if r["path"] not in backups:
                 continue
-            if r["block"] or r["sha256"] != backups[r["path"]][1]["new"]["sha256"]:
+            version = backups[r["path"]][1]
+            if r["block"] or version["superseded"] or r["sha256"] != version["new"]["sha256"]:
                 stale()
         elif not (r["action"] == "eligible" or r["action"] == "confirm" and options.acknowledge_conflict):
             counts[r["action"]] += 1
@@ -274,18 +271,22 @@ def prepare(root, versions, scratch, r, registry, backup, *, acknowledge_conflic
     )
 
 
-def normalize(root, state, options, values):
+def normalize(root, state, options, values, *, review=None):
     from .pilot import lock, running
 
     if options.restore == "":
         raise ValueError("A restore transaction ID is required.")
+
+    if review and (not options.apply or not options.restore or options.manifest is not None
+                   or not sys.stdin.isatty() or not sys.stdout.isatty()):
+        raise ValueError("A confirmed terminal review is required.")
 
     def phase(approved=None):
         with lock(state / "operation.lock"):
             record = running(state)
             if record and record["root"] != str(root):
                 raise ValueError("The running pilot uses another FITS root.")
-            return locked_phase(root, state, options, values, record, approved)
+            return locked_phase(root, state, options, values, record, approved, review=review)
 
     plan = phase()
     if plan is None:
@@ -302,11 +303,11 @@ def normalize(root, state, options, values):
     phase(plan)
 
 
-def locked_phase(root, state, options, values, record, approved):
+def locked_phase(root, state, options, values, record, approved, *, review=None):
     from .pilot import configuration, update
 
     index = state / "index.zip"
-    automatic = options.manifest is None and approved is None
+    automatic = options.manifest is None and approved is None and review is None
     scripted_write = options.apply and options.manifest is not None
     if scripted_write:
         permission(values, root, record)
@@ -322,8 +323,12 @@ def locked_phase(root, state, options, values, record, approved):
             raise ValueError(
                 "Invalid or missing MOLECULE report. Check private state and run molecule-report."
             ) from exc
+        if review:
+            if options.restore != review.details["transaction"] or not review.details["available"]:
+                stale()
+            backups = review.recheck(root, index, values, report)
         snapshot = {}
-        stats = refresh_locked(root, index, snapshot, parent_fd=parent)
+        stats = refresh_locked(root, index, snapshot, parent_fd=parent, require_unchanged=review is not None)
         if report is None or stats["published"]:
             if not automatic:
                 stale()
@@ -333,8 +338,11 @@ def locked_phase(root, state, options, values, record, approved):
         products = report.pop("products")
         if any(old != fresh for old, fresh in zip(products, rows(**snapshot), strict=True)):
             stale()
-        backups = originals(index, root, options.restore) if options.restore else {}
-        selected = selection(options, products, backups, display=None if approved else (root, index, report))
+        if not review:
+            backups = originals(index, root, options.restore) if options.restore else {}
+        selected = selection(options, products, backups, display=None if approved or review else (root, index, report))
+        if review and {r["path"] for r in selected} != set(review.observations):
+            stale()
         del products, snapshot["entries"], snapshot["cache"]
         plan = (report["manifest_digest"], tuple(r["observation_id"] for r in selected), backups,
                 report["verification"])
@@ -409,9 +417,10 @@ def locked_phase(root, state, options, values, record, approved):
                 root, index, parent, versions, manifest, report["generation"], operator, incoming, lambda *_: None
             )
             print(
-                f"Committed MOLECULE transaction {tx}\nModified FITS: {len(records)}\nBackup directory: {versions}",
+                f"Committed MOLECULE transaction {tx}\nModified FITS: {len(records)}"
+                + ("" if review else f"\nBackup directory: {versions}"),
                 flush=True,
             )
             if not options.restore:
                 print(f"Restore: ./start_archive.sh normalize-molecule --restore {tx} --apply", flush=True)
-    update(root, state)
+    update(root, state, quiet=review is not None)

@@ -78,9 +78,54 @@ read -r -p 'Manifest path: ' M
 ./start_archive.sh normalize-molecule --manifest "$M" --status COSMETIC --apply
 ```
 
+## Find a transaction after closing the terminal
+
+Run the pilot as the archive operator with the configuration used for the write. History reads the private version manifests and outcomes. It lists the newest transaction first. It does not create missing state, refresh the index, repair journals or regenerate reports. Normalization dry runs can refresh state.
+
+```bash
+./start_archive.sh history --list
+./start_archive.sh history --since 2027-01-01 --until 2027-01-02 --product sample.fits
+./start_archive.sh history --source cepa
+```
+
+Dates and timestamps default to UTC. The start is inclusive and the end exclusive. Use an offset or Z for an explicit zone. Product matches a substring of the archive-relative path or incoming filename. Source matches the full FITS OBJECT. Both ignore case and combine with AND. **The filters also limit what can be restored.** Each entry shows how many files match out of the full transaction. Use a longer relative path to narrow a match. If the result is empty, check the date range and remove filters.
+
+1. In a terminal, run **history** without `--list`, `--show` or `--json`. Type the number beside the desired time and product. The number applies only to the displayed list.
+2. Check the operation, outcome and all destinations. **Previous** is the original backup SHA-256, **Recorded** the version published by the transaction and **Live** the destination now. Review the HDU labels, backup verification and exclusion reasons.
+3. Enter **b** to return to a fresh list. Press Enter to cancel. EOF and Ctrl+C at a prompt also cancel.
+4. Only for a verified committed normalization, type **y** or **yes** to restore the matching originals. This saves the current files as another version, restores the exact earlier bytes and refreshes the index and report. Flag lists stay unchanged. Verify the new `restore-molecule` entry. If any matching file fails verification, the entire selection is refused.
+
+### Read-only inspection and scripts
+
+```bash
+./start_archive.sh history --list --json
+read -r -p 'Transaction ID from the listing: ' TX
+./start_archive.sh history --show "$TX"
+./start_archive.sh history --show "$TX" --json
+```
+
+All three inspection flags suppress prompts. Plain history without terminal input **and** terminal output also lists only. JSON lists use `transactions`. Inspection returns one object with `products`, `eligible`, `available` and `guidance`. Check availability and the outcome even after a successful inspection. Exit 0 includes empty listings, read-only inspection, cancellation and successful restoration. A missing requested transaction, busy archive or failed verification returns 1. Usage errors return 2. A runtime JSON error has an `error` field. History redacts absolute paths and control characters in free-text labels. Keep output private.
+
+For automation, history cannot authorize a write. Review the current private audit manifest separately, then use the existing explicit command. Repeat any normalization scope filters on both commands. History search terms do not transfer to a scripted command. Use the exact observation ID from the report to limit restoration to one file.
+
+```bash
+read -r -p 'Current absolute manifest path: ' M
+read -r -p 'Observation ID from the report: ' OBS
+./start_archive.sh normalize-molecule --restore "$TX" --observation "$OBS" --manifest "$M"
+./start_archive.sh normalize-molecule --restore "$TX" --observation "$OBS" --manifest "$M" --apply
+```
+
+### If the preview refuses restoration
+
+- **Missing or stale audit.** Inspect the private state and configuration. Run `./start_archive.sh molecule-report` separately and start history again. Even a new verification of an unchanged index expires an open approval.
+- **Changed product or earlier restoration.** Inspect later transactions. An equal digest alone cannot authorize an older normalization. A restore transaction records a completed action and cannot itself be reversed by history.
+- **Missing backup, broken lineage, unexpected hashes or invalid record.** Preserve evidence and investigate. Do not edit the manifest or force an overwrite.
+- **Full FITS replacement.** Follow the [controlled replacement procedure](archive-replacement-a3-report.md#recovery-and-restoration). For a verified version, locate the backup name in the transaction directory, copy it to private scratch under the original basename and review it through Archive. Stop if current identity, lineage or eligibility is uncertain.
+- **Busy or interrupted writer.** Wait for an active writer. For a pending journal follow [recovery](#recovery). A rolled-back attempt has no published change to undo. A whole-archive snapshot is a separate [maintenance operation](archive-maintenance.md).
+
 ## Recovery
 
-Record the transaction ID. Each batch uses the [existing replacement journal](archive-replacement-a3-report.md). The history directory index.zip.versions/TRANSACTION contains original FITS, a manifest with old and new SHA-256, Linux account, labels, reason and registry information, and the final outcome. Keep history and index together. If the command reports a commit but report publication fails, regenerate the report before considering another write.
+Keep the transaction ID or retrieve it with `history --list`. Each batch uses the [existing replacement journal](archive-replacement-a3-report.md). The history directory index.zip.versions/TRANSACTION contains original FITS, a manifest with old and new SHA-256, Linux account, labels, reason and registry information, and the final outcome. Keep history and index together. If the command reports a commit but report publication fails, regenerate the report before considering another write.
 
 For an intentional restore, use the committed normalization ID printed with the count and backup directory. Omit the manifest for interactive confirmation or supply a reviewed current manifest for scripted use. This creates a separate version and requires the current product to match the committed replacement. Filters also apply to restoration.
 

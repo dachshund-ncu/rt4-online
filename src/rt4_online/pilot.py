@@ -263,7 +263,7 @@ def failure_reason(exc):
     return f"{type(exc).__name__}. Check archive and index integrity."
 
 
-def update(root, state, trigger="manual", *, interval=None, force_report=False):
+def update(root, state, trigger="manual", *, interval=None, force_report=False, quiet=False):
     index = state / "index.zip"
     with refresh_lock(index):
         status = pilot_refresh.read_status(state)
@@ -276,7 +276,8 @@ def update(root, state, trigger="manual", *, interval=None, force_report=False):
         start = monotonic()
         events.info("Refresh started trigger=%s revision=%s python=%s pid=%d",
                     trigger, revision(), sys.version.split()[0], os.getpid())
-        print("Refreshing live index...", flush=True)
+        if not quiet:
+            print("Refreshing live index...", flush=True)
         stats = None
         status.update(index="unconfirmed", molecule="unverified", created=None, verified=None)
         from .molecule import invalidate, publish_report
@@ -289,7 +290,8 @@ def update(root, state, trigger="manual", *, interval=None, force_report=False):
             summary, seconds = publish_report(root, index, snapshot, stats, force=force_report)
             status.update({key: stats[key] for key in ("molecule", "created", "verified")})
             stats["molecule_seconds"] = round(seconds, 3)
-            print(summary, flush=True)
+            if not quiet:
+                print(summary, flush=True)
             events.info("%s", summary)
         except Exception as exc:
             reason = failure_reason(exc)
@@ -306,7 +308,8 @@ def update(root, state, trigger="manual", *, interval=None, force_report=False):
             summary = json.dumps(stats, sort_keys=True)
             events.info("Refresh complete trigger=%s elapsed=%.3fs cpu=%.3fs peak_kib=%d %s",
                         trigger, monotonic() - start, usage.ru_utime + usage.ru_stime, usage.ru_maxrss, summary)
-            print(summary)
+            if not quiet:
+                print(summary)
         finally:
             finished = monotonic()
             if trigger != "manual" or stats is not None:
@@ -571,9 +574,15 @@ def run(action, options=None):
     if action in ("start", "restart"):
         from .maintenance_config import startup_hint
         startup_hint()
-    values = configuration()
+    values = configuration(quiet=action == "history")
     root = Path(values["RT4_ARCHIVE_ROOT"]).expanduser() if values["RT4_ARCHIVE_ROOT"] else None
     state_path = Path(values["RT4_ARCHIVE_STATE"]).expanduser()
+    if action == "history":
+        from .history_cli import run as history
+        require_root(root)
+        if os.path.lexists(state_path):
+            state_directory(state_path, root, create=False)
+        return history(root, state_path, options, values)
     if action == "check-astronomy":
         record = running(state_directory(state_path, root, create=False)) if state_path.exists() else None
         if not astronomy(record):
@@ -581,6 +590,9 @@ def run(action, options=None):
         return
     if action in ("start", "restart", "refresh", "molecule-report", "normalize-molecule"):
         require_root(root)
+    if (action == "normalize-molecule" and options.apply and options.restore and not options.manifest
+            and not (sys.stdin.isatty() and sys.stdout.isatty())):
+        raise ValueError("Interactive --apply needs a TTY. For scripts review and specify --manifest.")
     state = state_directory(state_path, root, create=action not in ("stop", "status", "logs"))
     if action == "logs":
         os.execlp("tail", "tail", "-n", "25", "-F", str(state / "rt4fv.log"), str(state / "refresh.log"))
@@ -628,11 +640,15 @@ def run(action, options=None):
 
 
 def main(*, prog=None):
+    if sys.argv[1:2] == ["history"]:
+        from .history_cli import main as history
+        return history(prog, run)
     parser = argparse.ArgumentParser(prog=prog, allow_abbrev=False, description="Manage the integrated RT4 Online pilot on Linux")
     parser.add_argument("action", nargs="?", default="start",
-                        choices=["start", "stop", "restart", "refresh", "status", "logs", "molecule-report", "normalize-molecule",
+                        choices=["start", "stop", "restart", "refresh", "status", "logs", "molecule-report", "normalize-molecule", "history",
                                  "setup-astronomy", "check-astronomy", "update-astronomy", "update-leap-seconds"],
-                        help="molecule-report refreshes without HTTP or FITS writes, normalize-molecule previews changes. "
+                        help="history lists and previews versioned FITS transactions (history --help). "
+                             "molecule-report refreshes without HTTP or FITS writes, normalize-molecule previews changes. "
                              "check-astronomy verifies offline, setup-astronomy repairs missing or invalid "
                              "resources, update-astronomy downloads only IERS A and B, "
                              "update-leap-seconds refreshes only the leap-second table on demand")
@@ -644,6 +660,8 @@ def main(*, prog=None):
     for field in ("source", "band", "transition", "status", "observation"):
         group.add_argument("--" + field, action="append", help="Repeatable exact filter (observation uses report ID)")
     options = parser.parse_args()
+    if options.action == "history":
+        parser.error("Use history as the first argument. See history --help.")
     if options.action != "normalize-molecule" and any(v for k, v in vars(options).items() if k != "action"):
         parser.error("Normalization options require normalize-molecule")
     try:

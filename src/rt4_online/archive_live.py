@@ -325,7 +325,8 @@ def verify_inputs(directory, cache, flag_stats):
         raise ArchiveConfigError("Archive membership changed during refresh.")
 
 
-def refresh_locked(root, index, audit=None, *, parent_fd=None, registry=None, replacement=None, import_cache=None):
+def refresh_locked(root, index, audit=None, *, parent_fd=None, registry=None, replacement=None, import_cache=None,
+                   require_unchanged=False):
     """Run under the scan lease or an exclusive import publication/recovery lock."""
     def guard():
         if parent_fd is not None:
@@ -382,6 +383,8 @@ def refresh_locked(root, index, audit=None, *, parent_fd=None, registry=None, re
                        or any("excluded_count" not in item for item in info.get("datasets", {}).values())
                        or registry.digest != info.get("transition_digest")
                        or registry.document() != info.get("transitions"))
+            if changed and require_unchanged:
+                raise ArchiveConfigError("Archive changed since preview. Refresh and review again.")
             target = Path(scratch) / "generation.zip"
             if changed:
                 started = monotonic()

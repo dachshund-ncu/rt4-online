@@ -10,6 +10,8 @@ Use [Download FITS](docs/archive-download.md) to retrieve original observations 
 
 [Operator maintenance](docs/archive-maintenance.md) covers offline astronomy checks, Restic snapshots, restore trials and optional Linux timers.
 
+Find a previous FITS by time, source or filename with [transaction history](docs/molecule.md#find-a-transaction-after-closing-the-terminal). Run `./start_archive.sh history` to preview a numbered choice or `./start_archive.sh history --list --json` for read-only automation.
+
 The pilot automatically [audits MOLECULE against effective REST](docs/molecule.md). Run `./start_archive.sh molecule-report` for a private report without HTTP. Use `./start_archive.sh normalize-molecule` to preview. [Interactive application](docs/molecule.md#review-and-apply) uses `--apply` and asks before writing.
 
 Search by source directory, FITS OBJECT or transition. Open [all eligible aliases or a selected subset](docs/archive-unified-source-loading-a3-1.md) for one source, band and verified transition together in RT4SV++ Online. Each observation keeps its original label, native grid and archive flags. The live index refreshes incrementally. Operators can enable [controlled replacement with retained FITS history](docs/archive-replacement-a3-report.md) for trusted uploaders. They can configure [observation ingestion](docs/archive-ingestion.md) and [permanent flag management](docs/rt4-archive-pilot.md) separately.
