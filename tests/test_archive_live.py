@@ -521,3 +521,24 @@ def test_reload_binds_validated_entries_to_exact_bytes_and_summary(tree):
             live.snapshot()
         assert live.version == v3 and live.current[0] is third
     assert len(os.listdir("/proc/self/fd")) == count
+
+
+def test_reviewed_catalogue_generation_binds_both_actions(tree):
+    import re
+
+    root, index, band = tree
+    client = create_app(config=config(root, index)).test_client()
+    page = client.get("/archive").text
+    stamp = re.search('data-catalogue="([0-9a-f]{64})"', page)[1]
+    with client.session_transaction() as state:
+        form = dict(csrf=state["csrf"], dataset_id=KEY)
+    headers = {"X-Archive-Catalogue": stamp}
+    listing = "/archive/download/list"
+    assert len(client.post(listing, data=form, headers=headers).json["observations"]) == 2
+    copyfile(SAMPLES[2], band / "c.fits")
+    refresh(root, index)
+    for endpoint in [listing, "/archive/open"]:
+        result = client.post(endpoint, data=form, headers=headers)
+        assert result.status_code == 409 and result.json["error"]["code"] == "archive_changed"
+    assert open_request(client, KEY).status_code == 200
+    assert len(client.get(dataset_url(client)).json["observations"]) == 2

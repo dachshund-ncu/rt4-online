@@ -17,6 +17,8 @@ class Revision:
     revision: str
     periodicity: PeriodicityWorkspace = field(default_factory=PeriodicityWorkspace, compare=False, repr=False)
     flags: ArchiveFlags | None = None
+    # Server-only reduction references keyed by viewer observation ID.
+    source_products: dict = field(default_factory=dict, compare=False, repr=False)
     profile_jobs: ProfileJobs = field(default_factory=ProfileJobs, compare=False, repr=False)
 
 
@@ -44,7 +46,7 @@ class Workspaces:
             self._entries[owner] = entry[0], now
             return entry[0]
 
-    def replace(self, owner, expected, dataset, *, ttl, capacity, flags=None, expected_entry=None):
+    def replace(self, owner, expected, dataset, *, ttl, capacity, flags=None, expected_entry=None, source_products=None):
         with self._lock:
             now = monotonic()
             self._expire(now, ttl)
@@ -60,7 +62,9 @@ class Workspaces:
                 return None
             if entry is None and capacity is not None and len(self._entries) >= capacity:
                 raise ViewerError("workspace_limit", "All workspace slots are in use. Close a dataset or try again later.", 503)
-            revision = Revision(dataset, uuid4().hex, flags=flags)
+            if expected_entry is not None:
+                source_products = expected_entry.source_products
+            revision = Revision(dataset, uuid4().hex, flags=flags, source_products=source_products or {})
             if entry:
                 entry[0].profile_jobs.retire()
             self._entries[owner] = revision, now

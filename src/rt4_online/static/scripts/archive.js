@@ -70,7 +70,9 @@ function preserveCatalogue(previous, next) {
     const form = next.querySelector("#archive-form");
     if (!form) return;
     next.querySelector("#archive-search").value = previous.querySelector("#archive-search")?.value || "";
-    const id = previous.querySelector("[name=dataset_id]")?.value;
+    // An empty filter still belongs to the displayed transition on return.
+    const id = previous.querySelector("[name=dataset_id]")?.value ||
+        previous.querySelector("#archive-aliases input")?.value;
     const directory = previous.querySelector("input[name=source]:checked")?.dataset.directory;
     const band = previous.querySelector("#archive-bands [aria-selected=true]")?.dataset.band;
     const entries = [...next.querySelectorAll("[data-id]")];
@@ -170,7 +172,9 @@ function bindCatalogue(page) {
             const {id, band, terms} = node.dataset;
             const names = JSON.parse(terms);
             const [source, display, transition] = names;
-            const item = {id, band, source, title: display || source, transition, ...filters.get(id),
+            const item = {id, band, source, directory: radio.dataset.directory, count: Number(node.dataset.count),
+                          excluded: JSON.parse(node.dataset.excluded), frequencies: JSON.parse(node.dataset.frequencies),
+                          title: display || source, transition, ...filters.get(id),
                           terms: names.map(term => term.toLowerCase())};
             const key = filters.has(id) ? JSON.stringify([band, transition]) : id;
             if (!groups.has(key)) groups.set(key, []);
@@ -181,7 +185,19 @@ function bindCatalogue(page) {
         return {radio, directory: radio.dataset.directory, entries};
     });
     let selectedIds = [];
+    const checkFlags = page.querySelector("#check-flags");
+    const restore = page.querySelector("#restore-objects");
+    const clearSearch = page.querySelector("#clear-search");
     const downloadFits = bindArchiveDownload(page, () => selectedIds);
+    clearSearch.onclick = () => {
+        search.value = "";
+        filter();
+        search.focus();
+    };
+    restore.onclick = () => {
+        page.querySelector("#alias-all").click();
+        popup.querySelector("summary").focus();
+    };
     let active;
     let group;
 
@@ -189,10 +205,25 @@ function bindCatalogue(page) {
         const selected = group.length === 1 ? group : group.filter((item, i) => aliases.children[i].firstChild.checked);
         selectedIds = selected.map(item => item.id);
         form.elements.dataset_id.value = selectedIds[0] || "";
-        downloadFits.disabled = submit.disabled = !selected.length;
-        status.textContent = selected.length ? "" : "Select at least one OBJECT alias to open observations.";
+        const count = selected.reduce((sum, item) => sum + item.count, 0);
+        const total = group.reduce((sum, item) => sum + item.count, 0);
+        const excluded = selected.some(item => item.excluded === null) ? null :
+            selected.reduce((sum, item) => sum + item.excluded, 0);
+        const {directory, band, transition} = group[0];
+        const hz = [...new Set((selected.length ? selected : group).flatMap(item => item.frequencies))].sort((a, b) => a - b);
+        page.querySelector("#selection-scope").textContent =
+            [directory, band, transition, hz.length ? hz.join(", ") + " Hz" : "",
+             "FITS OBJECT · " + (selected.map(item => item.source).join(", ") || "none")].filter(Boolean).join(" · ");
+        page.querySelector("#selection-count").textContent = `${count} of ${total} observations · ` +
+            (excluded === null ? `Open up to ${count} after flags` : `Open ${count - excluded} (${excluded} flagged)`) +
+            ` · Download from ${count} originals`;
+        checkFlags.hidden = excluded !== null;
+        restore.hidden = selected.length === group.length;
+        downloadFits.disabled = !count;
+        submit.disabled = !count || excluded === count;
+        status.textContent = !count ? "No observations selected. Choose All OBJECTs or edit the Object filter." :
+            excluded === count ? "All selected observations are flagged. Change the selection or download originals." : "";
         if (!popup.hidden) {
-            const count = selected.reduce((sum, item) => sum + item.count, 0);
             const scope = selected.length === group.length ? "All aliases" :
                 selected.length === 1 ? selected[0].source : selected.length + " aliases";
             popup.querySelector("summary").textContent = `Object filter: ${scope} (${count.toLocaleString("en")})`;
@@ -206,6 +237,33 @@ function bindCatalogue(page) {
         active.hidden = false;
     }
 
+    function selectionBody() {
+        const body = new URLSearchParams(new FormData(form));
+        for (const id of selectedIds.slice(1)) body.append("dataset_id", id);
+        return body;
+    }
+
+    checkFlags.onclick = async () => {
+        const ids = selectedIds;
+        checkFlags.disabled = submit.disabled = true;
+        try {
+            const response = await fetch(form.dataset.flags, {method: "POST", body: selectionBody(),
+                headers: {"X-Archive-Catalogue": form.dataset.catalogue}});
+            const data = await response.json();
+            if (selectedIds !== ids || !page.isConnected) return;
+            if (!response.ok) throw new Error(data.error);
+            for (const item of group) if (ids.includes(item.id)) item.excluded = data.counts[item.id];
+            updateAliases();
+            (submit.disabled ? downloadFits : submit).focus();
+        } catch (error) {
+            if (selectedIds === ids) {
+                status.textContent = error.message;
+                submit.disabled = false;
+            }
+        } finally {
+            checkFlags.disabled = false;
+        }
+    };
     aliases.addEventListener("change", updateAliases);
     for (const action of ["all", "clear"]) {
         page.querySelector("#alias-" + action).onclick = () => {
@@ -229,7 +287,12 @@ function bindCatalogue(page) {
         empty.hidden = !!entry;
         popup.open = false;
         form.elements.dataset_id.value = "";
-        if (!entry) return;
+        if (!entry) {
+            group = selectedIds = [];
+            aliases.replaceChildren();
+            downloadFits.disabled = true;
+            return;
+        }
         row.radio.checked = true;
         group = entry.group;
         popup.hidden = group.length === 1;
@@ -334,13 +397,16 @@ function bindCatalogue(page) {
     form.addEventListener("submit", async event => {
         event.preventDefault();
         if (submit.disabled) return;
-        const body = new URLSearchParams(new FormData(form));
-        for (const id of selectedIds.slice(1)) body.append("dataset_id", id);
-        popup.inert = bands.inert = selector.disabled = choices.disabled = search.disabled = submit.disabled = true;
+        const body = selectionBody();
+        popup.inert = bands.inert = selector.disabled = choices.disabled = search.disabled = submit.disabled =
+            checkFlags.disabled = restore.disabled = downloadFits.disabled = true;
         status.textContent = "Verifying and opening archive observations…";
         try {
-            const response = await fetch(form.action, {method: "POST", body, headers: {Accept: "application/json"}});
+            const response = await fetch(form.action, {method: "POST", body, headers: {
+                Accept: "application/json", "X-Archive-Catalogue": form.dataset.catalogue,
+            }});
             const data = await response.json();
+            if (!page.isConnected) return;
             if (response.ok && data.location) {
                 if (document.getElementById("applications")) {
                     document.dispatchEvent(new CustomEvent("archive-opened", {detail: data.location}));
@@ -351,6 +417,7 @@ function bindCatalogue(page) {
         } catch {
             status.textContent = "Could not confirm the archive load. Reload the page to check your workspace.";
         }
-        popup.inert = bands.inert = selector.disabled = choices.disabled = search.disabled = submit.disabled = false;
+        popup.inert = bands.inert = selector.disabled = choices.disabled = search.disabled = submit.disabled =
+            checkFlags.disabled = restore.disabled = downloadFits.disabled = false;
     });
 }

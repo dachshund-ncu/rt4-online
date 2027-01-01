@@ -1,23 +1,81 @@
 """Offline managed pilot, including the default union and a two-alias subset."""
 
+import argparse
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from astropy.io import fits
 
-from browser_archive import switch_frame
+from browser_archive import capture, laptop, switch_frame
 from browser_refresh import run
 from browser_smoke import PLOTS_READY, SAMPLES
 
 
 def exercise(browser, url, root, state):
     browser.command("WebDriver:Navigate", url=url)
+    laptop(browser)
+    browser.theme("light")
     browser.js("""
         const search = document.querySelector('#archive-search');
         search.value = 'cEpA_hw2';
         search.dispatchEvent(new Event('input'));
     """)
     assert browser.js("return document.querySelectorAll('#archive-aliases :checked').length") == 3
+    summary = "return document.querySelector('#selection-count').textContent"
+    assert "6 of 6 observations · Open 4 (2 flagged)" in browser.js(summary)
+    capture(browser, args.screenshots, "aliases")
+    browser.js("""
+        const search = document.querySelector('#archive-search');
+        for (const q of ['no-such-object', 'cepa', 'no-such-object']) {
+            search.value = q;
+            search.dispatchEvent(new Event('input'));
+        }
+    """)
+    empty = """return document.querySelector('#archive-form button').disabled &&
+        document.querySelector('#download-fits').disabled && !document.querySelector('[name=dataset_id]').value"""
+    assert browser.js(empty)
+    browser.click("#clear-search")
+    assert "Download from 6 originals" in browser.js(summary)
+    browser.click("#object-filter summary")
+    browser.click("#alias-clear")
+    browser.key("Escape")
+    assert browser.js(empty)
+    capture(browser, args.screenshots, "empty")
+    browser.js("window.previousCatalogue = document.querySelector('#archive')")
+    browser.click('[href="#viewer"]')
+    browser.click('[href="#archive"]')
+    browser.until("return !previousCatalogue.isConnected", "Catalogue was not refreshed")
+    assert browser.js(empty)
+    browser.click("#restore-objects")
+    assert "Open 4" in browser.js(summary)
+    browser.js("""
+        window.originalFetch = window.fetch;
+        window.fetch = async (...args) => {
+            const response = await originalFetch(...args);
+            if (String(args[0]).endsWith('/download/list')) {
+                window.fetch = originalFetch;
+                await new Promise(resolve => window.releaseOld = resolve);
+            }
+            return response;
+        };
+    """)
+    browser.click("#download-fits")
+    browser.until("return !!window.releaseOld", "Download list not held")
+    browser.click("#fits-chooser [data-close]")
+    browser.click("#object-filter summary")
+    browser.js("""[...document.querySelectorAll('#archive-aliases label')]
+        .find(node => node.textContent === 'CepA (2)').querySelector('input').click()""")
+    browser.click("#object-filter summary")
+    assert "4 of 6 observations · Open 3 (1 flagged)" in browser.js(summary)
+    browser.click("#download-fits")
+    browser.until("return document.querySelector('#fits-chooser output').textContent.startsWith('4 of 4')",
+                  "Wrong download count")
+    browser.js("releaseOld(); requestAnimationFrame(()=>requestAnimationFrame(()=>window.late=true))")
+    browser.until("return window.late", "Delayed response")
+    assert sorted(browser.js("return [...document.querySelectorAll('#fits-chooser tbody tr')].map(r=>r.cells[2].textContent)")) == [
+        "0.fits", "1.fits", "4.fits", "5.fits"]
+    browser.click("#fits-chooser [data-close]")
+    browser.click("#restore-objects")
     assert browser.js("return document.querySelector('#archive-dataset').parentNode.hidden")
     assert browser.js("return document.querySelector('#archive-union .archive-count').textContent") == (
         "6 indexed observations before flag filtering · 2 excluded")
@@ -36,6 +94,7 @@ def exercise(browser, url, root, state):
     assert browser.js("return document.querySelector('#observation-options').length") == 4
     assert "109.871+2.114" in browser.js("return document.querySelector('#observation-series').textContent")
     assert "K (1), undeclared (3)" in browser.js("return document.querySelector('#dynamic-status').textContent")
+    assert not browser.js("return !!document.querySelector('#back-source-fits')")
     before = browser.js("return document.querySelector('#viewer').dataset.datasetUrl")
     browser.command("WebDriver:SwitchToParentFrame")
     browser.click('[href="#archive"]')
@@ -64,8 +123,11 @@ def exercise(browser, url, root, state):
     switch_frame(browser, "viewer")
     browser.until(PLOTS_READY, "Missing filtered viewer")
     assert browser.js("return document.querySelector('#viewer').dataset.datasetUrl") != before
+    assert browser.js("return !document.querySelector('#back-source-fits')")
     assert browser.js("return document.querySelector('#observation-options').length") == 3
     assert "K (1), undeclared (2)" in browser.js("return document.querySelector('#dynamic-status').textContent")
+    assert sorted(browser.js("""return [...document.querySelectorAll('#observation-options option')]
+        .map(row => row.textContent.split(' · ')[0].split('. ')[1])""")) == ["1.fits", "4.fits", "5.fits"]
     browser.click("#open-archive-flags")
     browser.until("return document.querySelectorAll('#archive-flags label').length === 4", "Wrong flag scope")
     browser.click("#archive-flags input:checked")
@@ -78,6 +140,9 @@ def exercise(browser, url, root, state):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--screenshots", type=Path)
+    args = parser.parse_args()
     with TemporaryDirectory() as work:
         tmp = Path(work)
         root = tmp / "copy"

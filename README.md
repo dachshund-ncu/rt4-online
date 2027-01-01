@@ -4,6 +4,8 @@ RT4 Online is an integrated platform for managing, reducing and analyzing spectr
 
 ### Archive
 
+[Archive selection and source FITS](docs/rt4-120.md) explains the counts beside Open and Download, separate addition and replacement reviews, and returning to SSDDR from the viewer.
+
 Use [Download FITS](docs/archive-download.md) to retrieve original observations by epoch or UTC date range directly from Archive. ZIPs preserve the archive source and band folders and include persistent flags for the selected files when applicable.
 
 [Operator maintenance](docs/archive-maintenance.md) covers offline astronomy checks, Restic snapshots, restore trials and optional Linux timers.

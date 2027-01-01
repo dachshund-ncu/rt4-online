@@ -15,14 +15,6 @@
             <label>Status <select class="control" id="import-filter"></select></label>
             <button class="control" id="import-refresh">Refresh review</button>
         </div>
-        {% if config.ARCHIVE_ALLOW_REPLACEMENTS %}
-        <div class="import-tools" id="import-replacements" hidden>
-            <button class="control" id="import-select-replace">Select all replaceable</button>
-            <button class="control" id="import-replace-selected">Replace selected</button>
-            <button class="control" id="import-replace-all">Replace all matching</button>
-            <span class="muted">Replacements keep existing filenames and flags.</span>
-        </div>
-        {% endif %}
         <p id="import-transfer" class="muted"></p>
         <p id="import-calibration" role="status" hidden></p>
         <section id="import-sources" hidden aria-label="New source and band review">
@@ -47,11 +39,24 @@
                 <span id="import-page"></span>
                 <button class="control" id="import-next">Next</button>
             </div>
-            <button class="control" id="import-select">Select all ready</button>
-            <button class="control" id="import-clear">Deselect all</button>
             <span id="import-selected"></span>
-            <button class="control" id="import-all">Import all ready</button>
-            <button class="control primary" id="import-chosen">Import selected</button>
+            <button class="control" id="import-clear">Deselect all</button>
+        </div>
+        <div id="import-actions">
+            <section aria-label="New observations">
+                <strong>New observations</strong>
+                <button class="control" id="import-select">Select all new</button>
+                <button class="control" id="import-all">Add all new</button>
+                <button class="control primary" id="import-chosen">Add selected</button>
+            </section>
+            {% if config.ARCHIVE_ALLOW_REPLACEMENTS %}
+            <section id="import-replacements" aria-label="Replace existing observations" hidden>
+                <strong>Replacements</strong>
+                <button class="control" id="import-select-replace">Select all replacements</button>
+                <button class="control" id="import-replace-all">Replace all</button>
+                <button class="control" id="import-replace-selected">Replace selected</button>
+            </section>
+            {% endif %}
         </div>
     </div>
     <p id="import-message" role="status"></p>

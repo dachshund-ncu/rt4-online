@@ -224,3 +224,17 @@ def test_flagged_members_are_still_verified_and_count_towards_limits(tmp_path):
     (sidecar.parent / "a.fits").unlink()
     assert open_request(client, key).status_code == 409
     assert dataset_url(client) == ""
+
+
+def test_pinned_flag_count_is_explicit_and_session_checked(tmp_path):
+    config, key, sidecar = snapshot(tmp_path)
+    client = create_app(config=config).test_client()
+    client.get("/archive")
+    with client.session_transaction() as state:
+        form = dict(csrf=state["csrf"], dataset_id=key, revision="")
+    url = "/archive/flag-counts"
+    assert client.post(url, data=form | {"csrf": ""}).status_code == 403
+    assert client.post(url, data=form | {"dataset_id": "unapproved"}).status_code == 404
+    assert client.post(url, data=form).json == {"counts": {key: 1}}
+    sidecar.write_bytes(b"b.fits\n")
+    assert client.post(url, data=form).status_code == 409

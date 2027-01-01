@@ -46,6 +46,25 @@ async function startViewer(url, previous = null) {
     const readout = byId("channel-readout");
     const menu = byId("dynamic-menu");
     const actionStatus = byId("workspace-action");
+    const sourceFits = byId("back-source-fits");
+    if (sourceFits && window.frameElement?.sourceFits) {
+        sourceFits.hidden = false;
+        on(sourceFits, "click", async () => {
+            if (!state.id || sourceFits.disabled) return;
+            const {id, dataset: {revision}} = state;
+            sourceFits.disabled = true;
+            actionStatus.textContent = "Checking original SSDDR product…";
+            try {
+                await window.frameElement.sourceFits(id, revision,
+                    () => !signal.aborted && state.id === id && state.dataset.revision === revision);
+                actionStatus.textContent = "";
+            } catch (error) {
+                actionStatus.textContent = error.message + " Verify the original FITS in SSDDR.";
+            } finally {
+                sourceFits.disabled = false;
+            }
+        });
+    }
     const workspacePanel = byId("workspace");
     const rangeMenu = byId("range-menu");
     const rangeSummary = rangeMenu.querySelector("summary");

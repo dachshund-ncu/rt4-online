@@ -63,6 +63,10 @@
             <a class="control" id="open-archive" href="{{ url_for('main.archive_catalogue') }}">Archive</a>
             {% endif %}
             {% if dataset_url %}
+            {% if source_fits %}
+            <button type="button" class="control" id="back-source-fits" hidden
+                    title="Return to the original SSDDR product without viewer edits">Back to source FITS</button>
+            {% endif %}
             <button type="button" id="open-loader" class="control">{{ icon('folder-open') }} Open Dataset…</button>
             <button type="button" id="back-to-welcome" class="control" data-shortcut="welcome">Back to Welcome</button>
             <form action="{{ url_for('main.close_dataset') }}" method="post">

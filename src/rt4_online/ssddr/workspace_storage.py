@@ -257,6 +257,14 @@ class Reviews:
             self._touch(owner)
             yield {key: entry for key, entry in self.entries.items() if entry.owner == owner}
 
+    def product_current(self, owner, identifier, revision, token):
+        """Check a staged product without renewing the SSDDR session or its download."""
+        with self.lock:
+            entry = self.entries.get(identifier)
+            return bool(entry and entry.owner == owner and self.deadlines.get(owner, 0) > monotonic()
+                        and str(entry.revision) == revision and entry.metadata.get("completed")
+                        and entry.downloadable(token) and entry.matches_download())
+
     def outlines(self, owner):
         with self.workspace(owner) as entries:
             return [entry.outline() for entry in entries.values()]

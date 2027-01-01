@@ -211,7 +211,7 @@ Run `./start_archive.sh restart` after changing the list. Invalid names are reje
 
 ## Optional observation imports
 
-**Setting `RT4_ARCHIVE_ALLOW_UPLOADS=1` grants permanent FITS import capability to every client admitted to the pilot.** This includes [finalized products from SSDDR Online](archive-ingestion.md#direct-ssddr-staging). Both entry points require **Confirm import** for additions. Replacements have a separate permission and confirmation. There is no separate upload allowlist. Uploads include the initial `flagged_obs.dat` for newly created bands. The flag-write switch and its optional CIDRs govern later flag edits. Leave uploads disabled on a read-only installation.
+**Setting `RT4_ARCHIVE_ALLOW_UPLOADS=1` grants permanent FITS import capability to every client admitted to the pilot.** This includes [finalized products from SSDDR Online](archive-ingestion.md#direct-ssddr-staging). Both entry points require **Confirm addition** for additions. Replacements have a separate permission and confirmation. There is no separate upload allowlist. Uploads include the initial `flagged_obs.dat` for newly created bands. The flag-write switch and its optional CIDRs govern later flag edits. Leave uploads disabled on a read-only installation.
 
 For an existing writable live pilot, add the upload switch to `archive.conf` or the launch environment. A minimal loopback configuration is
 
@@ -234,7 +234,7 @@ RT4_ARCHIVE_ALLOW_UPLOADS=1
 RT4_ARCHIVE_ALLOW_REPLACEMENTS=1
 ```
 
-Check environment overrides. Run `./start_archive.sh restart` and `./start_archive.sh status`. Choose **Add observations → Inspect** to compare eligible reductions. **Import all ready** never replaces anything. A separate **Confirm replacement** saves every previous FITS before publication. Set the replacement switch back to `0` and restart to disable it. History stays private and is never purged automatically. See [failure handling and restoration](archive-replacement-a3-report.md#recovery-and-restoration).
+Check environment overrides. Run `./start_archive.sh restart` and `./start_archive.sh status`. Choose **Add observations → Inspect** to compare eligible reductions. **Add all new** never replaces anything. A separate **Confirm replacement** saves every previous FITS before publication. Set the replacement switch back to `0` and restart to disable it. History stays private and is never purged automatically. See [failure handling and restoration](archive-replacement-a3-report.md#recovery-and-restoration).
 
 ## Optional operator flag writes
 

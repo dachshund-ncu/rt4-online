@@ -102,6 +102,8 @@ def check_settings(browser, url, root, state):
             assert browser.js("return document.querySelector('[name=dataset_id]').value") == dataset_id("cepa", label)
             summary = browser.js("return document.querySelector('article:not([hidden])').innerText")
             assert label in summary and f"{hz} Hz" in summary
+            scope = browser.js("return document.querySelector('#selection-scope').innerText")
+            assert f" · {tab} · {label} · " in scope and str(hz) in scope
             assert "Molecule\n" + label.split()[0] + "\n" in summary
     print("All 16 tabs, labels, molecule summaries and selections passed at both widths.")
 

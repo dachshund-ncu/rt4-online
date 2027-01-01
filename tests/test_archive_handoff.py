@@ -241,3 +241,55 @@ def test_handoff_replacement(pair, tree):
     assert sha256(original.read_bytes()).hexdigest() == row["sha256"]
     saved, = tree[1].parent.glob("index.zip.versions/*/*.fits")
     assert saved.read_bytes() == SAMPLES[0].read_bytes()
+
+
+def test_rotated_view_returns_and_imports_original_product(pair, tree):
+    from test_handoff import BULK, viewer_url
+    from test_rotation import operate
+
+    p = pair
+    original = p.entry.result.read_bytes()
+    other = another_product(p, sample=0)
+    assert p.client.post(BULK, headers=p.headers, data=selection(p)).status_code == 200
+    url = viewer_url(p.client)
+    rows = p.client.get(url).json["observations"]
+    assert rows[0]["mjd"] < rows[1]["mjd"]
+    changed = operate(p.client, url, "rotate", 1, channels=7, pol="both").json["dataset_url"]
+    assert changed != url
+    for row, entry in zip(rows, [other, p.entry], strict=True):
+        result = p.client.post("/ssddr/review/source", headers=p.headers, data=dict(
+            csrf=p.form["csrf"], revision=changed.split("/")[-1], observation=row["id"]))
+        assert result.json["state"]["id"] == entry.identifier
+    assert not p.service.batches
+    data = result.json
+    ref = f'{data["state"]["id"]}:{data["state"]["revision"]}:{data["product"]["token"]}'
+    user = review(p, transfer(p, selection=[ref]).json["batch"])
+    item, = user.review()
+    assert item["sha256"] == sha256(original).hexdigest()
+    assert user.confirm(item["id"]).status_code == 200
+    assert (tree[2] / item["path"]).read_bytes() == original == p.entry.result.read_bytes()
+
+
+@pytest.mark.parametrize("pair", [True], indirect=True)
+@pytest.mark.parametrize("replace", [False, True])
+def test_changed_product_requires_new_review(pair, tree, replace):
+    p = pair
+    entry = another_product(p, CALIB=47) if replace else p.entry
+    original = entry.result.read_bytes()
+    refs = [ref for ref in selection(p)["selection"] if ref.startswith(entry.identifier + ":")]
+    user = review(p, transfer(p, selection=refs).json["batch"])
+    item, = user.review()
+    key = item["id"]
+    operation = "replace" if replace else "import"
+    before = {path: path.read_bytes() for path in tree[2].iterdir()}
+    entry.revision += 1
+    assert user.confirm(key, confirm=operation).json["code"] == "product_changed"
+    assert user.confirm(key, confirm=operation).status_code == 409
+    assert {path: path.read_bytes() for path in tree[2].iterdir()} == before
+    revised = user.client.get(user.url, headers=user.headers).json
+    assert revised["snapshot_only"] == [key] and revised["revision"] != user.revision
+    user.revision = revised["revision"]
+    assert user.confirm(key, confirm=operation).status_code == 200
+    assert (tree[0] / item["destination"]).read_bytes() == original
+    assert user.confirm(key, confirm=operation).status_code in (404, 409)
+    assert (tree[2] / "flagged_obs.dat").read_bytes() == before[tree[2] / "flagged_obs.dat"]

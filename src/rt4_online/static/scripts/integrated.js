@@ -67,6 +67,22 @@
             imports.dispatchEvent(new CustomEvent("review-staged", {detail: event.detail}));
         });
     }
+    viewer.sourceFits = async (observation, revision, current) => {
+        if (!reducer.src) {
+            const loaded = new Promise(resolve => reducer.addEventListener("load", resolve, {once: true}));
+            reducer.src = reducer.dataset.url;
+            await loaded;
+        }
+        const valid = () => !viewer.inert && current();
+        if (!valid()) return;
+        if (!reducer.restoreProduct) throw new Error("Wait for SSDDR to load and try again.");
+        const {csrf} = reducer.viewerCredentials();
+        const restored = await reducer.restoreProduct(new URLSearchParams({csrf, revision, observation}), valid);
+        if (!restored || !valid()) return;
+        location.hash = "ssddr";
+        navigate();
+        reducer.contentDocument.getElementById("back-workspace").focus();
+    };
     reducer.viewerCredentials = () => {
         // Before the first viewer visit the landing page owns the expected revision.
         if (!viewer.src) return {csrf: viewer.dataset.csrf, revision: viewer.dataset.revision};
