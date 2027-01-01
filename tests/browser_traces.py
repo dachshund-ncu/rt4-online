@@ -97,7 +97,7 @@ def verify(browser, url, downloads, *, compatible, screenshots=None, analyze=Fal
         assert list(fingerprints(browser, plot).items()) == list(values.items())[1::2]
         with ZipFile(download(browser, downloads, key, "csv", include_iso=True)) as bundle:
             assert [(name, bundle.read(name)) for name in bundle.namelist()] == members[1::2]
-        browser.click(f"#{key}-workspace-tools [data-clear]")
+        browser.option(f"{key}-options", "[data-clear]")
     assert browser.js("return traceErrors") == []
 
 
@@ -165,7 +165,7 @@ def verify_batch(browser, key, active, screenshots, *, analyze):
     browser.click("#remove-selected")
     assert list(fingerprints(browser, plot)) == ids[4::2]
     browser.key("Escape")
-    browser.click(f"{tools} [data-clear]")
+    browser.option(f"{key}-options", "[data-clear]")
     assert browser.js(plot + """
         return !p.traces.length && !p.hidden.size && !p.selectedTrace && !p.legend.length &&
             Object.values(p.frame.range).flat().every(Number.isFinite) &&
@@ -268,8 +268,8 @@ def verify_workspace(browser, downloads, key, *, averaged, screenshots):
     del before[original["entries"][1][0]]
     assert fingerprints(browser, plot) == before
     print(key, "surviving native SHA-256", before)
-    browser.click(f"{tools} [data-legend]")
-    browser.click(f"{tools} [data-legend]")
+    browser.option(f"{key}-options", "[data-legend]")
+    browser.option(f"{key}-options", "[data-legend]")
     assert state()["range"] == original["range"]
 
     # Real box zoom, followed by removal from both ends.

@@ -112,8 +112,8 @@ def verify(browser, url, root, index, band, total, log, large):
         }
     """)
     browser.until(PLOT + "return plot.data.polarization === 'V'", "Polarization did not change")
-    browser.click("#log-colors")
-    browser.click("#mask-gaps")
+    browser.option("display-options", "#log-colors")
+    browser.option("display-options", "#mask-gaps")
     browser.click("#dynamic-spectrum-chart [data-plot-action=in]")
     if not large:
         assert browser.js(PLOT + """

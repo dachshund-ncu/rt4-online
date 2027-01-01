@@ -11,6 +11,29 @@ from urllib.request import urlopen
 from browser_smoke import Browser, PLOTS_READY, SAMPLES, free_port, process, wait_for
 
 
+def verify_plot_surface(browser):
+    """RT4-058 union of visible canvas rectangles in CSS pixels."""
+    area = browser.js("""
+        const w = innerWidth, h = innerHeight, pixels = new Uint8Array(w*h);
+        for (const canvas of document.querySelectorAll('canvas')) {
+            if (getComputedStyle(canvas).visibility !== 'visible') continue;
+            const r = canvas.getBoundingClientRect();
+            const left = Math.max(0, Math.round(r.left)), right = Math.min(w, Math.round(r.right));
+            if (left >= right) continue;
+            for (let y=Math.max(0, Math.round(r.top)); y<Math.min(h, Math.round(r.bottom)); ++y)
+                pixels.fill(1, y*w+left, y*w+right);
+        }
+        const panel = document.getElementById('rotation');
+        return {width:w, height:h, fraction:pixels.reduce((a,b) => a+b, 0)/(w*h),
+            fits:panel.scrollHeight <= panel.clientHeight+1 && ['save','export'].every(id => {
+                const r = document.getElementById('rotate-'+id).getBoundingClientRect();
+                return r.width > 0 && r.height > 0 && r.right <= w && r.bottom <= h;
+            })};
+    """)
+    assert area["fits"] and area["fraction"] >= .53, area
+    print("Rotation surface", area)
+
+
 def verify(browser, count, screenshot, downloads):
     js = browser.js
     js("""
@@ -57,6 +80,15 @@ def verify(browser, count, screenshot, downloads):
     """)
     print("single ms, bytes, draw ms", browser.until("return window.measure", "Single rotation"), flush=True)
     assert js("return samples('LHC')") == original[1:] + original[:1], js("return button('result').textContent")
+    summary = js("return button('summary').textContent")
+    browser.click("#rotate-toggle")
+    browser.click("#tab-light")
+    browser.click("#tab-spectrum")
+    browser.click("#tab-dynamic")
+    assert js("return document.getElementById('rotation-count').textContent") == "1 unsaved"
+    browser.click("#rotate-toggle")
+    assert js("return button('summary').textContent") == summary
+    assert js("return samples('LHC')") == original[1:] + original[:1]
     js("selectPol('V')")
     browser.choose_observation(2)
     assert js("return button('undo').disabled && !button('undo_all').disabled")
@@ -323,6 +355,9 @@ user_pref("browser.helperApps.neverAsk.saveToDisk", "application/zip,application
                 """)
                 print("layout", geometry)
                 assert geometry[3] <= 1 and min(geometry[4:]) > 0
+                if args.dpr == 1 and width in (1366, 2560):
+                    assert geometry[:2] == [width, height]
+                    verify_plot_surface(browser)
             browser.command("WebDriver:DeleteSession")
             print("PASS", args.count)
 

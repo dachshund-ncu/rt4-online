@@ -1,5 +1,10 @@
 "use strict";
 
+// The immutable collection ID is zero-based internally.
+function numberedCurve(id, name) {
+    return `[${Number(id) + 1}] ${name}`;
+}
+
 // One measured key outside the axes, shared by live plots and both exports.
 // The first line ends before the controls. Later lines use the full width.
 function lightCaption(ctx, chart, width, controls = 0, maxRows = Infinity) {
@@ -10,7 +15,7 @@ function lightCaption(ctx, chart, width, controls = 0, maxRows = Infinity) {
     const items = [{text: [custom && title, axis].filter(Boolean).join(" · "), bold: true}];
     if (!traces.length) items.push({text: "No visible curves"});
     else if (!controls || chart.showLegend) {
-        for (const trace of traces) items.push({trace, text: trace.name.replace(/^Integral · /, "")});
+        for (const trace of traces) items.push({trace, text: numberedCurve(trace.id, trace.name.replace(/^Integral · /, ""))});
     }
     const size = controls ? 13 : 15;
     const step = size + 7, start = controls ? 15 : 13;
@@ -36,7 +41,7 @@ function lightCaption(ctx, chart, width, controls = 0, maxRows = Infinity) {
                 label = chars.join("");
             }
             if (label !== rest && label.lastIndexOf(" ") > 0) label = label.slice(0, label.lastIndexOf(" "));
-            cells.push({font, label, trace, x, y: start + step * row});
+            cells.push({font, label, trace, width: measure(label), x, y: start + step * row});
             rest = rest.slice(label.length).trimStart();
             x += measure(label) + 18;
             if (rest) { x = 8; ++row; }
@@ -84,6 +89,28 @@ function lightCaption(ctx, chart, width, controls = 0, maxRows = Infinity) {
     }};
 }
 
+// Match the canvas layout, including wrapped keys, without painting controls
+// into figure exports. Retain the focused button across camera redraws.
+function syncLightKey(chart, cells) {
+    const node = chart.frame.node;
+    const buttons = node.querySelectorAll(".light-key");
+    cells.forEach(({trace, x, y, width}, i) => {
+        let button = buttons[i];
+        if (!button) {
+            button = document.createElement("button");
+            button.type = "button";
+            button.className = "light-key";
+            node.append(button);
+        }
+        button.dataset.source = trace.id;
+        button.title = `Use ${numberedCurve(trace.id, trace.name)} for periodicity`;
+        button.setAttribute("aria-label", button.title);
+        button.setAttribute("aria-pressed", trace.id === chart.selectedTrace);
+        Object.assign(button.style, {left: x - 3 + "px", top: y - 10 + "px", width: width + 6 + "px"});
+    });
+    for (let i = cells.length; i < buttons.length; ++i) buttons[i].remove();
+}
+
 function lightPlotOptions(error, signal) {
     return {
         axisFont: "12px system-ui, sans-serif",
@@ -94,6 +121,7 @@ function lightPlotOptions(error, signal) {
             const key = lightCaption(f.ink, chart, width, tools,
                 Math.max(2, Math.floor((height - 120) / 20)));
             chart.legend = key.legend;
+            syncLightKey(chart, key.legend);
             chart.legendOverflow = key.overflow;
             f.node.setAttribute("aria-label", [chart.panelTitle, f.labels.y.title,
                 ...chart.traces.filter(t => !chart.hidden.has(t.id)).map(t => t.name)].filter(Boolean).join(" · "));

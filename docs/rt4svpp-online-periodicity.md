@@ -1,6 +1,6 @@
 # RT4SV++ Online periodicity analysis
 
-In **Light Curve**, use the active radio button in **Manage traces…** to select a collected single-velocity, velocity-averaged, integrated or profile trace, then choose **Analyze periodicity…**. The dialog keeps the selected trace's original observation IDs, UTC MJD, amplitudes, units, stored RMS and radio LSRK velocity selection. A trace can be analyzed while hidden. The analysis uses the full collected trace, including epochs on both sides of any gaps masked in Dynamic Spectrum.
+In **Light Curve**, click a numbered legend entry or use the radio button in **Manage traces…** to select a collected single-velocity, velocity-averaged, integrated or profile trace, then choose **Analyze periodicity…**. The dialog keeps the selected trace's original observation IDs, UTC MJD, amplitudes, units, stored RMS and radio LSRK velocity selection. A trace can be analyzed while hidden. The analysis uses the full collected trace, including epochs on both sides of any gaps masked in Dynamic Spectrum.
 
 For [centroid, FWHM and peak velocity](rt4-050-051.md), the stored value is in km/s. No uncertainty estimator is available. The dialog uses equal weights, disables relative calibration and omits error bars. The folded CSV retains missing measurements and rejection reasons. Its `amplitude` column contains the selected velocity measurement. Uncertainty columns contain `nan`. Selecting a period, displaying two cycles and normalizing each cycle work as for flux. The ZIP name includes the quantity, polarization and search ID.
 
@@ -8,11 +8,17 @@ For [integrated curves](rt4-044-integrated-light-curves.md), the source contains
 
 The **Remove** checkboxes mark entries for deletion only. Removing the active source clears its selection and disables **Analyze periodicity…**. Select a surviving trace explicitly to open a fresh analysis. Closing the dialog releases the interactive snapshot. Save a ZIP before closing if you need to keep the result.
 
+The selected key is underlined. Its number stays with the curve across panel moves and removals. Check **Analysis** for the selected quantity, polarization, interval and units. Hiding the source leaves it selected and marks it **Hidden**. A trace with no available samples cannot start an analysis. The search applies its usual validity and duplicate-time checks.
+
 Set the period bounds in days and choose **Compute**. The GLS periodogram sits above the sampling window. Their plotting areas line up and share horizontal zoom, pan and reset. The ordinary window is the default. A weighted search also makes the window calculated with its GLS weights available.
 
 Click anywhere inside the GLS plotting area to select the trial nearest the clicked period on the horizontal axis. The ranked peak list is a shortcut to those peaks. You can also type a period in days at full precision. Both plots mark the active period when it lies within the visible range.
 
 The phase-offset slider and numeric field share a value from zero to one cycle. The numeric field accepts precise typed offsets. Changes to the period, offset or UTC MJD anchor refold the prepared observations. **Show two cycles** repeats the plotted samples and error bars one cycle later on a 0–2 axis. Closing the dialog returns to the selected trace and its existing plot range.
+
+Editing the period, anchor, offset or normalization hides the previous fold and disables **Export tables (ZIP)**. The viewer refolds after a short pause in typing. Tab, Enter or leaving the field applies a valid edit immediately. Editing the anchor resets the offset to zero. If the fold fails, correct the inputs or choose **Fold** to try again. The periodogram and sampling window stay available throughout.
+
+Changing the search bounds, samples per peak, weighting or calibration clears all three results. Choose **Compute** to run the new search. The ZIP becomes available once the fold matches the selected trace and the current search and fold settings.
 
 ## Comparing successive cycles
 
@@ -48,7 +54,9 @@ significance calculations are unchanged.
 
 ## Export
 
-**Export all…** downloads a ZIP (`rt4-periodicity.zip` for amplitude and flux curves) with `rt4-periodogram.csv`, `rt4-spectral-window.csv` and `rt4-folded-curve.csv`. The two periodogram tables include `frequency_day^-1` and `period_days` for every evaluated trial across the full search range. The window member follows the ordinary or weighted selector. The folded member has one row per source observation, even in the two-cycle view. It includes the original per-epoch amplitudes and RMS, normalized weights and effective uncertainties for admitted rows, phase, sampled velocity bounds and channel counts. It also includes the native channel number for a single-velocity trace.
+Use **Expand phase** after computing a fold. **Show all plots** restores the periodogram and spectral window with the same settings. For images, use the plot image control or **Export figure…** in Light Curve.
+
+**Export tables (ZIP)** downloads a ZIP (`rt4-periodicity.zip` for amplitude and flux curves) with `rt4-periodogram.csv`, `rt4-spectral-window.csv` and `rt4-folded-curve.csv`. The two periodogram tables include `frequency_day^-1` and `period_days` for every evaluated trial across the full search range. The window member follows the ordinary or weighted selector. The folded member has one row per source observation, even in the two-cycle view. It includes the original per-epoch amplitudes and RMS, normalized weights and effective uncertainties for admitted rows, phase, sampled velocity bounds and channel counts. It also includes the native channel number for a single-velocity trace.
 
 The browser builds the archive from the current search and fold results. Leading `#` lines carry JSON metadata values for the dataset revision, curve, units, velocity request, search grid, weighting, row counts and phase anchor. The folded CSV adds the active period, offset and effective phase reference. Skip the leading comments when reading the table with a CSV parser. An undefined numeric field is written as `nan`.
 

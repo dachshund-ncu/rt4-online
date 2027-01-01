@@ -62,11 +62,11 @@ def read_csv(text):
     return metadata, list(DictReader(StringIO("\n".join(text[len(metadata):]))))
 
 
-def enter_number(browser, selector, value):
+def enter_number(browser, selector, value, *, key="\ue004"):
     browser.click(selector)
     browser.key("a", modifiers=["Control"])
     browser.command("WebDriver:ElementSendKeys", id=browser.element(selector), text=str(value))
-    browser.key("\ue004")  # WebDriver Tab
+    browser.key(key)  # Tab by default
 
 
 def select_trace(browser, row):
@@ -77,8 +77,13 @@ def select_trace(browser, row):
 
 def wait_fold(browser):
     browser.until("""
+        const f = document.getElementById('periodicity-fold-controls').elements;
+        const period = Number(f.period_days.value);
+        const zero = Number(f.phase_anchor_mjd.value) + Number(f.phase_offset.value) * period;
         return !document.getElementById('periodicity-export').disabled &&
-            document.getElementById('periodicity-fold-status').textContent.includes('Phase zero');
+            getComputedStyle(document.getElementById('periodicity-fold')).visibility === 'visible' &&
+            document.getElementById('periodicity-fold-status').textContent.startsWith(
+                period + ' days · Phase zero at UTC MJD ' + zero);
     """, "The requested fold did not render")
 
 
@@ -171,7 +176,92 @@ def assert_linked_axes(browser):
     """)
 
 
-def verify_normalization(browser, downloads, kind, original, trials, window, screenshots):
+def verify_fold_edits(browser, check, period, anchor, origin, eleven_days):
+    """Drive input without change, including edits while the previous fold is in flight."""
+    browser.js("""
+        window.foldEdits = [];
+        window.zipClicks = 0;
+        const fetch = window.fetch;
+        window.fetch = async (url, options) => {
+            if (String(url).endsWith('/fold')) {
+                const days = JSON.parse(options.body).period_days;
+                foldEdits.push(days);
+                if (days === 12) {
+                    const response = await fetch(url, options);
+                    const bytes = await response.arrayBuffer();
+                    await new Promise(resolve => { window.releaseOlder = resolve; });
+                    window.olderAborted = options.signal.aborted;
+                    return new Response(bytes, {headers: response.headers});
+                }
+                if (days === 14) return new Response(null, {status: 503});
+            }
+            return fetch(url, options);
+        };
+        // ZIP creation is synchronous, even when the file reaches disk later.
+        const create = URL.createObjectURL;
+        URL.createObjectURL = blob => {
+            if (blob.type === 'application/zip') zipClicks++;
+            return create.call(URL, blob);
+        };
+        window.stopTrackingFolds = () => { window.fetch = fetch; URL.createObjectURL = create; };
+    """)
+    edit = """
+        const field = document.querySelector(arguments[0]);
+        const button = document.getElementById('periodicity-export');
+        const prior = zipClicks;
+        for (const value of arguments[1]) {
+            field.value = value;
+            field.dispatchEvent(new Event('input', {bubbles: true}));
+            button.click();
+            if (!button.disabled || zipClicks !== prior) return false;
+        }
+        return getComputedStyle(document.getElementById('periodicity-fold')).visibility === 'hidden';
+    """
+    assert browser.js(edit, anchor, ["", "-", origin])
+    assert check() == eleven_days
+    enter_number(browser, period, 19.253187435, key="\ue007")  # Enter
+    assert check() != eleven_days
+    browser.js("document.querySelector(arguments[0]).focus()", period)
+    assert browser.js(edit, period, ["1", "11"])
+    browser.key("\ue004")
+    assert check() == eleven_days
+    edits = browser.js("return foldEdits")
+    assert edits[0] == 11 and edits[-2:] == [19.253187435, 11]
+
+    # Neither invalid input nor explicit submission may silently restore an older fold.
+    assert browser.js(edit, period, ["", "-", "1e", "0", "-1"])
+    browser.click("#periodicity-fold-controls [type=submit]")
+    assert browser.js("return foldEdits") == edits
+    assert browser.js("return document.getElementById('periodicity-export').disabled")
+    assert browser.js(edit, period, ["12"])
+    browser.until("return !!window.releaseOlder", "Older fold did not reach the response gate")
+    assert browser.js(edit, period, ["13", "15", "11"])
+    assert check() == eleven_days
+    browser.js("releaseOlder()")
+    browser.until("return window.olderAborted", "Superseded request was not aborted")
+    assert check() == eleven_days
+    assert browser.js("return foldEdits") == edits + [12, 11]
+
+    assert browser.js(edit, period, ["14"])
+    browser.until("return document.getElementById('periodicity-fold-status').textContent.includes('503')",
+                  "Missing failed fold")
+    assert browser.js("return document.getElementById('periodicity-export').disabled")
+    assert browser.js(edit, period, ["11"])
+    assert check() == eleven_days
+
+    # An edit with no event at all must still fail the final export check.
+    assert browser.js("""
+        const prior = zipClicks;
+        document.querySelector('[name=phase_offset]').value = '0.125';
+        document.getElementById('periodicity-export').click();
+        return zipClicks === prior && document.getElementById('periodicity-export').disabled;
+    """)
+    assert check() == eleven_days
+    browser.js("stopTrackingFolds()")
+    print("11-day ZIP, input-only anchor, invalid edits, superseded response, HTTP 503 and recovery passed")
+
+
+def verify_normalization(browser, downloads, kind, original, search_tables, screenshots):
     toggle = "#periodicity-normalize-each-cycle"
     period = "#periodicity-fold-controls [name=period_days]"
     anchor = "#periodicity-fold-controls [name=phase_anchor_mjd]"
@@ -190,8 +280,19 @@ def verify_normalization(browser, downloads, kind, original, trials, window, scr
     def check():
         wait_fold(browser)
         assert browser.js(plot + "return p.frame.labels.y.title") == "Normalized value [0–1]"
-        (_, scan), (_, sampling), (meta, rows) = download(browser, downloads)
-        assert scan == trials and sampling == window and len(rows) == len(original)
+        scan, sampling, (meta, rows) = download(browser, downloads)
+        assert (scan, sampling) == search_tables and len(rows) == len(original)
+        for key in ("search_id", "dataset_id", "revision", "curve_label", "source_type", "polarization",
+                    "velocity_selection", "weighted", "calibration", "calibration_fraction",
+                    "minimum_period_days", "maximum_period_days", "samples_per_peak"):
+            assert meta[key] == scan[0][key] == sampling[0][key]
+        assert meta["curve_label"] == browser.js("return document.getElementById('periodicity-trace').textContent")
+        values = browser.js("""
+            const f = document.getElementById('periodicity-fold-controls').elements;
+            return [Number(f.period_days.value), Number(f.phase_anchor_mjd.value), Number(f.phase_offset.value)];
+        """)
+        assert [meta["period_days"], meta["phase_anchor_mjd"], meta["phase_offset"]] == values
+        assert meta["phase_reference_mjd"] == values[1] + values[0] * values[2]
         assert meta["source_type"] == kind and "cycle_boundary" in meta
         groups = {}
         for i, (row, old) in enumerate(zip(rows, original, strict=True)):
@@ -202,6 +303,8 @@ def verify_normalization(browser, downloads, kind, original, trials, window, scr
                 assert row["normalized_value"] == "nan" and row["normalization_reason"] == "excluded"
                 continue
             t = float(row["mjd_utc"])
+            expected_phase = ((t - meta["phase_reference_mjd"]) / meta["period_days"]) % 1
+            np.testing.assert_allclose(float(row["phase"]), expected_phase, atol=1e-14)
             k = int(np.floor((t - meta["phase_anchor_mjd"]) / meta["period_days"]))
             assert int(row["cycle_index"]) == k
             groups.setdefault(k, []).append(float(row["amplitude"]))
@@ -217,6 +320,7 @@ def verify_normalization(browser, downloads, kind, original, trials, window, scr
             if hi == lo:
                 assert row["normalization_reason"] == ("singleton" if len(group) == 1 else "constant")
                 assert row["normalized_value"] == "nan"
+                assert row["normalized_stored_uncertainty"] == row["normalized_effective_uncertainty"] == "nan"
                 continue
             y = (float(row["amplitude"]) - lo) / (hi - lo)
             sigma = float(row["effective_uncertainty"]) / (hi - lo)
@@ -281,9 +385,15 @@ def verify_normalization(browser, downloads, kind, original, trials, window, scr
     browser.click("#periodicity-two-cycles")
     enter_number(browser, period, 11)
     changed = check()
+    assert browser.js("return Number(document.querySelector(arguments[0]).value)", period) == 11
     assert changed != initial
-    enter_number(browser, anchor, float(original[0]["mjd_utc"]) + 13)
+    new_anchor = float(original[0]["mjd_utc"]) + 13
+    enter_number(browser, anchor, new_anchor)
     assert check() != changed
+    assert browser.js("return Number(document.querySelector(arguments[0]).value)", anchor) == new_anchor
+    assert browser.js("return Number(document.querySelector('[name=phase_offset]').value)") == 0
+    if kind == "single_velocity":
+        verify_fold_edits(browser, check, period, anchor, new_anchor - 13, changed)
     enter_number(browser, period, .5)
     check()
     assert not folded_plot(browser)["flux"]
@@ -292,6 +402,61 @@ def verify_normalization(browser, downloads, kind, original, trials, window, scr
     assert folded_plot(browser)["flux"]
     assert browser.js("return scienceCalls.filter(u => u.endsWith('/search')).length") == count
     print(kind, "normalized plot, offset, cycles, anchor, errors, empty state, cancelled fold and ZIP passed")
+
+
+def verify_constant_cycle(browser, downloads, paths):
+    # Repeat the day-78 measurement at day 89 on a disposable copy. Both are in cycle 6.
+    repeated = paths[-1].with_name("repeated.fits")
+    with fits.open(paths[-2]) as source:
+        source[1].header["DATE-OBS"] = fits.getval(paths[-1], "DATE-OBS", ext=1)
+        source.writeto(repeated)
+    upload(browser, [*paths[:-1], repeated])
+    browser.zoom_channel(1245)
+    browser.heatmap_click(0, 1245, button=2)
+    browser.click("#dynamic-menu [data-add=light]")
+    browser.until("return document.querySelector('#light-workspace-tools [data-count]').textContent === '1 curve'",
+                  "Missing constant-cycle fixture")
+    browser.heatmap_click(1, 1246, button=2)
+    browser.click("#dynamic-menu [data-add=light]")
+    browser.until("return document.querySelector('#light-workspace-tools [data-count]').textContent === '2 curves'",
+                  "Missing neighboring trace")
+    browser.click("#tab-light")
+    select_trace(browser, 1)
+    browser.click("#analyze-periodicity")
+    browser.until("return !document.querySelector('#periodicity-search [type=submit]').disabled", "Trace not ready")
+    browser.click("#periodicity-search [type=submit]")
+    wait_fold(browser)
+    enter_number(browser, "#periodicity-search [name=minimum_period_days]", 4)
+    assert browser.js("""
+        return document.getElementById('periodicity-export').disabled &&
+            document.getElementById('periodicity-results').hidden;
+    """)
+    browser.click("#periodicity-search [type=submit]")
+    wait_fold(browser)
+    enter_number(browser, "#periodicity-fold-controls [name=period_days]", 13)
+    wait_fold(browser)
+    browser.click("#periodicity-normalize-each-cycle")
+    wait_fold(browser)
+    (scan, _), (window, _), (meta, rows) = download(browser, downloads)
+    assert all(m["minimum_period_days"] == 4 for m in (scan, window, meta))
+    assert meta["period_days"] == 13 and meta["cycle_summary"]["constant"] == 1
+    assert meta["cycle_summary"]["singleton"] > 0
+    assert rows[-1]["amplitude"] == rows[-2]["amplitude"]
+    for row in rows[-2:]:
+        assert row["cycle_index"] == "6" and row["normalization_reason"] == "constant"
+        assert row["normalized_value"] == row["normalized_effective_uncertainty"] == "nan"
+        assert row["normalized_stored_uncertainty"] == "nan"
+    # The modal normally prevents clicking the neighboring source.
+    neighbor = workspace_state(browser, "light")["traces"][1]
+    browser.js("document.querySelector(arguments[0]).click()", f'.light-key[data-source="{neighbor}"]')
+    assert workspace_state(browser, "light")["selected"] == neighbor
+    assert browser.js("""
+        return !document.getElementById('periodicity-dialog').open &&
+            document.getElementById('periodicity-export').disabled;
+    """)
+    browser.pointer([{"type": "pointerMove", "x": 1, "y": 1, "origin": "viewport"}])
+    browser.click("form[action$='/close_dataset'] button")
+    print("New search bounds, constant and singleton cycle ZIP passed")
 
 
 def verify(browser, downloads, paths, screenshots, mixed_rest=False):
@@ -321,7 +486,7 @@ def verify(browser, downloads, paths, screenshots, mixed_rest=False):
     assert browser.js(hint + """
         return button.disabled && wrapper.tabIndex === 0 && !visible &&
             wrapper.getAttribute('aria-describedby') === tip.id &&
-            tip.textContent === 'Open Manage traces… and select a light curve to analyze.';
+            tip.textContent === 'Select a curve with available samples in the legend or Manage traces…';
     """)
     x, y = browser.js(hint + """
         const r = wrapper.getBoundingClientRect();
@@ -342,7 +507,13 @@ def verify(browser, downloads, paths, screenshots, mixed_rest=False):
     """)
 
     for index, trace_type in enumerate(["single_velocity", "velocity_average"]):
-        select_trace(browser, index + 1)
+        original = workspace_state(browser, "light")
+        key = f'#light-workspace-chart .light-key[data-source="{original["traces"][index]}"]'
+        browser.until(f"return !!document.querySelector('{key}')", "Missing measured key")
+        browser.click(key)
+        browser.until(f"""return document.querySelector('{key}').getAttribute("aria-pressed") === "true" """,
+                      "Clicked source not indicated")
+        assert workspace_state(browser, "light") == {**original, "selected": original["traces"][index]}
         assert browser.js(hint + """
             return !button.disabled && !visible &&
                 !wrapper.hasAttribute('tabindex') && !wrapper.hasAttribute('aria-describedby');
@@ -368,6 +539,15 @@ def verify(browser, downloads, paths, screenshots, mixed_rest=False):
             enter_number(browser, "#periodicity-search [name=calibration_percent]", 12)
         browser.click("#periodicity-search [type=submit]")
         wait_fold(browser)
+        browser.click("#periodicity-expand")
+        browser.until("""
+            const dialog = document.querySelector('#periodicity-dialog');
+            const plot = document.querySelector('#periodicity-fold');
+            const rect = plot.getBoundingClientRect();
+            return rect.top >= dialog.getBoundingClientRect().top && rect.bottom <= innerHeight &&
+                rect.height > 0 && Math.abs(rect.height - plot.scientificPlot.frame.height) < 2;
+        """, "Expanded phase did not fit")
+        browser.click("#periodicity-expand")
         assert browser.js("return document.querySelector('#periodicity-row-summary').textContent") == "10 of 12 rows used"
         browser.click("#periodicity-row-summary")
         browser.until("""
@@ -486,7 +666,8 @@ def verify(browser, downloads, paths, screenshots, mixed_rest=False):
         assert used == list(zip(single_cycle["phase"], single_cycle["flux"], single_cycle["rms"], strict=True))
         assert folded[3]["retained_observation_id"] == folded[2]["observation_id"]
         assert folded[5]["channel_count"] == "0"
-        verify_normalization(browser, downloads, trace_type, folded, trials, window, screenshots)
+        verify_normalization(browser, downloads, trace_type, folded,
+                             ((gls_metadata, trials), (window_metadata, window)), screenshots)
         browser.click("#close-periodicity")
         assert workspace_state(browser, "light") == before
         print(f"{trace_type}: {len(trials)} trials, 10/12 used rows, linked axes, grid and manual period markers, and all three ZIP members.")
@@ -506,7 +687,8 @@ def verify(browser, downloads, paths, screenshots, mixed_rest=False):
                   "The neighboring trace did not open a fresh snapshot")
     assert browser.js("""
         const trace = document.getElementById('light-workspace-chart').scientificPlot.traces[0];
-        return document.getElementById('periodicity-trace').textContent === trace.name &&
+        const label = document.getElementById('periodicity-trace').textContent;
+        return label.startsWith('[' + (Number(trace.id)+1) + '] ') && label.includes(trace.name) &&
             document.getElementById('periodicity-results').hidden &&
             document.getElementById('periodicity-export').disabled &&
             !document.getElementById('periodicity-fold').scientificPlot &&
@@ -521,13 +703,61 @@ def verify(browser, downloads, paths, screenshots, mixed_rest=False):
                   "The replacement velocity average did not arrive")
     browser.click("#tab-light")
     select_trace(browser, 2)
-    browser.click("#light-workspace-tools [data-remove]")
+    browser.option("light-options", "[data-remove]")
     assert workspace_state(browser, "light") == {**remaining, "selected": None}
     assert browser.js(hint + """
         return button.disabled && wrapper.tabIndex === 0 && wrapper.getAttribute('aria-describedby') === tip.id;
     """)
     verify_invalidation(browser)
+    verify_profile_keys(browser)
     print("Both offset controls, two cycles, and ZIP export passed with one GLS search per collected trace.")
+
+
+def verify_profile_keys(browser):
+    """The synthetic S2 line has no half-height crossing inside this interval."""
+    browser.click("#tab-dynamic")
+    browser.click("#open-velocity-integral")
+    browser.js("""
+        const f = document.getElementById('velocity-average-form').elements;
+        f.lower.value = -4.25;
+        f.upper.value = -3.90;
+        for (const q of f.quantity) q.checked = true;
+    """)
+    browser.click("#velocity-average-form [type=submit]")
+    browser.until("return document.querySelector('#light-workspace-tools [data-count]').textContent === '4 curves'",
+                  "S2 quantities not collected")
+    browser.click("#tab-light")
+    browser.js("""
+        const layout = document.getElementById("light-layout");
+        layout.value = "stacked";
+        layout.dispatchEvent(new Event('change'));
+    """)
+    browser.until("return document.querySelectorAll('#light-panels .light-key').length === 4",
+                  "Missing stacked keys")
+    source = "return document.getElementById('light-source').textContent"
+    for name in ("Velocity centroid", "Peak velocity (Vmax)", "FWHM", "Integral"):
+        selector = f'#light-panels .light-key[title*="{name}"]'
+        if name == "Velocity centroid":
+            browser.js("document.querySelector(arguments[0]).focus()", selector)
+            browser.key(" ")
+        else:
+            browser.click(selector)
+        browser.until(f"""return document.querySelector('{selector}').getAttribute("aria-pressed") === "true" """,
+                      f"No selected {name} key")
+        label = browser.js(source)
+        assert f"{name} · I · [-4.25, -3.9] km/s" in label
+        assert ("No available samples" in label) == (name == "FWHM")
+        assert browser.js("return document.getElementById('analyze-periodicity').disabled") == (name == "FWHM")
+        assert not workspace_state(browser, "light")["hidden"]
+    browser.click("#light-sampling")
+    assert len(browser.js("return document.getElementById('sampled-epochs').textContent").splitlines()) == 12
+    browser.click("#sampling-dialog button")
+    browser.js("""
+        const layout = document.getElementById("light-layout");
+        layout.value = "single";
+        layout.dispatchEvent(new Event('change'));
+    """)
+    browser.option("light-options", "[data-clear]")
 
 
 def verify_invalidation(browser):
@@ -568,6 +798,7 @@ def verify_invalidation(browser):
         select_trace(browser, 2)
         browser.click(manage)
         browser.click("#trace-manager-list li:nth-child(2) input[type=checkbox]")
+        assert "Hidden" in browser.js("return document.getElementById('light-source').textContent")
         browser.click("#trace-manager-list li:first-child [name=remove-trace]")
         browser.key("Escape")
         original = workspace_state(browser, "light")
@@ -754,7 +985,9 @@ def verify_integrals(browser, downloads, paths, *, genuine, panels=None):
     assert snapshot["observation_ids"] == [row["observation_id"] for row in tables[0]]
     browser.click("#periodicity-search [type=submit]")
     wait_fold(browser)
-    (meta, trials), (_, window), (_, folded) = download(browser, downloads)
+    (meta, trials), (window_meta, window), (fold_meta, folded) = download(browser, downloads)
+    assert meta["curve_label"] == window_meta["curve_label"] == fold_meta["curve_label"] == snapshot["label"]
+    assert meta["curve_label"] == browser.js("return document.getElementById('periodicity-trace').textContent")
     assert len(trials) == len(window) and meta["integrated_unit"] == unit and meta["source_type"] == "velocity_integral"
     assert meta["observation_range"] == snapshot["observation_range"]
     for row, orig in zip(folded, tables[0], strict=True):
@@ -772,12 +1005,17 @@ def verify_integrals(browser, downloads, paths, *, genuine, panels=None):
     assert used == list(zip(chart["phase"], chart["flux"], chart["rms"], strict=True))
     print(len(trials), "integral GLS trials,", len(used), "folded epochs, matching source identities")
     if not genuine:
-        verify_normalization(browser, downloads, "velocity_integral", folded, trials, window, None)
+        verify_normalization(browser, downloads, "velocity_integral", folded,
+                             ((meta, trials), (window_meta, window)), None)
         browser.click("#periodicity-row-summary")
         browser.until("return document.querySelector('#periodicity-exclusions').textContent.includes('epoch-05.fits')",
                       "Subset exclusions used the wrong observation")
     # Repeat on the same captured slice. Wait for the new fold before downloading again.
     browser.click("#periodicity-search [name=calibration]")
+    assert browser.js("""
+        return document.getElementById('periodicity-export').disabled &&
+            document.getElementById('periodicity-results').hidden;
+    """)
     enter_number(browser, "#periodicity-search [name=calibration_percent]", 12)
     for weighted in (True, False):
         if not weighted:
@@ -820,14 +1058,14 @@ def verify_integrals(browser, downloads, paths, *, genuine, panels=None):
             p.traces.length === 1 && p.traces[0].id === arguments[0] && !p.selectedTrace && !p.hidden.size;
     """, traces[1][0])
     browser.key("Escape")
-    browser.click("#light-workspace-tools [data-remove]")
+    browser.option("light-options", "[data-remove]")
     assert workspace_state(browser, "light")["traces"] == ordinary["traces"]
     assert workspace_state(browser, "light")["range"] == ordinary["range"]
     browser.click("#tab-dynamic")
     add(windows[0], 3, pol="V")
     browser.click("#tab-light")
     assert browser.js(plot + "return p.traces[0].name.includes('Integral · V')")
-    browser.click("#light-workspace-tools [data-clear]")
+    browser.option("light-options", "[data-clear]")
     browser.click("#tab-dynamic")
     assert browser.js("return integralErrors") == []
     browser.js("window.holdIntegral = true")
@@ -960,6 +1198,7 @@ user_pref("pdfjs.disabled", true);
                     elif args.observations:
                         upload(browser, paths)
                     else:
+                        verify_constant_cycle(browser, downloads, paths)
                         verify(browser, downloads, paths, args.screenshots, args.mixed_rest)
                     if args.profiles:
                         from browser_profiles import verify_profiles
