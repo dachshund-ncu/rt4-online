@@ -38,6 +38,14 @@ Po zgodnym skanie i przygotowaniu wierszy druga sekcja sprawdza wejścia przed o
 
 Po przerwaniu procesu sprawdzić stan i w razie `DB_RECOVERY_REQUIRED` jawnie wywołać `index recover`. Publikacja plików naukowych i ich odzyskiwanie pozostają przy ZIP. Zewnętrzni pisarze muszą współdzielić blokady albo powstrzymać się od zmian podczas budowy. Kontrola ścieżek nie izoluje drzewa na czas transakcji SQLite. Poniższe procedury dotyczą przyszłych etapów.
 
+## Atomowość katalogu B4.5
+
+Budowniczy przygotowuje podsumowania w prywatnych strumieniach kandydata po skanie B3, przed blokadą publikacji i `BEGIN IMMEDIATE`. Dla każdej listy flag kontroluje liczbę wykluczeń według dopasowań fizycznych. Skróty tabel obejmują `dataset_summary` i pole `dataset.summary_digest`. Po wstawieniu sprawdzamy wszystkie zapisane wiersze względem kandydata, spójność FK i maski. Nieudana weryfikacja wycofuje całość. Identyczny kandydat przechodzi kontrolę bez publikacji nowej generacji.
+
+Odczyt przypina token w tej samej transakcji co kontrola sierot i złączenie katalogu. Po zmianie tokenu między uzyskaniem migawki B1 i zapytaniem otrzymujemy `DB_STALE`. Dekodowanie podsumowań odbywa się po zamknięciu połączenia. Pamięć podręczna wymaga jednoczesnej zgodności tożsamości pliku, tokenu i pobranych wierszy. Sprawdza się to również przy uszkodzeniu bez zmiany tokenu.
+
+`index verify`, próba odtworzenia obrazu i kontrola po wycofaniu gorącego dziennika obejmują weryfikację podsumowań. Brak lub naruszenie formatu wymaga zatrzymania próby i [odbudowy poza używanym stanem](migration-and-rollback.md). Brak naprawiania z członków podczas odczytu. Nadal obowiązują brama WAL, DELETE EXTRA i wszystkie zabezpieczenia B2–B3.
+
 ## Algorytm publikacji
 
 1. Uzgodnić kolejność blokad dla WWW, CLI i harmonogramu. Najpierw wspólna brama operacji (wyłączna na czas maintenance/aktywacji), potem dotychczasowy lock skanu dla zadań skanujących, następnie blokada publikacji w stanie pilota i dopiero transakcja SQLite. Nie zmieniać tożsamości zamków po przeniesieniu bazy do db/. Recovery pod blokadą publikacji nie czeka na wcześniejszy lock. Nie wywoływać sieci ani nie czekać na potwierdzenie użytkownika z blokadą. W trybie tylko do odczytu obecność pending kończy próbę.

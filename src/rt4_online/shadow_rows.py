@@ -11,6 +11,7 @@ from time import monotonic
 
 from . import archive_history as history, archive_pilot as reader, molecule
 from .archive import validate_entry
+from .archive_summaries import build_summaries, pack, unpack
 from .archive_schema import DatabaseError
 from .datasets import ViewerError
 from .flags import flag_records
@@ -18,7 +19,7 @@ from .pilot import private_file
 
 NAMESPACE = "ncu:rt4:metvar:v1"
 # Parent first. No table here can convey authorization or approve a publication.
-TABLES = ("registry", "observatory", "telescope", "band", "transition", "dataset",
+TABLES = ("registry", "observatory", "telescope", "band", "transition", "dataset", "dataset_summary",
           "flag_list", "flag_record", "dataset_flag", "observation", "product", "alias",
           "physical_file", "membership", "product_location", "finding")
 
@@ -182,7 +183,7 @@ def flags(out, sidecars, stats):
     return parsed
 
 
-def project(out, root, index, registry, cache, entries, review, sidecars, flag_stats, times, inputs):
+def project(out, root, index, registry, cache, entries, review, sidecars, flag_stats, times, inputs, *, summaries=None):
     out.add("registry", registry.digest, encode(registry.document()))
     out.add("observatory", "NCU", "Piwnice")
     out.add("telescope", "RT4", "NCU", "RT4")
@@ -196,6 +197,11 @@ def project(out, root, index, registry, cache, entries, review, sidecars, flag_s
     times["flag_records"] = monotonic() - start
     with TemporaryDirectory(dir=index.parent) as work:
         chains = versions(root, index, cache, out, inputs, Path(work) / "previous.fits")
+    start = monotonic()
+    if summaries is None:
+        by_id = {entry["dataset_id"]: entry for entry in entries}
+        summaries = build_summaries(by_id, by_id)
+    times["summaries"] = monotonic() - start
     members = {}
     for entry in entries:
         validate_entry(entry, live=True)
@@ -203,7 +209,12 @@ def project(out, root, index, registry, cache, entries, review, sidecars, flag_s
         label, line = entry["object"], entry["transition"]
         require(dataset == reader.dataset_id(label, line))
         folder, band = entry["observations"][0]["path"].split("/")[:2]
-        out.add("dataset", dataset, NAMESPACE, label, line, folder, band)
+        item = summaries[dataset]
+        require(item.count == len(entry["observations"]), "DB_SUMMARY_INVALID")
+        digest, values = pack(dataset, item)
+        require(unpack((dataset, label, line, folder, band, digest, *values)) == item, "DB_SUMMARY_INVALID")
+        out.add("dataset", dataset, NAMESPACE, label, line, folder, band, digest)
+        out.add("dataset_summary", *values)
         if "flag_file" in entry:
             out.add("dataset_flag", dataset, entry["flag_file"]["path"])
         excluded = 0
@@ -215,7 +226,7 @@ def project(out, root, index, registry, cache, entries, review, sidecars, flag_s
             require(name not in members and name.split("/")[:2] == [folder, band])
             members[name] = dataset
             out.add("membership", dataset, name, row["mjd_utc"])
-        require(excluded == entry.get("excluded_count", 0), "DB_FLAG_MASK")
+        require(excluded == entry.get("excluded_count", 0) == item.excluded_count, "DB_FLAG_MASK")
         out.masks[dataset] = excluded
 
     rejected = {row["path"]: row["reasons"] for row in review["files"]}

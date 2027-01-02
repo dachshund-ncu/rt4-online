@@ -192,6 +192,14 @@ def connection(path, *, writable=False):
                 unchanged(path, original)
 
 
+def verify_contents(db):
+    from .archive_summaries import CATALOGUE, unpack
+
+    schema.integrity(db)
+    for record in db.execute(CATALOGUE):
+        unpack(record)
+
+
 def inspect(path, *, verify=False):
     start = monotonic()
     with diagnostics():
@@ -203,7 +211,7 @@ def inspect(path, *, verify=False):
             return dict(result, status="missing")
         with connection(path) as db:
             if verify:
-                schema.integrity(db)
+                verify_contents(db)
             result.update(schema.generation(db), schema_version=schema.VERSION,
                           journal=db.execute("PRAGMA journal_mode").fetchone()[0],
                           synchronous={2: "FULL", 3: "EXTRA"}[db.execute("PRAGMA synchronous").fetchone()[0]],
@@ -233,7 +241,7 @@ def _native_rollback(path, pair):
     # No DDL, DML, manual journal operations or fallback to mode=rwc.
     with _open(path, writable=True, recovery=pair) as db, transaction(db):
         schema.identity(db)
-        schema.integrity(db)
+        verify_contents(db)
         return schema.generation(db)
 
 
@@ -319,7 +327,9 @@ def initialize(state, root):
                         configure_journal(db, "wal")
                     migration = monotonic()
                     try:
-                        schema.migrate(db, 0, schema.VERSION, schema.statements(schema.ddl()), schema.expected())
+                        for target in range(1, schema.VERSION + 1):
+                            schema.migrate(db, target - 1, target, schema.statements(schema.ddl(target)),
+                                           schema.expected(target))
                     except (DatabaseError, sqlite3.Error) as exc:
                         if (getattr(exc, "sqlite_errorcode", 0) & 255) in (
                                 sqlite3.SQLITE_FULL, sqlite3.SQLITE_IOERR, sqlite3.SQLITE_READONLY, sqlite3.SQLITE_BUSY):

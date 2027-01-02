@@ -76,7 +76,7 @@ def test_empty_identity_permissions_and_repeated_init(site, database):
     info = store.initialize(*site)
     assert not info["created"] and info["generation"] is None and info["status"] == "empty"
     assert info["sqlite"] == sqlite3.sqlite_version and info["source_id"]
-    assert info["schema_version"] == 1 and info["busy_timeout_ms"] == 2000
+    assert info["schema_version"] == 2 and info["busy_timeout_ms"] == 2000
     assert (info["journal"], info["synchronous"]) == (("wal", "FULL") if info["wal_supported"]
                                                        else ("delete", "EXTRA"))
     assert stat.S_IMODE(database.parent.stat().st_mode) == 0o700
@@ -125,7 +125,7 @@ def test_unrelated_same_version(site):
     store.create_empty(path)
     with closing(sqlite3.connect(path, isolation_level=None)) as db:
         db.execute("CREATE TABLE unrelated (id INTEGER)")
-        db.execute("PRAGMA user_version=1")
+        db.execute("PRAGMA user_version=2")
     original = path.read_bytes()
     with pytest.raises(DatabaseError, match="DB_IDENTITY"):
         store.initialize(*site)
@@ -215,15 +215,15 @@ def test_migration_rollback_and_retry(database):
     ddl = "CREATE TABLE disposable (id INTEGER PRIMARY KEY)"
     with store._open(database, writable=True) as db:
         with pytest.raises(sqlite3.OperationalError):
-            schema.migrate(db, 1, 2, [ddl, ddl], ())
+            schema.migrate(db, 2, 3, [ddl, ddl], ())
         schema.identity(db)
         with pytest.raises(DatabaseError, match="DB_SCHEMA"):
-            schema.migrate(db, 1, 2, [ddl], ())
+            schema.migrate(db, 2, 3, [ddl], ())
         schema.identity(db)
         assert schema.generation(db)["generation"] == "g1"
         target = tuple(sorted((*schema.expected(), ("table", "disposable", "disposable", ddl))))
-        schema.migrate(db, 1, 2, [ddl], target)
-        schema.identity(db, 2, target)
+        schema.migrate(db, 2, 3, [ddl], target)
+        schema.identity(db, 3, target)
         assert schema.generation(db)["generation"] == "g1"
 
 
@@ -358,12 +358,12 @@ def changes():
     yield "DELETE FROM generation"
     os._exit(74)
 with store._open(Path(sys.argv[1]), writable=True) as db:
-    store.schema.migrate(db, 1, 2, changes(), ())
+    store.schema.migrate(db, 2, 3, changes(), ())
 """
     child = subprocess.run([sys.executable, "-c", code, database], timeout=15)
     assert child.returncode == 74
     result = store.inspect(database, verify=True)
-    assert result["generation"] == "g1" and result["schema_version"] == 1
+    assert result["generation"] == "g1" and result["schema_version"] == 2
 
 
 def test_sqlite_full_rolls_back(database):
@@ -471,7 +471,7 @@ def changes():
 with store._open(Path(sys.argv[1]), writable=True) as db:
     db.execute("PRAGMA cache_size=16")
     if sys.argv[2] == "migration":
-        store.schema.migrate(db, 1, 2, changes(), ())
+        store.schema.migrate(db, 2, 3, changes(), ())
     else:
         db.execute("BEGIN IMMEDIATE")
         if sys.argv[2] == "foreign":
@@ -511,7 +511,7 @@ def test_hot_migration(rollback_db, site, tmp_path):
     assert (path.read_bytes(), journal.read_bytes()) == damaged
     report = store.operate("recover", *site)
     assert report["recovered"] and report["generation"] == "g1"
-    assert report["integrity"] == "ok" and report["schema_version"] == 1
+    assert report["integrity"] == "ok" and report["schema_version"] == 2
     assert not journal.exists()
     healthy = path.read_bytes()
     assert not store.operate("recover", *site)["recovered"]
@@ -527,15 +527,15 @@ def test_hot_migration(rollback_db, site, tmp_path):
             assert db.execute("SELECT name FROM observatory WHERE site_id='retry'").fetchone() == ("after recovery",)
             assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
             assert not db.execute("PRAGMA foreign_key_check").fetchall()
-            assert db.execute("PRAGMA user_version").fetchone() == (1,)
+            assert db.execute("PRAGMA user_version").fetchone() == (2,)
             assert not db.execute("SELECT 1 FROM sqlite_schema WHERE name='disposable'").fetchall()
             assert db.execute("SELECT document_json FROM registry WHERE digest=?",
                               ("b" * 64,)).fetchone() == (b"x" * 4_000_000,)
     ddl = "CREATE TABLE disposable (id INTEGER PRIMARY KEY)"
     target = tuple(sorted((*schema.expected(), ("table", "disposable", "disposable", ddl))))
     with store._open(path, writable=True) as db:
-        schema.migrate(db, 1, 2, [ddl], target)
-        schema.identity(db, 2, target)
+        schema.migrate(db, 2, 3, [ddl], target)
+        schema.identity(db, 3, target)
         assert schema.generation(db)["generation"] == "g1"
 
 
@@ -577,7 +577,7 @@ def test_rehearsal_refuses_invalid_committed_image(site, rollback_db, problem, r
     with closing(sqlite3.connect(path, isolation_level=None)) as db:
         db.execute("PRAGMA foreign_keys=OFF")
         if problem == "foreign":
-            db.execute("PRAGMA user_version=1")
+            db.execute("PRAGMA user_version=2")
             db.execute("CREATE TABLE payload (data BLOB)")
             db.execute("INSERT INTO payload VALUES (zeroblob(4000000))")
         elif problem == "future":

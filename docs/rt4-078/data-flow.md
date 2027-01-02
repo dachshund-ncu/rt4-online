@@ -54,10 +54,14 @@ flowchart TD
     Versions --> Backup
     Past --> Backup
     Zip --> Backup
-    Init["index init"] --> DB["db/archive.db v1"]
+    Init["index init w nowym stanie"] --> DB["db/archive.db v2"]
     Tree --> Full["index build, pełny skan bez cache"]
     Full --> Candidate["Wiersze tymczasowe, kontrola wejść i generacji"]
-    Candidate -->|zmiana i zgodność| DB
+    Full --> Summaries["B4.5 · build_summaries dla opublikowanych ID, bez kolejnego skanu"]
+    Summaries --> Candidate
+    Candidate -->|wspólny commit składu, podsumowań i generacji| DB
+    DB --> Catalogue["dataset i dataset_summary, dozwolone ID, kontrola skrótu"]
+    Catalogue --> CompareReads
     DB --> Check["index compare, zgodność z ZIP i B1"]
     Zip --> Check
     DB -->|tylko na żądanie operatora| Select["B4 · SQLiteIndex, wybór ID i dowodów"]

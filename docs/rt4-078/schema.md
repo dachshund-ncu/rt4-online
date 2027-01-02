@@ -1,6 +1,6 @@
 # Model relacyjny indeksu
 
-[Wspólny DDL](schema.sql) · [Schemat produkcyjny v1](b2.md) · [Zapytania z parametrami](queries.sql) · [Wyniki i pełne plany](results/queries.json) · [Uruchomienie](README.md#granice-weryfikacji)
+[Wspólny DDL](schema.sql) · [Pierwszy schemat shadow](b2.md) · [Rozszerzenie v2](../../src/rt4_online/archive_schema_v2.sql) · [Zapytania z parametrami](queries.sql) · [Wyniki i pełne plany](results/queries.json) · [Uruchomienie](README.md#granice-weryfikacji)
 
 Prototyp działa w pustej bazie przez standardowy `sqlite3`. Nie czyta pilota ani FITS. Wybieramy SQL z parametrami, bez ORM, serwera i zewnętrznych rozszerzeń. Wymagamy obsługi tabel `STRICT` i funkcji JSON. Przed B sprawdzić te możliwości na docelowej bibliotece. Kontrola transakcji, `Connection.backup` i plany są dostępne w bibliotece standardowej. Koszt to ręczne odwzorowanie wyników i jawna obsługa wersji bibliotek systemowych.
 
@@ -79,6 +79,16 @@ erDiagram
 ## Zastosowanie w B3
 
 [Budowa i kontrola](b3.md) używają niezmienionego schematu v1. Wiersze `member` odtwarzają inwentarz bieżącego ZIP i maskę plików. `product_location` wskazuje kopie potwierdzone dla tego inwentarza. Budowa nie wypełnia `approved_product` na podstawie obecności pliku lub listy włączonych ID. Wersje bez manifestu redukcji pozostają bez rekordu `reduction`.
+
+## Katalog w wersji 2
+
+[B4.5](b4.5.md) rozszerza prywatny [DDL v1](../../src/rt4_online/archive_schema_v1.sql) o [krok v2](../../src/rt4_online/archive_schema_v2.sql). Model A i wyniki jego walidatora pozostają osobnym prototypem.
+
+- `dataset_summary` to tabela STRICT. Jej jedyny klucz `dataset_id` jest zarazem FK do `dataset`. Po każdej budowie musi istnieć dokładnie jeden wiersz na opublikowany zbiór. Klucz zachowuje tożsamość aliasu i przejścia. Etykieta OBJECT, linia, katalog i pasmo pochodzą z `dataset`. Grupę tworzą katalog, pasmo i linia. Etykieta z ręcznego zatwierdzenia nie występuje w trybie live.
+- Cztery liczniki INTEGER obejmują członków, wykluczenia fizycznych plików oraz różnice nazwy i MOLECULE. Pierwsze i ostatnie MJD UTC mają typ REAL. `first_utc` przechowuje oryginalną etykietę czasu B4. `upload_folder` zawiera wspólny względny folder albo folder pasma. `molecule` dopuszcza NULL.
+- `details_json` to kanoniczny JSON zapisany jako TEXT przez [kodek](../../src/rt4_online/archive_summaries.py). Klucze są sortowane, bez dodatkowych odstępów, ze znakami spoza ASCII zapisanymi sekwencjami JSON. Wykluczone są NaN i nieskończoność. `dates` i `recent` to maksymalnie pięć MJD i odpowiadających im par UTC i basename w odwrotnej kolejności członków (MJD, ścieżka). Zachowujemy powtórzenia i precyzję liczb Pythona.
+- `coordinates` zawiera pary złożone z czwórki [RA, DEC, układ, epoka układu] i dodatniej liczności w porządku pierwszej deklaracji. Każde pole może mieć wartość null. `archive_summary` liczy tę samą deklarację w obu HDU raz na obserwację. `frequencies_hz` zachowuje posortowane odrębne częstotliwości. `telescopes` i `instruments` zachowują kolejność pierwszych wystąpień. `aliases` i `catalogue_ids` zachowują tablice kontraktu B4, puste w obecnym indeksie live. Nie przechowujemy ponownie kart ani wszystkich dat.
+- `dataset.summary_digest` to SHA-256 kanonicznej tablicy z wersją `catalogue-v1`, OBJECT, linią, katalogiem, pasmem i całym wierszem podsumowania w kolejności DDL. Skrót identyfikuje treść powiązaną z konkretnym ID, bez globalnego tokenu ani daty przebudowy. Jest kontrolą spójności wewnątrz zaufanej bazy. Niezależne przeliczenie wykrywa również błąd zapisany łącznie z poprawnym skrótem.
 
 ## Decyzje o zapisie
 

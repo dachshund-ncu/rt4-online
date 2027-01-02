@@ -15,6 +15,7 @@ from . import archive_shadow as shadow, molecule
 from .archive import ArchiveConfigError, FLAG_FILENAME, approved_dataset, validate_entry
 from .archive_index import Generation, MappingSnapshot
 from .archive_matching import evidence
+from .archive_summaries import CATALOGUE, build_summaries, unpack
 from .datasets import ViewerError
 from .flags import exclusions
 from .shadow_rows import Candidate, TABLES, key, project, require
@@ -75,7 +76,8 @@ def catalogue(db, root, zipped, info, registry, names, checks):
     listing = info["datasets"]
     sql = dict(db.execute("SELECT dataset_id, fits_object FROM dataset ORDER BY fits_object,line_id,dataset_id"))
     checks.check("dataset_order", list(sql) == list(listing), "dataset")
-    entries, samples = [], {}
+    entries, samples, summaries = [], {}, {}
+    persisted = {row[0]: unpack(row) for row in db.execute(CATALOGUE)}
     counts = Counter()
     choices = {}, {}
     for dataset, summary in listing.items():
@@ -83,6 +85,8 @@ def catalogue(db, root, zipped, info, registry, names, checks):
         entry["excluded_count"] = summary["excluded_count"]
         validate_entry(entry, live=True)
         entries.append(entry)
+        summaries.update(build_summaries({dataset: entry}, [dataset]))
+        checks.check("zip_summary", persisted.get(dataset) == summaries[dataset], dataset)
         rows, actual = members(db, dataset, registry)
         reference = entry["observations"]
         side = entry.get("flag_file", {}).get("path")
@@ -110,6 +114,13 @@ def catalogue(db, root, zipped, info, registry, names, checks):
         if entry == rebuilt:
             for dest, item, count in zip(choices, (entry, rebuilt), (sum(expected), sum(actual)), strict=True):
                 dest[dataset] = approved_dataset(root, item, {}, excluded_count=count, registry=registry)
+            materialized = persisted[dataset]
+            for dest in choices:
+                view = dest[dataset]
+                checks.check("member_summary", view.filter_summary() == materialized.filter_summary()
+                             and view.upload_folder == materialized.upload_folder
+                             and view.collection_key == materialized.collection_key
+                             and view.source_label == materialized.source_label, dataset)
         # Discard duplicated HDU dictionaries after this dataset has been checked.
         entry["observations"] = [{k: row[k] for k in ("path", "size_bytes", "sha256", "mjd_utc")}
                                  for row in reference]
@@ -125,7 +136,7 @@ def catalogue(db, root, zipped, info, registry, names, checks):
         samples[case] = dict(datasets=len(ids), members=len(selection.members),
                              excluded=sum(d.excluded_count for d in selection.datasets),
                              ordered=key([(str(m.path), m.mjd_utc, m.sha256) for m in selection.members]))
-    return entries, counts, samples
+    return entries, counts, samples, summaries
 
 
 def compare(state, root, origin=None, *, image=None):
@@ -188,14 +199,15 @@ def compare(state, root, origin=None, *, image=None):
                     checks.check("duplicate_and_replacement", False, key(name))
                 if json.loads(audit)["evidence"] != item["audit"]:
                     checks.check("audit_cards", False, key(name))
-            entries, counts, samples = catalogue(db, root, zipped, info, registry, names, checks)
+            entries, counts, samples, summaries = catalogue(db, root, zipped, info, registry, names, checks)
             for row in review["files"]:
                 name = row["path"]
                 expected = registry.classify(cache[name]["row"], name.split("/")[1])
                 checks.check("review", dict(row, reasons=expected["reasons"]) == expected, key(name))
             candidate = Candidate(stack, path.parent)
             with shadow.stable_inputs():
-                project(candidate, root, index, registry, cache, entries, review, source, stamps, {}, initial)
+                project(candidate, root, index, registry, cache, entries, review, source, stamps, {}, initial,
+                        summaries=summaries)
             del cache, entries
             values = shadow.metadata(initial.root_id, registry, candidate, molecule.policy(registry))
             checks.check("generation_evidence", shadow.head(db) == values, "generation")

@@ -5,13 +5,13 @@ from dataclasses import dataclass
 from itertools import groupby
 import json
 import os
-from pathlib import Path
 from types import MappingProxyType
 
 from . import archive_db as store, archive_live as live, archive_pilot as reader
-from .archive import (ArchiveConfigError, ArchiveSummary, archive_summary, approved_dataset, catalogue_sources,
-                      collection_filters, FILENAME_MISMATCH, select_archive, validate_entry)
+from .archive import (ArchiveConfigError, approved_dataset, catalogue_sources,
+                      collection_filters, select_archive, validate_entry)
 from .archive_index import CataloguePage, FileEvidence, Generation, matches
+from .archive_summaries import CATALOGUE, ORPHAN, Summary as Summary, unpack
 from .archive_shadow import DECODER, NAMESPACE, require
 from .transitions import load_registry, published_registry
 
@@ -54,33 +54,6 @@ def decoded(name, mjd, size, digest, spectrum, cards, validation):
     if mjd is not None:
         row["mjd_utc"] = mjd
     return row
-
-
-@dataclass(frozen=True)
-class Summary:
-    """Only fields needed by the catalogue, including the alias filter payload."""
-
-    source_label: str
-    transition_label: str
-    location: tuple
-    upload_folder: Path
-    summary: ArchiveSummary
-    count: int
-    excluded_count: int
-    filename_mismatches: int
-    molecule_mismatches: int
-    first: float
-    dates: tuple
-    display_label: None = None
-
-    @property
-    def collection_key(self):
-        return *self.location, self.transition_label
-
-    def filter_summary(self):
-        return dict(count=self.count, excluded=self.excluded_count, first=self.first,
-                    filename_mismatches=self.filename_mismatches, molecule_mismatches=self.molecule_mismatches,
-                    dates=list(self.dates), summary=self.summary)
 
 
 class SQLiteIndex:
@@ -166,7 +139,7 @@ class SQLiteSnapshot:
             found = dict.fromkeys(row[0] for row in db.execute(SEARCH + clause, values))
         return tuple(found) if keys is None else tuple(key for key in keys if key in found)
 
-    def _groups(self, headers, *, summary):
+    def _groups(self, headers):
         keys = list(headers)
         result = {}
         # Release the read transaction before classification or FITS admission.
@@ -180,37 +153,35 @@ class SQLiteSnapshot:
                     require(name.split("/", 2)[:2] == [folder, band])
                     row = decoded(name, mjd, size, sha, spectrum, cards, validation)
                     require(row["header"]["OBJECT"] == label)
-                    observations.append(row if summary else self.index.registry.classify(row, band))
+                    observations.append(self.index.registry.classify(row, band))
                     excluded += flagged
                 entry = reader.dataset(label, line, observations)
                 if path is not None:
                     entry["flag_file"] = dict(path=path, sha256=digest, size_bytes=json.loads(stamp)[2])
                 validate_entry(entry, live=True)
-                if summary:
-                    folders = {Path(row["path"]).parent for row in observations}
-                    result[key] = Summary(
-                        label, line, (folder, band), folders.pop() if len(folders) == 1 else Path(folder, band),
-                        archive_summary(entry, {}), len(observations), excluded,
-                        sum(FILENAME_MISMATCH in r.get("warnings", ()) and r.get("filename_label") is not None
-                            for r in observations),
-                        sum(r["header"]["MOLECULE"] != line for r in observations),
-                        observations[0]["mjd_utc"], tuple(r["mjd_utc"] for r in reversed(observations[-5:])))
-                else:
-                    require(all(not r["reasons"] for r in observations))
-                    result[key] = approved_dataset(self.index.root, entry, {}, excluded_count=excluded,
-                                                   registry=self.index.registry)
+                require(all(not r["reasons"] for r in observations))
+                result[key] = approved_dataset(self.index.root, entry, {}, excluded_count=excluded,
+                                               registry=self.index.registry)
         require(len(result) == len(keys), "DB_INCOMPLETE")
         return {key: result[key] for key in keys}
 
     def catalogue(self):
-        # Cache only reduced fields, keyed by file identity and generation.
-        identity = (self.original.st_dev, self.original.st_ino, self.generation)
+        keys = self.index.enabled
+        clause, args = self._datasets(keys)
+        with self.connection() as db:
+            orphan = ORPHAN + (" AND s.dataset_id" + IDS if keys is not None else "")
+            require(not db.execute(orphan + " LIMIT 1", args).fetchone(), "DB_SUMMARY_ORPHAN")
+            rows = db.execute(CATALOGUE + clause, args).fetchall()
+        # Compare raw rows too. A warm cache must not mask damage within a generation.
+        identity = (self.original.st_dev, self.original.st_ino, self.generation, rows)
         cached = self.index._catalogue
         if cached is not None and cached[0] == identity:
-            with self.connection():
-                choices = cached[1]
+            choices = cached[1]
         else:
-            choices = MappingProxyType(self._groups(self.headers(), summary=True))
+            items = {row[0]: unpack(row) for row in rows}
+            if keys is not None:
+                items = {key: items[key] for key in keys if key in items}
+            choices = MappingProxyType(items)
             self.index._catalogue = identity, choices
         return CataloguePage(choices, catalogue_sources(choices), collection_filters(choices))
 
@@ -218,7 +189,7 @@ class SQLiteSnapshot:
         headers = self.headers(ids)
         if not headers or len(headers) != len(ids) or len({h[1:4] for h in headers.values()}) != 1:
             return None
-        return select_archive(self._groups(headers, summary=False), ids)
+        return select_archive(self._groups(headers), ids)
 
     def history(self, ids):
         if not self._allowed(ids):

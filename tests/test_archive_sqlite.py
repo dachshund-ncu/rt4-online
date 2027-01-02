@@ -100,9 +100,10 @@ def test_batch_and_selection_cost(tree, monkeypatch):
     monkeypatch.setattr(ZipFile, "read", fail)
     assert view.select([KEY]).count == 2 and calls == [1, 2]
     calls.clear()
-    assert len(view.catalogue().choices) == 41 and len(calls) == 3
+    # Catalogue SQL has its own traced boundary in test_archive_summaries.
+    assert len(view.catalogue().choices) == 41 and not calls
     assert not hasattr(view.catalogue().choices[KEY], "members")
-    assert len(calls) == 3
+    assert not calls
     with view.connection() as db:
         plan = list(db.execute("EXPLAIN QUERY PLAN " + sql.MEMBERS, (json.dumps([KEY]),)))
         assert any("SEARCH m " in row[3] and "dataset_id=?" in row[3] for row in plan)
@@ -166,6 +167,7 @@ def test_concurrent_publication(tree, monkeypatch):
         with ThreadPoolExecutor(max_workers=1) as pool:
             prior = pool.submit(reader.read).result(timeout=5)
             assert prior.generation == old.generation
+            assert pool.submit(prior.catalogue).result(timeout=5).choices[KEY].count == 2
             assert pool.submit(prior.select, [KEY]).result(timeout=5).count == 2
 
     monkeypatch.setattr(shadow, "install", during)

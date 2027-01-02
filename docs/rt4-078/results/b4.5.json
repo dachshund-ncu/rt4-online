@@ -1,0 +1,809 @@
+{
+  "python": "3.13.18",
+  "builds": {
+    "b4_small": {
+      "schema": 1,
+      "sqlite": "3.51.2",
+      "init_seconds": 0.013145,
+      "seconds": {
+        "initial_inputs": 0.06793,
+        "capture": 0.075105,
+        "scan": 17.848891,
+        "flag_records": 8e-05,
+        "molecule": 0.323514,
+        "projection": 0.955268,
+        "publication_inputs": 0.076337,
+        "insert_with_indexes": 0.373199,
+        "verify": 0.312664,
+        "commit_inputs": 0.072749,
+        "commit": 0.013336,
+        "transaction": 0.77274,
+        "publication_lock": 0.852594,
+        "total": 19.731934
+      },
+      "files": {
+        "accepted": 5484,
+        "rejected": 3
+      },
+      "rows": {
+        "registry": 1,
+        "observatory": 1,
+        "telescope": 1,
+        "band": 16,
+        "transition": 16,
+        "flag_list": 3,
+        "flag_record": 6,
+        "dataset": 3,
+        "dataset_flag": 3,
+        "membership": 5484,
+        "observation": 5484,
+        "product": 5484,
+        "alias": 5484,
+        "product_location": 5484,
+        "physical_file": 5487,
+        "finding": 5486
+      },
+      "database_bytes": 24727552,
+      "summary_bytes": {},
+      "peak_kib": 143324
+    },
+    "b45_small": {
+      "schema": 2,
+      "sqlite": "3.51.2",
+      "init_seconds": 0.022716,
+      "seconds": {
+        "initial_inputs": 0.063613,
+        "capture": 0.070656,
+        "scan": 16.872055,
+        "flag_records": 8.1e-05,
+        "summaries": 0.056254,
+        "molecule": 0.306042,
+        "projection": 0.955607,
+        "publication_inputs": 0.068508,
+        "insert_with_indexes": 0.332584,
+        "verify": 0.310955,
+        "commit_inputs": 0.067579,
+        "commit": 0.017328,
+        "transaction": 0.728698,
+        "publication_lock": 0.799745,
+        "total": 18.698147
+      },
+      "files": {
+        "accepted": 5484,
+        "rejected": 3
+      },
+      "rows": {
+        "registry": 1,
+        "observatory": 1,
+        "telescope": 1,
+        "band": 16,
+        "transition": 16,
+        "flag_list": 3,
+        "flag_record": 6,
+        "dataset": 3,
+        "dataset_summary": 3,
+        "dataset_flag": 3,
+        "membership": 5484,
+        "observation": 5484,
+        "product": 5484,
+        "alias": 5484,
+        "product_location": 5484,
+        "physical_file": 5487,
+        "finding": 5486
+      },
+      "database_bytes": 24735744,
+      "summary_bytes": {
+        "dataset_summary": 4096,
+        "sqlite_autoindex_dataset_summary_1": 4096
+      },
+      "peak_kib": 146812
+    },
+    "b4_wide": {
+      "schema": 1,
+      "sqlite": "3.51.2",
+      "init_seconds": 0.013727,
+      "seconds": {
+        "initial_inputs": 0.099917,
+        "capture": 0.107163,
+        "scan": 17.624824,
+        "flag_records": 0.005198,
+        "molecule": 0.330043,
+        "projection": 0.994456,
+        "publication_inputs": 0.110327,
+        "insert_with_indexes": 0.381791,
+        "verify": 0.30545,
+        "commit_inputs": 0.109049,
+        "commit": 0.016068,
+        "transaction": 0.812614,
+        "publication_lock": 0.925585,
+        "total": 19.652107
+      },
+      "files": {
+        "accepted": 5484,
+        "rejected": 259
+      },
+      "rows": {
+        "registry": 1,
+        "observatory": 1,
+        "telescope": 1,
+        "band": 16,
+        "transition": 16,
+        "flag_list": 330,
+        "flag_record": 660,
+        "dataset": 426,
+        "dataset_flag": 330,
+        "membership": 5484,
+        "observation": 5484,
+        "product": 5484,
+        "alias": 5484,
+        "product_location": 5484,
+        "physical_file": 5743,
+        "finding": 5575
+      },
+      "database_bytes": 25051136,
+      "summary_bytes": {},
+      "peak_kib": 146640
+    },
+    "b45_wide": {
+      "schema": 2,
+      "sqlite": "3.51.2",
+      "init_seconds": 0.02185,
+      "seconds": {
+        "initial_inputs": 0.088585,
+        "capture": 0.095122,
+        "scan": 16.239557,
+        "flag_records": 0.004983,
+        "summaries": 0.07093,
+        "molecule": 0.298759,
+        "projection": 1.012597,
+        "publication_inputs": 0.09464,
+        "insert_with_indexes": 0.362811,
+        "verify": 0.31378,
+        "commit_inputs": 0.113937,
+        "commit": 0.020637,
+        "transaction": 0.81143,
+        "publication_lock": 0.909003,
+        "total": 18.256367
+      },
+      "files": {
+        "accepted": 5484,
+        "rejected": 259
+      },
+      "rows": {
+        "registry": 1,
+        "observatory": 1,
+        "telescope": 1,
+        "band": 16,
+        "transition": 16,
+        "flag_list": 330,
+        "flag_record": 660,
+        "dataset": 426,
+        "dataset_summary": 426,
+        "dataset_flag": 330,
+        "membership": 5484,
+        "observation": 5484,
+        "product": 5484,
+        "alias": 5484,
+        "product_location": 5484,
+        "physical_file": 5743,
+        "finding": 5575
+      },
+      "database_bytes": 25407488,
+      "summary_bytes": {
+        "dataset_summary": 286720,
+        "sqlite_autoindex_dataset_summary_1": 40960
+      },
+      "peak_kib": 149304
+    },
+    "b4_full": {
+      "schema": 1,
+      "sqlite": "3.51.2",
+      "init_seconds": 0.012652,
+      "seconds": {
+        "initial_inputs": 0.897889,
+        "capture": 0.904819,
+        "scan": 223.948251,
+        "flag_records": 0.005283,
+        "molecule": 4.474349,
+        "projection": 13.135189,
+        "publication_inputs": 0.970995,
+        "insert_with_indexes": 7.932159,
+        "verify": 5.033481,
+        "commit_inputs": 0.964628,
+        "commit": 0.10335,
+        "transaction": 14.033871,
+        "publication_lock": 15.007528,
+        "total": 252.995907
+      },
+      "files": {
+        "accepted": 73996,
+        "rejected": 259
+      },
+      "rows": {
+        "registry": 1,
+        "observatory": 1,
+        "telescope": 1,
+        "band": 16,
+        "transition": 16,
+        "flag_list": 330,
+        "flag_record": 660,
+        "dataset": 426,
+        "dataset_flag": 330,
+        "membership": 73996,
+        "observation": 73996,
+        "product": 73996,
+        "alias": 73996,
+        "product_location": 73996,
+        "physical_file": 74255,
+        "finding": 74087
+      },
+      "database_bytes": 329859072,
+      "summary_bytes": {},
+      "peak_kib": 481004
+    },
+    "b45_full": {
+      "schema": 2,
+      "sqlite": "3.51.2",
+      "init_seconds": 0.022367,
+      "seconds": {
+        "initial_inputs": 1.24197,
+        "capture": 1.248676,
+        "scan": 245.253862,
+        "flag_records": 0.005226,
+        "summaries": 0.73453,
+        "molecule": 4.254151,
+        "projection": 13.27663,
+        "publication_inputs": 0.935453,
+        "insert_with_indexes": 7.292005,
+        "verify": 4.602591,
+        "commit_inputs": 0.880095,
+        "commit": 0.131929,
+        "transaction": 12.907712,
+        "publication_lock": 13.846162,
+        "total": 273.625404
+      },
+      "files": {
+        "accepted": 73996,
+        "rejected": 259
+      },
+      "rows": {
+        "registry": 1,
+        "observatory": 1,
+        "telescope": 1,
+        "band": 16,
+        "transition": 16,
+        "flag_list": 330,
+        "flag_record": 660,
+        "dataset": 426,
+        "dataset_summary": 426,
+        "dataset_flag": 330,
+        "membership": 73996,
+        "observation": 73996,
+        "product": 73996,
+        "alias": 73996,
+        "product_location": 73996,
+        "physical_file": 74255,
+        "finding": 74087
+      },
+      "database_bytes": 330223616,
+      "summary_bytes": {
+        "dataset_summary": 294912,
+        "sqlite_autoindex_dataset_summary_1": 40960
+      },
+      "peak_kib": 477116
+    }
+  },
+  "reads": {
+    "b4_small_all": {
+      "start": {
+        "n": 3,
+        "median_ms": 7.0833,
+        "selects": [
+          2
+        ]
+      },
+      "first_page": {
+        "n": 3,
+        "median_ms": 140.1983,
+        "selects": [
+          8
+        ]
+      },
+      "page": {
+        "n": 15,
+        "median_ms": 1.7086,
+        "selects": [
+          4
+        ]
+      },
+      "peak_kib": 132548,
+      "generation": {
+        "n": 15,
+        "median_ms": 0.9206,
+        "selects": [
+          2
+        ]
+      },
+      "search": {
+        "n": 15,
+        "median_ms": 1.7353,
+        "selects": [
+          5
+        ]
+      },
+      "filter": {
+        "n": 15,
+        "median_ms": 1.726,
+        "selects": [
+          5
+        ]
+      },
+      "small": {
+        "n": 15,
+        "median_ms": 2.9075,
+        "selects": [
+          8
+        ]
+      },
+      "catalogue_sha256": "511508f0b7afa79971a15cdf2af7777d2681ae42880fd606d7fc58b75f237c9c",
+      "datasets": 3
+    },
+    "b45_small_all": {
+      "start": {
+        "n": 3,
+        "median_ms": 7.803,
+        "selects": [
+          2
+        ]
+      },
+      "first_page": {
+        "n": 3,
+        "median_ms": 2.2782,
+        "selects": [
+          6
+        ]
+      },
+      "page": {
+        "n": 15,
+        "median_ms": 1.8258,
+        "selects": [
+          6
+        ]
+      },
+      "peak_kib": 114288,
+      "generation": {
+        "n": 15,
+        "median_ms": 0.9582,
+        "selects": [
+          2
+        ]
+      },
+      "search": {
+        "n": 15,
+        "median_ms": 1.7468,
+        "selects": [
+          5
+        ]
+      },
+      "filter": {
+        "n": 15,
+        "median_ms": 1.7467,
+        "selects": [
+          5
+        ]
+      },
+      "small": {
+        "n": 15,
+        "median_ms": 2.9907,
+        "selects": [
+          8
+        ]
+      },
+      "catalogue_sha256": "511508f0b7afa79971a15cdf2af7777d2681ae42880fd606d7fc58b75f237c9c",
+      "datasets": 3
+    },
+    "b4_wide_all": {
+      "start": {
+        "n": 3,
+        "median_ms": 7.2514,
+        "selects": [
+          2
+        ]
+      },
+      "first_page": {
+        "n": 3,
+        "median_ms": 185.073,
+        "selects": [
+          47
+        ]
+      },
+      "page": {
+        "n": 15,
+        "median_ms": 3.4155,
+        "selects": [
+          4
+        ]
+      },
+      "peak_kib": 116696,
+      "generation": {
+        "n": 15,
+        "median_ms": 1.0854,
+        "selects": [
+          2
+        ]
+      },
+      "search": {
+        "n": 15,
+        "median_ms": 2.8415,
+        "selects": [
+          5
+        ]
+      },
+      "filter": {
+        "n": 15,
+        "median_ms": 1.8411,
+        "selects": [
+          5
+        ]
+      },
+      "small": {
+        "n": 15,
+        "median_ms": 3.1068,
+        "selects": [
+          8
+        ]
+      },
+      "catalogue_sha256": "1ce0c3bc6111c8a59177103231eaaa78c6cd8c26b4f68eb4538c30a0a557ce8d",
+      "datasets": 426
+    },
+    "b45_wide_all": {
+      "start": {
+        "n": 3,
+        "median_ms": 8.063,
+        "selects": [
+          2
+        ]
+      },
+      "first_page": {
+        "n": 3,
+        "median_ms": 36.1521,
+        "selects": [
+          6
+        ]
+      },
+      "page": {
+        "n": 15,
+        "median_ms": 4.993,
+        "selects": [
+          6
+        ]
+      },
+      "peak_kib": 117364,
+      "generation": {
+        "n": 15,
+        "median_ms": 1.0095,
+        "selects": [
+          2
+        ]
+      },
+      "search": {
+        "n": 15,
+        "median_ms": 2.7309,
+        "selects": [
+          5
+        ]
+      },
+      "filter": {
+        "n": 15,
+        "median_ms": 1.8325,
+        "selects": [
+          5
+        ]
+      },
+      "small": {
+        "n": 15,
+        "median_ms": 3.0993,
+        "selects": [
+          8
+        ]
+      },
+      "catalogue_sha256": "1ce0c3bc6111c8a59177103231eaaa78c6cd8c26b4f68eb4538c30a0a557ce8d",
+      "datasets": 426
+    },
+    "b4_full_all": {
+      "start": {
+        "n": 3,
+        "median_ms": 8.4198,
+        "selects": [
+          2
+        ]
+      },
+      "first_page": {
+        "n": 3,
+        "median_ms": 1912.9533,
+        "selects": [
+          47
+        ]
+      },
+      "page": {
+        "n": 15,
+        "median_ms": 3.4782,
+        "selects": [
+          4
+        ]
+      },
+      "peak_kib": 136760,
+      "generation": {
+        "n": 15,
+        "median_ms": 0.9812,
+        "selects": [
+          2
+        ]
+      },
+      "search": {
+        "n": 15,
+        "median_ms": 2.7709,
+        "selects": [
+          5
+        ]
+      },
+      "filter": {
+        "n": 15,
+        "median_ms": 1.9112,
+        "selects": [
+          5
+        ]
+      },
+      "small": {
+        "n": 15,
+        "median_ms": 3.1264,
+        "selects": [
+          8
+        ]
+      },
+      "g107": {
+        "n": 15,
+        "median_ms": 128.5208,
+        "selects": [
+          8
+        ]
+      },
+      "catalogue_sha256": "f8c5a8b33e0190884bfee30488cf0d86a320211b5f4aff3e23fd039419f37b83",
+      "datasets": 426
+    },
+    "b45_full_all": {
+      "start": {
+        "n": 3,
+        "median_ms": 8.2961,
+        "selects": [
+          2
+        ]
+      },
+      "first_page": {
+        "n": 3,
+        "median_ms": 38.3994,
+        "selects": [
+          6
+        ]
+      },
+      "page": {
+        "n": 15,
+        "median_ms": 5.5415,
+        "selects": [
+          6
+        ]
+      },
+      "peak_kib": 117296,
+      "generation": {
+        "n": 15,
+        "median_ms": 1.1252,
+        "selects": [
+          2
+        ]
+      },
+      "search": {
+        "n": 15,
+        "median_ms": 3.0465,
+        "selects": [
+          5
+        ]
+      },
+      "filter": {
+        "n": 15,
+        "median_ms": 1.9686,
+        "selects": [
+          5
+        ]
+      },
+      "small": {
+        "n": 15,
+        "median_ms": 3.4136,
+        "selects": [
+          8
+        ]
+      },
+      "g107": {
+        "n": 15,
+        "median_ms": 135.0973,
+        "selects": [
+          8
+        ]
+      },
+      "catalogue_sha256": "f8c5a8b33e0190884bfee30488cf0d86a320211b5f4aff3e23fd039419f37b83",
+      "datasets": 426
+    },
+    "b4_full_restricted": {
+      "start": {
+        "n": 3,
+        "median_ms": 7.5138,
+        "selects": [
+          2
+        ]
+      },
+      "first_page": {
+        "n": 3,
+        "median_ms": 98.4221,
+        "selects": [
+          8
+        ]
+      },
+      "page": {
+        "n": 15,
+        "median_ms": 1.9437,
+        "selects": [
+          4
+        ]
+      },
+      "peak_kib": 127252,
+      "catalogue_sha256": "248a7a13e14d545ada8be9e85804a69a6d96a432295a621fde31016a9631bdc6",
+      "datasets": 1
+    },
+    "b45_full_restricted": {
+      "start": {
+        "n": 3,
+        "median_ms": 8.217,
+        "selects": [
+          2
+        ]
+      },
+      "first_page": {
+        "n": 3,
+        "median_ms": 2.2393,
+        "selects": [
+          6
+        ]
+      },
+      "page": {
+        "n": 15,
+        "median_ms": 2.0061,
+        "selects": [
+          6
+        ]
+      },
+      "peak_kib": 114448,
+      "catalogue_sha256": "248a7a13e14d545ada8be9e85804a69a6d96a432295a621fde31016a9631bdc6",
+      "datasets": 1
+    },
+    "b4_full_open": {
+      "cold": {
+        "n": 3,
+        "median_ms": 7.674,
+        "selects": [
+          2
+        ]
+      },
+      "warm": {
+        "n": 15,
+        "median_ms": 1.0084,
+        "selects": [
+          2
+        ]
+      },
+      "fixed": {
+        "n": 15,
+        "median_ms": 3.2437,
+        "selects": [
+          8
+        ]
+      },
+      "open": {
+        "n": 3,
+        "median_ms": 7446.2611,
+        "selects": [
+          8
+        ]
+      },
+      "fits_ms": 7178.3752,
+      "session_ms": 107.1677,
+      "peak_kib": 366200
+    },
+    "b45_full_open": {
+      "cold": {
+        "n": 3,
+        "median_ms": 8.5356,
+        "selects": [
+          2
+        ]
+      },
+      "warm": {
+        "n": 15,
+        "median_ms": 1.0175,
+        "selects": [
+          2
+        ]
+      },
+      "fixed": {
+        "n": 15,
+        "median_ms": 3.2737,
+        "selects": [
+          8
+        ]
+      },
+      "open": {
+        "n": 3,
+        "median_ms": 7374.9006,
+        "selects": [
+          8
+        ]
+      },
+      "fits_ms": 7092.5451,
+      "session_ms": 108.6547,
+      "peak_kib": 366292
+    }
+  },
+  "plans": {
+    "all": [
+      [
+        "SCAN d USING INDEX sqlite_autoindex_dataset_1",
+        "SEARCH s USING INDEX sqlite_autoindex_dataset_summary_1 (dataset_id=?) LEFT-JOIN",
+        "USE TEMP B-TREE FOR ORDER BY"
+      ],
+      [
+        "SCAN s USING COVERING INDEX sqlite_autoindex_dataset_summary_1",
+        "USING INDEX sqlite_autoindex_dataset_1 FOR IN-OPERATOR"
+      ]
+    ],
+    "restricted": [
+      [
+        "SEARCH d USING INDEX sqlite_autoindex_dataset_1 (dataset_id=?)",
+        "LIST SUBQUERY 1",
+        "SCAN json_each VIRTUAL TABLE INDEX 1:",
+        "CREATE BLOOM FILTER",
+        "SEARCH s USING INDEX sqlite_autoindex_dataset_summary_1 (dataset_id=?) LEFT-JOIN",
+        "USE TEMP B-TREE FOR ORDER BY"
+      ],
+      [
+        "SEARCH s USING COVERING INDEX sqlite_autoindex_dataset_summary_1 (dataset_id=?)",
+        "LIST SUBQUERY 2",
+        "SCAN json_each VIRTUAL TABLE INDEX 1:",
+        "CREATE BLOOM FILTER",
+        "USING INDEX sqlite_autoindex_dataset_1 FOR IN-OPERATOR"
+      ]
+    ]
+  },
+  "baseline_commit": "4e53de301a4b08c4cba96f443d5f884019ceca16",
+  "source": "synthetic_sample_data",
+  "comparison": {
+    "checks": {
+      "catalogue": 1,
+      "denial": 8,
+      "download": 3,
+      "flag_counts": 3,
+      "open": 3,
+      "restore": 3,
+      "selection": 3
+    },
+    "datasets": 426,
+    "restricted": {
+      "catalogue": 1,
+      "denial": 12,
+      "download": 1,
+      "flag_counts": 1,
+      "open": 1,
+      "restore": 1,
+      "selection": 1
+    },
+    "searches": 6,
+    "status": "equivalent"
+  }
+}
