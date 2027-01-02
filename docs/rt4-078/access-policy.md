@@ -2,6 +2,18 @@
 
 Projekt dla [#146](https://github.com/dachshund-ncu/rt4-docs/issues/146), [#65](https://github.com/dachshund-ncu/rt4-docs/issues/65) i [#147](https://github.com/dachshund-ncu/rt4-docs/issues/147). [Atrapa polityki](benchmarks/policy-fixture.sql) działa w pamięci. Indeks testujemy w pamięci i w pustym pliku na danych syntetycznych. W aplikacji nie dodano kont ani mechanizmu autoryzacji.
 
+## Dwa kręgi dostępu naukowego zatwierdzone przez PI
+
+| Krąg lub wyjątek | Podstawa odczytu | Zakres |
+|---|---|---|
+| Publiczny | Gość lub zwykłe konto, bez indywidualnej zgody | Opublikowane widma i jawnie udostępnione produkty. Domyślna seria według katalogu publicznego |
+| Wewnętrzny M2O | Aktywne członkostwo i zweryfikowane objęcie danych umową | Wszystkie objęte epoki, również nowe i nieopublikowane, oraz dostęp publiczny. Można wybrać tylko katalog publiczny |
+| Opcjonalny wyjątek | Zespół właściciela, wskazany projekt albo ważna zgoda dla badacza | Wyłącznie uzgodniony zakres. Brak dodatkowego obowiązkowego poziomu dostępu |
+
+Publiczna nauka jest dostępna bez logowania. Przy przyjęciu danych zweryfikować dostawcę, wersję umowy i przynależność do jej zakresu. Na tej podstawie automatycznie przypisać `binding.agreement` do dokładnych produktów. Jest to informacja o objęciu danych umową. Jedno członkostwo M2O wystarcza bez nadawania osobnych grantów na źródła, zbiory i produkty. Bez dowodu objęcia umową nie wnioskować z nazwy, czasu ani wcześniejszej epoki. Nieznana polityka pozostawia import ukryty.
+
+`permission` jest opcjonalna. Cofnięcie działa natychmiast, `expires_utc` jest wyłączną granicą UTC. Pozostałe podstawy nadal obowiązują. W [próbie](results/queries.json) `rings` pokazuje nową R4 po powiązaniu z M2O oraz dodatkową J2 tylko na czas wyjątku. Role operacyjne są zmieniane niezależnie i nie występują w predykatach dostępu naukowego. Symulacja nie implementuje operacji administracyjnych.
+
 ## Trzy niezależne decyzje
 
 1. **Operacja.** Dziś zachować profil sieci, hosty, dozwolone zbiory i CIDR, osobne przełączniki uploadu, replacement i flag, kontrolę sesji, CSRF, rewizji i limitów. Trwała rotacja nadal zamknięta dla WWW. W #65 gość jest niezalogowany, `archive_user` czyta dostępne dane, `data_admin` i `archive_admin` dodatkowo mogą wykonywać zatwierdzone mutacje danych. Tylko `archive_admin` zarządza kontami, operacjami administracyjnymi i rollbackiem. Sprawdzać rolę przy potwierdzeniu, także po zmianie w aktywnej sesji. Rola sama nie udostępnia prywatnych widm.
@@ -50,7 +62,7 @@ Wcześniejsze publicznie udostępnione wersje zinwentaryzować i zatwierdzić ja
 
 **Decyzja PI.** Dla tego samego pomiaru można zatwierdzić osobno produkt publiczny i wewnętrzny. Każda decyzja ma własne trwałe odniesienie. Można wskazać tę samą wersję dwukrotnie, dwie różne wersje, tylko jeden katalog albo pozostawić pomiar do oceny. Żaden wpis nie nadaje uprawnień.
 
-[Prototyp](benchmarks/policy-fixture.sql) przyjmuje następującą regułę pierwszeństwa. Serwer ustala aktora, zegar UTC, dozwolone zbiory i żądany tryb. Decyzję podejmuje dla każdego pomiaru osobno, przed liczeniem, stronicowaniem i obliczeniami.
+[Prototyp](benchmarks/policy-fixture.sql) realizuje zatwierdzoną przez PI regułę pierwszeństwa. Serwer ustala aktora, zegar UTC, dozwolone zbiory i żądany tryb. Decyzję podejmuje dla każdego pomiaru osobno, przed liczeniem, stronicowaniem i obliczeniami.
 
 1. W trybie `public` uwzględnić tylko zatwierdzenie publiczne z aktualnym prawem publicznego odczytu. `public_ok` wymaga jawnego udostępnienia, upływu zatwierdzonego embarga lub pełnej publikacji. [Próba zatwierdzenia](benchmarks/validate.py) sprawdza prawo i dostępność także przy zapisie. Własny grant badacza nie wystarcza do upublicznienia.
 2. W trybie `internal` wybrać zatwierdzenie wewnętrzne, jeśli `research_ok` potwierdza prawo do tej wersji z zespołu, projektu, umowy albo indywidualnego grantu. Przy braku takiej podstawy lub decyzji zastosować punkt 1. Samo odblokowanie publicznego odczytu nie daje pierwszeństwa wewnętrznego. Gość i zwykłe konto otrzymują taki sam wybór. Rola operacyjna nie uczestniczy w zapytaniu.

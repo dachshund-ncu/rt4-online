@@ -8,7 +8,11 @@ Na drugiej kopii 74 255 FITS i 426 zbiorów budowa zajęła 211,41 s. Dodanie je
 
 Warto sprawdzić, ile zyskamy na odczycie samych potrzebnych wierszy i przyrostowym zapisie. Utrzymać dotychczasową walidację, oryginały, historię oraz rozdział odczytu, zapisu i warunków naukowego użycia. **Nie ma jeszcze porównania wydajności z działającym backendem SQLite.**
 
-### Decyzja PI o dwóch katalogach
+### Przyjęte zasady PI
+
+[Dwa kręgi dostępu](access-policy.md) obejmują publiczny odczyt bez konta oraz dostęp członków M2O na podstawie umowy. Zgody indywidualne są opcjonalne. Role administracyjne pozostają niezależne. W serii mieszanej preferujemy uprawniony wybór wewnętrzny, następnie niezależny publiczny.
+
+[Flagi plików](schema.md) zachowują reguły Desktop i Online. W historii sprawdzamy oryginalną nazwę w aktualnej właściwej liście `flagged_obs.dat`. Dawny stan jest dowodem, a maska przypiętej analizy pozostaje częścią jej zapisu.
 
 Dla każdej obserwacji zatwierdzamy niezależnie wersję publiczną i wewnętrzną. Po prywatnej podmianie gość nadal znajduje R1-v1, otwiera ją i eksportuje z historii. Właściciel może wybrać wewnętrzną R1-v2 albo jawnie odtworzyć wybór publiczny. Upływ embarga na v2 sam nie zmienia katalogu. Po promocji v2 praca Paper nadal wskazuje oryginał v1. [Macierz wyboru i etapy A–E](access-policy.md).
 
@@ -36,6 +40,8 @@ python -B docs/rt4-078/benchmarks/validate.py | cmp - docs/rt4-078/results/queri
 
 | Próby syntetyczne | Sprawdzony wynik w obu trybach |
 |---|---|
+| A–F, flagi | Dopasowanie nazwy, podmiana, osobne pliki, współdzielona lista, powtórzenia, historia i przypięta maska |
+| G–M, dostęp | Dwa kręgi, nowa epoka M2O, wyjątek, wygaśnięcie i cofnięcie, ukryty import oraz trzy role operacyjne |
 | A–F, dwa katalogi | Oba wskazania na v1, potem prywatna v2, v1 w historii. Ten sam publiczny wynik przed i po podmianie, jawny wybór publiczny właściciela |
 | G–M, dwa katalogi | Osiem profili odczytu, skład mieszany, promocja, publikacja, cofnięcia i brak lub uszkodzenie kopii |
 | N–Q, dwa katalogi | Kopie i wspólne zatwierdzenia bez duplikatów, cytowania i warunki użycia na wersję, odbudowa, rollback i ograniczenia kluczy |

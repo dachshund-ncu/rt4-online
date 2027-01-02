@@ -66,16 +66,17 @@ flowchart LR
     Writer -->|jeden COMMIT| DB[("archive.db z G'")]
     DB -->|tx i generacja| Recovery["rozliczenie pending"]
     DB --> Read["krótki snapshot G'"]
-    Users[("users.db w przyszłości")] -->|wersja polityki i uprawnienia| Read
+    Users[("users.db w przyszłości")] -->|dostęp publiczny, M2O i wyjątki| Read
     Read --> Access["dostępne produkty z aktualną zgodą"]
     Access --> Select["wybór osobno dla każdego pomiaru"]
     Public["decyzja publiczna i prawo publiczne"] --> Select
     Internal["decyzja wewnętrzna i grant badacza"] --> Select
     Select --> Live["jedna zweryfikowana kopia"]
-    Live -->|aktywna| Sidecar["członkostwo i bieżąca flaga"]
-    Live -->|historyczna| Receipt["zachowany skład, czas i flaga"]
-    Sidecar --> Visible["dopuszczone pozycje"]
-    Receipt --> Visible
+    Live -->|aktywna| Sidecar["członkostwo i nazwa pliku"]
+    Live -->|historyczna| Receipt["pierwotny zbiór, czas i nazwa"]
+    Sidecar --> Match["nazwa w bieżącej liście zbioru"]
+    Receipt --> Match
+    Match --> Visible["dopuszczone pozycje"]
     Visible --> Meta["wyszukiwanie, grupy i liczniki"]
     Visible -->|z flagami| Set["lista produktów i skróty"]
     Visible -->|bez wykluczonych| Science["Open, seria i eksport"]

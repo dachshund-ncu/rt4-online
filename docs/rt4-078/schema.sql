@@ -1,7 +1,7 @@
 -- Phase A, empty disposable database only. One current image, no spectral arrays.
 PRAGMA foreign_keys = ON;
 BEGIN;
-PRAGMA user_version = 3;
+PRAGMA user_version = 4;
 
 CREATE TABLE registry (
     digest TEXT PRIMARY KEY NOT NULL CHECK (length(digest) = 64),
@@ -298,12 +298,12 @@ CREATE TABLE product_location (
     history_ref TEXT UNIQUE CHECK (length(trim(history_ref)) > 0),
     history_order_key TEXT,
     history_mjd_utc REAL,
-    history_excluded INTEGER CHECK (history_excluded IN (0,1)),
+    history_basename TEXT CHECK (length(history_basename)>0 AND instr(history_basename,'/')=0),
     status TEXT NOT NULL DEFAULT 'unverified' CHECK (status IN ('verified','missing','mismatch','unverified')),
     CHECK ((live_path IS NULL) <> (history_ref IS NULL)),
     CHECK ((history_ref IS NULL) = (history_order_key IS NULL)),
     CHECK ((history_ref IS NULL) = (history_mjd_utc IS NULL)),
-    CHECK ((history_ref IS NULL) = (history_excluded IS NULL)),
+    CHECK ((history_ref IS NULL) = (history_basename IS NULL)),
     FOREIGN KEY (live_path, product_id) REFERENCES physical_file(path, product_id),
     FOREIGN KEY (dataset_id, live_path) REFERENCES membership(dataset_id, path)
 ) STRICT;
@@ -319,16 +319,18 @@ CREATE VIEW member AS
     FROM membership m JOIN physical_file f ON f.path = m.path
     LEFT JOIN dataset_flag d ON d.dataset_id = m.dataset_id;
 
--- The receipt freezes the original membership, tie-break key and flag at replacement.
--- History never borrows metadata or flags from the new occupant of the same path.
+-- Reuse the original filename and the current list assigned to its dataset.
+-- The history storage name and any old exclusion evidence are irrelevant here.
 CREATE VIEW catalogue_member AS
-    SELECT l.product_id, l.dataset_id,
-           coalesce(m.mjd_utc, l.history_mjd_utc) AS mjd_utc,
-           CASE WHEN l.history_ref IS NOT NULL THEN l.history_excluded
-                ELSE (SELECT excluded FROM member WHERE path=l.live_path) END AS excluded
+    SELECT l.product_id, l.dataset_id, coalesce(m.mjd_utc, l.history_mjd_utc) AS mjd_utc,
+           EXISTS (SELECT 1 FROM flag_record r
+                   WHERE r.list_path=d.list_path
+                     AND r.basename=coalesce(l.history_basename, f.basename)) AS excluded
     FROM product_location l
     LEFT JOIN membership m ON m.path=l.live_path AND m.dataset_id=l.dataset_id
-    WHERE l.status='verified' AND (m.path IS NOT NULL OR l.history_ref IS NOT NULL);
+    LEFT JOIN physical_file f ON f.path=l.live_path AND f.product_id=l.product_id
+    LEFT JOIN dataset_flag d ON d.dataset_id=l.dataset_id
+    WHERE l.status='verified' AND ((m.path IS NOT NULL AND f.path IS NOT NULL) OR l.history_ref IS NOT NULL);
 
 -- May concern skipped paths, absent lists, rejected rows or withheld groups.
 CREATE TABLE finding (

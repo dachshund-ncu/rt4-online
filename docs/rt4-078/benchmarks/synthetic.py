@@ -84,7 +84,7 @@ def seed(db):
         INSERT INTO policy.membership VALUES
             ('a','team','A',0),('b','team','B',0),('member','agreement','M2O',0),
             ('partner','project','P',0),('former','agreement','M2O',1);
-        INSERT INTO policy.permission VALUES ('external','R2-v1',0),('former','R2-v1',1);
+        INSERT INTO policy.permission(actor,product_id,revoked) VALUES ('external','R2-v1',0),('former','R2-v1',1);
     """)
     # A separate, unbound band exercises search isolation and the current X policy.
     db.execute("INSERT INTO receiver VALUES ('RT4','CX','X','{}')")
@@ -108,8 +108,8 @@ def private_version(db, version, predecessor, *, live=False):
         db.execute("INSERT INTO alias VALUES (?,'Recalibrated','private',0)", (key,))
     else:
         db.execute("""INSERT INTO product_location(product_id,dataset_id,history_ref,history_order_key,
-                   history_mjd_utc,history_excluded,status) VALUES (?,'RT4',?,?,60000,0,'verified')""",
-                   (key, "receipt-" + key, "RT4/" + key + ".fits"))
+                   history_mjd_utc,history_basename,status) VALUES (?,'RT4',?,?,60000,?,'verified')""",
+                   (key, "receipt-" + key, "RT4/" + key + ".fits", key + ".fits"))
 
 
 def register_artifact(db, key):
@@ -164,8 +164,8 @@ def variants(db):
 def replace(db):
     # Synthetic receipt from the original membership, before reusing its basename.
     db.execute("""UPDATE product_location SET
-                  (history_order_key,history_mjd_utc,history_excluded)=
-                      (SELECT path,mjd_utc,excluded FROM member WHERE path=live_path),
+                  (history_order_key,history_mjd_utc,history_basename)=
+                      (SELECT path,mjd_utc,basename FROM member WHERE path=live_path),
                   live_path=NULL,history_ref='receipt-old' WHERE product_id='R1-v1'""")
     db.execute("DELETE FROM product_location WHERE product_id='R1-v2'")
     db.execute("DELETE FROM membership WHERE path='RT4/private.fits'")

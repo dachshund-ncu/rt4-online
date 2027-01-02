@@ -29,6 +29,8 @@ CREATE TABLE policy.permission (
     actor TEXT NOT NULL,
     product_id TEXT NOT NULL REFERENCES binding,
     revoked INTEGER NOT NULL DEFAULT 0 CHECK (revoked IN (0,1)),
+    expires_utc TEXT CHECK (expires_utc IS NULL OR
+        strftime('%Y-%m-%dT%H:%M:%SZ', expires_utc) IS expires_utc),
     PRIMARY KEY (actor, product_id)
 );
 CREATE TABLE policy.publication (
@@ -43,8 +45,10 @@ CREATE TABLE policy.published_product (
     PRIMARY KEY (paper_id, product_id)
 );
 CREATE TEMP TABLE context (singleton INTEGER PRIMARY KEY CHECK (singleton=1), actor TEXT, now_utc TEXT NOT NULL,
-    catalogue TEXT NOT NULL CHECK (catalogue IN ('public','internal')));
-INSERT INTO context VALUES (1,NULL,'2027-01-02T00:00:00Z','public');
+    catalogue TEXT NOT NULL CHECK (catalogue IN ('public','internal')),
+    -- Test input only. Scientific reads never use this operational role.
+    operational_role TEXT CHECK (operational_role IN ('archive_user','data_admin','archive_admin')));
+INSERT INTO context VALUES (1,NULL,'2027-01-02T00:00:00Z','public',NULL);
 
 CREATE INDEX policy.products_in_papers ON published_product(product_id, approved, extent);
 CREATE TABLE policy.input_permission (
@@ -75,7 +79,8 @@ SELECT b.*,
      OR EXISTS (SELECT 1 FROM policy.published_product pp
                 WHERE pp.product_id=b.product_id AND pp.approved=1 AND pp.extent='full')) AS public_ok,
     (EXISTS (SELECT 1 FROM policy.permission g
-             WHERE g.product_id=b.product_id AND g.actor=c.actor AND g.revoked=0)
+             WHERE g.product_id=b.product_id AND g.actor=c.actor AND g.revoked=0
+               AND (g.expires_utc IS NULL OR c.now_utc<g.expires_utc))
      OR EXISTS (SELECT 1 FROM policy.membership u
                 WHERE u.actor=c.actor AND u.revoked=0 AND (
                     (u.kind='team' AND u.group_id=b.owner)

@@ -8,7 +8,7 @@ import sqlite3
 from tempfile import TemporaryDirectory
 
 from synthetic import (
-    LINE, TELESCOPE, approve_internal, digest, live_file, provenance, recalibrate,
+    LINE, TELESCOPE, approve_internal, digest, live_file, product, provenance, recalibrate,
     register_artifact, replace, seed, variants,
 )
 
@@ -48,7 +48,7 @@ def constraints(db):
         "duplicate_internal": "INSERT INTO approved_product VALUES ('R1','internal','R1-v2','other')",
         "duplicate_public": "INSERT INTO approved_product VALUES ('R1','public','R1-v2','other')",
         "invalid_catalogue": "INSERT INTO approved_product VALUES ('R1','auto','R1-v2','other')",
-        "missing_receipt": "UPDATE product_location SET history_excluded=NULL WHERE product_id='R1-v3'",
+        "missing_receipt": "UPDATE product_location SET history_basename=NULL WHERE product_id='R1-v3'",
         "wrong_copy": "UPDATE product_location SET live_path='RT4/extra.fits' WHERE product_id='R1-v2'",
         "two_copies": """INSERT INTO product_location(product_id,dataset_id,live_path)
                          VALUES ('R1-v1','RT4','RT4/extra.fits')""",
@@ -279,6 +279,53 @@ def evidence(db, query):
                 parameter_change=diff("R1-v2", "R1-v4"), artifacts=artifacts, versions=versions)
 
 
+def access_rings(db, query):
+    db.execute("SAVEPOINT rings")
+    public = selected(db, query, None)
+    assert public == selected(db, query, "ordinary") == ["R1-v1"]
+    covered = selected(db, query, "member")
+    assert covered == ["H1-v1", "J1-v1", "R1-v1", "R2-v1"]
+    assert not db.execute("SELECT 1 FROM policy.permission WHERE actor='member'").fetchall()
+
+    # Newly admitted epoch. Only the validated agreement association opens access.
+    db.execute("""INSERT INTO observation VALUES
+        ('R4','RT4','scan-4','C','P','A','cep','60006','MJD','UTC','mid',60,1,60006,'fixture')""")
+    product(db, "R4-v1")
+    live_file(db, "R4-v1", "RT4", 60006, "R4.fits", 40)
+    db.execute("INSERT INTO approved_product VALUES ('R4','internal','R4-v1','internal-R4')")
+    assert not query("direct_fits", **exact("R4-v1"))
+    db.execute("""INSERT INTO policy.binding VALUES
+        ('R4-v1','v1',?,'R4','RT4','A','team',NULL,NULL,NULL,0)""", (digest("R4-v1"),))
+    assert not query("metadata", obs="R4")
+    db.execute("UPDATE policy.binding SET agreement='M2O' WHERE product_id='R4-v1'")
+    joined = selected(db, query, "member")
+    assert joined == covered + ["R4-v1"]
+    assert query("export")[-1]["needs_coauthorship"]
+    assert not db.execute("SELECT 1 FROM policy.permission WHERE actor='member'").fetchall()
+    for role in ("archive_user", "data_admin", "archive_admin"):
+        db.execute("UPDATE context SET operational_role=?", (role,))
+        assert selected(db, query, "ordinary") == public
+        assert not query("direct_fits", **exact("R4-v1"))
+        assert selected(db, query, "member") == joined
+        assert not query("metadata", obs="R3") and not query("metadata", obs="J2")
+        assert selected(db, query, "member", "public") == public
+
+    # An exception outside M2O adds one product. Its expiry/revocation is independent.
+    db.execute("INSERT INTO policy.permission VALUES ('member','J2-v1',0,'2027-01-03T00:00:00Z')")
+    extra = selected(db, query, "member")
+    assert extra == covered + ["J2-v1", "R4-v1"]
+    db.execute("UPDATE context SET now_utc='2027-01-03T00:00:00Z'")
+    assert selected(db, query, "member") == joined and not query("direct_fits", **exact("J2-v1"))
+    db.execute("UPDATE policy.permission SET expires_utc=NULL WHERE actor='member'")
+    assert selected(db, query, "member") == extra
+    db.execute("UPDATE policy.permission SET revoked=1 WHERE actor='member'")
+    assert selected(db, query, "member") == joined and query("historical")
+    assert selected(db, query, "external") == ["R1-v1", "R2-v1"]
+    db.execute("ROLLBACK TO rings")
+    db.execute("RELEASE rings")
+    return dict(public=public, m2o=covered, after_import=joined, with_exception=extra, after_revocation=joined)
+
+
 def public_snapshot(db, query):
     actor(db, None)
     data = {k: query(k, dataset="RT4") for k in (
@@ -373,19 +420,24 @@ def history_checks(db, query, baseline):
                 assert public_snapshot(db, query) == baseline
         db.execute("UPDATE product_location SET status='verified' WHERE product_id=?", (key,))
 
-    # Current sidecar and frozen historical flag are independent in both directions.
+    # Both versions now have the same original filename in the same list scope.
     db.execute("SAVEPOINT flags")
     db.execute("INSERT INTO dataset_flag VALUES ('RT4','sidecar')")
-    db.execute("INSERT INTO flag_record VALUES ('sidecar',4,'R1.fits')")
+    db.execute("INSERT INTO flag_record VALUES ('sidecar',4,'r1.fits'),('sidecar',5,'receipt-old')")
     assert public_snapshot(db, query) == baseline
+    pinned = tuple((r["product_id"], r["sha256"], r["excluded"]) for r in query("downloads"))
+    db.execute("INSERT INTO flag_record VALUES ('sidecar',6,'R1.fits'),('sidecar',7,'R1.fits')")
     assert selected(db, query, "a") == ["R2-v1"]
     assert query("downloads")[0]["excluded"] and query("direct_fits", **exact("R1-v2"))
-    db.execute("DELETE FROM flag_record WHERE ordinal=4")
-    db.execute("UPDATE product_location SET history_excluded=1 WHERE product_id='R1-v1'")
-    assert selected(db, query, "a") == ["R1-v2", "R2-v1"]
     assert not selected(db, query, None) and not query("open", dataset="RT4")
     assert query("downloads")[0]["excluded"] and query("direct_fits")
     assert query("counts") == [dict(dataset_id="RT4", originals=1, to_open=0)]
+    replay = [key for key, sha, masked in pinned if not masked and query("direct_fits", product=key, digest=sha)]
+    assert replay == ["R1-v1"] and not query("series")
+    assert query("historical")[0]["sha256"] == pinned[0][1]
+    db.execute("DELETE FROM flag_record WHERE ordinal IN (6,7)")
+    assert public_snapshot(db, query) == baseline
+    assert selected(db, query, "a") == ["R1-v2", "R2-v1"]
     db.execute("ROLLBACK TO flags")
     db.execute("RELEASE flags")
 
@@ -411,6 +463,25 @@ def rebuild(db):
 def lifecycle(db, query, baseline, stages):
     db.execute("DELETE FROM membership WHERE path='RT4/extra.fits'")
     db.execute("DELETE FROM physical_file WHERE path='RT4/extra.fits'")
+    # The same replacement with an existing flag must leave the list untouched.
+    db.execute("SAVEPOINT flagged_replace")
+    db.execute("INSERT INTO dataset_flag VALUES ('RT4','sidecar')")
+    db.execute("INSERT INTO flag_record VALUES ('sidecar',4,'R1.fits')")
+    records = db.execute("SELECT * FROM flag_record ORDER BY ordinal").fetchall()
+
+    def flags():
+        return dict(db.execute("SELECT product_id,excluded FROM catalogue_member"))
+
+    assert flags()["R1-v1"] == 1 and flags()["R1-v2"] == 0
+    assert flags()["H2-v1"] == 1 and flags()["R2-v1"] == 0
+    db.execute("INSERT INTO flag_record VALUES ('sidecar',5,'J1.fits')")
+    assert flags()["J1-v1"] == 0
+    db.execute("DELETE FROM flag_record WHERE ordinal=5")
+    replace(db)
+    assert flags()["R1-v1"] == flags()["R1-v2"] == 1
+    assert db.execute("SELECT * FROM flag_record ORDER BY ordinal").fetchall() == records
+    db.execute("ROLLBACK TO flagged_replace")
+    db.execute("RELEASE flagged_replace")
     replace(db)
     assert selected(db, query, "a")[0] == "R1-v1"
     approve_internal(db)
@@ -432,7 +503,7 @@ def lifecycle(db, query, baseline, stages):
     assert pairs[1]["second_catalogue"] == "public" and pairs[1]["first_catalogue"] == "internal"
     assert selected(db, query, "member", "public") == ["R1-v1"]
     assert selected(db, query, "partner") == ["H1-v1", "R1-v1"]
-    db.execute("INSERT INTO policy.permission VALUES ('partner','R1-v2',0)")
+    db.execute("INSERT INTO policy.permission(actor,product_id,revoked) VALUES ('partner','R1-v2',0)")
     stages["C_series"]["partner_with_grant"] = selected(db, query, "partner")
     assert stages["C_series"]["partner_with_grant"] == ["H1-v1", "R1-v2"]
     db.execute("UPDATE policy.permission SET revoked=1 WHERE actor='partner'")
@@ -473,7 +544,7 @@ def rollback(db, query, baseline, stages):
         db.execute("UPDATE policy.membership SET revoked=1 WHERE actor IN ('member','partner')")
         actor(db, "member")
         assert query("by_source") == [{"obs_id": "R1"}]
-        db.execute("INSERT INTO policy.permission VALUES ('member','R2-v1',0)")
+        db.execute("INSERT INTO policy.permission(actor,product_id,revoked) VALUES ('member','R2-v1',0)")
         assert query("by_source") == [{"obs_id": "R1"}, {"obs_id": "R2"}]
         db.execute("UPDATE policy.permission SET revoked=1 WHERE actor IN ('external','member')")
         actor(db, None)
@@ -560,7 +631,7 @@ def validate(db):
     def query(operation, **params):
         return [dict(row) for row in db.execute(SQL[operation], ARGS | params)]
 
-    assert db.execute("PRAGMA user_version").fetchone()[0] == 3
+    assert db.execute("PRAGMA user_version").fetchone()[0] == 4
     assert db.execute("PRAGMA foreign_keys").fetchone()[0] == 1
     assert len(query("replacement")) == 3 and len(query("duplicate")) == 1
     assert query("generation")[0]["token"] == "g1" and len(query("review")) == 1
@@ -570,6 +641,7 @@ def validate(db):
     stages["B"] = stage(db, query, "R1-v1", "R1-v1")
     assert public_snapshot(db, query) == baseline
     invalid = constraints(db)
+    rings = access_rings(db, query)
     visibility = matrix(db, query)
     results = {name: query(name) for name in SQL}
     for name in SQL:
@@ -585,7 +657,7 @@ def validate(db):
     policy_changes(db, query)
     db.commit()
     checks = {name: check(db, name) for name in ("main", "policy")}
-    return dict(sqlite=sqlite3.sqlite_version, lifecycle=stages, duplicates=counts, visibility=visibility,
+    return dict(sqlite=sqlite3.sqlite_version, lifecycle=stages, rings=rings, duplicates=counts, visibility=visibility,
                 provenance=proof, rollback=restore, rejected=invalid, checks=checks, results=results, plans=plans)
 
 

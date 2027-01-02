@@ -24,12 +24,14 @@ SELECT obs_id, telescope_id, dataset_id, fits_object, line_id, mjd_utc, product_
 SELECT dataset_id, count(*) AS originals, sum(1-excluded) AS to_open
 FROM visible GROUP BY dataset_id ORDER BY dataset_id;
 
+-- Current file-level exclusions apply to Open. Pinned analyses replay their own masks.
 -- name: open
 SELECT v.obs_id, v.product_id, v.version_key, v.sha256, r.reduction_id, v.catalogue, v.decision_ref, v.mjd_utc
 FROM visible v JOIN product_location l USING (product_id)
 LEFT JOIN verified_reduction r USING (product_id)
 WHERE v.dataset_id=:dataset AND NOT v.excluded ORDER BY v.mjd_utc, coalesce(l.live_path,l.history_order_key), v.obs_id;
 
+-- Keep authorized originals, including flagged files, in bulk downloads.
 -- name: downloads
 SELECT v.obs_id, v.product_id, v.version_key, v.sha256, r.reduction_id, v.catalogue, v.decision_ref, v.excluded
 FROM visible v JOIN product_location l USING (product_id)

@@ -25,7 +25,7 @@ Obserwatorium opisuje miejsce, teleskop instrument, a `receiver` jego konfigurac
 
 ## Wybór bieżący i przypięty
 
-W obrębie jednej generacji obowiązują [dwa katalogi](access-policy.md). Dla każdego pomiaru wybieramy najwyżej jeden produkt zgodnie z żądaniem i prawami. W połączonej serii różne punkty mogą pochodzić z różnych katalogów. Wskazanie kopii pochodzi z zatwierdzonego wykazu, wraz z zakresem flag. Sprzeczne flagi na kopiach lub brak ciągłości wymagają oceny. Po utracie wskazanej kopii można przypisać inną wyłącznie po ponownej kontroli produktu, SHA, zakresu i flag.
+W obrębie jednej generacji obowiązują [dwa katalogi](access-policy.md). Dla każdego pomiaru wybieramy najwyżej jeden produkt zgodnie z żądaniem i prawami. W połączonej serii różne punkty mogą pochodzić z różnych katalogów. Wskazanie kopii pochodzi z zatwierdzonego wykazu, wraz z zakresem flag. Niezależne pliki mogą mieć różne flagi. Każdy odczyt używa nazwy i zakresu właściwego pliku. Zatwierdzona kolejność wyboru preferuje uprawnioną wersję wewnętrzną, następnie publiczną. Członek M2O korzysta z umowy również dla nowych objętych nią epok. Po utracie wskazanej kopii można przypisać inną wyłącznie po ponownej kontroli produktu, SHA, zakresu i flag.
 
 W publikacji lub zamkniętej rewizji przypinamy uporządkowaną listę ID obserwacji, instrumentów, produktów i wersji, sumy oraz stan flag i parametry analizy. Jawne porównanie redukcji może wskazać dwa produkty jednego pomiaru. Nie liczymy ich jako dwóch niezależnych epok. Zachowujemy [pochodzenie redukcji](reduction-provenance.md) i oddzielnie weryfikujemy aktualne prawo do każdego wkładu.
 
