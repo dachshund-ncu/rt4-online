@@ -770,6 +770,50 @@ def test_managed_automatic_refresh(launcher, settings_files, tmp_path):
             manager.stop(state, record)
 
 
+def test_managed_refresh_and_explicit_shadow(launcher, settings_files, tmp_path):
+    local, _ = settings_files
+    root, state = tmp_path / "fits", tmp_path / "state"
+    band = root / "109.871+2.114/m_band"
+    band.mkdir(parents=True)
+    shutil.copyfile(SAMPLES[0], band / "a.fits")
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    config = f"RT4_ARCHIVE_ROOT={root}\nRT4_ARCHIVE_STATE={state}\nRT4_ARCHIVE_PORT={port}\n"
+    local.write_text(config + "RT4_ARCHIVE_REFRESH_INTERVAL=0\n")
+    launcher("index", "init")
+    launcher("index", "build")
+    shutil.copyfile(SAMPLES[1], band / "b.fits")
+
+    def reconcile():
+        before = (state / "refresh.json").read_bytes()
+        assert '"added": 1' in launcher("index", "refresh")
+        assert '"status": "equivalent"' in launcher("index", "compare-reads")
+        assert (state / "refresh.json").read_bytes() == before
+
+    try:
+        launcher()
+        assert "disabled (0s)" in launcher("status")
+        reconcile()
+        shutil.copyfile(SAMPLES[2], band / "c.fits")
+        launcher("refresh")
+        reconcile()
+        local.write_text(config + "RT4_ARCHIVE_REFRESH_INTERVAL=2\n")
+        launcher("restart")
+        shutil.copyfile(SAMPLES[3], band / "d.part")
+        (band / "d.part").rename(band / "d.fits")
+        end = monotonic() + 15
+        while "Refresh complete trigger=automatic" not in (state / "refresh.log").read_text():
+            if monotonic() > end:
+                pytest.fail("No automatic refresh")
+            sleep(0.05)
+        launcher("stop")
+        reconcile()
+    finally:
+        if record := manager.running(state):
+            manager.stop(state, record)
+
+
 def test_worker_failure_records_retry(tmp_path):
     timer = manager.pilot_refresh
     timer.write_status(tmp_path, {"anchor": 1, "success": "earlier"})

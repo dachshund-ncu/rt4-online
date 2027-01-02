@@ -33,7 +33,7 @@ MEMBERS = """SELECT m.dataset_id,m.path,m.mjd_utc,f.size_bytes,f.sha256,f.spectr
              FROM membership m JOIN physical_file f ON f.path=m.path
              LEFT JOIN dataset_flag l ON l.dataset_id=m.dataset_id
              WHERE m.dataset_id""" + IDS + " ORDER BY m.dataset_id,m.mjd_utc,m.path"
-PHYSICAL = """SELECT rowid,path,dev,ino,size_bytes,mtime_ns,ctime_ns,sha256,spectral_sha256,
+PHYSICAL = """SELECT path,dev,ino,size_bytes,mtime_ns,ctime_ns,sha256,spectral_sha256,
                      mjd_utc,cards_json,validation_json FROM physical_file"""
 HISTORY = """SELECT l.dataset_id,p.obs_id,p.product_id,p.version_key,p.supersedes,
                     p.sha256,l.live_path,l.history_ref,l.status
@@ -212,18 +212,23 @@ class SQLiteEvidence:
                             self.registry.classify(decoded_row, name.split("/", 2)[1]))
 
     def files(self):
-        # B3 writes in discovery order, which determines the first match for duplicate evidence.
-        offset = 0
-        while batch := self.snapshot.query(PHYSICAL + " WHERE rowid>? ORDER BY rowid LIMIT 1024", (offset,)):
-            for offset, *row in batch:
-                yield self._file(row)
+        # ZIP walks sorted directory components depth first. Plain path sorting
+        # would put a.fits before a/child.fits, changing the first match.
+        names = sorted((r[0] for r in self.snapshot.query("SELECT path FROM physical_file")),
+                       key=lambda name: name.split("/"))
+        for start in range(0, len(names), 1024):
+            batch = names[start:start + 1024]
+            rows = dict((r[0], r) for r in self.snapshot.query(
+                PHYSICAL + " WHERE path" + IDS, (json.dumps(batch),)))
+            for name in batch:
+                yield self._file(rows[name])
 
     def find(self, kind, value):
         predicates = {"destination": "path=?", "file": "sha256=?", "spectrum": "spectral_sha256=?",
                       "time": "fits_object=? AND line_id=? AND mjd_utc=?"}
-        rows = self.snapshot.query(PHYSICAL + " WHERE " + predicates[kind] + " ORDER BY rowid",
+        rows = self.snapshot.query(PHYSICAL + " WHERE " + predicates[kind],
                                    value if kind == "time" else (value,))
-        return [self._file(row[1:]) for row in rows]
+        return [self._file(row) for row in sorted(rows, key=lambda row: row[0].split("/"))]
 
     def review(self, kind, path):
         return self.snapshot.query("SELECT reason,details_json FROM finding WHERE kind=? AND path=? ORDER BY finding_id",

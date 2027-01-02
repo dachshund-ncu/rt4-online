@@ -427,7 +427,8 @@ def committed(state):
     "addition", "removal", "replacement", "rejected", "empty", "flag", "no_flag", "other_flag",
     "unmatched", "malformed", "unreadable", "unsafe", "ambiguous", "unsupported", "skipped",
 ])
-def test_transient_scan(site, tmp_path, monkeypatch, case):
+@pytest.mark.parametrize("operation", [shadow.build, shadow.refresh])
+def test_transient_scan(operation, site, tmp_path, monkeypatch, case):
     state, root, band = site
     index = state / "index.zip"
     flag = band / "flagged_obs.dat"
@@ -450,7 +451,7 @@ def test_transient_scan(site, tmp_path, monkeypatch, case):
     live.refresh(root, index)
     neighbor = state / "db/users.db"
     neighbor.write_bytes(b"untouched")
-    if case != "empty":
+    if case != "empty" or operation is shadow.refresh:
         shadow.build(state, root)
     prior = committed(state)
     before = index.read_bytes(), index.stat().st_ctime_ns, neighbor.stat().st_ctime_ns
@@ -544,13 +545,13 @@ def test_transient_scan(site, tmp_path, monkeypatch, case):
             patch.setattr(live, "read_sidecar", denied)
         patch.setattr(live, "scan", transient)
         with pytest.raises(DatabaseError, match="DB_STALE"):
-            shadow.build(state, root)
+            operation(state, root)
     assert committed(state) == prior
     assert (index.read_bytes(), index.stat().st_ctime_ns, neighbor.stat().st_ctime_ns) == before
     assert neighbor.read_bytes() == b"untouched"
     assert not any(p.is_dir() for p in state.iterdir() if p.name != "db")
     stable = shadow.build(state, root)
-    assert stable["published"] == (case == "empty")
+    assert stable["published"] == (case == "empty" and operation is shadow.build)
     assert not compare(state, root)["mismatches"]
     repeat = shadow.build(state, root)
     assert not repeat["published"] and repeat["generation"] == stable["generation"]
@@ -583,7 +584,8 @@ def test_opened_descriptor_matches_discovery(site, tmp_path, monkeypatch, filena
 
 
 @pytest.mark.parametrize("case", ["manifest", "original"])
-def test_transient_history(tree, app, tmp_path, monkeypatch, case):
+@pytest.mark.parametrize("operation", [shadow.build, shadow.refresh])
+def test_transient_history(operation, tree, app, tmp_path, monkeypatch, case):
     root, index, band = tree
     state = index.parent
     store.initialize(state, root)
@@ -599,14 +601,14 @@ def test_transient_history(tree, app, tmp_path, monkeypatch, case):
     target = folder / "manifest.json" if case == "manifest" else next(folder.glob("*.fits"))
     original = shadow.history.discover if case == "manifest" else shadow.project
 
-    def transient(*args):
+    def transient(*args, **kwargs):
         if (tmp_path / "transient").exists():
-            return original(*args)
+            return original(*args, **kwargs)
         folder.rename(parked)
         shutil.copytree(parked, folder)
         try:
             target.write_bytes(b"corrupt")
-            return original(*args)
+            return original(*args, **kwargs)
         finally:
             folder.rename(tmp_path / "transient")
             parked.rename(folder)
@@ -617,13 +619,14 @@ def test_transient_history(tree, app, tmp_path, monkeypatch, case):
         else:
             patch.setattr(shadow, "project", transient)
         with pytest.raises(DatabaseError, match="DB_STALE"):
-            shadow.build(state, root)
+            operation(state, root)
     assert committed(state) == prior
     assert shadow.build(state, root)["generation"] == first["generation"]
     assert compare(state, root)["status"] == "equivalent"
 
 
-def test_transient_root_with_identical_entries(site, tmp_path, monkeypatch):
+@pytest.mark.parametrize("operation", [shadow.build, shadow.refresh])
+def test_transient_root_with_identical_entries(operation, site, tmp_path, monkeypatch):
     state, root, band = site
     first = shadow.build(state, root)
     prior = committed(state)
@@ -649,12 +652,13 @@ def test_transient_root_with_identical_entries(site, tmp_path, monkeypatch):
         opens = iter((directory, substitute, directory, directory))
         patch.setattr(shadow, "directory", lambda path: next(opens)(path))
         with pytest.raises(DatabaseError, match="DB_STALE"):
-            shadow.build(state, root)
+            operation(state, root)
     assert committed(state) == prior
     assert shadow.build(state, root)["generation"] == first["generation"]
 
 
-def test_transient_registry_classification(site, monkeypatch):
+@pytest.mark.parametrize("operation", [shadow.build, shadow.refresh])
+def test_transient_registry_classification(operation, site, monkeypatch):
     state, root, band = site
     first = shadow.build(state, root)
     prior = committed(state)
@@ -673,22 +677,27 @@ def test_transient_registry_classification(site, monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr(shadow, "load_registry", temporary_registry)
         with pytest.raises(DatabaseError, match="DB_STALE"):
-            shadow.build(state, root)
+            operation(state, root)
     assert committed(state) == prior
     assert shadow.build(state, root)["generation"] == first["generation"]
 
 
-@pytest.mark.parametrize("change", ["file", "directory"])
-def test_concurrent_change_during_decode(site, monkeypatch, change):
+@pytest.mark.parametrize("change", ["file", "directory", "missing"])
+@pytest.mark.parametrize("operation", [shadow.build, shadow.refresh])
+def test_concurrent_change_during_decode(operation, site, monkeypatch, change):
     state, root, band = site
     shadow.build(state, root)
     prior = committed(state)
+    shutil.copyfile(SAMPLES[3], band / "new.fits")
     read = live.read_observation
 
     def writing(*args, **kwargs):
         row = read(*args, **kwargs)
         if change == "file":
             shutil.copyfile(SAMPLES[2], root / row["path"])
+        elif change == "missing":
+            (root / row["path"]).unlink()
+            (band / "late.fits").write_bytes(b"late")
         else:
             (band / "late.fits").write_bytes(b"late")
             info = band.stat()
@@ -698,6 +707,6 @@ def test_concurrent_change_during_decode(site, monkeypatch, change):
     with monkeypatch.context() as patch:
         patch.setattr(live, "read_observation", writing)
         with pytest.raises(DatabaseError, match="DB_STALE"):
-            shadow.build(state, root)
+            operation(state, root)
     assert committed(state) == prior
     assert shadow.build(state, root)["published"]

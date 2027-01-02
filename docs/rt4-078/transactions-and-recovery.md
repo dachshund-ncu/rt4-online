@@ -46,7 +46,13 @@ Odczyt przypina token w tej samej transakcji co kontrola sierot i złączenie ka
 
 `index verify`, próba odtworzenia obrazu i kontrola po wycofaniu gorącego dziennika obejmują weryfikację podsumowań. Brak lub naruszenie formatu wymaga zatrzymania próby i [odbudowy poza używanym stanem](migration-and-rollback.md). Brak naprawiania z członków podczas odczytu. Nadal obowiązują brama WAL, DELETE EXTRA i wszystkie zabezpieczenia B2–B3.
 
-## Algorytm publikacji
+## Przyrostowa publikacja B5
+
+[`index refresh`](b5.md) używa obu sekcji B3 i tej samej blokady skanu co ZIP. Przy pierwszej kontroli ustala podstawę. Poza transakcją pisarza sprawdza dowody tej generacji, kwalifikuje wszystkie ścieżki i przygotowuje zmienione wiersze. W drugiej sekcji kontroluje jeszcze raz wejścia, tożsamość bazy, token i pełne metadane podstawy. Brak zmian oznacza transakcję odczytu. Przy zmianie `BEGIN IMMEDIATE` obejmuje wycofanie starych powiązań, aktualizacje, nowe wiersze, podsumowania i token. `defer_foreign_keys` odracza sprawdzenie na czas zmiany powiązań produktu z miejscem i składem. Klucze pozostają włączone. Przed COMMIT obowiązują pełna kontrola B3, `foreign_key_check` i ostatnie sprawdzenie wejść. Błąd wycofuje transakcję.
+
+Po przerwaniu sprawdzić `index status`, zastosować procedurę B2 dla gorącego dziennika, potem `index verify` i powtórzyć `index refresh`. Utrata odpowiedzi po COMMIT pozostawia nową generację. Powtórzenie przy niezmienionych wejściach zachowuje jej token. `DB_BUSY` może oznaczać zajęty skan, publikację albo oczekiwanie SQLite, np. na długiego czytelnika w DELETE. Zwolnić zasób przed kolejną próbą. Po `DB_NO_SPACE` zapewnić miejsce także na dziennik i kontrolną kopię. Zastany pending rozlicza mechanizm ZIP.
+
+## Projekt algorytmu publikacji w następnych etapach
 
 1. Uzgodnić kolejność blokad dla WWW, CLI i harmonogramu. Najpierw wspólna brama operacji (wyłączna na czas maintenance/aktywacji), potem dotychczasowy lock skanu dla zadań skanujących, następnie blokada publikacji w stanie pilota i dopiero transakcja SQLite. Nie zmieniać tożsamości zamków po przeniesieniu bazy do db/. Recovery pod blokadą publikacji nie czeka na wcześniejszy lock. Nie wywoływać sieci ani nie czekać na potwierdzenie użytkownika z blokadą. W trybie tylko do odczytu obecność pending kończy próbę.
 2. Przed rozpoczęciem pisarz rozlicza pending. Odczytać G, namespace, tożsamość montowania, polityki, fingerprinty i skróty. Skanować poza transakcją zapisu, porównując porcje ścieżek z indeksem, bez tworzenia w Pythonie pełnego cache. Zmiany, dowody i listę usunięć zachować prywatnie. Dekodować tylko nowe, zmienione i pozbawione ważnego dowodu. Na zmianę YAML powtórzyć klasyfikację również odrzuconych bez ponownego czytania poprawnych FITS. Przeliczać wszystkie dotknięte lokalizacje danego OBJECT, grupy linii, wspólne listy, ostrzeżenia i liczniki. Najpierw porównać wynik z pełnym przeliczeniem.

@@ -16,6 +16,12 @@ Wycofanie B4 polega na niewywoływaniu porównania. WWW, bieżące sesje i wszys
 4. `index init` wykonuje transakcyjne kroki 0 → 1 → 2 na nowym pliku tymczasowym. Dopiero sprawdzony i zamknięty plik dostaje docelową nazwę przez wyłączny link. Istniejąca v1 daje `DB_UNSUPPORTED_VERSION` bez zmiany zawartości. Przerwane przygotowanie bez opublikowanego pliku może dać `DB_INTERRUPTED`. Po potwierdzeniu braku aktywnej inicjalizacji ponowić `init` w nowym stanie. Po przerwaniu budowy zastosować [procedurę odzyskiwania](transactions-and-recovery.md) dla v2.
 5. Przy błędzie zachować stan do diagnostyki. Wycofać próbę przez zakończenie porównania i wskazanie poprzedniej pary program B4 i stan v1 na odpowiadających wejściach. Sprawdzić ponownie zgodność. Nie obniżać `user_version`, nie przekładać pojedynczych plików SQLite między wersjami. Zmiana wejść wymaga ponownego ustalenia spójnej kopii.
 
+## B5 · zmiana formatu dowodów bez zmiany DDL
+
+PI przyjął B4.5 w `9f076ef`. Zachować jego spójną kopię i wersję programu. W osobnym stanie v2 wykonać [próbę B5](b5.md). Dla nowego stanu zacząć od `index init`. Na istniejącej kopii kontrolnej v2 po `index verify` i `index backup-test` wykonać jednorazowe `index build` wersją B5. Pełna budowa zastępuje format dowodów, identyfikatory zgłoszeń i skrót generacji w transakcji. `DB_BUILD_REQUIRED` przy `index refresh` oznacza brak podstawy w tym formacie. Nie edytować JSON ani `user_version` ręcznie.
+
+Po porównaniu z ZIP sprawdzić brak zmiany generacji przy `index refresh`, następnie zmianę pliku na kopii i ponowne porównanie. Wycofanie próby polega na zaprzestaniu wywołań B5 i powrocie do zachowanej pary B4.5 z właściwymi wejściami. Generacji B5 nie podawać starszej porównywarce. ZIP v2 pozostaje w użyciu. Nie odtwarzać plików FITS na podstawie bazy.
+
 ## Stan początkowy
 
 Zachować jeden resolver stanu i konfiguracji z [pilota](../dachstud-pilot.md) dla launchera, modułu, polecenia z wheel, CLI, WWW i timerów. Nie wiązać działania z nazwą checkoutu. Przed aktualizacją zapisać rewizję Online, SALSY, środowisko Python 3.13, wersję SQLite, schemat i polityki ZIP, digest YAML, źródło konfiguracji, root, zakres włączonych ID, właściciela, tryby, sieć, status operacji i liczniki. Trzymać ten rejestr prywatnie. [#1](https://github.com/dachshund-ncu/rt4-docs/issues/1) wymaga zweryfikowania faktycznego inwentarza. Lokalny wynik nie potwierdza stanu serwera.

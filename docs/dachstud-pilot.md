@@ -284,6 +284,14 @@ Use `./start_archive.sh status` for the running interval, next estimated UTC tim
 
 For external transfers, stage a complete file under an unrecognized extension such as `.part` and rename it into place on the same filesystem. See the [transfer limitations](rt4-archive-pilot.md#refresh-index) and [local verification and benchmarks](archive-refresh-verification.md).
 
+## Optional SQLite comparison on an isolated copy
+
+The managed pilot always refreshes ZIP v2. Operators can add files while it is stopped. Transfer to a name ending in `.part` with rsync or scp, verify completion, then rename to the final FITS name on the same filesystem. A paused transfer directly to a final name can look like a stable invalid FITS. Check the mount and finish transfers before comparing indexes.
+
+On a separate test tree with private state and a copy of the transition YAML, run `./start_archive.sh index init` once for a new database and `./start_archive.sh index build` for the initial projection or a B4.5 evidence upgrade. After each successful startup, manual or automatic ZIP refresh, run `./start_archive.sh index refresh` and `./start_archive.sh index compare-reads` while inputs are stable. Expect `equivalent`. With the timer disabled, run `./start_archive.sh refresh` explicitly after changes. Shadow commands share the scan lock and leave the timer and `refresh.json` alone. A busy result calls for a later retry.
+
+See [B5 validation, diagnostics and recovery](rt4-078/b5.md) before testing. Keep SQLite journals with their database. Stop the comparison on any unexplained difference. The web service needs no SQLite initialization.
+
 ## Lifecycle and refresh
 
 | Command | Effect |

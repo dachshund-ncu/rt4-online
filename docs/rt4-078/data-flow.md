@@ -59,6 +59,14 @@ flowchart TD
     Full --> Candidate["Wiersze tymczasowe, kontrola wejść i generacji"]
     Full --> Summaries["B4.5 · build_summaries dla opublikowanych ID, bez kolejnego skanu"]
     Summaries --> Candidate
+    External["rsync, scp, zmiany poza usługą"] --> Tree
+    Tree --> Delta["B5 · jawny index refresh, pełny wykaz"]
+    DB -->|sprawdzone dowody, skład i listy| Delta
+    Versions --> Delta
+    Delta --> Qualify["Dekodowanie zmian, klasyfikacja całości, flagi, historia i MOLECULE"]
+    Qualify --> Affected["Poprzedni i obecny skład, zależności list, build_summaries dla zmienionych ID"]
+    Affected --> Diff["Różnica po kluczach, kontrola wejść i podstawy"]
+    Diff -->|tylko zmienione wiersze i token w jednej transakcji| DB
     Candidate -->|wspólny commit składu, podsumowań i generacji| DB
     DB --> Catalogue["dataset i dataset_summary, dozwolone ID, kontrola skrótu"]
     Catalogue --> CompareReads

@@ -1,0 +1,6994 @@
+{
+  "scope": "RT4-078 B5 synthetic copies of sample_data on local Linux x86-64, Python 3.13, uv.lock",
+  "units": {
+    "seconds": "wall clock seconds, nested phases overlap",
+    "peak_kib": "Linux ru_maxrss",
+    "reader": "small dataset selection during publication, ms",
+    "after": "same selection immediately afterwards, ms",
+    "writes": "successful pwrite64 bytes by file, excludes shm, includes spill and checkpoint",
+    "zip_bytes": "published ZIP size or zero"
+  },
+  "comparison": "Fresh child per engine. Same live tree, separate databases. Full digest and ZIP checks outside timers. See b5.md for concurrency and timer scope.",
+  "delete_extra": {
+    "sqlite": "3.51.2",
+    "suite": {
+      "noop": {
+        "zip": {
+          "published": false,
+          "scan": {
+            "fits_files": 5488,
+            "reused": 5485,
+            "scanned": 3,
+            "cached_frame_checks": 0,
+            "datasets": 4,
+            "candidate_files": 5485,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 1,
+            "added": 0,
+            "removed": 0,
+            "modified": 0,
+            "flag_changes": {
+              "added": 0,
+              "removed": 0,
+              "modified": 0
+            },
+            "publication_seconds": 0,
+            "published": false
+          },
+          "reclassified": 5488,
+          "zip_bytes": 0,
+          "seconds": {
+            "publication_lock": 0.003382,
+            "registry": 0.022626,
+            "decode": 0.000834,
+            "classification": 0.146528,
+            "scan": 0.278197,
+            "discovery": 0.130835,
+            "molecule": 0.253777,
+            "wall": 0.596457
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 0.1252
+          },
+          "after": {
+            "status": "ok",
+            "ms": 0.0563
+          },
+          "peak_kib": 164488
+        },
+        "build": {
+          "published": false,
+          "scan": {
+            "fits_files": 5488,
+            "reused": 0,
+            "scanned": 5488,
+            "cached_frame_checks": 0,
+            "datasets": 4,
+            "candidate_files": 5485,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 1
+          },
+          "digest": "56ad7808a5c3a9b9c1c0fd3418a7c7d698a0dac8d9a17ffb352b597d2d9f547d",
+          "reclassified": 5488,
+          "history_decoded": 0,
+          "summaries": 4,
+          "changes": {
+            "registry": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "observatory": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "telescope": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "band": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "transition": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "dataset": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "dataset_summary": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "flag_list": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "flag_record": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "dataset_flag": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "observation": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "product": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "alias": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "physical_file": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "membership": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "product_location": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "finding": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "generation": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            }
+          },
+          "writes": {
+            "database": 0,
+            "journal": 0,
+            "wal": 0
+          },
+          "seconds": {
+            "initial_inputs": 0.065631,
+            "capture": 0.142999,
+            "registry": 0.025133,
+            "decode": 16.086109,
+            "classification": 0.165269,
+            "scan": 16.679336,
+            "discovery": 0.427958,
+            "flag_records": 8e-05,
+            "summaries": 0.058651,
+            "projection_registry": 0.04538,
+            "molecule": 0.306927,
+            "projection": 1.033316,
+            "publication_inputs": 0.077589,
+            "verify": 0.32824,
+            "commit_inputs": 0.073529,
+            "commit": 0.000553,
+            "transaction": 0.404854,
+            "publication_lock": 0.484998,
+            "total": 18.340726,
+            "wall": 18.350964
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 12.2765
+          },
+          "after": {
+            "status": "ok",
+            "ms": 3.6533
+          },
+          "peak_kib": 164488
+        },
+        "refresh": {
+          "published": false,
+          "scan": {
+            "fits_files": 5488,
+            "reused": 5488,
+            "scanned": 0,
+            "cached_frame_checks": 0,
+            "datasets": 4,
+            "candidate_files": 5485,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 1,
+            "added": 0,
+            "removed": 0,
+            "modified": 0,
+            "flag_changes": {
+              "added": 0,
+              "removed": 0,
+              "modified": 0
+            }
+          },
+          "digest": "56ad7808a5c3a9b9c1c0fd3418a7c7d698a0dac8d9a17ffb352b597d2d9f547d",
+          "reclassified": 5488,
+          "history_decoded": 0,
+          "summaries": 0,
+          "affected": 0,
+          "changes": {
+            "registry": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "observatory": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "telescope": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "band": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "transition": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset_summary": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "flag_list": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "flag_record": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset_flag": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "observation": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "product": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "alias": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "physical_file": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "membership": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "product_location": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "finding": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "generation": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            }
+          },
+          "writes": {
+            "database": 0,
+            "journal": 0,
+            "wal": 0
+          },
+          "seconds": {
+            "initial_inputs": 0.066995,
+            "load_cache": 0.351471,
+            "capture": 0.499911,
+            "registry": 0.026669,
+            "decode": 0.0,
+            "classification": 0.165598,
+            "scan": 0.329882,
+            "discovery": 0.164284,
+            "dependencies": 0.002536,
+            "summaries": 7e-06,
+            "flag_records": 9.4e-05,
+            "projection_registry": 0.044646,
+            "molecule": 0.294752,
+            "projection": 0.941157,
+            "publication_inputs": 0.070277,
+            "verify": 0.305389,
+            "commit_inputs": 0.075893,
+            "commit": 0.000399,
+            "transaction": 0.38418,
+            "publication_lock": 0.456252,
+            "total": 2.22727,
+            "wall": 2.236892
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 12.6412
+          },
+          "after": {
+            "status": "ok",
+            "ms": 3.5004
+          },
+          "peak_kib": 164488
+        },
+        "full_digest_equal": true,
+        "zip_comparison": "equivalent"
+      },
+      "g107": {
+        "zip": {
+          "published": true,
+          "scan": {
+            "fits_files": 5489,
+            "reused": 5485,
+            "scanned": 4,
+            "cached_frame_checks": 0,
+            "datasets": 4,
+            "candidate_files": 5486,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 1,
+            "added": 1,
+            "removed": 0,
+            "modified": 0,
+            "flag_changes": {
+              "added": 0,
+              "removed": 0,
+              "modified": 0
+            },
+            "publication_seconds": 0.1394746039986785,
+            "published": true
+          },
+          "reclassified": 5489,
+          "zip_bytes": 167678,
+          "seconds": {
+            "publication_lock": 0.004502,
+            "registry": 0.023242,
+            "decode": 0.004025,
+            "classification": 0.147759,
+            "scan": 0.276731,
+            "discovery": 0.124947,
+            "molecule": 0.250114,
+            "wall": 0.776142
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 0.1241
+          },
+          "after": {
+            "status": "ok",
+            "ms": 0.3953
+          },
+          "peak_kib": 191952
+        },
+        "build": {
+          "published": true,
+          "scan": {
+            "fits_files": 5489,
+            "reused": 0,
+            "scanned": 5489,
+            "cached_frame_checks": 0,
+            "datasets": 4,
+            "candidate_files": 5486,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 1
+          },
+          "digest": "7e25bdc4deeba7db236e12d1b9a6264044912e7755cbc38c59163a22083524df",
+          "reclassified": 5489,
+          "history_decoded": 0,
+          "summaries": 4,
+          "changes": {
+            "registry": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "observatory": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "telescope": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "band": {
+              "inserted": 16,
+              "deleted": 16,
+              "updated": 0
+            },
+            "transition": {
+              "inserted": 16,
+              "deleted": 16,
+              "updated": 0
+            },
+            "dataset": {
+              "inserted": 4,
+              "deleted": 4,
+              "updated": 0
+            },
+            "dataset_summary": {
+              "inserted": 4,
+              "deleted": 4,
+              "updated": 0
+            },
+            "flag_list": {
+              "inserted": 3,
+              "deleted": 3,
+              "updated": 0
+            },
+            "flag_record": {
+              "inserted": 6,
+              "deleted": 6,
+              "updated": 0
+            },
+            "dataset_flag": {
+              "inserted": 4,
+              "deleted": 4,
+              "updated": 0
+            },
+            "observation": {
+              "inserted": 5486,
+              "deleted": 5485,
+              "updated": 0
+            },
+            "product": {
+              "inserted": 5486,
+              "deleted": 5485,
+              "updated": 0
+            },
+            "alias": {
+              "inserted": 5486,
+              "deleted": 5485,
+              "updated": 0
+            },
+            "physical_file": {
+              "inserted": 5489,
+              "deleted": 5488,
+              "updated": 0
+            },
+            "membership": {
+              "inserted": 5486,
+              "deleted": 5485,
+              "updated": 0
+            },
+            "product_location": {
+              "inserted": 5486,
+              "deleted": 5485,
+              "updated": 0
+            },
+            "finding": {
+              "inserted": 5489,
+              "deleted": 5488,
+              "updated": 0
+            },
+            "generation": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            }
+          },
+          "writes": {
+            "database": 123793408,
+            "journal": 24791392,
+            "wal": 0
+          },
+          "seconds": {
+            "initial_inputs": 0.074516,
+            "capture": 0.161361,
+            "registry": 0.025125,
+            "decode": 18.431436,
+            "classification": 0.164822,
+            "scan": 19.101577,
+            "discovery": 0.505318,
+            "flag_records": 8.1e-05,
+            "summaries": 0.058644,
+            "projection_registry": 0.047048,
+            "molecule": 0.32034,
+            "projection": 1.074938,
+            "publication_inputs": 0.091218,
+            "insert_with_indexes": 0.694911,
+            "verify": 0.371754,
+            "commit_inputs": 0.104403,
+            "commit": 0.05266,
+            "transaction": 1.226479,
+            "publication_lock": 1.323413,
+            "total": 21.661393,
+            "wall": 21.676645
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 549.116
+          },
+          "after": {
+            "status": "ok",
+            "ms": 3.9319
+          },
+          "peak_kib": 191952
+        },
+        "refresh": {
+          "published": true,
+          "scan": {
+            "fits_files": 5489,
+            "reused": 5488,
+            "scanned": 1,
+            "cached_frame_checks": 0,
+            "datasets": 4,
+            "candidate_files": 5486,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 1,
+            "added": 1,
+            "removed": 0,
+            "modified": 0,
+            "flag_changes": {
+              "added": 0,
+              "removed": 0,
+              "modified": 0
+            }
+          },
+          "digest": "7e25bdc4deeba7db236e12d1b9a6264044912e7755cbc38c59163a22083524df",
+          "reclassified": 5489,
+          "history_decoded": 0,
+          "summaries": 1,
+          "affected": 1,
+          "changes": {
+            "registry": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "observatory": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "telescope": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "band": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "transition": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset": {
+              "inserted": 0,
+              "updated": 1,
+              "deleted": 0
+            },
+            "dataset_summary": {
+              "inserted": 0,
+              "updated": 1,
+              "deleted": 0
+            },
+            "flag_list": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "flag_record": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset_flag": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "observation": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "product": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "alias": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "physical_file": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "membership": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "product_location": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "finding": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "generation": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 1
+            }
+          },
+          "writes": {
+            "database": 237568,
+            "journal": 230348,
+            "wal": 0
+          },
+          "seconds": {
+            "initial_inputs": 0.068946,
+            "load_cache": 0.359575,
+            "capture": 0.510636,
+            "registry": 0.025031,
+            "decode": 0.003667,
+            "classification": 0.152692,
+            "scan": 0.321342,
+            "discovery": 0.164983,
+            "dependencies": 0.001269,
+            "summaries": 0.038036,
+            "flag_records": 8.7e-05,
+            "projection_registry": 0.045398,
+            "molecule": 0.305542,
+            "projection": 1.013917,
+            "publication_inputs": 0.076045,
+            "insert_with_indexes": 0.001164,
+            "verify": 0.394605,
+            "commit_inputs": 0.077963,
+            "commit": 0.007861,
+            "transaction": 0.484179,
+            "publication_lock": 0.563782,
+            "total": 2.409742,
+            "wall": 2.427449
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 10.2114
+          },
+          "after": {
+            "status": "ok",
+            "ms": 6.5147
+          },
+          "peak_kib": 191952
+        },
+        "full_digest_equal": true,
+        "zip_comparison": "equivalent"
+      },
+      "small": {
+        "zip": {
+          "published": true,
+          "scan": {
+            "fits_files": 5490,
+            "reused": 5486,
+            "scanned": 4,
+            "cached_frame_checks": 0,
+            "datasets": 4,
+            "candidate_files": 5487,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 1,
+            "added": 1,
+            "removed": 0,
+            "modified": 0,
+            "flag_changes": {
+              "added": 0,
+              "removed": 0,
+              "modified": 0
+            },
+            "publication_seconds": 0.1521767619997263,
+            "published": true
+          },
+          "reclassified": 5490,
+          "zip_bytes": 167736,
+          "seconds": {
+            "publication_lock": 0.00492,
+            "registry": 0.023384,
+            "decode": 0.004289,
+            "classification": 0.153898,
+            "scan": 0.311214,
+            "discovery": 0.153026,
+            "molecule": 0.276525,
+            "wall": 0.868696
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 0.0674
+          },
+          "after": {
+            "status": "ok",
+            "ms": 0.8281
+          },
+          "peak_kib": 191952
+        },
+        "build": {
+          "published": true,
+          "scan": {
+            "fits_files": 5490,
+            "reused": 0,
+            "scanned": 5490,
+            "cached_frame_checks": 0,
+            "datasets": 4,
+            "candidate_files": 5487,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 1
+          },
+          "digest": "517ecd5aa7ee1ad39d5583bcff232f01b29221bbd0701a64265e4336917c8960",
+          "reclassified": 5490,
+          "history_decoded": 0,
+          "summaries": 4,
+          "changes": {
+            "registry": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "observatory": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "telescope": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "band": {
+              "inserted": 16,
+              "deleted": 16,
+              "updated": 0
+            },
+            "transition": {
+              "inserted": 16,
+              "deleted": 16,
+              "updated": 0
+            },
+            "dataset": {
+              "inserted": 4,
+              "deleted": 4,
+              "updated": 0
+            },
+            "dataset_summary": {
+              "inserted": 4,
+              "deleted": 4,
+              "updated": 0
+            },
+            "flag_list": {
+              "inserted": 3,
+              "deleted": 3,
+              "updated": 0
+            },
+            "flag_record": {
+              "inserted": 6,
+              "deleted": 6,
+              "updated": 0
+            },
+            "dataset_flag": {
+              "inserted": 4,
+              "deleted": 4,
+              "updated": 0
+            },
+            "observation": {
+              "inserted": 5487,
+              "deleted": 5486,
+              "updated": 0
+            },
+            "product": {
+              "inserted": 5487,
+              "deleted": 5486,
+              "updated": 0
+            },
+            "alias": {
+              "inserted": 5487,
+              "deleted": 5486,
+              "updated": 0
+            },
+            "physical_file": {
+              "inserted": 5490,
+              "deleted": 5489,
+              "updated": 0
+            },
+            "membership": {
+              "inserted": 5487,
+              "deleted": 5486,
+              "updated": 0
+            },
+            "product_location": {
+              "inserted": 5487,
+              "deleted": 5486,
+              "updated": 0
+            },
+            "finding": {
+              "inserted": 5490,
+              "deleted": 5489,
+              "updated": 0
+            },
+            "generation": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            }
+          },
+          "writes": {
+            "database": 125804544,
+            "journal": 24816016,
+            "wal": 0
+          },
+          "seconds": {
+            "initial_inputs": 0.069268,
+            "capture": 0.15586,
+            "registry": 0.024069,
+            "decode": 16.933627,
+            "classification": 0.152549,
+            "scan": 17.558993,
+            "discovery": 0.472817,
+            "flag_records": 8e-05,
+            "summaries": 0.055859,
+            "projection_registry": 0.047099,
+            "molecule": 0.311095,
+            "projection": 1.035251,
+            "publication_inputs": 0.074329,
+            "insert_with_indexes": 0.666326,
+            "verify": 0.349907,
+            "commit_inputs": 0.076599,
+            "commit": 0.020276,
+            "transaction": 1.115659,
+            "publication_lock": 1.192641,
+            "total": 19.942835,
+            "wall": 19.953213
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 533.3863
+          },
+          "after": {
+            "status": "ok",
+            "ms": 3.8179
+          },
+          "peak_kib": 191952
+        },
+        "refresh": {
+          "published": true,
+          "scan": {
+            "fits_files": 5490,
+            "reused": 5489,
+            "scanned": 1,
+            "cached_frame_checks": 0,
+            "datasets": 4,
+            "candidate_files": 5487,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 1,
+            "added": 1,
+            "removed": 0,
+            "modified": 0,
+            "flag_changes": {
+              "added": 0,
+              "removed": 0,
+              "modified": 0
+            }
+          },
+          "digest": "517ecd5aa7ee1ad39d5583bcff232f01b29221bbd0701a64265e4336917c8960",
+          "reclassified": 5490,
+          "history_decoded": 0,
+          "summaries": 1,
+          "affected": 1,
+          "changes": {
+            "registry": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "observatory": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "telescope": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "band": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "transition": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset": {
+              "inserted": 0,
+              "updated": 1,
+              "deleted": 0
+            },
+            "dataset_summary": {
+              "inserted": 0,
+              "updated": 1,
+              "deleted": 0
+            },
+            "flag_list": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "flag_record": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset_flag": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "observation": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "product": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "alias": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "physical_file": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "membership": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "product_location": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "finding": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "generation": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 1
+            }
+          },
+          "writes": {
+            "database": 180224,
+            "journal": 181100,
+            "wal": 0
+          },
+          "seconds": {
+            "initial_inputs": 0.068799,
+            "load_cache": 0.348521,
+            "capture": 0.497023,
+            "registry": 0.024631,
+            "decode": 0.003494,
+            "classification": 0.153069,
+            "scan": 0.312964,
+            "discovery": 0.156401,
+            "dependencies": 0.002917,
+            "summaries": 0.000259,
+            "flag_records": 9.3e-05,
+            "projection_registry": 0.046214,
+            "molecule": 0.315482,
+            "projection": 1.006039,
+            "publication_inputs": 0.074213,
+            "insert_with_indexes": 0.001031,
+            "verify": 0.381617,
+            "commit_inputs": 0.079728,
+            "commit": 0.006106,
+            "transaction": 0.471178,
+            "publication_lock": 0.548379,
+            "total": 2.364471,
+            "wall": 2.375315
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 10.9706
+          },
+          "after": {
+            "status": "ok",
+            "ms": 3.7221
+          },
+          "peak_kib": 191952
+        },
+        "full_digest_equal": true,
+        "zip_comparison": "equivalent"
+      },
+      "source": {
+        "zip": {
+          "published": true,
+          "scan": {
+            "fits_files": 5491,
+            "reused": 5487,
+            "scanned": 4,
+            "cached_frame_checks": 0,
+            "datasets": 5,
+            "candidate_files": 5488,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 1,
+            "added": 1,
+            "removed": 0,
+            "modified": 0,
+            "flag_changes": {
+              "added": 0,
+              "removed": 0,
+              "modified": 0
+            },
+            "publication_seconds": 0.20353211299880059,
+            "published": true
+          },
+          "reclassified": 5491,
+          "zip_bytes": 168837,
+          "seconds": {
+            "publication_lock": 0.006885,
+            "registry": 0.025213,
+            "decode": 0.004781,
+            "classification": 0.201557,
+            "scan": 0.362452,
+            "discovery": 0.156113,
+            "molecule": 0.284338,
+            "wall": 1.006212
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 0.1212
+          },
+          "after": {
+            "status": "ok",
+            "ms": 0.4288
+          },
+          "peak_kib": 191952
+        },
+        "build": {
+          "published": true,
+          "scan": {
+            "fits_files": 5491,
+            "reused": 0,
+            "scanned": 5491,
+            "cached_frame_checks": 0,
+            "datasets": 5,
+            "candidate_files": 5488,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 1
+          },
+          "digest": "5e7efdc30c93735ca1de2da122892f768a052d8ded1820c47141f84936c4db76",
+          "reclassified": 5491,
+          "history_decoded": 0,
+          "summaries": 5,
+          "changes": {
+            "registry": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "observatory": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "telescope": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "band": {
+              "inserted": 16,
+              "deleted": 16,
+              "updated": 0
+            },
+            "transition": {
+              "inserted": 16,
+              "deleted": 16,
+              "updated": 0
+            },
+            "dataset": {
+              "inserted": 5,
+              "deleted": 4,
+              "updated": 0
+            },
+            "dataset_summary": {
+              "inserted": 5,
+              "deleted": 4,
+              "updated": 0
+            },
+            "flag_list": {
+              "inserted": 3,
+              "deleted": 3,
+              "updated": 0
+            },
+            "flag_record": {
+              "inserted": 6,
+              "deleted": 6,
+              "updated": 0
+            },
+            "dataset_flag": {
+              "inserted": 4,
+              "deleted": 4,
+              "updated": 0
+            },
+            "observation": {
+              "inserted": 5488,
+              "deleted": 5487,
+              "updated": 0
+            },
+            "product": {
+              "inserted": 5488,
+              "deleted": 5487,
+              "updated": 0
+            },
+            "alias": {
+              "inserted": 5488,
+              "deleted": 5487,
+              "updated": 0
+            },
+            "physical_file": {
+              "inserted": 5491,
+              "deleted": 5490,
+              "updated": 0
+            },
+            "membership": {
+              "inserted": 5488,
+              "deleted": 5487,
+              "updated": 0
+            },
+            "product_location": {
+              "inserted": 5488,
+              "deleted": 5487,
+              "updated": 0
+            },
+            "finding": {
+              "inserted": 5490,
+              "deleted": 5490,
+              "updated": 0
+            },
+            "generation": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            }
+          },
+          "writes": {
+            "database": 125952000,
+            "journal": 24816016,
+            "wal": 0
+          },
+          "seconds": {
+            "initial_inputs": 0.07766,
+            "capture": 0.19844,
+            "registry": 0.025444,
+            "decode": 17.443183,
+            "classification": 0.158048,
+            "scan": 18.085072,
+            "discovery": 0.483841,
+            "flag_records": 7.7e-05,
+            "summaries": 0.056939,
+            "projection_registry": 0.048388,
+            "molecule": 0.327181,
+            "projection": 1.084765,
+            "publication_inputs": 0.077358,
+            "insert_with_indexes": 0.692762,
+            "verify": 0.367524,
+            "commit_inputs": 0.073862,
+            "commit": 0.019406,
+            "transaction": 1.156398,
+            "publication_lock": 1.236452,
+            "total": 20.604808,
+            "wall": 20.614572
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 532.9145
+          },
+          "after": {
+            "status": "ok",
+            "ms": 3.481
+          },
+          "peak_kib": 191952
+        },
+        "refresh": {
+          "published": true,
+          "scan": {
+            "fits_files": 5491,
+            "reused": 5490,
+            "scanned": 1,
+            "cached_frame_checks": 0,
+            "datasets": 5,
+            "candidate_files": 5488,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 1,
+            "added": 1,
+            "removed": 0,
+            "modified": 0,
+            "flag_changes": {
+              "added": 0,
+              "removed": 0,
+              "modified": 0
+            }
+          },
+          "digest": "5e7efdc30c93735ca1de2da122892f768a052d8ded1820c47141f84936c4db76",
+          "reclassified": 5491,
+          "history_decoded": 0,
+          "summaries": 1,
+          "affected": 1,
+          "changes": {
+            "registry": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "observatory": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "telescope": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "band": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "transition": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset_summary": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "flag_list": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "flag_record": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset_flag": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "observation": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "product": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "alias": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "physical_file": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "membership": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "product_location": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "finding": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "generation": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 1
+            }
+          },
+          "writes": {
+            "database": 208896,
+            "journal": 205724,
+            "wal": 0
+          },
+          "seconds": {
+            "initial_inputs": 0.070771,
+            "load_cache": 0.367304,
+            "capture": 0.519412,
+            "registry": 0.024823,
+            "decode": 0.003606,
+            "classification": 0.15567,
+            "scan": 0.317025,
+            "discovery": 0.157749,
+            "dependencies": 0.003237,
+            "summaries": 0.00026,
+            "flag_records": 8.5e-05,
+            "projection_registry": 0.045475,
+            "molecule": 0.301126,
+            "projection": 0.962874,
+            "publication_inputs": 0.071841,
+            "insert_with_indexes": 0.001036,
+            "verify": 0.327073,
+            "commit_inputs": 0.069873,
+            "commit": 0.005599,
+            "transaction": 0.40637,
+            "publication_lock": 0.480855,
+            "total": 2.280236,
+            "wall": 2.289729
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 11.5813
+          },
+          "after": {
+            "status": "ok",
+            "ms": 3.7686
+          },
+          "peak_kib": 191952
+        },
+        "full_digest_equal": true,
+        "zip_comparison": "equivalent"
+      },
+      "remove": {
+        "zip": {
+          "published": true,
+          "scan": {
+            "fits_files": 5490,
+            "reused": 5487,
+            "scanned": 3,
+            "cached_frame_checks": 0,
+            "datasets": 5,
+            "candidate_files": 5487,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 1,
+            "added": 0,
+            "removed": 1,
+            "modified": 0,
+            "flag_changes": {
+              "added": 0,
+              "removed": 0,
+              "modified": 0
+            },
+            "publication_seconds": 0.13932902599844965,
+            "published": true
+          },
+          "reclassified": 5490,
+          "zip_bytes": 168165,
+          "seconds": {
+            "publication_lock": 0.004523,
+            "registry": 0.023246,
+            "decode": 0.000814,
+            "classification": 0.147421,
+            "scan": 0.276915,
+            "discovery": 0.12868,
+            "molecule": 0.253376,
+            "wall": 0.783132
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 0.1211
+          },
+          "after": {
+            "status": "ok",
+            "ms": 0.4613
+          },
+          "peak_kib": 191952
+        },
+        "build": {
+          "published": true,
+          "scan": {
+            "fits_files": 5490,
+            "reused": 0,
+            "scanned": 5490,
+            "cached_frame_checks": 0,
+            "datasets": 5,
+            "candidate_files": 5487,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 1
+          },
+          "digest": "d720849113579e6761dba6579f25b014b5931975e672c0854441441966e2d801",
+          "reclassified": 5490,
+          "history_decoded": 0,
+          "summaries": 5,
+          "changes": {
+            "registry": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "observatory": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "telescope": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "band": {
+              "inserted": 16,
+              "deleted": 16,
+              "updated": 0
+            },
+            "transition": {
+              "inserted": 16,
+              "deleted": 16,
+              "updated": 0
+            },
+            "dataset": {
+              "inserted": 5,
+              "deleted": 5,
+              "updated": 0
+            },
+            "dataset_summary": {
+              "inserted": 5,
+              "deleted": 5,
+              "updated": 0
+            },
+            "flag_list": {
+              "inserted": 3,
+              "deleted": 3,
+              "updated": 0
+            },
+            "flag_record": {
+              "inserted": 6,
+              "deleted": 6,
+              "updated": 0
+            },
+            "dataset_flag": {
+              "inserted": 4,
+              "deleted": 4,
+              "updated": 0
+            },
+            "observation": {
+              "inserted": 5487,
+              "deleted": 5488,
+              "updated": 0
+            },
+            "product": {
+              "inserted": 5487,
+              "deleted": 5488,
+              "updated": 0
+            },
+            "alias": {
+              "inserted": 5487,
+              "deleted": 5488,
+              "updated": 0
+            },
+            "physical_file": {
+              "inserted": 5490,
+              "deleted": 5491,
+              "updated": 0
+            },
+            "membership": {
+              "inserted": 5487,
+              "deleted": 5488,
+              "updated": 0
+            },
+            "product_location": {
+              "inserted": 5487,
+              "deleted": 5488,
+              "updated": 0
+            },
+            "finding": {
+              "inserted": 5489,
+              "deleted": 5490,
+              "updated": 0
+            },
+            "generation": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            }
+          },
+          "writes": {
+            "database": 125837312,
+            "journal": 24820120,
+            "wal": 0
+          },
+          "seconds": {
+            "initial_inputs": 0.066596,
+            "capture": 0.145054,
+            "registry": 0.045259,
+            "decode": 17.129399,
+            "classification": 0.251899,
+            "scan": 17.847986,
+            "discovery": 0.466688,
+            "flag_records": 8.1e-05,
+            "summaries": 0.0591,
+            "projection_registry": 0.054974,
+            "molecule": 0.370195,
+            "projection": 1.229772,
+            "publication_inputs": 0.091322,
+            "insert_with_indexes": 0.73515,
+            "verify": 0.381143,
+            "commit_inputs": 0.080828,
+            "commit": 0.026734,
+            "transaction": 1.226627,
+            "publication_lock": 1.321237,
+            "total": 20.544136,
+            "wall": 20.558927
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 533.0344
+          },
+          "after": {
+            "status": "ok",
+            "ms": 5.6069
+          },
+          "peak_kib": 191952
+        },
+        "refresh": {
+          "published": true,
+          "scan": {
+            "fits_files": 5490,
+            "reused": 5490,
+            "scanned": 0,
+            "cached_frame_checks": 0,
+            "datasets": 5,
+            "candidate_files": 5487,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 1,
+            "added": 0,
+            "removed": 1,
+            "modified": 0,
+            "flag_changes": {
+              "added": 0,
+              "removed": 0,
+              "modified": 0
+            }
+          },
+          "digest": "d720849113579e6761dba6579f25b014b5931975e672c0854441441966e2d801",
+          "reclassified": 5490,
+          "history_decoded": 0,
+          "summaries": 1,
+          "affected": 1,
+          "changes": {
+            "registry": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "observatory": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "telescope": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "band": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "transition": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset": {
+              "inserted": 0,
+              "updated": 1,
+              "deleted": 0
+            },
+            "dataset_summary": {
+              "inserted": 0,
+              "updated": 1,
+              "deleted": 0
+            },
+            "flag_list": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "flag_record": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset_flag": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "observation": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 1
+            },
+            "product": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 1
+            },
+            "alias": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 1
+            },
+            "physical_file": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 1
+            },
+            "membership": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 1
+            },
+            "product_location": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 1
+            },
+            "finding": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 1
+            },
+            "generation": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 1
+            }
+          },
+          "writes": {
+            "database": 180224,
+            "journal": 181100,
+            "wal": 0
+          },
+          "seconds": {
+            "initial_inputs": 0.069874,
+            "load_cache": 0.359036,
+            "capture": 0.513002,
+            "registry": 0.026593,
+            "decode": 0.0,
+            "classification": 0.176857,
+            "scan": 0.339553,
+            "discovery": 0.162695,
+            "dependencies": 0.001154,
+            "summaries": 0.036346,
+            "flag_records": 8.6e-05,
+            "projection_registry": 0.047824,
+            "molecule": 0.315594,
+            "projection": 1.044838,
+            "publication_inputs": 0.073341,
+            "insert_with_indexes": 0.001132,
+            "verify": 0.343994,
+            "commit_inputs": 0.074308,
+            "commit": 0.007614,
+            "transaction": 0.429878,
+            "publication_lock": 0.505992,
+            "total": 2.403452,
+            "wall": 2.413682
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 10.5664
+          },
+          "after": {
+            "status": "ok",
+            "ms": 3.6584
+          },
+          "peak_kib": 191952
+        },
+        "full_digest_equal": true,
+        "zip_comparison": "equivalent"
+      },
+      "replace": {
+        "zip": {
+          "published": true,
+          "scan": {
+            "fits_files": 5490,
+            "reused": 5486,
+            "scanned": 4,
+            "cached_frame_checks": 0,
+            "datasets": 5,
+            "candidate_files": 5487,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 1,
+            "added": 0,
+            "removed": 0,
+            "modified": 1,
+            "flag_changes": {
+              "added": 0,
+              "removed": 0,
+              "modified": 0
+            },
+            "publication_seconds": 0.14133168199987267,
+            "published": true
+          },
+          "reclassified": 5490,
+          "zip_bytes": 169043,
+          "seconds": {
+            "publication_lock": 0.004918,
+            "registry": 0.023821,
+            "decode": 0.004175,
+            "classification": 0.152019,
+            "scan": 0.302518,
+            "discovery": 0.146324,
+            "molecule": 0.257201,
+            "wall": 0.83594
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 0.1031
+          },
+          "after": {
+            "status": "ok",
+            "ms": 0.4586
+          },
+          "peak_kib": 193604
+        },
+        "build": {
+          "published": true,
+          "scan": {
+            "fits_files": 5490,
+            "reused": 0,
+            "scanned": 5490,
+            "cached_frame_checks": 0,
+            "datasets": 5,
+            "candidate_files": 5487,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 1
+          },
+          "digest": "55d55853da490ffddfbdf248f3167f7e2531b0306e805b992003a491fc5e6bfa",
+          "reclassified": 5490,
+          "history_decoded": 0,
+          "summaries": 5,
+          "changes": {
+            "registry": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "observatory": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "telescope": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "band": {
+              "inserted": 16,
+              "deleted": 16,
+              "updated": 0
+            },
+            "transition": {
+              "inserted": 16,
+              "deleted": 16,
+              "updated": 0
+            },
+            "dataset": {
+              "inserted": 5,
+              "deleted": 5,
+              "updated": 0
+            },
+            "dataset_summary": {
+              "inserted": 5,
+              "deleted": 5,
+              "updated": 0
+            },
+            "flag_list": {
+              "inserted": 3,
+              "deleted": 3,
+              "updated": 0
+            },
+            "flag_record": {
+              "inserted": 6,
+              "deleted": 6,
+              "updated": 0
+            },
+            "dataset_flag": {
+              "inserted": 4,
+              "deleted": 4,
+              "updated": 0
+            },
+            "observation": {
+              "inserted": 5487,
+              "deleted": 5487,
+              "updated": 0
+            },
+            "product": {
+              "inserted": 5487,
+              "deleted": 5487,
+              "updated": 0
+            },
+            "alias": {
+              "inserted": 5487,
+              "deleted": 5487,
+              "updated": 0
+            },
+            "physical_file": {
+              "inserted": 5490,
+              "deleted": 5490,
+              "updated": 0
+            },
+            "membership": {
+              "inserted": 5487,
+              "deleted": 5487,
+              "updated": 0
+            },
+            "product_location": {
+              "inserted": 5487,
+              "deleted": 5487,
+              "updated": 0
+            },
+            "finding": {
+              "inserted": 5488,
+              "deleted": 5489,
+              "updated": 0
+            },
+            "generation": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            }
+          },
+          "writes": {
+            "database": 123613184,
+            "journal": 24795496,
+            "wal": 0
+          },
+          "seconds": {
+            "initial_inputs": 0.069527,
+            "capture": 0.150652,
+            "registry": 0.024323,
+            "decode": 17.155079,
+            "classification": 0.15514,
+            "scan": 17.774451,
+            "discovery": 0.464231,
+            "flag_records": 8.3e-05,
+            "summaries": 0.05784,
+            "projection_registry": 0.046785,
+            "molecule": 0.314856,
+            "projection": 1.050122,
+            "publication_inputs": 0.074518,
+            "insert_with_indexes": 0.675841,
+            "verify": 0.359025,
+            "commit_inputs": 0.0732,
+            "commit": 0.020501,
+            "transaction": 1.131709,
+            "publication_lock": 1.208953,
+            "total": 20.184257,
+            "wall": 20.194585
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 532.7978
+          },
+          "after": {
+            "status": "ok",
+            "ms": 3.6764
+          },
+          "peak_kib": 193604
+        },
+        "refresh": {
+          "published": true,
+          "scan": {
+            "fits_files": 5490,
+            "reused": 5489,
+            "scanned": 1,
+            "cached_frame_checks": 0,
+            "datasets": 5,
+            "candidate_files": 5487,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 1,
+            "added": 0,
+            "removed": 0,
+            "modified": 1,
+            "flag_changes": {
+              "added": 0,
+              "removed": 0,
+              "modified": 0
+            }
+          },
+          "digest": "55d55853da490ffddfbdf248f3167f7e2531b0306e805b992003a491fc5e6bfa",
+          "reclassified": 5490,
+          "history_decoded": 0,
+          "summaries": 1,
+          "affected": 1,
+          "changes": {
+            "registry": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "observatory": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "telescope": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "band": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "transition": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset": {
+              "inserted": 0,
+              "updated": 1,
+              "deleted": 0
+            },
+            "dataset_summary": {
+              "inserted": 0,
+              "updated": 1,
+              "deleted": 0
+            },
+            "flag_list": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "flag_record": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset_flag": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "observation": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 1
+            },
+            "product": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 1
+            },
+            "alias": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 1
+            },
+            "physical_file": {
+              "inserted": 0,
+              "updated": 1,
+              "deleted": 0
+            },
+            "membership": {
+              "inserted": 0,
+              "updated": 1,
+              "deleted": 0
+            },
+            "product_location": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 1
+            },
+            "finding": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 1
+            },
+            "generation": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 1
+            }
+          },
+          "writes": {
+            "database": 233472,
+            "journal": 234452,
+            "wal": 0
+          },
+          "seconds": {
+            "initial_inputs": 0.067424,
+            "load_cache": 0.358769,
+            "capture": 0.505193,
+            "registry": 0.02441,
+            "decode": 0.003568,
+            "classification": 0.153622,
+            "scan": 0.314313,
+            "discovery": 0.157123,
+            "dependencies": 0.001968,
+            "summaries": 0.036702,
+            "flag_records": 8.6e-05,
+            "projection_registry": 0.045533,
+            "molecule": 0.304821,
+            "projection": 1.012252,
+            "publication_inputs": 0.071845,
+            "insert_with_indexes": 0.001385,
+            "verify": 0.346335,
+            "commit_inputs": 0.072509,
+            "commit": 0.006637,
+            "transaction": 0.429645,
+            "publication_lock": 0.504129,
+            "total": 2.335952,
+            "wall": 2.345998
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 9.9347
+          },
+          "after": {
+            "status": "ok",
+            "ms": 3.9194
+          },
+          "peak_kib": 193604
+        },
+        "full_digest_equal": true,
+        "zip_comparison": "equivalent"
+      },
+      "rename": {
+        "zip": {
+          "published": true,
+          "scan": {
+            "fits_files": 5490,
+            "reused": 5486,
+            "scanned": 4,
+            "cached_frame_checks": 0,
+            "datasets": 5,
+            "candidate_files": 5487,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 1,
+            "added": 1,
+            "removed": 1,
+            "modified": 0,
+            "flag_changes": {
+              "added": 0,
+              "removed": 0,
+              "modified": 0
+            },
+            "publication_seconds": 0.14542847099801293,
+            "published": true
+          },
+          "reclassified": 5490,
+          "zip_bytes": 169696,
+          "seconds": {
+            "publication_lock": 0.007301,
+            "registry": 0.023623,
+            "decode": 0.004494,
+            "classification": 0.158219,
+            "scan": 0.316761,
+            "discovery": 0.154049,
+            "molecule": 0.28915,
+            "wall": 0.878605
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 0.1367
+          },
+          "after": {
+            "status": "ok",
+            "ms": 0.4401
+          },
+          "peak_kib": 193604
+        },
+        "build": {
+          "published": true,
+          "scan": {
+            "fits_files": 5490,
+            "reused": 0,
+            "scanned": 5490,
+            "cached_frame_checks": 0,
+            "datasets": 5,
+            "candidate_files": 5487,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 1
+          },
+          "digest": "5d7c0358ed65678647efa7f02b0980b9b550b9b48c3e160aa616d960daafd9b0",
+          "reclassified": 5490,
+          "history_decoded": 0,
+          "summaries": 5,
+          "changes": {
+            "registry": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "observatory": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "telescope": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "band": {
+              "inserted": 16,
+              "deleted": 16,
+              "updated": 0
+            },
+            "transition": {
+              "inserted": 16,
+              "deleted": 16,
+              "updated": 0
+            },
+            "dataset": {
+              "inserted": 5,
+              "deleted": 5,
+              "updated": 0
+            },
+            "dataset_summary": {
+              "inserted": 5,
+              "deleted": 5,
+              "updated": 0
+            },
+            "flag_list": {
+              "inserted": 3,
+              "deleted": 3,
+              "updated": 0
+            },
+            "flag_record": {
+              "inserted": 6,
+              "deleted": 6,
+              "updated": 0
+            },
+            "dataset_flag": {
+              "inserted": 4,
+              "deleted": 4,
+              "updated": 0
+            },
+            "observation": {
+              "inserted": 5487,
+              "deleted": 5487,
+              "updated": 0
+            },
+            "product": {
+              "inserted": 5487,
+              "deleted": 5487,
+              "updated": 0
+            },
+            "alias": {
+              "inserted": 5487,
+              "deleted": 5487,
+              "updated": 0
+            },
+            "physical_file": {
+              "inserted": 5490,
+              "deleted": 5490,
+              "updated": 0
+            },
+            "membership": {
+              "inserted": 5487,
+              "deleted": 5487,
+              "updated": 0
+            },
+            "product_location": {
+              "inserted": 5487,
+              "deleted": 5487,
+              "updated": 0
+            },
+            "finding": {
+              "inserted": 5488,
+              "deleted": 5488,
+              "updated": 0
+            },
+            "generation": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            }
+          },
+          "writes": {
+            "database": 126468096,
+            "journal": 24828328,
+            "wal": 0
+          },
+          "seconds": {
+            "initial_inputs": 0.069828,
+            "capture": 0.151493,
+            "registry": 0.025905,
+            "decode": 17.29339,
+            "classification": 0.159854,
+            "scan": 17.922324,
+            "discovery": 0.46908,
+            "flag_records": 9.5e-05,
+            "summaries": 0.055945,
+            "projection_registry": 0.047198,
+            "molecule": 0.314757,
+            "projection": 1.05455,
+            "publication_inputs": 0.071014,
+            "insert_with_indexes": 0.823948,
+            "verify": 0.347972,
+            "commit_inputs": 0.093887,
+            "commit": 0.02265,
+            "transaction": 1.29102,
+            "publication_lock": 1.364828,
+            "total": 20.49329,
+            "wall": 20.503511
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 533.0401
+          },
+          "after": {
+            "status": "ok",
+            "ms": 3.543
+          },
+          "peak_kib": 193604
+        },
+        "refresh": {
+          "published": true,
+          "scan": {
+            "fits_files": 5490,
+            "reused": 5489,
+            "scanned": 1,
+            "cached_frame_checks": 0,
+            "datasets": 5,
+            "candidate_files": 5487,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 1,
+            "added": 1,
+            "removed": 1,
+            "modified": 0,
+            "flag_changes": {
+              "added": 0,
+              "removed": 0,
+              "modified": 0
+            }
+          },
+          "digest": "5d7c0358ed65678647efa7f02b0980b9b550b9b48c3e160aa616d960daafd9b0",
+          "reclassified": 5490,
+          "history_decoded": 0,
+          "summaries": 1,
+          "affected": 1,
+          "changes": {
+            "registry": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "observatory": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "telescope": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "band": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "transition": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset": {
+              "inserted": 0,
+              "updated": 1,
+              "deleted": 0
+            },
+            "dataset_summary": {
+              "inserted": 0,
+              "updated": 1,
+              "deleted": 0
+            },
+            "flag_list": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "flag_record": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset_flag": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "observation": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 1
+            },
+            "product": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 1
+            },
+            "alias": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 1
+            },
+            "physical_file": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 1
+            },
+            "membership": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 1
+            },
+            "product_location": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 1
+            },
+            "finding": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 1
+            },
+            "generation": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 1
+            }
+          },
+          "writes": {
+            "database": 331776,
+            "journal": 328844,
+            "wal": 0
+          },
+          "seconds": {
+            "initial_inputs": 0.06727,
+            "load_cache": 0.347101,
+            "capture": 0.494155,
+            "registry": 0.02474,
+            "decode": 0.003789,
+            "classification": 0.152182,
+            "scan": 0.309128,
+            "discovery": 0.153158,
+            "dependencies": 0.001145,
+            "summaries": 0.036603,
+            "flag_records": 8.4e-05,
+            "projection_registry": 0.046228,
+            "molecule": 0.309148,
+            "projection": 1.030853,
+            "publication_inputs": 0.075622,
+            "insert_with_indexes": 0.001659,
+            "verify": 0.342981,
+            "commit_inputs": 0.07336,
+            "commit": 0.009081,
+            "transaction": 0.430366,
+            "publication_lock": 0.508596,
+            "total": 2.342797,
+            "wall": 2.354031
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 15.4627
+          },
+          "after": {
+            "status": "ok",
+            "ms": 4.3441
+          },
+          "peak_kib": 193604
+        },
+        "full_digest_equal": true,
+        "zip_comparison": "equivalent"
+      },
+      "move": {
+        "zip": {
+          "published": true,
+          "scan": {
+            "fits_files": 5490,
+            "reused": 5486,
+            "scanned": 4,
+            "cached_frame_checks": 0,
+            "datasets": 5,
+            "candidate_files": 5487,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 1,
+            "added": 1,
+            "removed": 1,
+            "modified": 0,
+            "flag_changes": {
+              "added": 0,
+              "removed": 0,
+              "modified": 0
+            },
+            "publication_seconds": 0.14217542199912714,
+            "published": true
+          },
+          "reclassified": 5490,
+          "zip_bytes": 169708,
+          "seconds": {
+            "publication_lock": 0.005242,
+            "registry": 0.023448,
+            "decode": 0.004418,
+            "classification": 0.15008,
+            "scan": 0.285671,
+            "discovery": 0.131174,
+            "molecule": 0.260106,
+            "wall": 0.804168
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 0.1078
+          },
+          "after": {
+            "status": "ok",
+            "ms": 0.4143
+          },
+          "peak_kib": 195712
+        },
+        "build": {
+          "published": true,
+          "scan": {
+            "fits_files": 5490,
+            "reused": 0,
+            "scanned": 5490,
+            "cached_frame_checks": 0,
+            "datasets": 5,
+            "candidate_files": 5487,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 1
+          },
+          "digest": "93797cfddc3cd12434dfdae2b83664fb5faeb74fb9847deaf5c04ef4ba61f085",
+          "reclassified": 5490,
+          "history_decoded": 0,
+          "summaries": 5,
+          "changes": {
+            "registry": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "observatory": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "telescope": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "band": {
+              "inserted": 16,
+              "deleted": 16,
+              "updated": 0
+            },
+            "transition": {
+              "inserted": 16,
+              "deleted": 16,
+              "updated": 0
+            },
+            "dataset": {
+              "inserted": 5,
+              "deleted": 5,
+              "updated": 0
+            },
+            "dataset_summary": {
+              "inserted": 5,
+              "deleted": 5,
+              "updated": 0
+            },
+            "flag_list": {
+              "inserted": 3,
+              "deleted": 3,
+              "updated": 0
+            },
+            "flag_record": {
+              "inserted": 6,
+              "deleted": 6,
+              "updated": 0
+            },
+            "dataset_flag": {
+              "inserted": 4,
+              "deleted": 4,
+              "updated": 0
+            },
+            "observation": {
+              "inserted": 5487,
+              "deleted": 5487,
+              "updated": 0
+            },
+            "product": {
+              "inserted": 5487,
+              "deleted": 5487,
+              "updated": 0
+            },
+            "alias": {
+              "inserted": 5487,
+              "deleted": 5487,
+              "updated": 0
+            },
+            "physical_file": {
+              "inserted": 5490,
+              "deleted": 5490,
+              "updated": 0
+            },
+            "membership": {
+              "inserted": 5487,
+              "deleted": 5487,
+              "updated": 0
+            },
+            "product_location": {
+              "inserted": 5487,
+              "deleted": 5487,
+              "updated": 0
+            },
+            "finding": {
+              "inserted": 5488,
+              "deleted": 5488,
+              "updated": 0
+            },
+            "generation": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            }
+          },
+          "writes": {
+            "database": 126959616,
+            "journal": 24820120,
+            "wal": 0
+          },
+          "seconds": {
+            "initial_inputs": 0.070655,
+            "capture": 0.153525,
+            "registry": 0.024267,
+            "decode": 18.00178,
+            "classification": 0.149588,
+            "scan": 18.65317,
+            "discovery": 0.501803,
+            "flag_records": 7.8e-05,
+            "summaries": 0.05605,
+            "projection_registry": 0.04761,
+            "molecule": 0.317911,
+            "projection": 1.056277,
+            "publication_inputs": 0.08481,
+            "insert_with_indexes": 0.66001,
+            "verify": 0.351033,
+            "commit_inputs": 0.072188,
+            "commit": 0.02119,
+            "transaction": 1.108691,
+            "publication_lock": 1.196977,
+            "total": 21.060035,
+            "wall": 21.070336
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 534.5141
+          },
+          "after": {
+            "status": "ok",
+            "ms": 3.5925
+          },
+          "peak_kib": 195712
+        },
+        "refresh": {
+          "published": true,
+          "scan": {
+            "fits_files": 5490,
+            "reused": 5489,
+            "scanned": 1,
+            "cached_frame_checks": 0,
+            "datasets": 5,
+            "candidate_files": 5487,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 1,
+            "added": 1,
+            "removed": 1,
+            "modified": 0,
+            "flag_changes": {
+              "added": 0,
+              "removed": 0,
+              "modified": 0
+            }
+          },
+          "digest": "93797cfddc3cd12434dfdae2b83664fb5faeb74fb9847deaf5c04ef4ba61f085",
+          "reclassified": 5490,
+          "history_decoded": 0,
+          "summaries": 1,
+          "affected": 1,
+          "changes": {
+            "registry": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "observatory": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "telescope": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "band": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "transition": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset": {
+              "inserted": 0,
+              "updated": 1,
+              "deleted": 0
+            },
+            "dataset_summary": {
+              "inserted": 0,
+              "updated": 1,
+              "deleted": 0
+            },
+            "flag_list": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "flag_record": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset_flag": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "observation": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 1
+            },
+            "product": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 1
+            },
+            "alias": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 1
+            },
+            "physical_file": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 1
+            },
+            "membership": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 1
+            },
+            "product_location": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 1
+            },
+            "finding": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 1
+            },
+            "generation": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 1
+            }
+          },
+          "writes": {
+            "database": 270336,
+            "journal": 271388,
+            "wal": 0
+          },
+          "seconds": {
+            "initial_inputs": 0.065298,
+            "load_cache": 0.340726,
+            "capture": 0.485265,
+            "registry": 0.024184,
+            "decode": 0.005003,
+            "classification": 0.14658,
+            "scan": 0.307224,
+            "discovery": 0.155641,
+            "dependencies": 0.001011,
+            "summaries": 0.035459,
+            "flag_records": 8.5e-05,
+            "projection_registry": 0.044591,
+            "molecule": 0.294808,
+            "projection": 0.977451,
+            "publication_inputs": 0.069549,
+            "insert_with_indexes": 0.001458,
+            "verify": 0.316321,
+            "commit_inputs": 0.068505,
+            "commit": 0.006352,
+            "transaction": 0.395142,
+            "publication_lock": 0.467295,
+            "total": 2.237311,
+            "wall": 2.247149
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 9.2321
+          },
+          "after": {
+            "status": "ok",
+            "ms": 3.624
+          },
+          "peak_kib": 195712
+        },
+        "full_digest_equal": true,
+        "zip_comparison": "equivalent"
+      },
+      "flag": {
+        "zip": {
+          "published": true,
+          "scan": {
+            "fits_files": 5490,
+            "reused": 5487,
+            "scanned": 3,
+            "cached_frame_checks": 0,
+            "datasets": 5,
+            "candidate_files": 5487,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 1,
+            "added": 0,
+            "removed": 0,
+            "modified": 0,
+            "flag_changes": {
+              "added": 0,
+              "removed": 0,
+              "modified": 1
+            },
+            "publication_seconds": 0.1391017859968997,
+            "published": true
+          },
+          "reclassified": 5490,
+          "zip_bytes": 169739,
+          "seconds": {
+            "publication_lock": 0.004521,
+            "registry": 0.023042,
+            "decode": 0.000861,
+            "classification": 0.148314,
+            "scan": 0.274855,
+            "discovery": 0.12568,
+            "molecule": 0.251795,
+            "wall": 0.776494
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 0.0965
+          },
+          "after": {
+            "status": "ok",
+            "ms": 0.7205
+          },
+          "peak_kib": 195712
+        },
+        "build": {
+          "published": true,
+          "scan": {
+            "fits_files": 5490,
+            "reused": 0,
+            "scanned": 5490,
+            "cached_frame_checks": 0,
+            "datasets": 5,
+            "candidate_files": 5487,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 1
+          },
+          "digest": "97e308b8adb13a4f8e479fb15d797c343e7ff4cdb1a812a8bbfb3ab470822229",
+          "reclassified": 5490,
+          "history_decoded": 0,
+          "summaries": 5,
+          "changes": {
+            "registry": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "observatory": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "telescope": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "band": {
+              "inserted": 16,
+              "deleted": 16,
+              "updated": 0
+            },
+            "transition": {
+              "inserted": 16,
+              "deleted": 16,
+              "updated": 0
+            },
+            "dataset": {
+              "inserted": 5,
+              "deleted": 5,
+              "updated": 0
+            },
+            "dataset_summary": {
+              "inserted": 5,
+              "deleted": 5,
+              "updated": 0
+            },
+            "flag_list": {
+              "inserted": 3,
+              "deleted": 3,
+              "updated": 0
+            },
+            "flag_record": {
+              "inserted": 7,
+              "deleted": 6,
+              "updated": 0
+            },
+            "dataset_flag": {
+              "inserted": 4,
+              "deleted": 4,
+              "updated": 0
+            },
+            "observation": {
+              "inserted": 5487,
+              "deleted": 5487,
+              "updated": 0
+            },
+            "product": {
+              "inserted": 5487,
+              "deleted": 5487,
+              "updated": 0
+            },
+            "alias": {
+              "inserted": 5487,
+              "deleted": 5487,
+              "updated": 0
+            },
+            "physical_file": {
+              "inserted": 5490,
+              "deleted": 5490,
+              "updated": 0
+            },
+            "membership": {
+              "inserted": 5487,
+              "deleted": 5487,
+              "updated": 0
+            },
+            "product_location": {
+              "inserted": 5487,
+              "deleted": 5487,
+              "updated": 0
+            },
+            "finding": {
+              "inserted": 5488,
+              "deleted": 5488,
+              "updated": 0
+            },
+            "generation": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            }
+          },
+          "writes": {
+            "database": 126361600,
+            "journal": 24803704,
+            "wal": 0
+          },
+          "seconds": {
+            "initial_inputs": 0.067243,
+            "capture": 0.149566,
+            "registry": 0.023824,
+            "decode": 16.638267,
+            "classification": 0.150713,
+            "scan": 17.2333,
+            "discovery": 0.444321,
+            "flag_records": 8.6e-05,
+            "summaries": 0.055962,
+            "projection_registry": 0.045875,
+            "molecule": 0.304443,
+            "projection": 1.021269,
+            "publication_inputs": 0.07021,
+            "insert_with_indexes": 0.63463,
+            "verify": 0.342585,
+            "commit_inputs": 0.07182,
+            "commit": 0.020586,
+            "transaction": 1.072053,
+            "publication_lock": 1.144867,
+            "total": 19.549084,
+            "wall": 19.558924
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 532.6578
+          },
+          "after": {
+            "status": "ok",
+            "ms": 3.3979
+          },
+          "peak_kib": 195712
+        },
+        "refresh": {
+          "published": true,
+          "scan": {
+            "fits_files": 5490,
+            "reused": 5490,
+            "scanned": 0,
+            "cached_frame_checks": 0,
+            "datasets": 5,
+            "candidate_files": 5487,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 1,
+            "added": 0,
+            "removed": 0,
+            "modified": 0,
+            "flag_changes": {
+              "added": 0,
+              "removed": 0,
+              "modified": 1
+            }
+          },
+          "digest": "97e308b8adb13a4f8e479fb15d797c343e7ff4cdb1a812a8bbfb3ab470822229",
+          "reclassified": 5490,
+          "history_decoded": 0,
+          "summaries": 1,
+          "affected": 1,
+          "changes": {
+            "registry": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "observatory": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "telescope": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "band": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "transition": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset": {
+              "inserted": 0,
+              "updated": 1,
+              "deleted": 0
+            },
+            "dataset_summary": {
+              "inserted": 0,
+              "updated": 1,
+              "deleted": 0
+            },
+            "flag_list": {
+              "inserted": 0,
+              "updated": 1,
+              "deleted": 0
+            },
+            "flag_record": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset_flag": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "observation": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "product": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "alias": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "physical_file": {
+              "inserted": 0,
+              "updated": 1,
+              "deleted": 0
+            },
+            "membership": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "product_location": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "finding": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "generation": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 1
+            }
+          },
+          "writes": {
+            "database": 73728,
+            "journal": 74396,
+            "wal": 0
+          },
+          "seconds": {
+            "initial_inputs": 0.06369,
+            "load_cache": 0.33547,
+            "capture": 0.493267,
+            "registry": 0.024411,
+            "decode": 0.0,
+            "classification": 0.166154,
+            "scan": 0.315583,
+            "discovery": 0.14943,
+            "dependencies": 0.002717,
+            "summaries": 0.00025,
+            "flag_records": 9e-05,
+            "projection_registry": 0.043189,
+            "molecule": 0.285987,
+            "projection": 0.91315,
+            "publication_inputs": 0.075829,
+            "insert_with_indexes": 0.000611,
+            "verify": 0.311346,
+            "commit_inputs": 0.069683,
+            "commit": 0.005299,
+            "transaction": 0.389528,
+            "publication_lock": 0.467825,
+            "total": 2.189927,
+            "wall": 2.199191
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 9.1871
+          },
+          "after": {
+            "status": "ok",
+            "ms": 3.3651
+          },
+          "peak_kib": 195712
+        },
+        "full_digest_equal": true,
+        "zip_comparison": "equivalent"
+      },
+      "shared": {
+        "zip": {
+          "published": true,
+          "scan": {
+            "fits_files": 5490,
+            "reused": 5487,
+            "scanned": 3,
+            "cached_frame_checks": 0,
+            "datasets": 5,
+            "candidate_files": 5487,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 2,
+            "added": 0,
+            "removed": 0,
+            "modified": 0,
+            "flag_changes": {
+              "added": 0,
+              "removed": 0,
+              "modified": 1
+            },
+            "publication_seconds": 0.14393133100384148,
+            "published": true
+          },
+          "reclassified": 5490,
+          "zip_bytes": 169825,
+          "seconds": {
+            "publication_lock": 0.004733,
+            "registry": 0.022429,
+            "decode": 0.000819,
+            "classification": 0.155484,
+            "scan": 0.281746,
+            "discovery": 0.125444,
+            "molecule": 0.256911,
+            "wall": 0.811705
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 0.0909
+          },
+          "after": {
+            "status": "ok",
+            "ms": 0.4099
+          },
+          "peak_kib": 195712
+        },
+        "build": {
+          "published": true,
+          "scan": {
+            "fits_files": 5490,
+            "reused": 0,
+            "scanned": 5490,
+            "cached_frame_checks": 0,
+            "datasets": 5,
+            "candidate_files": 5487,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 2
+          },
+          "digest": "7e25465906d0721436ef8ad844553263fd03237c54619709a5cb2905064dc279",
+          "reclassified": 5490,
+          "history_decoded": 0,
+          "summaries": 5,
+          "changes": {
+            "registry": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "observatory": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "telescope": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "band": {
+              "inserted": 16,
+              "deleted": 16,
+              "updated": 0
+            },
+            "transition": {
+              "inserted": 16,
+              "deleted": 16,
+              "updated": 0
+            },
+            "dataset": {
+              "inserted": 5,
+              "deleted": 5,
+              "updated": 0
+            },
+            "dataset_summary": {
+              "inserted": 5,
+              "deleted": 5,
+              "updated": 0
+            },
+            "flag_list": {
+              "inserted": 3,
+              "deleted": 3,
+              "updated": 0
+            },
+            "flag_record": {
+              "inserted": 7,
+              "deleted": 7,
+              "updated": 0
+            },
+            "dataset_flag": {
+              "inserted": 4,
+              "deleted": 4,
+              "updated": 0
+            },
+            "observation": {
+              "inserted": 5487,
+              "deleted": 5487,
+              "updated": 0
+            },
+            "product": {
+              "inserted": 5487,
+              "deleted": 5487,
+              "updated": 0
+            },
+            "alias": {
+              "inserted": 5487,
+              "deleted": 5487,
+              "updated": 0
+            },
+            "physical_file": {
+              "inserted": 5490,
+              "deleted": 5490,
+              "updated": 0
+            },
+            "membership": {
+              "inserted": 5487,
+              "deleted": 5487,
+              "updated": 0
+            },
+            "product_location": {
+              "inserted": 5487,
+              "deleted": 5487,
+              "updated": 0
+            },
+            "finding": {
+              "inserted": 5489,
+              "deleted": 5488,
+              "updated": 0
+            },
+            "generation": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            }
+          },
+          "writes": {
+            "database": 126402560,
+            "journal": 24803704,
+            "wal": 0
+          },
+          "seconds": {
+            "initial_inputs": 0.064613,
+            "capture": 0.141751,
+            "registry": 0.023331,
+            "decode": 15.74171,
+            "classification": 0.147522,
+            "scan": 16.292668,
+            "discovery": 0.403436,
+            "flag_records": 7.9e-05,
+            "summaries": 0.055827,
+            "projection_registry": 0.043785,
+            "molecule": 0.291556,
+            "projection": 0.985011,
+            "publication_inputs": 0.075086,
+            "insert_with_indexes": 0.598126,
+            "verify": 0.340345,
+            "commit_inputs": 0.067777,
+            "commit": 0.028095,
+            "transaction": 1.036723,
+            "publication_lock": 1.11432,
+            "total": 18.533839,
+            "wall": 18.543422
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 535.5269
+          },
+          "after": {
+            "status": "ok",
+            "ms": 3.3541
+          },
+          "peak_kib": 195712
+        },
+        "refresh": {
+          "published": true,
+          "scan": {
+            "fits_files": 5490,
+            "reused": 5490,
+            "scanned": 0,
+            "cached_frame_checks": 0,
+            "datasets": 5,
+            "candidate_files": 5487,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 2,
+            "added": 0,
+            "removed": 0,
+            "modified": 0,
+            "flag_changes": {
+              "added": 0,
+              "removed": 0,
+              "modified": 1
+            }
+          },
+          "digest": "7e25465906d0721436ef8ad844553263fd03237c54619709a5cb2905064dc279",
+          "reclassified": 5490,
+          "history_decoded": 0,
+          "summaries": 2,
+          "affected": 2,
+          "changes": {
+            "registry": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "observatory": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "telescope": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "band": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "transition": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset": {
+              "inserted": 0,
+              "updated": 1,
+              "deleted": 0
+            },
+            "dataset_summary": {
+              "inserted": 0,
+              "updated": 1,
+              "deleted": 0
+            },
+            "flag_list": {
+              "inserted": 0,
+              "updated": 1,
+              "deleted": 0
+            },
+            "flag_record": {
+              "inserted": 0,
+              "updated": 2,
+              "deleted": 0
+            },
+            "dataset_flag": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "observation": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "product": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "alias": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "physical_file": {
+              "inserted": 0,
+              "updated": 3,
+              "deleted": 0
+            },
+            "membership": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "product_location": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "finding": {
+              "inserted": 2,
+              "updated": 0,
+              "deleted": 1
+            },
+            "generation": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 1
+            }
+          },
+          "writes": {
+            "database": 110592,
+            "journal": 111332,
+            "wal": 0
+          },
+          "seconds": {
+            "initial_inputs": 0.066648,
+            "load_cache": 0.340111,
+            "capture": 0.483429,
+            "registry": 0.02482,
+            "decode": 0.0,
+            "classification": 0.162697,
+            "scan": 0.312786,
+            "discovery": 0.150089,
+            "dependencies": 0.00191,
+            "summaries": 0.019941,
+            "flag_records": 9.3e-05,
+            "projection_registry": 0.044833,
+            "molecule": 0.30276,
+            "projection": 0.989534,
+            "publication_inputs": 0.069853,
+            "insert_with_indexes": 0.000792,
+            "verify": 0.332309,
+            "commit_inputs": 0.073933,
+            "commit": 0.020558,
+            "transaction": 0.430145,
+            "publication_lock": 0.502674,
+            "total": 2.288487,
+            "wall": 2.298272
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 8.2509
+          },
+          "after": {
+            "status": "ok",
+            "ms": 3.6664
+          },
+          "peak_kib": 195712
+        },
+        "full_digest_equal": true,
+        "zip_comparison": "equivalent"
+      },
+      "batch": {
+        "zip": {
+          "published": true,
+          "scan": {
+            "fits_files": 5590,
+            "reused": 5487,
+            "scanned": 103,
+            "cached_frame_checks": 0,
+            "datasets": 5,
+            "candidate_files": 5587,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 2,
+            "added": 100,
+            "removed": 0,
+            "modified": 0,
+            "flag_changes": {
+              "added": 0,
+              "removed": 0,
+              "modified": 0
+            },
+            "publication_seconds": 0.15724969000075362,
+            "published": true
+          },
+          "reclassified": 5590,
+          "zip_bytes": 173387,
+          "seconds": {
+            "publication_lock": 0.005025,
+            "registry": 0.025172,
+            "decode": 0.346572,
+            "classification": 0.169721,
+            "scan": 0.68342,
+            "discovery": 0.167127,
+            "molecule": 0.262683,
+            "wall": 1.243292
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 0.1101
+          },
+          "after": {
+            "status": "ok",
+            "ms": 0.4372
+          },
+          "peak_kib": 195712
+        },
+        "build": {
+          "published": true,
+          "scan": {
+            "fits_files": 5590,
+            "reused": 0,
+            "scanned": 5590,
+            "cached_frame_checks": 0,
+            "datasets": 5,
+            "candidate_files": 5587,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 2
+          },
+          "digest": "fe4177381ad274666a57298d149d0d99c042a8c271d438fdf6e7f18c8128b0cd",
+          "reclassified": 5590,
+          "history_decoded": 0,
+          "summaries": 5,
+          "changes": {
+            "registry": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "observatory": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "telescope": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "band": {
+              "inserted": 16,
+              "deleted": 16,
+              "updated": 0
+            },
+            "transition": {
+              "inserted": 16,
+              "deleted": 16,
+              "updated": 0
+            },
+            "dataset": {
+              "inserted": 5,
+              "deleted": 5,
+              "updated": 0
+            },
+            "dataset_summary": {
+              "inserted": 5,
+              "deleted": 5,
+              "updated": 0
+            },
+            "flag_list": {
+              "inserted": 3,
+              "deleted": 3,
+              "updated": 0
+            },
+            "flag_record": {
+              "inserted": 7,
+              "deleted": 7,
+              "updated": 0
+            },
+            "dataset_flag": {
+              "inserted": 4,
+              "deleted": 4,
+              "updated": 0
+            },
+            "observation": {
+              "inserted": 5587,
+              "deleted": 5487,
+              "updated": 0
+            },
+            "product": {
+              "inserted": 5587,
+              "deleted": 5487,
+              "updated": 0
+            },
+            "alias": {
+              "inserted": 5587,
+              "deleted": 5487,
+              "updated": 0
+            },
+            "physical_file": {
+              "inserted": 5590,
+              "deleted": 5490,
+              "updated": 0
+            },
+            "membership": {
+              "inserted": 5587,
+              "deleted": 5487,
+              "updated": 0
+            },
+            "product_location": {
+              "inserted": 5587,
+              "deleted": 5487,
+              "updated": 0
+            },
+            "finding": {
+              "inserted": 5589,
+              "deleted": 5489,
+              "updated": 0
+            },
+            "generation": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            }
+          },
+          "writes": {
+            "database": 127737856,
+            "journal": 24799600,
+            "wal": 0
+          },
+          "seconds": {
+            "initial_inputs": 0.073109,
+            "capture": 0.153734,
+            "registry": 0.029556,
+            "decode": 18.351147,
+            "classification": 0.197725,
+            "scan": 19.065951,
+            "discovery": 0.517079,
+            "flag_records": 9.1e-05,
+            "summaries": 0.068775,
+            "projection_registry": 0.048214,
+            "molecule": 0.321853,
+            "projection": 1.08291,
+            "publication_inputs": 0.079853,
+            "insert_with_indexes": 0.717499,
+            "verify": 0.381243,
+            "commit_inputs": 0.075578,
+            "commit": 0.028096,
+            "transaction": 1.205607,
+            "publication_lock": 1.288352,
+            "total": 21.591041,
+            "wall": 21.60189
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 533.2941
+          },
+          "after": {
+            "status": "ok",
+            "ms": 3.5291
+          },
+          "peak_kib": 195712
+        },
+        "refresh": {
+          "published": true,
+          "scan": {
+            "fits_files": 5590,
+            "reused": 5490,
+            "scanned": 100,
+            "cached_frame_checks": 0,
+            "datasets": 5,
+            "candidate_files": 5587,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 2,
+            "added": 100,
+            "removed": 0,
+            "modified": 0,
+            "flag_changes": {
+              "added": 0,
+              "removed": 0,
+              "modified": 0
+            }
+          },
+          "digest": "fe4177381ad274666a57298d149d0d99c042a8c271d438fdf6e7f18c8128b0cd",
+          "reclassified": 5590,
+          "history_decoded": 0,
+          "summaries": 1,
+          "affected": 1,
+          "changes": {
+            "registry": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "observatory": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "telescope": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "band": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "transition": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset": {
+              "inserted": 0,
+              "updated": 1,
+              "deleted": 0
+            },
+            "dataset_summary": {
+              "inserted": 0,
+              "updated": 1,
+              "deleted": 0
+            },
+            "flag_list": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "flag_record": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset_flag": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "observation": {
+              "inserted": 100,
+              "updated": 0,
+              "deleted": 0
+            },
+            "product": {
+              "inserted": 100,
+              "updated": 0,
+              "deleted": 0
+            },
+            "alias": {
+              "inserted": 100,
+              "updated": 0,
+              "deleted": 0
+            },
+            "physical_file": {
+              "inserted": 100,
+              "updated": 0,
+              "deleted": 0
+            },
+            "membership": {
+              "inserted": 100,
+              "updated": 0,
+              "deleted": 0
+            },
+            "product_location": {
+              "inserted": 100,
+              "updated": 0,
+              "deleted": 0
+            },
+            "finding": {
+              "inserted": 100,
+              "updated": 0,
+              "deleted": 0
+            },
+            "generation": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 1
+            }
+          },
+          "writes": {
+            "database": 5234688,
+            "journal": 4795044,
+            "wal": 0
+          },
+          "seconds": {
+            "initial_inputs": 0.072379,
+            "load_cache": 0.371045,
+            "capture": 0.525888,
+            "registry": 0.024542,
+            "decode": 0.31729,
+            "classification": 0.155161,
+            "scan": 0.643469,
+            "discovery": 0.171018,
+            "dependencies": 0.001017,
+            "summaries": 0.039409,
+            "flag_records": 9.1e-05,
+            "projection_registry": 0.046524,
+            "molecule": 0.309913,
+            "projection": 1.033809,
+            "publication_inputs": 0.090003,
+            "insert_with_indexes": 0.039328,
+            "verify": 0.361472,
+            "commit_inputs": 0.075521,
+            "commit": 0.029426,
+            "transaction": 0.508417,
+            "publication_lock": 0.601046,
+            "total": 2.804287,
+            "wall": 2.815006
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 532.9286
+          },
+          "after": {
+            "status": "ok",
+            "ms": 3.4822
+          },
+          "peak_kib": 195712
+        },
+        "full_digest_equal": true,
+        "zip_comparison": "equivalent"
+      },
+      "registry": {
+        "zip": {
+          "published": true,
+          "scan": {
+            "fits_files": 5590,
+            "reused": 5587,
+            "scanned": 3,
+            "cached_frame_checks": 0,
+            "datasets": 5,
+            "candidate_files": 5587,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 2,
+            "added": 0,
+            "removed": 0,
+            "modified": 0,
+            "flag_changes": {
+              "added": 0,
+              "removed": 0,
+              "modified": 0
+            },
+            "publication_seconds": 0.15377163300217944,
+            "published": true
+          },
+          "reclassified": 5590,
+          "zip_bytes": 173384,
+          "seconds": {
+            "publication_lock": 0.007522,
+            "registry": 0.023475,
+            "decode": 0.000894,
+            "classification": 0.142772,
+            "scan": 0.282482,
+            "discovery": 0.138816,
+            "molecule": 0.267074,
+            "wall": 0.816537
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 6.8193
+          },
+          "after": {
+            "status": "ok",
+            "ms": 4.4876
+          },
+          "peak_kib": 199036
+        },
+        "build": {
+          "published": true,
+          "scan": {
+            "fits_files": 5590,
+            "reused": 0,
+            "scanned": 5590,
+            "cached_frame_checks": 0,
+            "datasets": 5,
+            "candidate_files": 5587,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 2
+          },
+          "digest": "e6dca3e4f777ca190abc1b45502a6f322e3b6d5f68205ed753247bd767677213",
+          "reclassified": 5590,
+          "history_decoded": 0,
+          "summaries": 5,
+          "changes": {
+            "registry": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "observatory": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "telescope": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "band": {
+              "inserted": 16,
+              "deleted": 16,
+              "updated": 0
+            },
+            "transition": {
+              "inserted": 16,
+              "deleted": 16,
+              "updated": 0
+            },
+            "dataset": {
+              "inserted": 5,
+              "deleted": 5,
+              "updated": 0
+            },
+            "dataset_summary": {
+              "inserted": 5,
+              "deleted": 5,
+              "updated": 0
+            },
+            "flag_list": {
+              "inserted": 3,
+              "deleted": 3,
+              "updated": 0
+            },
+            "flag_record": {
+              "inserted": 7,
+              "deleted": 7,
+              "updated": 0
+            },
+            "dataset_flag": {
+              "inserted": 4,
+              "deleted": 4,
+              "updated": 0
+            },
+            "observation": {
+              "inserted": 5587,
+              "deleted": 5587,
+              "updated": 0
+            },
+            "product": {
+              "inserted": 5587,
+              "deleted": 5587,
+              "updated": 0
+            },
+            "alias": {
+              "inserted": 5587,
+              "deleted": 5587,
+              "updated": 0
+            },
+            "physical_file": {
+              "inserted": 5590,
+              "deleted": 5590,
+              "updated": 0
+            },
+            "membership": {
+              "inserted": 5587,
+              "deleted": 5587,
+              "updated": 0
+            },
+            "product_location": {
+              "inserted": 5587,
+              "deleted": 5587,
+              "updated": 0
+            },
+            "finding": {
+              "inserted": 5589,
+              "deleted": 5589,
+              "updated": 0
+            },
+            "generation": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            }
+          },
+          "writes": {
+            "database": 236052480,
+            "journal": 25267456,
+            "wal": 0
+          },
+          "seconds": {
+            "initial_inputs": 0.062969,
+            "capture": 0.1393,
+            "registry": 0.024151,
+            "decode": 15.469167,
+            "classification": 0.148882,
+            "scan": 16.004329,
+            "discovery": 0.38628,
+            "flag_records": 8.6e-05,
+            "summaries": 0.054452,
+            "projection_registry": 0.045036,
+            "molecule": 0.30331,
+            "projection": 1.000976,
+            "publication_inputs": 0.069514,
+            "insert_with_indexes": 0.746374,
+            "verify": 0.341109,
+            "commit_inputs": 0.068429,
+            "commit": 0.028079,
+            "transaction": 1.1865,
+            "publication_lock": 1.25861,
+            "total": 18.403307,
+            "wall": 18.412869
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 536.1097
+          },
+          "after": {
+            "status": "ok",
+            "ms": 6.4341
+          },
+          "peak_kib": 199036
+        },
+        "refresh": {
+          "published": true,
+          "scan": {
+            "fits_files": 5590,
+            "reused": 5590,
+            "scanned": 0,
+            "cached_frame_checks": 0,
+            "datasets": 5,
+            "candidate_files": 5587,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 2,
+            "added": 0,
+            "removed": 0,
+            "modified": 0,
+            "flag_changes": {
+              "added": 0,
+              "removed": 0,
+              "modified": 0
+            }
+          },
+          "digest": "e6dca3e4f777ca190abc1b45502a6f322e3b6d5f68205ed753247bd767677213",
+          "reclassified": 5590,
+          "history_decoded": 0,
+          "summaries": 0,
+          "affected": 0,
+          "changes": {
+            "registry": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 1
+            },
+            "observatory": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "telescope": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "band": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "transition": {
+              "inserted": 0,
+              "updated": 1,
+              "deleted": 0
+            },
+            "dataset": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset_summary": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "flag_list": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "flag_record": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset_flag": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "observation": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "product": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "alias": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "physical_file": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "membership": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "product_location": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "finding": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "generation": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 1
+            }
+          },
+          "writes": {
+            "database": 28672,
+            "journal": 29252,
+            "wal": 0
+          },
+          "seconds": {
+            "initial_inputs": 0.066312,
+            "load_cache": 0.339284,
+            "capture": 0.481436,
+            "registry": 0.024432,
+            "decode": 0.0,
+            "classification": 0.149774,
+            "scan": 0.314386,
+            "discovery": 0.164613,
+            "dependencies": 0.002474,
+            "summaries": 8e-06,
+            "flag_records": 8.8e-05,
+            "projection_registry": 0.048349,
+            "molecule": 0.32501,
+            "projection": 1.028762,
+            "publication_inputs": 0.096819,
+            "insert_with_indexes": 0.000342,
+            "verify": 0.36763,
+            "commit_inputs": 0.071564,
+            "commit": 0.012659,
+            "transaction": 0.454921,
+            "publication_lock": 0.554365,
+            "total": 2.37905,
+            "wall": 2.388904
+          },
+          "reader": {
+            "status": "DB_STALE",
+            "ms": 7.7893
+          },
+          "after": {
+            "status": "ok",
+            "ms": 7.2129
+          },
+          "peak_kib": 199036
+        },
+        "full_digest_equal": true,
+        "zip_comparison": "equivalent"
+      },
+      "retry": {
+        "recovered": true,
+        "recovery_seconds": 0.29539073199703125,
+        "zip": {
+          "published": true,
+          "scan": {
+            "fits_files": 5591,
+            "reused": 5587,
+            "scanned": 4,
+            "cached_frame_checks": 0,
+            "datasets": 5,
+            "candidate_files": 5588,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 2,
+            "added": 1,
+            "removed": 0,
+            "modified": 0,
+            "flag_changes": {
+              "added": 0,
+              "removed": 0,
+              "modified": 0
+            },
+            "publication_seconds": 0.15400256500288378,
+            "published": true
+          },
+          "reclassified": 5591,
+          "zip_bytes": 173503,
+          "seconds": {
+            "publication_lock": 0.004661,
+            "registry": 0.023781,
+            "decode": 0.004446,
+            "classification": 0.160855,
+            "scan": 0.303485,
+            "discovery": 0.138184,
+            "molecule": 0.287321,
+            "wall": 0.864543
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 0.1011
+          },
+          "after": {
+            "status": "ok",
+            "ms": 0.4591
+          },
+          "peak_kib": 199036
+        },
+        "build": {
+          "published": true,
+          "scan": {
+            "fits_files": 5591,
+            "reused": 0,
+            "scanned": 5591,
+            "cached_frame_checks": 0,
+            "datasets": 5,
+            "candidate_files": 5588,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 2
+          },
+          "digest": "9ca25270fe597949f74dd66bbe14ab86f8771575afb51e8d999c5019c8a378e3",
+          "reclassified": 5591,
+          "history_decoded": 0,
+          "summaries": 5,
+          "changes": {
+            "registry": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "observatory": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "telescope": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "band": {
+              "inserted": 16,
+              "deleted": 16,
+              "updated": 0
+            },
+            "transition": {
+              "inserted": 16,
+              "deleted": 16,
+              "updated": 0
+            },
+            "dataset": {
+              "inserted": 5,
+              "deleted": 5,
+              "updated": 0
+            },
+            "dataset_summary": {
+              "inserted": 5,
+              "deleted": 5,
+              "updated": 0
+            },
+            "flag_list": {
+              "inserted": 3,
+              "deleted": 3,
+              "updated": 0
+            },
+            "flag_record": {
+              "inserted": 7,
+              "deleted": 7,
+              "updated": 0
+            },
+            "dataset_flag": {
+              "inserted": 4,
+              "deleted": 4,
+              "updated": 0
+            },
+            "observation": {
+              "inserted": 5588,
+              "deleted": 5587,
+              "updated": 0
+            },
+            "product": {
+              "inserted": 5588,
+              "deleted": 5587,
+              "updated": 0
+            },
+            "alias": {
+              "inserted": 5588,
+              "deleted": 5587,
+              "updated": 0
+            },
+            "physical_file": {
+              "inserted": 5591,
+              "deleted": 5590,
+              "updated": 0
+            },
+            "membership": {
+              "inserted": 5588,
+              "deleted": 5587,
+              "updated": 0
+            },
+            "product_location": {
+              "inserted": 5588,
+              "deleted": 5587,
+              "updated": 0
+            },
+            "finding": {
+              "inserted": 5590,
+              "deleted": 5589,
+              "updated": 0
+            },
+            "generation": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            }
+          },
+          "writes": {
+            "database": 238067712,
+            "journal": 25267456,
+            "wal": 0
+          },
+          "seconds": {
+            "initial_inputs": 0.071628,
+            "capture": 0.153518,
+            "registry": 0.030039,
+            "decode": 17.489258,
+            "classification": 0.177739,
+            "scan": 18.14224,
+            "discovery": 0.475243,
+            "flag_records": 9.6e-05,
+            "summaries": 0.060732,
+            "projection_registry": 0.047133,
+            "molecule": 0.316532,
+            "projection": 1.072604,
+            "publication_inputs": 0.075004,
+            "insert_with_indexes": 0.82666,
+            "verify": 0.39129,
+            "commit_inputs": 0.075461,
+            "commit": 0.034058,
+            "transaction": 1.330265,
+            "publication_lock": 1.408093,
+            "total": 20.776543,
+            "wall": 20.786768
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 532.7198
+          },
+          "after": {
+            "status": "ok",
+            "ms": 3.7037
+          },
+          "peak_kib": 199036
+        },
+        "refresh": {
+          "published": true,
+          "scan": {
+            "fits_files": 5591,
+            "reused": 5590,
+            "scanned": 1,
+            "cached_frame_checks": 0,
+            "datasets": 5,
+            "candidate_files": 5588,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 2,
+            "added": 1,
+            "removed": 0,
+            "modified": 0,
+            "flag_changes": {
+              "added": 0,
+              "removed": 0,
+              "modified": 0
+            }
+          },
+          "digest": "9ca25270fe597949f74dd66bbe14ab86f8771575afb51e8d999c5019c8a378e3",
+          "reclassified": 5591,
+          "history_decoded": 0,
+          "summaries": 1,
+          "affected": 1,
+          "changes": {
+            "registry": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "observatory": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "telescope": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "band": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "transition": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset": {
+              "inserted": 0,
+              "updated": 1,
+              "deleted": 0
+            },
+            "dataset_summary": {
+              "inserted": 0,
+              "updated": 1,
+              "deleted": 0
+            },
+            "flag_list": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "flag_record": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset_flag": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "observation": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "product": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "alias": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "physical_file": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "membership": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "product_location": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "finding": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "generation": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 1
+            }
+          },
+          "writes": {
+            "database": 192512,
+            "journal": 193412,
+            "wal": 0
+          },
+          "seconds": {
+            "initial_inputs": 0.070207,
+            "load_cache": 0.352135,
+            "capture": 0.504479,
+            "registry": 0.024291,
+            "decode": 0.003836,
+            "classification": 0.158638,
+            "scan": 0.32461,
+            "discovery": 0.162136,
+            "dependencies": 0.001159,
+            "summaries": 0.039198,
+            "flag_records": 9.4e-05,
+            "projection_registry": 0.046843,
+            "molecule": 0.31074,
+            "projection": 1.035169,
+            "publication_inputs": 0.072257,
+            "insert_with_indexes": 0.001078,
+            "verify": 0.333372,
+            "commit_inputs": 0.07343,
+            "commit": 0.018425,
+            "transaction": 0.42887,
+            "publication_lock": 0.503783,
+            "total": 2.368115,
+            "wall": 2.37848
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 10.6402
+          },
+          "after": {
+            "status": "ok",
+            "ms": 3.7051
+          },
+          "peak_kib": 199036
+        },
+        "full_digest_equal": true,
+        "zip_comparison": "equivalent"
+      },
+      "noop2": {
+        "zip": {
+          "published": false,
+          "scan": {
+            "fits_files": 5591,
+            "reused": 5588,
+            "scanned": 3,
+            "cached_frame_checks": 0,
+            "datasets": 5,
+            "candidate_files": 5588,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 2,
+            "added": 0,
+            "removed": 0,
+            "modified": 0,
+            "flag_changes": {
+              "added": 0,
+              "removed": 0,
+              "modified": 0
+            },
+            "publication_seconds": 0,
+            "published": false
+          },
+          "reclassified": 5591,
+          "zip_bytes": 0,
+          "seconds": {
+            "publication_lock": 0.003635,
+            "registry": 0.023338,
+            "decode": 0.000876,
+            "classification": 0.154711,
+            "scan": 0.289411,
+            "discovery": 0.133824,
+            "molecule": 0.278129,
+            "wall": 0.635718
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 0.1203
+          },
+          "after": {
+            "status": "ok",
+            "ms": 0.0781
+          },
+          "peak_kib": 199036
+        },
+        "build": {
+          "published": false,
+          "scan": {
+            "fits_files": 5591,
+            "reused": 0,
+            "scanned": 5591,
+            "cached_frame_checks": 0,
+            "datasets": 5,
+            "candidate_files": 5588,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 2
+          },
+          "digest": "9ca25270fe597949f74dd66bbe14ab86f8771575afb51e8d999c5019c8a378e3",
+          "reclassified": 5591,
+          "history_decoded": 0,
+          "summaries": 5,
+          "changes": {
+            "registry": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "observatory": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "telescope": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "band": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "transition": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "dataset": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "dataset_summary": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "flag_list": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "flag_record": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "dataset_flag": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "observation": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "product": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "alias": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "physical_file": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "membership": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "product_location": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "finding": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "generation": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            }
+          },
+          "writes": {
+            "database": 0,
+            "journal": 0,
+            "wal": 0
+          },
+          "seconds": {
+            "initial_inputs": 0.075535,
+            "capture": 0.158772,
+            "registry": 0.035446,
+            "decode": 17.538679,
+            "classification": 0.17976,
+            "scan": 18.196423,
+            "discovery": 0.477984,
+            "flag_records": 9.4e-05,
+            "summaries": 0.059999,
+            "projection_registry": 0.050728,
+            "molecule": 0.343557,
+            "projection": 1.155322,
+            "publication_inputs": 0.084221,
+            "verify": 0.348201,
+            "commit_inputs": 0.074023,
+            "commit": 0.000525,
+            "transaction": 0.425442,
+            "publication_lock": 0.512382,
+            "total": 20.023041,
+            "wall": 20.03297
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 11.2013
+          },
+          "after": {
+            "status": "ok",
+            "ms": 3.5588
+          },
+          "peak_kib": 199036
+        },
+        "refresh": {
+          "published": false,
+          "scan": {
+            "fits_files": 5591,
+            "reused": 5591,
+            "scanned": 0,
+            "cached_frame_checks": 0,
+            "datasets": 5,
+            "candidate_files": 5588,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 2,
+            "added": 0,
+            "removed": 0,
+            "modified": 0,
+            "flag_changes": {
+              "added": 0,
+              "removed": 0,
+              "modified": 0
+            }
+          },
+          "digest": "9ca25270fe597949f74dd66bbe14ab86f8771575afb51e8d999c5019c8a378e3",
+          "reclassified": 5591,
+          "history_decoded": 0,
+          "summaries": 0,
+          "affected": 0,
+          "changes": {
+            "registry": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "observatory": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "telescope": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "band": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "transition": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset_summary": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "flag_list": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "flag_record": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset_flag": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "observation": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "product": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "alias": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "physical_file": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "membership": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "product_location": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "finding": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "generation": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            }
+          },
+          "writes": {
+            "database": 0,
+            "journal": 0,
+            "wal": 0
+          },
+          "seconds": {
+            "initial_inputs": 0.07102,
+            "load_cache": 0.348722,
+            "capture": 0.502172,
+            "registry": 0.024024,
+            "decode": 0.0,
+            "classification": 0.154225,
+            "scan": 0.315374,
+            "discovery": 0.161149,
+            "dependencies": 0.002426,
+            "summaries": 9e-06,
+            "flag_records": 0.0001,
+            "projection_registry": 0.045889,
+            "molecule": 0.305944,
+            "projection": 0.974943,
+            "publication_inputs": 0.072886,
+            "verify": 0.313803,
+            "commit_inputs": 0.070905,
+            "commit": 0.00041,
+            "transaction": 0.38763,
+            "publication_lock": 0.462245,
+            "total": 2.254813,
+            "wall": 2.264571
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 12.6912
+          },
+          "after": {
+            "status": "ok",
+            "ms": 3.5182
+          },
+          "peak_kib": 199036
+        },
+        "full_digest_equal": true,
+        "zip_comparison": "equivalent"
+      },
+      "noop3": {
+        "zip": {
+          "published": false,
+          "scan": {
+            "fits_files": 5591,
+            "reused": 5588,
+            "scanned": 3,
+            "cached_frame_checks": 0,
+            "datasets": 5,
+            "candidate_files": 5588,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 2,
+            "added": 0,
+            "removed": 0,
+            "modified": 0,
+            "flag_changes": {
+              "added": 0,
+              "removed": 0,
+              "modified": 0
+            },
+            "publication_seconds": 0,
+            "published": false
+          },
+          "reclassified": 5591,
+          "zip_bytes": 0,
+          "seconds": {
+            "publication_lock": 0.006885,
+            "registry": 0.023806,
+            "decode": 0.000924,
+            "classification": 0.151913,
+            "scan": 0.281751,
+            "discovery": 0.128914,
+            "molecule": 0.296887,
+            "wall": 0.652615
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 0.1694
+          },
+          "after": {
+            "status": "ok",
+            "ms": 0.0931
+          },
+          "peak_kib": 201100
+        },
+        "build": {
+          "published": false,
+          "scan": {
+            "fits_files": 5591,
+            "reused": 0,
+            "scanned": 5591,
+            "cached_frame_checks": 0,
+            "datasets": 5,
+            "candidate_files": 5588,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 2
+          },
+          "digest": "9ca25270fe597949f74dd66bbe14ab86f8771575afb51e8d999c5019c8a378e3",
+          "reclassified": 5591,
+          "history_decoded": 0,
+          "summaries": 5,
+          "changes": {
+            "registry": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "observatory": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "telescope": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "band": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "transition": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "dataset": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "dataset_summary": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "flag_list": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "flag_record": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "dataset_flag": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "observation": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "product": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "alias": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "physical_file": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "membership": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "product_location": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "finding": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "generation": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            }
+          },
+          "writes": {
+            "database": 0,
+            "journal": 0,
+            "wal": 0
+          },
+          "seconds": {
+            "initial_inputs": 0.072317,
+            "capture": 0.152047,
+            "registry": 0.02459,
+            "decode": 16.563632,
+            "classification": 0.155873,
+            "scan": 17.163896,
+            "discovery": 0.44439,
+            "flag_records": 8.7e-05,
+            "summaries": 0.056401,
+            "projection_registry": 0.046425,
+            "molecule": 0.310036,
+            "projection": 1.031215,
+            "publication_inputs": 0.073162,
+            "verify": 0.326253,
+            "commit_inputs": 0.073075,
+            "commit": 0.000505,
+            "transaction": 0.402373,
+            "publication_lock": 0.478287,
+            "total": 18.825536,
+            "wall": 18.8348
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 10.4018
+          },
+          "after": {
+            "status": "ok",
+            "ms": 3.4628
+          },
+          "peak_kib": 201100
+        },
+        "refresh": {
+          "published": false,
+          "scan": {
+            "fits_files": 5591,
+            "reused": 5591,
+            "scanned": 0,
+            "cached_frame_checks": 0,
+            "datasets": 5,
+            "candidate_files": 5588,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 2,
+            "added": 0,
+            "removed": 0,
+            "modified": 0,
+            "flag_changes": {
+              "added": 0,
+              "removed": 0,
+              "modified": 0
+            }
+          },
+          "digest": "9ca25270fe597949f74dd66bbe14ab86f8771575afb51e8d999c5019c8a378e3",
+          "reclassified": 5591,
+          "history_decoded": 0,
+          "summaries": 0,
+          "affected": 0,
+          "changes": {
+            "registry": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "observatory": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "telescope": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "band": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "transition": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset_summary": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "flag_list": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "flag_record": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset_flag": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "observation": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "product": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "alias": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "physical_file": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "membership": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "product_location": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "finding": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "generation": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            }
+          },
+          "writes": {
+            "database": 0,
+            "journal": 0,
+            "wal": 0
+          },
+          "seconds": {
+            "initial_inputs": 0.066319,
+            "load_cache": 0.332796,
+            "capture": 0.476523,
+            "registry": 0.023132,
+            "decode": 0.0,
+            "classification": 0.149023,
+            "scan": 0.30377,
+            "discovery": 0.154747,
+            "dependencies": 0.002786,
+            "summaries": 1.3e-05,
+            "flag_records": 0.000108,
+            "projection_registry": 0.045608,
+            "molecule": 0.302155,
+            "projection": 0.962271,
+            "publication_inputs": 0.071911,
+            "verify": 0.305599,
+            "commit_inputs": 0.069897,
+            "commit": 0.000394,
+            "transaction": 0.378431,
+            "publication_lock": 0.452006,
+            "total": 2.194655,
+            "wall": 2.204357
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 11.1481
+          },
+          "after": {
+            "status": "ok",
+            "ms": 3.5204
+          },
+          "peak_kib": 201100
+        },
+        "full_digest_equal": true,
+        "zip_comparison": "equivalent"
+      }
+    },
+    "large": {
+      "noop": {
+        "zip": {
+          "published": false,
+          "scan": {
+            "fits_files": 74255,
+            "reused": 73996,
+            "scanned": 259,
+            "cached_frame_checks": 0,
+            "datasets": 426,
+            "candidate_files": 73996,
+            "withheld_datasets": 0,
+            "review_files": 259,
+            "skipped_entries": 0,
+            "flag_review_items": 0,
+            "added": 0,
+            "removed": 0,
+            "modified": 0,
+            "flag_changes": {
+              "added": 0,
+              "removed": 0,
+              "modified": 0
+            },
+            "publication_seconds": 0,
+            "published": false
+          },
+          "reclassified": 74255,
+          "zip_bytes": 0,
+          "seconds": {
+            "publication_lock": 0.003592,
+            "decode": 0.035006,
+            "classification": 1.945484,
+            "scan": 4.064489,
+            "discovery": 2.083999,
+            "molecule": 3.468674,
+            "wall": 8.403495
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 0.1243
+          },
+          "after": {
+            "status": "ok",
+            "ms": 0.062
+          },
+          "peak_kib": 543772
+        },
+        "refresh": {
+          "published": false,
+          "scan": {
+            "fits_files": 74255,
+            "reused": 74255,
+            "scanned": 0,
+            "cached_frame_checks": 0,
+            "datasets": 426,
+            "candidate_files": 73996,
+            "withheld_datasets": 0,
+            "review_files": 259,
+            "skipped_entries": 0,
+            "flag_review_items": 0,
+            "added": 0,
+            "removed": 0,
+            "modified": 0
+          },
+          "digest": "ae13f8e3daad03e7cc7010326450015e92573fb48f51c229ece4793168fc75da",
+          "reclassified": 74255,
+          "history_decoded": 0,
+          "summaries": 0,
+          "affected": 0,
+          "changes": {
+            "registry": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "observatory": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "telescope": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "band": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "transition": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset_summary": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "flag_list": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "flag_record": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset_flag": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "observation": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "product": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "alias": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "physical_file": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "membership": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "product_location": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "finding": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "generation": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            }
+          },
+          "writes": {
+            "database": 0,
+            "journal": 0,
+            "wal": 0
+          },
+          "seconds": {
+            "initial_inputs": 0.890535,
+            "load_cache": 4.692339,
+            "capture": 7.287488,
+            "decode": 0.0,
+            "classification": 1.926158,
+            "scan": 4.311017,
+            "discovery": 2.384859,
+            "dependencies": 0.051325,
+            "summaries": 7.7e-05,
+            "flag_records": 0.006361,
+            "molecule": 4.016928,
+            "projection": 12.889579,
+            "publication_inputs": 0.948265,
+            "verify": 5.100292,
+            "commit_inputs": 0.976204,
+            "commit": 0.000458,
+            "transaction": 6.079614,
+            "publication_lock": 7.029629,
+            "total": 31.517783,
+            "wall": 31.733091
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 17.2382
+          },
+          "after": {
+            "status": "ok",
+            "ms": 4.2789
+          },
+          "peak_kib": 694992
+        }
+      },
+      "g107": {
+        "zip": {
+          "published": true,
+          "scan": {
+            "fits_files": 74256,
+            "reused": 73996,
+            "scanned": 260,
+            "cached_frame_checks": 0,
+            "datasets": 426,
+            "candidate_files": 73997,
+            "withheld_datasets": 0,
+            "review_files": 259,
+            "skipped_entries": 0,
+            "flag_review_items": 0,
+            "added": 1,
+            "removed": 0,
+            "modified": 0,
+            "flag_changes": {
+              "added": 0,
+              "removed": 0,
+              "modified": 0
+            },
+            "publication_seconds": 1.8688914560007106,
+            "published": true
+          },
+          "reclassified": 74256,
+          "zip_bytes": 2957339,
+          "seconds": {
+            "publication_lock": 0.006079,
+            "decode": 0.049465,
+            "classification": 2.045982,
+            "scan": 4.307728,
+            "discovery": 2.21228,
+            "molecule": 3.578716,
+            "wall": 11.33348
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 0.1827
+          },
+          "after": {
+            "status": "ok",
+            "ms": 2.5385
+          },
+          "peak_kib": 643544
+        },
+        "refresh": {
+          "published": true,
+          "scan": {
+            "fits_files": 74256,
+            "reused": 74255,
+            "scanned": 1,
+            "cached_frame_checks": 0,
+            "datasets": 426,
+            "candidate_files": 73997,
+            "withheld_datasets": 0,
+            "review_files": 259,
+            "skipped_entries": 0,
+            "flag_review_items": 0,
+            "added": 1,
+            "removed": 0,
+            "modified": 0
+          },
+          "digest": "6769f1b192ed18623a18008aa859d5858a7930884a459e4f9708ccf1160dd440",
+          "reclassified": 74256,
+          "history_decoded": 0,
+          "summaries": 1,
+          "affected": 1,
+          "changes": {
+            "registry": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "observatory": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "telescope": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "band": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "transition": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset": {
+              "inserted": 0,
+              "updated": 1,
+              "deleted": 0
+            },
+            "dataset_summary": {
+              "inserted": 0,
+              "updated": 1,
+              "deleted": 0
+            },
+            "flag_list": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "flag_record": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset_flag": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "observation": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "product": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "alias": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "physical_file": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "membership": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "product_location": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "finding": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "generation": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 1
+            }
+          },
+          "writes": {
+            "database": 176128,
+            "journal": 168788,
+            "wal": 0
+          },
+          "seconds": {
+            "initial_inputs": 1.121912,
+            "load_cache": 5.116741,
+            "capture": 8.061557,
+            "decode": 0.003609,
+            "classification": 2.032652,
+            "scan": 4.620667,
+            "discovery": 2.584406,
+            "dependencies": 0.044344,
+            "summaries": 0.040159,
+            "flag_records": 0.005971,
+            "molecule": 4.279708,
+            "projection": 13.767714,
+            "publication_inputs": 0.976467,
+            "insert_with_indexes": 0.001063,
+            "verify": 5.607459,
+            "commit_inputs": 0.954298,
+            "commit": 0.005183,
+            "transaction": 6.57091,
+            "publication_lock": 7.550702,
+            "total": 34.000714,
+            "wall": 34.21419
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 17.5614
+          },
+          "after": {
+            "status": "ok",
+            "ms": 3.7274
+          },
+          "peak_kib": 697388
+        },
+        "build": {
+          "published": true,
+          "scan": {
+            "fits_files": 74256,
+            "reused": 0,
+            "scanned": 74256,
+            "cached_frame_checks": 0,
+            "datasets": 426,
+            "candidate_files": 73997,
+            "withheld_datasets": 0,
+            "review_files": 259,
+            "skipped_entries": 0,
+            "flag_review_items": 0
+          },
+          "digest": "6769f1b192ed18623a18008aa859d5858a7930884a459e4f9708ccf1160dd440",
+          "reclassified": 74256,
+          "history_decoded": 0,
+          "summaries": 426,
+          "changes": {
+            "registry": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "observatory": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "telescope": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "band": {
+              "inserted": 16,
+              "deleted": 16,
+              "updated": 0
+            },
+            "transition": {
+              "inserted": 16,
+              "deleted": 16,
+              "updated": 0
+            },
+            "dataset": {
+              "inserted": 426,
+              "deleted": 426,
+              "updated": 0
+            },
+            "dataset_summary": {
+              "inserted": 426,
+              "deleted": 426,
+              "updated": 0
+            },
+            "flag_list": {
+              "inserted": 330,
+              "deleted": 330,
+              "updated": 0
+            },
+            "flag_record": {
+              "inserted": 660,
+              "deleted": 660,
+              "updated": 0
+            },
+            "dataset_flag": {
+              "inserted": 330,
+              "deleted": 330,
+              "updated": 0
+            },
+            "observation": {
+              "inserted": 73997,
+              "deleted": 73996,
+              "updated": 0
+            },
+            "product": {
+              "inserted": 73997,
+              "deleted": 73996,
+              "updated": 0
+            },
+            "alias": {
+              "inserted": 73997,
+              "deleted": 73996,
+              "updated": 0
+            },
+            "physical_file": {
+              "inserted": 74256,
+              "deleted": 74255,
+              "updated": 0
+            },
+            "membership": {
+              "inserted": 73997,
+              "deleted": 73996,
+              "updated": 0
+            },
+            "product_location": {
+              "inserted": 73997,
+              "deleted": 73996,
+              "updated": 0
+            },
+            "finding": {
+              "inserted": 74088,
+              "deleted": 74087,
+              "updated": 0
+            },
+            "generation": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            }
+          },
+          "writes": {
+            "database": 7647547392,
+            "journal": 332634280,
+            "wal": 0
+          },
+          "seconds": {
+            "initial_inputs": 0.958737,
+            "capture": 2.748172,
+            "decode": 231.302392,
+            "classification": 2.164756,
+            "scan": 239.717554,
+            "discovery": 6.250405,
+            "flag_records": 0.006381,
+            "summaries": 0.914032,
+            "molecule": 4.348266,
+            "projection": 14.902405,
+            "publication_inputs": 1.045906,
+            "insert_with_indexes": 24.530929,
+            "verify": 5.830832,
+            "commit_inputs": 0.947524,
+            "commit": 0.179327,
+            "transaction": 31.491319,
+            "publication_lock": 32.539873,
+            "total": 289.908084,
+            "wall": 290.188779
+          },
+          "reader": {
+            "status": "DB_BUSY",
+            "ms": 2002.4635
+          },
+          "after": {
+            "status": "ok",
+            "ms": 4.3969
+          },
+          "peak_kib": 541796
+        },
+        "full_digest_equal": true,
+        "zip_comparison": "equivalent"
+      },
+      "noop_after_g107": {
+        "zip": {
+          "published": false,
+          "scan": {
+            "fits_files": 74256,
+            "reused": 73997,
+            "scanned": 259,
+            "cached_frame_checks": 0,
+            "datasets": 426,
+            "candidate_files": 73997,
+            "withheld_datasets": 0,
+            "review_files": 259,
+            "skipped_entries": 0,
+            "flag_review_items": 0,
+            "added": 0,
+            "removed": 0,
+            "modified": 0,
+            "flag_changes": {
+              "added": 0,
+              "removed": 0,
+              "modified": 0
+            },
+            "publication_seconds": 0,
+            "published": false
+          },
+          "reclassified": 74256,
+          "zip_bytes": 0,
+          "seconds": {
+            "publication_lock": 0.004019,
+            "decode": 0.039565,
+            "classification": 2.076408,
+            "scan": 4.308648,
+            "discovery": 2.192675,
+            "molecule": 3.674356,
+            "wall": 8.881414
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 0.1218
+          },
+          "after": {
+            "status": "ok",
+            "ms": 0.079
+          },
+          "peak_kib": 543872
+        },
+        "build": {
+          "published": false,
+          "scan": {
+            "fits_files": 74256,
+            "reused": 0,
+            "scanned": 74256,
+            "cached_frame_checks": 0,
+            "datasets": 426,
+            "candidate_files": 73997,
+            "withheld_datasets": 0,
+            "review_files": 259,
+            "skipped_entries": 0,
+            "flag_review_items": 0
+          },
+          "digest": "6769f1b192ed18623a18008aa859d5858a7930884a459e4f9708ccf1160dd440",
+          "reclassified": 74256,
+          "history_decoded": 0,
+          "summaries": 426,
+          "changes": {
+            "registry": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "observatory": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "telescope": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "band": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "transition": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "dataset": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "dataset_summary": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "flag_list": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "flag_record": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "dataset_flag": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "observation": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "product": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "alias": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "physical_file": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "membership": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "product_location": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "finding": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "generation": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            }
+          },
+          "writes": {
+            "database": 0,
+            "journal": 0,
+            "wal": 0
+          },
+          "seconds": {
+            "initial_inputs": 0.934676,
+            "capture": 2.720839,
+            "decode": 227.006411,
+            "classification": 2.031665,
+            "scan": 235.386167,
+            "discovery": 6.348091,
+            "flag_records": 0.005794,
+            "summaries": 0.783271,
+            "molecule": 4.271608,
+            "projection": 14.260599,
+            "publication_inputs": 0.969022,
+            "verify": 5.722247,
+            "commit_inputs": 0.94784,
+            "commit": 0.000544,
+            "transaction": 6.673469,
+            "publication_lock": 7.645434,
+            "total": 260.013126,
+            "wall": 260.293822
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 20.365
+          },
+          "after": {
+            "status": "ok",
+            "ms": 3.973
+          },
+          "peak_kib": 541820
+        },
+        "refresh": {
+          "published": false,
+          "scan": {
+            "fits_files": 74256,
+            "reused": 74256,
+            "scanned": 0,
+            "cached_frame_checks": 0,
+            "datasets": 426,
+            "candidate_files": 73997,
+            "withheld_datasets": 0,
+            "review_files": 259,
+            "skipped_entries": 0,
+            "flag_review_items": 0,
+            "added": 0,
+            "removed": 0,
+            "modified": 0,
+            "flag_changes": {
+              "added": 0,
+              "removed": 0,
+              "modified": 0
+            }
+          },
+          "digest": "6769f1b192ed18623a18008aa859d5858a7930884a459e4f9708ccf1160dd440",
+          "reclassified": 74256,
+          "history_decoded": 0,
+          "summaries": 0,
+          "affected": 0,
+          "changes": {
+            "registry": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "observatory": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "telescope": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "band": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "transition": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset_summary": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "flag_list": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "flag_record": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset_flag": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "observation": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "product": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "alias": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "physical_file": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "membership": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "product_location": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "finding": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "generation": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            }
+          },
+          "writes": {
+            "database": 0,
+            "journal": 0,
+            "wal": 0
+          },
+          "seconds": {
+            "initial_inputs": 0.948616,
+            "load_cache": 4.925803,
+            "capture": 7.688603,
+            "registry": 0.352679,
+            "decode": 0.0,
+            "classification": 2.399765,
+            "scan": 4.90167,
+            "discovery": 2.501905,
+            "dependencies": 0.056909,
+            "summaries": 7.9e-05,
+            "flag_records": 0.00673,
+            "projection_registry": 0.614054,
+            "molecule": 4.134763,
+            "projection": 13.463294,
+            "publication_inputs": 0.9976,
+            "verify": 5.423354,
+            "commit_inputs": 1.010988,
+            "commit": 0.000493,
+            "transaction": 6.437983,
+            "publication_lock": 7.437512,
+            "total": 33.491149,
+            "wall": 33.708303
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 20.2904
+          },
+          "after": {
+            "status": "ok",
+            "ms": 3.8364
+          },
+          "peak_kib": 693188
+        },
+        "full_digest_equal": true,
+        "zip_comparison": "equivalent"
+      }
+    },
+    "compare_reads_g107": {
+      "checks": {
+        "catalogue": 1,
+        "denial": 8,
+        "download": 3,
+        "flag_counts": 3,
+        "open": 3,
+        "restore": 3,
+        "selection": 3
+      },
+      "datasets": 426,
+      "restricted": {
+        "catalogue": 1,
+        "denial": 12,
+        "download": 1,
+        "flag_counts": 1,
+        "open": 1,
+        "restore": 1,
+        "selection": 1
+      },
+      "searches": 6,
+      "status": "equivalent"
+    }
+  },
+  "wal_full": {
+    "sqlite": "3.54.1",
+    "pair": {
+      "noop": {
+        "zip": {
+          "published": false,
+          "scan": {
+            "fits_files": 5488,
+            "reused": 5485,
+            "scanned": 3,
+            "cached_frame_checks": 0,
+            "datasets": 4,
+            "candidate_files": 5485,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 1,
+            "added": 0,
+            "removed": 0,
+            "modified": 0,
+            "flag_changes": {
+              "added": 0,
+              "removed": 0,
+              "modified": 0
+            },
+            "publication_seconds": 0,
+            "published": false
+          },
+          "reclassified": 5488,
+          "zip_bytes": 0,
+          "seconds": {
+            "publication_lock": 0.002909,
+            "decode": 0.000828,
+            "classification": 0.139744,
+            "scan": 0.261058,
+            "discovery": 0.120486,
+            "molecule": 0.224235,
+            "wall": 0.547466
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 0.1024
+          },
+          "after": {
+            "status": "ok",
+            "ms": 0.0538
+          },
+          "peak_kib": 164464
+        },
+        "build": {
+          "published": false,
+          "scan": {
+            "fits_files": 5488,
+            "reused": 0,
+            "scanned": 5488,
+            "cached_frame_checks": 0,
+            "datasets": 4,
+            "candidate_files": 5485,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 1
+          },
+          "digest": "796d951f82ef4801fc19608b1e15194cdd559303182976e58f0a6493f2832569",
+          "reclassified": 5488,
+          "history_decoded": 0,
+          "summaries": 4,
+          "changes": {
+            "registry": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "observatory": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "telescope": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "band": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "transition": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "dataset": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "dataset_summary": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "flag_list": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "flag_record": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "dataset_flag": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "observation": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "product": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "alias": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "physical_file": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "membership": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "product_location": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "finding": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            },
+            "generation": {
+              "inserted": 0,
+              "deleted": 0,
+              "updated": 0
+            }
+          },
+          "writes": {
+            "database": 0,
+            "journal": 0,
+            "wal": 0
+          },
+          "seconds": {
+            "initial_inputs": 0.060255,
+            "capture": 0.142422,
+            "decode": 17.041853,
+            "classification": 0.153288,
+            "scan": 17.652094,
+            "discovery": 0.456952,
+            "flag_records": 7.3e-05,
+            "summaries": 0.055193,
+            "molecule": 0.272544,
+            "projection": 0.918591,
+            "publication_inputs": 0.062122,
+            "verify": 0.304057,
+            "commit_inputs": 0.062325,
+            "commit": 0.000447,
+            "transaction": 0.36922,
+            "publication_lock": 0.433761,
+            "total": 19.146957,
+            "wall": 19.156681
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 9.3256
+          },
+          "after": {
+            "status": "ok",
+            "ms": 3.3281
+          },
+          "peak_kib": 164464
+        },
+        "refresh": {
+          "published": false,
+          "scan": {
+            "fits_files": 5488,
+            "reused": 5488,
+            "scanned": 0,
+            "cached_frame_checks": 0,
+            "datasets": 4,
+            "candidate_files": 5485,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 1,
+            "added": 0,
+            "removed": 0,
+            "modified": 0
+          },
+          "digest": "796d951f82ef4801fc19608b1e15194cdd559303182976e58f0a6493f2832569",
+          "reclassified": 5488,
+          "history_decoded": 0,
+          "summaries": 0,
+          "affected": 0,
+          "changes": {
+            "registry": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "observatory": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "telescope": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "band": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "transition": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset_summary": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "flag_list": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "flag_record": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset_flag": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "observation": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "product": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "alias": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "physical_file": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "membership": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "product_location": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "finding": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "generation": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            }
+          },
+          "writes": {
+            "database": 0,
+            "journal": 0,
+            "wal": 0
+          },
+          "seconds": {
+            "initial_inputs": 0.058918,
+            "load_cache": 0.308838,
+            "capture": 0.449706,
+            "registry": 0.02185,
+            "decode": 0.0,
+            "classification": 0.139983,
+            "scan": 0.274013,
+            "discovery": 0.13403,
+            "dependencies": 0.002753,
+            "summaries": 9e-06,
+            "flag_records": 8e-05,
+            "projection_registry": 0.039129,
+            "molecule": 0.262232,
+            "projection": 0.835665,
+            "publication_inputs": 0.061656,
+            "verify": 0.287296,
+            "commit_inputs": 0.062741,
+            "commit": 0.000396,
+            "transaction": 0.35283,
+            "publication_lock": 0.416459,
+            "total": 1.975917,
+            "wall": 1.98614
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 11.4519
+          },
+          "after": {
+            "status": "ok",
+            "ms": 3.8861
+          },
+          "peak_kib": 164464
+        },
+        "full_digest_equal": true,
+        "zip_comparison": "equivalent"
+      },
+      "g107": {
+        "zip": {
+          "published": true,
+          "scan": {
+            "fits_files": 5489,
+            "reused": 5485,
+            "scanned": 4,
+            "cached_frame_checks": 0,
+            "datasets": 4,
+            "candidate_files": 5486,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 1,
+            "added": 1,
+            "removed": 0,
+            "modified": 0,
+            "flag_changes": {
+              "added": 0,
+              "removed": 0,
+              "modified": 0
+            },
+            "publication_seconds": 0.13853621000089333,
+            "published": true
+          },
+          "reclassified": 5489,
+          "zip_bytes": 175380,
+          "seconds": {
+            "publication_lock": 0.004091,
+            "registry": 0.020535,
+            "decode": 0.004231,
+            "classification": 0.136121,
+            "scan": 0.254679,
+            "discovery": 0.114328,
+            "molecule": 0.217055,
+            "wall": 0.716983
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 0.1152
+          },
+          "after": {
+            "status": "ok",
+            "ms": 0.4117
+          },
+          "peak_kib": 191400
+        },
+        "build": {
+          "published": true,
+          "scan": {
+            "fits_files": 5489,
+            "reused": 0,
+            "scanned": 5489,
+            "cached_frame_checks": 0,
+            "datasets": 4,
+            "candidate_files": 5486,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 1
+          },
+          "digest": "cac990a88dff0bd151141fdeed054b58e79603667074f328b9ba3be28427fb8f",
+          "reclassified": 5489,
+          "history_decoded": 0,
+          "summaries": 4,
+          "changes": {
+            "registry": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "observatory": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "telescope": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            },
+            "band": {
+              "inserted": 16,
+              "deleted": 16,
+              "updated": 0
+            },
+            "transition": {
+              "inserted": 16,
+              "deleted": 16,
+              "updated": 0
+            },
+            "dataset": {
+              "inserted": 4,
+              "deleted": 4,
+              "updated": 0
+            },
+            "dataset_summary": {
+              "inserted": 4,
+              "deleted": 4,
+              "updated": 0
+            },
+            "flag_list": {
+              "inserted": 3,
+              "deleted": 3,
+              "updated": 0
+            },
+            "flag_record": {
+              "inserted": 6,
+              "deleted": 6,
+              "updated": 0
+            },
+            "dataset_flag": {
+              "inserted": 4,
+              "deleted": 4,
+              "updated": 0
+            },
+            "observation": {
+              "inserted": 5486,
+              "deleted": 5485,
+              "updated": 0
+            },
+            "product": {
+              "inserted": 5486,
+              "deleted": 5485,
+              "updated": 0
+            },
+            "alias": {
+              "inserted": 5486,
+              "deleted": 5485,
+              "updated": 0
+            },
+            "physical_file": {
+              "inserted": 5489,
+              "deleted": 5488,
+              "updated": 0
+            },
+            "membership": {
+              "inserted": 5486,
+              "deleted": 5485,
+              "updated": 0
+            },
+            "product_location": {
+              "inserted": 5486,
+              "deleted": 5485,
+              "updated": 0
+            },
+            "finding": {
+              "inserted": 5489,
+              "deleted": 5488,
+              "updated": 0
+            },
+            "generation": {
+              "inserted": 1,
+              "deleted": 1,
+              "updated": 0
+            }
+          },
+          "writes": {
+            "database": 201314304,
+            "journal": 24791392,
+            "wal": 0
+          },
+          "seconds": {
+            "initial_inputs": 0.066042,
+            "capture": 0.14486,
+            "registry": 0.022926,
+            "decode": 16.056621,
+            "classification": 0.144527,
+            "scan": 16.62173,
+            "discovery": 0.420581,
+            "flag_records": 7.5e-05,
+            "summaries": 0.049284,
+            "projection_registry": 0.039007,
+            "molecule": 0.264752,
+            "projection": 0.887648,
+            "publication_inputs": 0.06199,
+            "insert_with_indexes": 0.661943,
+            "verify": 0.318873,
+            "commit_inputs": 0.063591,
+            "commit": 0.022486,
+            "transaction": 1.069269,
+            "publication_lock": 1.133809,
+            "total": 18.788136,
+            "wall": 18.798104
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 432.5161
+          },
+          "after": {
+            "status": "ok",
+            "ms": 3.2024
+          },
+          "peak_kib": 191400
+        },
+        "refresh": {
+          "published": true,
+          "scan": {
+            "fits_files": 5489,
+            "reused": 5488,
+            "scanned": 1,
+            "cached_frame_checks": 0,
+            "datasets": 4,
+            "candidate_files": 5486,
+            "withheld_datasets": 0,
+            "review_files": 3,
+            "skipped_entries": 0,
+            "flag_review_items": 1,
+            "added": 1,
+            "removed": 0,
+            "modified": 0
+          },
+          "digest": "cac990a88dff0bd151141fdeed054b58e79603667074f328b9ba3be28427fb8f",
+          "reclassified": 5489,
+          "history_decoded": 0,
+          "summaries": 1,
+          "affected": 1,
+          "changes": {
+            "registry": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "observatory": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "telescope": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "band": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "transition": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset": {
+              "inserted": 0,
+              "updated": 1,
+              "deleted": 0
+            },
+            "dataset_summary": {
+              "inserted": 0,
+              "updated": 1,
+              "deleted": 0
+            },
+            "flag_list": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "flag_record": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "dataset_flag": {
+              "inserted": 0,
+              "updated": 0,
+              "deleted": 0
+            },
+            "observation": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "product": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "alias": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "physical_file": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "membership": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "product_location": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "finding": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 0
+            },
+            "generation": {
+              "inserted": 1,
+              "updated": 0,
+              "deleted": 1
+            }
+          },
+          "writes": {
+            "database": 237568,
+            "journal": 0,
+            "wal": 238992
+          },
+          "seconds": {
+            "initial_inputs": 0.058376,
+            "load_cache": 0.309538,
+            "capture": 0.446814,
+            "registry": 0.021314,
+            "decode": 0.0037,
+            "classification": 0.136005,
+            "scan": 0.27255,
+            "discovery": 0.132845,
+            "dependencies": 0.001139,
+            "summaries": 0.03298,
+            "flag_records": 7.5e-05,
+            "projection_registry": 0.038254,
+            "molecule": 0.259462,
+            "projection": 0.862012,
+            "publication_inputs": 0.063198,
+            "insert_with_indexes": 0.00051,
+            "verify": 0.301947,
+            "commit_inputs": 0.062274,
+            "commit": 0.00669,
+            "transaction": 0.374044,
+            "publication_lock": 0.440446,
+            "total": 2.021891,
+            "wall": 2.03209
+          },
+          "reader": {
+            "status": "ok",
+            "ms": 10.1909
+          },
+          "after": {
+            "status": "ok",
+            "ms": 4.1445
+          },
+          "peak_kib": 191400
+        },
+        "full_digest_equal": true,
+        "zip_comparison": "equivalent"
+      }
+    }
+  }
+}

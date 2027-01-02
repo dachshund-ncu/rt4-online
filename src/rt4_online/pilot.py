@@ -579,6 +579,9 @@ def run(action, options=None):
     state_path = Path(values["RT4_ARCHIVE_STATE"]).expanduser()
     if action == "index":
         from .archive_db import operate
+        if options.command == "refresh":
+            from .archive_shadow import refresh
+            return refresh(state_path, root, options.history_origin)
         if options.command == "compare-reads":
             from .shadow_reads import compare
             return compare(state_path, root, options.history_origin, options.enable)
@@ -656,7 +659,7 @@ def main(*, prog=None):
         parser = argparse.ArgumentParser(prog=f"{prog or 'rt4-online'} index", allow_abbrev=False,
                                          description="Manage the inactive archive database. ZIP remains active. "
                                                      "Use recover to authorize rollback journal recovery.")
-        historical = ("build", "compare", "compare-reads")
+        historical = ("build", "refresh", "compare", "compare-reads")
         parser.add_argument("command", choices=["init", "status", "verify", "backup-test", "recover", *historical])
         parser.add_argument("--enable", action="append", help="Limit compare-reads to this live dataset ID (repeatable)")
         parser.add_argument("--history-origin", type=Path, help="Original absolute root in relocated history receipts")
@@ -665,7 +668,7 @@ def main(*, prog=None):
         if options.enable and options.command != "compare-reads":
             parser.error("--enable requires compare-reads")
         if options.history_origin and (options.command not in historical or not options.history_origin.is_absolute()):
-            parser.error("--history-origin requires build, compare or compare-reads and an absolute original root")
+            parser.error("--history-origin requires build, refresh, compare or compare-reads and an absolute original root")
         try:
             result = run("index", options)
         except (ValueError, OSError, RuntimeError) as exc:

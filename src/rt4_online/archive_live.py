@@ -142,7 +142,8 @@ def discovery(directory, observe=None):
         yield path, kind, value, stamp
 
 
-def scan(directory, stage, previous, registry, migrating, audit=None, *, sidecars_out=None, observe=None):
+def scan(directory, stage, previous, registry, migrating, audit=None, *, sidecars_out=None,
+         observe=None, reuse=None, timings=None):
     cache = {}
     locations = defaultdict(set)
     labels = defaultdict(Counter)
@@ -150,6 +151,7 @@ def scan(directory, stage, previous, registry, migrating, audit=None, *, sidecar
     sidecars, unsafe = {}, set()
     flag_stats = {}
     reused = frame_checks = 0
+    decode_seconds = 0.0
 
     for path, kind, value, before in discovery(directory, observe):
         name = path.as_posix()
@@ -168,7 +170,8 @@ def scan(directory, stage, previous, registry, migrating, audit=None, *, sidecar
                 issues.append({"path": name, "reason": str(exc)})
             continue
 
-        row = cached_row(previous.get(name), before, migrating)
+        row = (reuse(previous.get(name), before) if reuse is not None
+               else cached_row(previous.get(name), before, migrating))
         if row is not None:
             reused += 1
             evidence = previous[name]["audit"]
@@ -176,7 +179,11 @@ def scan(directory, stage, previous, registry, migrating, audit=None, *, sidecar
                 row = cached_source_frames(value, path, stage, row)
                 frame_checks += 1
         else:
+            if timings is not None:
+                started = monotonic()
             row = read_observation(value, path, stage, strict=True, **options)
+            if timings is not None:
+                decode_seconds += monotonic() - started
             evidence = row.pop("_audit", None)
             if before != fingerprint(os.stat(path.name, dir_fd=value, follow_symlinks=False)):
                 raise ArchiveConfigError(f"File changed during refresh: {name}")
@@ -192,13 +199,23 @@ def scan(directory, stage, previous, registry, migrating, audit=None, *, sidecar
     def classified():
         # Recompute registry and location checks even for previously withheld rows.
         for name, item in cache.items():
-            yield registry.classify(item["row"], name.split("/", 2)[1])
+            if timings is not None:
+                before = monotonic()
+            decision = registry.classify(item["row"], name.split("/", 2)[1])
+            if timings is not None:
+                timings["registry"] += monotonic() - before
+            yield decision
 
+    if timings is not None:
+        started = monotonic()
+        timings["registry"] = 0.0
     entries, rejected = group_observations(classified(), locations)
     # Capture discovery inputs before association adds derived review issues.
     auxiliary = {"flags": {record["path"]: record["sha256"] for record, _ in sidecars.values()},
                  "issues": sha256(json.dumps([skipped, issues], sort_keys=True).encode()).hexdigest()}
     candidates = live_flags(entries, sidecars, labels, unsafe, issues)
+    if timings is not None:
+        timings.update(decode=decode_seconds, classification=monotonic() - started)
     if sidecars_out is not None:
         sidecars_out.update(sidecars)
     review = {
@@ -271,6 +288,12 @@ def publish(target, root, cache, entries, review, stats, auxiliary, registry):
         os.fsync(stream.fileno())
 
 
+def require_no_pending(index):
+    for suffix in (".flags-pending", ".import-pending"):
+        if os.path.lexists(index.with_name(index.name + suffix)):
+            raise ArchiveConfigError("Pending archive transaction. Recover under the write lock before auditing.")
+
+
 @contextmanager
 def publication_lock(root, index, *, wait=False, readonly=False):
     import fcntl
@@ -281,9 +304,7 @@ def publication_lock(root, index, *, wait=False, readonly=False):
     try:
         fcntl.flock(parent, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
         if readonly:
-            for suffix in (".flags-pending", ".import-pending"):
-                if os.path.lexists(index.with_name(index.name + suffix)):
-                    raise ArchiveConfigError("Pending archive transaction. Recover under the write lock before auditing.")
+            require_no_pending(index)
         else:
             recover(root, index, parent)
             recover_import(root, index, parent)
