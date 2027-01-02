@@ -21,9 +21,14 @@ flowchart TD
     Groups -->|snapshot pilota| Audit["MOLECULE po sukcesie refresh"]
     Audit --> Report["manifest, CSV i wskaźnik"]
     Report --> Normalize["normalize-molecule / history"]
-    Zip --> Live["LiveArchive.snapshot"]
-    Live --> Page["katalog i filtr w przeglądarce"]
-    Page --> Pick["select_archive"]
+    Zip --> Live["LiveArchive.snapshot i kontrola pending"]
+    Live --> Read["ArchiveIndex.read"]
+    Pinned["PinnedIndex z zatwierdzeniami"] --> Read
+    Read --> View["ArchiveSnapshot i Generation"]
+    View -->|catalogue| Page["podsumowania, grupy i filtry"]
+    Page -->|wybrane ID i znacznik| Pick["select na migawce żądania"]
+    View --> Pick
+    Pick --> Counts["liczniki flag"]
     Pick --> Viewer["Open, sesja, RT4B i eksport naukowy"]
     Pick --> Download["Download FITS lub ZIP z flagami"]
     Tree --> Viewer
@@ -32,7 +37,10 @@ flowchart TD
     Zip --> Flags
     Flags -->|lista i nowy ZIP| Zip
     SSDDR["SSDDR lub upload FITS"] --> Review["staging i przegląd"]
-    Zip -->|Inventory| Review
+    Zip -->|ten sam fingerprint| Physical["ZipEvidence i WriteEvidence"]
+    Physical --> Inventory["Inventory z odrzuceniami"]
+    Live -->|dozwolone cele| Inventory
+    Inventory --> Review
     Past["index.zip.history"] --> Review
     Review --> Add["import przez linki"]
     Review --> Swap["wersjonowana podmiana"]

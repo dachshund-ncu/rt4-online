@@ -16,7 +16,8 @@ from zipfile import ZipFile, ZipInfo
 from flask import Response
 from werkzeug.utils import secure_filename
 
-from .archive import ArchiveFile, FLAG_FILENAME, select_archive
+from .archive import ArchiveFile, FLAG_FILENAME
+from .archive_index import ArchiveSnapshot
 from .datasets import ViewerError
 from .flags import FITS_NAME, MAX_FLAG_BYTES, exclusions
 
@@ -27,11 +28,11 @@ def stale():
     return ViewerError("archive_changed", "Archive changed or unavailable. Refresh the selection and try again.", 409)
 
 
-def resolve(choices, generation, ids):
-    selection = select_archive(choices, ids)
+def resolve(snapshot: ArchiveSnapshot, ids):
+    selection = snapshot.select(ids)
     if selection is None:
         raise ViewerError("archive_unavailable", "Selection unavailable. Refresh Archive.", 404)
-    digest = sha256(json.dumps([generation, ids]).encode())
+    digest = sha256(json.dumps([snapshot.generation.generated_utc, ids]).encode())
     for part in selection.datasets:
         flag = part.flag_file
         digest.update(json.dumps([part.source_label, flag and [str(flag.path), flag.size_bytes, flag.sha256]]).encode())

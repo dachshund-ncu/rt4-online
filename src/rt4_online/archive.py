@@ -29,6 +29,10 @@ def upload_file_limit(value):
     return value
 
 
+def band_folder(path):
+    return Path(*path.parts[:2])
+
+
 def band_label(folder):
     """Keep conventional short tabs distinct from other literal subdirectories."""
     return folder[:-5].upper() if folder.endswith("_band") else folder
@@ -160,6 +164,17 @@ class ApprovedDataset:
     flag_file: ArchiveFile | None
     summary: ArchiveSummary
     excluded_count: int | None = None
+
+    @property
+    def count(self):
+        return len(self.members)
+
+    @property
+    def upload_folder(self):
+        folders = {member.path.parent for member in self.members}
+        bands = {band_folder(folder) for folder in folders}
+        if len(bands) == 1:
+            return next(iter(folders)) if len(folders) == 1 else next(iter(bands))
 
     @cached_property
     def location(self):
