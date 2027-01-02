@@ -7,8 +7,7 @@ from threading import Event
 from time import perf_counter
 
 from astropy.io import fits
-from rt4_online import archive_write, pilot
-from rt4_online.main import routes
+from rt4_online import archive_index, archive_write, pilot
 from test_archive import open_request
 from test_archive_import import Client
 from test_archive_write import Session, pilot_app
@@ -122,7 +121,7 @@ def run(work, tree, index, case, metrics):
             client = app.test_client()
             assert client.get("/").status_code == 200
             metrics.start()
-            metrics.probe(routes, "select_archive", "selection")
+            metrics.probe(archive_index, "select_archive", "selection")
             assert open_request(client, keys).status_code == 200
             result = metrics.finish(case)
             with client.session_transaction() as state:

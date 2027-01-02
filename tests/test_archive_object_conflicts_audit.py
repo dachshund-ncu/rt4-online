@@ -140,7 +140,8 @@ def test_location_veto_removal_aliased_allowlist_but_writes_still_blocked(tmp_pa
     assert len(archive.select_archive({KEY: choice}, [KEY]).members) == 3
     assert choice.collection_key is None and archive_matching.destination(choice) is None
     with ZipFile(index) as zipped:
-        inventory = archive_matching.Inventory(site, {KEY: choice}, site.version, zipped, replacements=True)
+        inventory = archive_matching.Inventory(site, {KEY: choice}, site.version,
+                                               archive_live.ZipEvidence(zipped, root), replacements=True)
     sample = cache[str(second.relative_to(root))]["row"]
     staged = dict(sample, path="new.fits", sha256="0" * 64)
     (row,), _ = inventory.classify({"incoming": staged}, {})

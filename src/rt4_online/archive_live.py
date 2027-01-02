@@ -2,6 +2,7 @@
 
 import argparse
 from collections import Counter, defaultdict
+from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
 from hashlib import sha256
 from datetime import datetime, timezone
@@ -19,7 +20,8 @@ from zlib import error as ZlibError
 from ncu_salsa_rt4.spectral_axis import FULL_BAND
 
 from .archive import (ArchiveConfigError, FILENAME_MISMATCH, FLAG_FILENAME, SOURCE,
-                      approved_dataset, has_text, validate_entry)
+                      approved_dataset, band_folder, has_text, validate_entry)
+from .archive_index import FileEvidence, Generation, MappingSnapshot, WriteEvidence
 from .archive_pilot import (associate_flags, cached_source_frames, dataset_id, group_observations,
                             read_observation, read_sidecar, walk)
 from .transitions import IDENTIFICATION_POLICY, load_registry, published_registry, valid_sub_cat
@@ -55,10 +57,6 @@ def layout(path):
     if len(path.parts) == 2:
         return valid_sub_cat(path.name)
     return True
-
-
-def band_folder(path):
-    return Path(*path.parts[:2])
 
 
 def live_flags(entries, sidecars, labels, unsafe, issues):
@@ -415,6 +413,21 @@ def refresh_locked(root, index, audit=None, *, parent_fd=None, registry=None, re
             os.close(directory)
 
 
+class ZipEvidence:
+    """Classify every cached file with the registry from this same descriptor."""
+
+    def __init__(self, zipped, root):
+        self._zipped = zipped
+        info = metadata(zipped, root)
+        self.registry = published_registry(info)
+        self.flag_digests = info.get("auxiliary", {}).get("flags", {})
+
+    def files(self) -> Iterator[FileEvidence]:
+        for name, item in json.loads(self._zipped.read("cache.json")).items():
+            row = self.registry.classify(item["row"], name.split("/", 2)[1])
+            yield FileEvidence(name, item.get("stat"), row)
+
+
 class LiveArchive:
     """Cache enabled choices, swapping the whole mapping on publication."""
 
@@ -440,6 +453,22 @@ class LiveArchive:
                 raise ArchiveConfigError("Transition registry changed. Run rt4-archive-refresh before startup.")
         except (OSError, TypeError, ValueError) as exc:
             raise ArchiveConfigError(f"Cannot load live archive index: {exc}") from exc
+
+    def read(self) -> MappingSnapshot:
+        (choices, generated), version = self.snapshot(versioned=True)
+        return MappingSnapshot(choices, Generation(generated, sha256(str(version).encode()).hexdigest()))
+
+    @contextmanager
+    def evidence(self, version, resources) -> Iterator[WriteEvidence | None]:
+        """Pin the reviewed physical generation or signal that review must restart."""
+        fd = os.open(self.index, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream, ZipFile(stream) as zipped:
+            if fingerprint(os.fstat(fd)) != version:
+                yield None
+                return
+            estimate = zipped.getinfo("cache.json").file_size * 8
+            with resources.begin("load", memory=estimate):
+                yield ZipEvidence(zipped, self.root)
 
     def snapshot(self, *, versioned=False):
         with self.lock:

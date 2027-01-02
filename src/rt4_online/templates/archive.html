@@ -27,7 +27,7 @@
                     {% set choice = archive_choices[id] %}
                     {% set names = [choice.source_label, choice.display_label or "", choice.transition_label] %}
                     <span class="muted" data-id="{{ id }}" data-band="{{ band or '' }}"
-                          data-count="{{ choice.members|length }}" data-excluded="{{ choice.excluded_count|tojson }}"
+                          data-count="{{ choice.count }}" data-excluded="{{ choice.excluded_count|tojson }}"
                           data-frequencies="{{ choice.summary.frequencies_hz|tojson }}"
                           data-terms='{{ (names + choice.summary.aliases|list + choice.summary.catalogue_ids|list)|tojson }}'>
                         {% if band %}<b>{{ band }}</b> · {% endif %}{{ choice.source_label }} · {{ choice.transition_label }}
@@ -132,7 +132,7 @@
                 </div>
                 {% endfor %}
             </div>
-            <h3>{{ "{:,}".format(choice.members|length) }} {{ source }} observation{{ 's' if choice.members|length != 1 }} <span class="muted">before flag filtering
+            <h3>{{ "{:,}".format(choice.count) }} {{ source }} observation{{ 's' if choice.count != 1 }} <span class="muted">before flag filtering
                 {% if choice.excluded_count is not none %} · {{ "{:,}".format(choice.excluded_count) }} excluded{% endif %}
             </span></h3>
             <p>{{ summary.first_utc }} to {{ summary.recent[0][0] }} UTC</p>

@@ -3,21 +3,19 @@
 from collections import Counter, defaultdict
 from hashlib import sha256
 from io import BytesIO
-import json
 import os
 import stat
 from pathlib import Path
 from threading import Lock
-from zipfile import ZipFile
 
-from .archive import FILENAME_MISMATCH, FLAG_FILENAME, band_label, has_text
-from .archive_live import band_folder, fingerprint, metadata
+from .archive import FILENAME_MISMATCH, FLAG_FILENAME, band_folder, band_label, has_text
+from .archive_index import WriteEvidence
+from .archive_live import fingerprint
 from .archive_pilot import dataset_id
 from .archive_sources import History, alias, new_groups
 from .archive_write import directory, read_current
 from .datasets import ViewerError
 from .flags import exclusions
-from .transitions import published_registry
 
 
 def identity(row):
@@ -28,11 +26,7 @@ def identity(row):
 
 
 def destination(source):
-    folders = {member.path.parent for member in source.members}
-    bands = {band_folder(folder) for folder in folders}
-    if len(bands) != 1:
-        return None
-    return next(iter(folders)) if len(folders) == 1 else next(iter(bands))
+    return source.upload_folder
 
 
 def writable(fd):
@@ -79,7 +73,7 @@ def evidence(row):
 class Inventory:
     """One representative per key, including flagged members and rejected rows."""
 
-    def __init__(self, archive, choices, version, zipped, replacements=False):
+    def __init__(self, archive, choices, version, physical: WriteEvidence, replacements=False):
         self.version = version
         self.replacements = replacements
         self.occurrences = Counter()
@@ -93,11 +87,10 @@ class Inventory:
         self.root = archive.root
         self.matches = {}
         self.legacy = False
-        info = metadata(zipped, archive.root)
-        self.registry = published_registry(info)
+        self.registry = physical.registry
         self.shared = {(choices[key].source_label, band_folder(folder))
                        for key, folder in self.folders.items() if folder}
-        self.flags = info.get("auxiliary", {}).get("flags", {})
+        self.flags = physical.flag_digests
         enabled_pairs = {(s.source_label, s.transition_label) for s in choices.values()}
         self.creation = archive.enabled is None
         self.history = History(archive.index, choices, self.registry) if self.creation else None
@@ -106,8 +99,8 @@ class Inventory:
                         for value in (*source.summary.aliases, *source.summary.catalogue_ids, source.display_label)
                         if has_text(value)}
         self.enabled_labels = {source.source_label for source in choices.values()}
-        for name, item in json.loads(zipped.read("cache.json")).items():
-            row = self.registry.classify(item["row"], name.split("/", 2)[1])
+        for item in physical.files():
+            name, row = item.path, item.row
             label = row.get("header", {}).get("OBJECT")
             if has_text(label):
                 location = name.partition("/")[0]
@@ -120,9 +113,11 @@ class Inventory:
                 self.occurrences[key] += 1
                 member = members.get(name)
                 if member and member.sha256 == row["sha256"] and member.mjd_utc == key[2]:
+                    if item.fingerprint is None:
+                        raise KeyError("stat")
                     self.targets[key] = dict(destination=name, sha256=member.sha256, size_bytes=member.size_bytes,
                                              mjd_utc=member.mjd_utc,
-                                             spectral_sha256=row.get("spectral_sha256"), stat=item["stat"],
+                                             spectral_sha256=row.get("spectral_sha256"), stat=item.fingerprint,
                                              utc=row["header"].get("DATE-OBS"))
             if key and not enabled:
                 self.withheld.setdefault(key[:2], row["reasons"])
@@ -341,13 +336,10 @@ class Catalogue:
         with self.lock:
             (choices, _), version = self.archive.snapshot(versioned=True)
             if self.current is None or self.current.version != version:
-                fd = os.open(self.archive.index, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-                with os.fdopen(fd, "rb") as stream, ZipFile(stream) as zipped:
-                    if fingerprint(os.fstat(fd)) != version:
+                with self.archive.evidence(version, self.resources) as physical:
+                    if physical is None:
                         stale()
-                    estimate = zipped.getinfo("cache.json").file_size * 8
-                    with self.resources.begin("load", memory=estimate):
-                        self.current = Inventory(self.archive, choices, version, zipped, self.replacements)
+                    self.current = Inventory(self.archive, choices, version, physical, self.replacements)
             return self.current
 
     def review(self, entries, names):

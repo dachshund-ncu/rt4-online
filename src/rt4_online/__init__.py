@@ -70,7 +70,9 @@ def create_app(initial_fits=None, config=None) -> Flask:
         raise ArchiveConfigError("Flag writes require an integrated live archive.")
     app.extensions["flag_networks"] = flag_networks(app.config["ARCHIVE_FLAG_WRITE_CIDRS"])
     if archive:
+        from .archive_index import PinnedIndex
         app.extensions["archive"] = archive
+        app.extensions["archive_index"] = PinnedIndex(archive) if isinstance(archive, dict) else archive
     app.extensions["workspaces"] = Workspaces()
     app.extensions["resources"] = Admission(app.config)
 

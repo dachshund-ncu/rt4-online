@@ -1,7 +1,6 @@
 """Render the existing viewer and handle workspace mutations."""
 
 from contextlib import nullcontext
-from hashlib import sha256
 from secrets import compare_digest, token_hex
 from time import monotonic
 
@@ -10,8 +9,8 @@ from werkzeug.exceptions import RequestEntityTooLarge
 from ncu_salsa_rt4.fits_spectrum import EDGE_CHANNELS
 from ncu_salsa_rt4.noise import CLIPPED_NOISE
 
-from ..archive import (ApprovedDataset, ArchiveCollection, ArchiveConfigError, ArchiveMemberError,
-                       catalogue_sources, collection_filters, select_archive)
+from ..archive import ApprovedDataset, ArchiveCollection, ArchiveConfigError, ArchiveMemberError
+from ..archive_index import ArchiveIndex, ArchiveSnapshot
 from ..api.services import physical_series
 from ..datasets import STORAGE_FULL, ViewerError, load_dataset
 from ..flags import ArchiveFlags, archive_exclusions, filter_uploads, FITS_NAME, MAX_FLAG_BYTES
@@ -86,7 +85,7 @@ def render_view(revision=None, message=None, status=200):
         dataset_url = url_for("api.dataset", dataset_id=revision.dataset.id, revision=revision.revision)
     return render_template(
         "index.html", brand=BRAND, dataset_url=dataset_url, edge_channels=EDGE_CHANNELS,
-        archive_enabled="archive" in current_app.extensions,
+        archive_enabled="archive_index" in current_app.extensions,
         source_fits=bool(revision and revision.source_products),
         flag_count=len(revision.flags.excluded) if revision and revision.flags else 0,
         archive_flags=revision and revision.flags and revision.flags.source is not None,
@@ -193,18 +192,16 @@ def load_fits_file():
     return redirect(url_for("main.index"), code=303)
 
 
-def archive_snapshot(*, reviewed=False):
-    archive = current_app.extensions.get("archive")
-    if archive is None:
+def archive_snapshot(*, reviewed=False) -> ArchiveSnapshot:
+    index: ArchiveIndex | None = current_app.extensions.get("archive_index")
+    if index is None:
         abort(404)
-    if isinstance(archive, dict):
-        return archive, None, ""
     try:
-        (choices, generated), version = archive.snapshot(versioned=True)
-        stamp = sha256(str(version).encode()).hexdigest()
-        if reviewed and request.headers.get("X-Archive-Catalogue", stamp) != stamp:
+        snapshot = index.read()
+        stamp = snapshot.generation.stamp
+        if reviewed and stamp and request.headers.get("X-Archive-Catalogue", stamp) != stamp:
             raise ViewerError("archive_changed", "Archive changed. Refresh Archive and check the selection.", 409)
-        return choices, generated, stamp
+        return snapshot
     except ArchiveConfigError as exc:
         raise ViewerError("archive_index", "The live archive index is unavailable.", 503) from exc
 
@@ -212,7 +209,8 @@ def archive_snapshot(*, reviewed=False):
 @bp.get("/archive")
 def archive_catalogue():
     try:
-        archive, generated, stamp = archive_snapshot(reviewed=True)
+        snapshot = archive_snapshot(reviewed=True)
+        page = snapshot.catalogue()
     except ViewerError as exc:
         return str(exc), exc.status
     # A direct visit establishes ownership but leaves any CLI seed for the viewer.
@@ -222,9 +220,10 @@ def archive_catalogue():
     if imports:
         from ..archive_matching import available
     return render_template(
-        "archive.html", uploads=imports and available(imports.archive, archive), brand=BRAND, archive_enabled=True, archive_page=True,
-        archive_choices=archive, sources=catalogue_sources(archive), filters=collection_filters(archive),
-        generated=generated, catalogue_stamp=stamp, csrf=session["csrf"],
+        "archive.html", uploads=imports and available(imports.archive, page.choices),
+        brand=BRAND, archive_enabled=True, archive_page=True,
+        archive_choices=page.choices, sources=page.sources, filters=page.filters,
+        generated=snapshot.generation.generated_utc, catalogue_stamp=snapshot.generation.stamp, csrf=session["csrf"],
         revision=current.revision if current else "",
     )
 
@@ -234,13 +233,13 @@ def flag_counts():
     """Legacy pinned manifests lack counts. Read only the requested, verified sidecars on demand."""
     try:
         check_mutation()
-        archive, _, _ = archive_snapshot(reviewed=True)
+        snapshot = archive_snapshot(reviewed=True)
         ids = request.form.getlist("dataset_id")
-        if not select_archive(archive, ids):
+        selection = snapshot.select(ids)
+        if selection is None:
             raise ViewerError("archive_unavailable", "Selection unavailable. Refresh Archive.", 404)
         counts = {}
-        for key in ids:
-            part = archive[key]
+        for key, part in zip(ids, selection.datasets, strict=True):
             if part.excluded_count is not None:
                 counts[key] = part.excluded_count
             else:
@@ -256,15 +255,15 @@ def flag_counts():
 
 @bp.post("/archive/open")
 def open_archive():
-    if "archive" not in current_app.extensions:
+    if "archive_index" not in current_app.extensions:
         abort(404)
     if request.mimetype != "application/x-www-form-urlencoded":
         abort(415)
     try:
         expected = check_mutation()
-        archive, _, _ = archive_snapshot(reviewed=True)
+        snapshot = archive_snapshot(reviewed=True)
         ids = request.form.getlist("dataset_id")
-        selection = select_archive(archive, ids)
+        selection = snapshot.select(ids)
         if selection is None:
             raise ViewerError("archive_unavailable", "This archive dataset is unavailable.", 404)
         admit(expected, selection)
@@ -296,7 +295,7 @@ def request_limit(_error):
 def download_archive(listing):
     from .. import archive_download as downloads
 
-    if "archive" not in current_app.extensions:
+    if "archive_index" not in current_app.extensions:
         abort(404)
     if request.mimetype != "application/x-www-form-urlencoded":
         abort(415)
@@ -313,8 +312,8 @@ def download_archive(listing):
         if set(form) - allowed or len(form.getlist("csrf")) != 1:
             raise ViewerError("archive_selection", "Invalid archive selection.", 400)
         ids = form.getlist("dataset_id")
-        choices, generation, _ = archive_snapshot(reviewed=True)
-        selection, stamp = downloads.resolve(choices, generation, ids)
+        snapshot = archive_snapshot(reviewed=True)
+        selection, stamp = downloads.resolve(snapshot, ids)
         if listing:
             return jsonify(downloads.listing(selection, stamp))
         if form.getlist("selection") != [stamp]:
@@ -322,12 +321,12 @@ def download_archive(listing):
         members, size = downloads.subset(selection, form.getlist("observation"), current_app.config)
 
         def revalidate():
-            current, published, _ = archive_snapshot()
-            if current is not choices or published != generation:
+            if archive_snapshot().generation != snapshot.generation:
                 raise downloads.stale()
 
         return downloads.attachment(current_app.extensions["resources"], selection, members, size, revalidate,
-                                    live=generation is not None, max_bytes=current_app.config["ARCHIVE_DOWNLOAD_MAX_BYTES"])
+                                    live=snapshot.generation.generated_utc is not None,
+                                    max_bytes=current_app.config["ARCHIVE_DOWNLOAD_MAX_BYTES"])
     except (OSError, ArchiveMemberError, ViewerError, RequestEntityTooLarge) as exc:
         if isinstance(exc, RequestEntityTooLarge):
             error = ViewerError("download_limit", "Selection too large. Select fewer observations.", 413)
