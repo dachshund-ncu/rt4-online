@@ -43,7 +43,7 @@ class InputChanged(OSError):
     """A strict walk or a pinned descriptor detected concurrent modification."""
 
 
-def walk(directory, relative=Path(), *, descend=None, strict=False):
+def walk(directory, relative=Path(), *, descend=None, strict=False, stamped=False):
     """Open children relative to a pinned directory, never dereference a link."""
     try:
         if strict:
@@ -57,7 +57,8 @@ def walk(directory, relative=Path(), *, descend=None, strict=False):
     for name in names:
         path = relative / name
         try:
-            mode = os.stat(name, dir_fd=directory, follow_symlinks=False).st_mode
+            info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+            mode = info.st_mode
             if stat.S_ISDIR(mode):
                 if descend and not descend(path):
                     yield path, "error", "Directory outside the archive layout"
@@ -65,7 +66,7 @@ def walk(directory, relative=Path(), *, descend=None, strict=False):
                 child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
                 try:
                     yield path, "directory", None
-                    yield from walk(child, path, descend=descend, strict=strict)
+                    yield from walk(child, path, descend=descend, strict=strict, stamped=stamped)
                 finally:
                     os.close(child)
             elif stat.S_ISLNK(mode):
@@ -73,9 +74,9 @@ def walk(directory, relative=Path(), *, descend=None, strict=False):
             elif not stat.S_ISREG(mode):
                 yield path, "error", "Non-regular entry skipped"
             elif FITS_NAME.search(name):
-                yield path, "fits", directory
+                yield path, "fits", (directory, info) if stamped else directory
             else:
-                yield path, "auxiliary", directory
+                yield path, "auxiliary", (directory, info) if stamped else directory
         except OSError as exc:
             if strict:
                 raise

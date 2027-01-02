@@ -36,9 +36,13 @@ Po prywatnej korekcie opublikowany oryginał zachowuje własne powiązanie z pra
 
 [Materializowane podsumowania](b4.5.md) przenoszą agregację z pierwszego odczytu do pełnej budowy. [Schemat v2](schema.md) wymaga [odbudowy na osobnej kopii](migration-and-rollback.md). [Pomiary B4 i B4.5](results/b4.5.json) wykonano na tych samych drzewach testowych. Zmiana dotyczy tylko jawnie uruchamianego indeksu porównawczego. Przebiegi B4.5 są punktem odniesienia dla [B5](b5.md).
 
-## B5 · do przeglądu PI
+## B5 · [przyjęte przez PI](https://github.com/dachshund-ncu/rt4-online/pull/36) w `68ed4dd`
 
 Na izolowanej kopii operator wykonuje `index build`, potem `index refresh` po zmianach w systemie plików. [Instrukcja, zależności i wyniki](b5.md) · [Dane pomiarowe](results/b5.json). Skan obejmuje całe drzewo, dekodowanie i zapis są przyrostowe. Start, timer, zwykłe `refresh` i WWW korzystają nadal z ZIP v2. Koordynacja zmian plików i bazy w B6 wymaga odrębnej decyzji.
+
+## B5.5 · do przeglądu PI
+
+[Selektywne odświeżanie](b5.5.md) zachowuje pełny wykaz metadanych na dysku. Sprawdzony obraz bazy pozwala pominąć odczyt niezmienionych obserwacji. Przed pierwszą próbą wykonać [jednorazową budowę](migration-and-rollback.md) na osobnej kopii. [Wyniki pomiarów i profilu B5](results/b5.5.json).
 
 ## Granice weryfikacji
 

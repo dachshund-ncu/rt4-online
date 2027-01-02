@@ -46,7 +46,9 @@ def search_term(text, folder, label, line):
 
 
 def decoded(name, mjd, size, digest, spectrum, cards, validation):
-    row = dict(path=name, **json.loads(cards), **json.loads(validation)["decoded"])
+    if isinstance(validation, str):
+        validation = json.loads(validation)
+    row = dict(path=name, **json.loads(cards), **validation["decoded"])
     if digest is not None:
         row.update(sha256=digest, size_bytes=size)
     if spectrum is not None:

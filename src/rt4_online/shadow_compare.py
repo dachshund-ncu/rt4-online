@@ -233,7 +233,7 @@ def compare(state, root, origin=None, *, image=None):
                 project(candidate, root, index, registry, cache, entries, review, source, stamps, {}, initial,
                         summaries=summaries)
             del cache, entries
-            values = shadow.metadata(initial.root_id, registry, candidate, molecule.policy(registry))
+            values = shadow.metadata(initial, registry, candidate, molecule.policy(registry))
             checks.check("generation_evidence", shadow.head(db) == values, "generation")
             for table in TABLES:
                 check_rows(db, candidate, table, checks)

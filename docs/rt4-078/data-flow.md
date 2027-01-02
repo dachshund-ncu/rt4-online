@@ -60,10 +60,13 @@ flowchart TD
     Full --> Summaries["B4.5 · build_summaries dla opublikowanych ID, bez kolejnego skanu"]
     Summaries --> Candidate
     External["rsync, scp, zmiany poza usługą"] --> Tree
-    Tree --> Delta["B5 · jawny index refresh, pełny wykaz"]
+    Tree --> Delta["B5.5 · jawny index refresh, pełny wykaz"]
     DB -->|sprawdzone dowody, skład i listy| Delta
     Versions --> Delta
-    Delta --> Qualify["Dekodowanie zmian, klasyfikacja całości, flagi, historia i MOLECULE"]
+    Delta --> Base["Kontrola obrazu albo pełna weryfikacja podstawy"]
+    Base -->|bez zmian| Same["Powtórne kontrole wejść, odczyt z zachowaniem tokenu"]
+    Base -->|wykaz, OBJECT, SHA, polityka, historia| Qualify["Klasyfikacja w zakresie zależności, flagi i MOLECULE"]
+    Base -->|niespójność| Stop["Odmowa publikacji"]
     Qualify --> Affected["Poprzedni i obecny skład, zależności list, build_summaries dla zmienionych ID"]
     Affected --> Diff["Różnica po kluczach, kontrola wejść i podstawy"]
     Diff -->|tylko zmienione wiersze i token w jednej transakcji| DB
