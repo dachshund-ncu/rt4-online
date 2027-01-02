@@ -1,6 +1,6 @@
 # Przejście i powrót bez sudo
 
-**Projekt procedury B do zatwierdzenia.** Poniższe polecenia z grupą `index` jeszcze nie istnieją. Nie wykonywać na działającej instalacji. W A nie instalowano usług, harmonogramów, baz ani konfiguracji. Najpierw cała próba na lokalnej, odizolowanej kopii jako użytkownik pilota. Wdrożenie na Dachstudzie wymaga odrębnej decyzji.
+**Projekt procedury B do zatwierdzenia.** W [B2](b2.md) dostępne są `index init`, `index status`, `index verify` i `index backup-test`. Polecenia budowy, porównania i aktywacji są propozycjami. Nie wykonywać na działającej instalacji. W A nie instalowano usług, harmonogramów, baz ani konfiguracji. Najpierw cała próba na lokalnej, odizolowanej kopii jako użytkownik pilota. Wdrożenie na Dachstudzie wymaga odrębnej decyzji.
 
 ## Stan początkowy
 
@@ -12,10 +12,10 @@ Rozliczyć wcześniejsze pending w ich oryginalnym trybie. Brakujący dowód, ni
 
 | Krok | Warunek, działanie i wynik |
 |---|---|
-| 1. Kontrola | `./start_archive.sh status`, `history`, `maintenance status` i proponowane `index check`. Sprawdzić jednoznaczność backendu, tożsamość montowania, wolne miejsce, blokady, kompletność raportów i brak pending. Operator uzgadnia okno i blokuje kolidujące zadania. |
+| 1. Kontrola | `./start_archive.sh status`, `history`, `maintenance status` i `index verify` dla obecnej bazy. Sprawdzić jednoznaczność backendu, tożsamość montowania, wolne miejsce, blokady, kompletność raportów i brak pending. Operator uzgadnia okno i blokuje kolidujące zadania. |
 | 2. Punkt powrotu | Przy skonfigurowanym Restic wykonać `maintenance backup`, `maintenance verify` i `maintenance restore-test --snapshot ID`. Wymagać udokumentowanego, odtwarzalnego punktu przed aktywacją. Rozróżnić DISABLED, brak pomiaru, ostrzeżenie i sukces. Nie zastępować istniejącej konfiguracji ani nie instalować timerów. |
 | 3. Budowa obok | `index build --backend sqlite --shadow` tworzy prywatny obraz w db/ z tego samego ustabilizowanego inwentarza i polityki. ZIP pozostaje jedynym potwierdzeniem zapisu. Zanotować bazę, moment i skróty. Zmiana wejść unieważnia porównanie. |
-| 4. Walidacja | `index compare` i `index status` porównują semantykę. W trybie shadow po publikacji ZIP odświeżać kandydatkę pod wspólnymi blokadami lub unieważnić wynik, jeśli ZIP się zmienił. Oba czytniki przetwarzają ten sam wybór, odpowiedź pochodzi z aktywnego. Nie wykonywać dwa razy importu, zamiany ani zapisu flag. |
+| 4. Walidacja | Planowane `index compare` ma porównać semantykę. `index status` podaje stan samej bazy. W trybie shadow po publikacji ZIP odświeżać kandydatkę pod wspólnymi blokadami lub unieważnić wynik, jeśli ZIP się zmienił. Oba czytniki przetwarzają ten sam wybór, odpowiedź pochodzi z aktywnego. Nie wykonywać dwa razy importu, zamiany ani zapisu flag. |
 | 5. Próba odbiorowa | Pełny [plan regresji](implementation-plan.md), porównanie kosztów, backup i odtworzenie obu formatów, kontrolowany test powrotu po zapisach. Wynik do PI. Bez decyzji pozostawić ZIP. |
 | 6. Aktywacja po zgodzie | `index activate --backend sqlite --expect TOKEN` w oknie serwisowym. Zatrzymać przyjmowanie nowych zadań, opróżnić operacje i zamknąć połączenia, sprawdzić G, bieżącą zgodność i kopię. Zamrozić oryginalny ZIP pod kontrolą sum. Zmienić wyłącznie wskaźnik aktywnego backendu po walidacji. Zacząć z zamkniętymi zapisami. |
 | 7. Kontrola działania | `start`, `status`, `index status`, próbki Open i Download, odmowa starej mutacji, `refresh` dwa razy przy stabilnym wejściu. Ostatni refresh bez publikacji. Po sukcesie dopuścić zapisy z tymi samymi ograniczeniami i przywrócić uzgodniony harmonogram. Monitorować błędy, BUSY, czas skanu, dekodowania, raportu, WAL, checkpointy, RSS, p95 i pierwszy odczyt nowej wersji. |

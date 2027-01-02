@@ -442,10 +442,16 @@ def history_checks(db, query, baseline):
     db.execute("RELEASE flags")
 
 
+def prototype(db):
+    # Keep the Phase A disposable v4 envelope around the shared relational model.
+    ddl = (DOC / "schema.sql").read_text()
+    db.executescript(f"PRAGMA foreign_keys=ON; BEGIN; PRAGMA user_version=4;\n{ddl}\nCOMMIT;")
+
+
 def rebuild(db):
     # Replay synthetic source facts and decisions into an empty index. Never copy policy.
     with closing(sqlite3.connect(":memory:")) as fresh:
-        fresh.executescript((DOC / "schema.sql").read_text())
+        prototype(fresh)
         fresh.executescript((HERE / "policy-fixture.sql").read_text())
         seed(fresh)
         provenance(fresh)
@@ -623,7 +629,7 @@ def check(db, schema):
 
 def validate(db):
     db.row_factory = sqlite3.Row
-    db.executescript((DOC / "schema.sql").read_text())
+    prototype(db)
     db.executescript((HERE / "policy-fixture.sql").read_text())
     seed(db)
     provenance(db)

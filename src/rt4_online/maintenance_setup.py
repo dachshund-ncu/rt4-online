@@ -103,6 +103,11 @@ def setup(cfg):
     if cfg["backup_enabled"] and not (cfg["state"] / "index.zip").is_file():
         print("Before backup, run ./start_archive.sh refresh.")
     if uses_storage(cfg):
+        database, _ = storage.database_source(cfg)
+        if database:
+            from .archive_db import inspect
+            status = inspect(database, verify=True)
+            print(f"SQLite archive schema {status['schema_version']} ({status['status']}), online backup enabled.")
         with pilot.lock(cfg["folder"] / "storage.lock"):
             if not (cfg.get("repository") or cfg.get("backup_directory") or read(cfg, "repository")):
                 cfg["backup_directory"] = input("Existing backup directory (absolute path): ").strip()

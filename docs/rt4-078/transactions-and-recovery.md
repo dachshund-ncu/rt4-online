@@ -1,6 +1,6 @@
 # Publikacja, awarie i odzyskiwanie
 
-Propozycja do oceny. Nie wykonano migracji, odtwarzania Restic ani prób awarii SQLite. [Obecne punkty zatwierdzenia](current-architecture.md) i [procedura przełączenia](migration-and-rollback.md) dotyczą różnych etapów.
+W [B2](b2.md) wdrożono inicjalizację, transakcje schematu, diagnostykę i kopię SQLite z odtworzeniem w izolacji. Procedury publikacji archiwum naukowego przez SQLite pozostają projektem. [Obecne punkty zatwierdzenia](current-architecture.md) i [procedura przełączenia](migration-and-rollback.md) dotyczą różnych etapów.
 
 ## Własność i trwałość
 
@@ -13,6 +13,10 @@ Wszystkie procesy korzystają z jednego resolvera pilota dla `$RT4_ARCHIVE_STATE
 | `audit.db` od pierwszych zdarzeń administracyjnych | Trwały ślad operacji, w tym zmian uprawnień i recovery | Odtworzenie w izolacji, scalenie nowszych wpisów po trwałym ID. Konflikt wstrzymuje podmianę, lukę raportować |
 
 W każdej bazie własny `user_version` i minimalna obsługiwana wersja czytnika. Nie otwierać nieznanej nowszej wersji do zapisu. Migracja przy wyłączonych pisarzach i zamkniętych uchwytach po poprawnej kopii, w transakcji z testami integralności i wersją zmienianą razem z DDL. Przy zmianie niekompatybilnej indeks zbudować obok i sprawdzić. Dla baz trwałych wymagane jawne migracje kolejnych wersji i osobny plan odzyskania. Brak pliku nie może niejawnie utworzyć pustych kont lub audytu. Używać `mode=rw` dla istniejącej bazy i odrębnej inicjalizacji.
+
+## Wycofanie przerwanej transakcji SQLite w B2
+
+W trybie DELETE SQLite może wymagać zapisu przed odczytem tożsamości schematu. `SQLITE_READONLY_ROLLBACK` daje `DB_RECOVERY_REQUIRED`. Po wstrzymaniu pisarzy zastosować [procedurę operatora B2](b2.md#procedura-operatora). Tylko jawne `index recover` zezwala na tę operację. Pod blokadą publikacji SQLite najpierw wycofuje transakcję na prywatnej kopii pary plików. Zgodność schematu i integralność po próbie warunkują dopuszczenie oryginału. Po przerwaniu można powtórzyć polecenie. Dzienniki obsługuje wyłącznie SQLite. Nie zmieniono procedur ZIP, flag ani importu.
 
 ## Dziennik SQLite i połączenia
 
@@ -79,7 +83,7 @@ Rozszerzyć format istniejących pending o backend, schemat, oczekiwane G i plan
 
 ## Wspólny punkt kopii
 
-Rozszerzyć [#41](https://github.com/dachshund-ncu/rt4-docs/issues/41) według [#120](https://github.com/dachshund-ncu/rt4-docs/issues/120) od wdrożenia każdej bazy. Przez wspólną bramę wstrzymać pisarzy wszystkich komponentów, opróżnić kolejki i pending, ustalić G, wersję praw i ostatni uzgodniony identyfikator audytu. Skopiować lokalnie dane, historię, konfigurację, środowisko i rejestr oraz wykonać dla każdej bazy osobne [Connection.backup](https://docs.python.org/3.13/library/sqlite3.html#sqlite3.Connection.backup) do prywatnego samodzielnego obrazu. Trzy kopie bez bariery nie wyznaczają wspólnej chwili. Kopiowanie samego pliku głównego pomija WAL. Po sprawdzeniu punktu odcięcia zwolnić blokady przed siecią i szyfrowanym Restic.
+B2 obejmuje obecnie wyłącznie `archive.db`. Dla następnych baz rozszerzyć [#41](https://github.com/dachshund-ncu/rt4-docs/issues/41) według [#120](https://github.com/dachshund-ncu/rt4-docs/issues/120) od wdrożenia każdej bazy. Przez wspólną bramę wstrzymać pisarzy wszystkich komponentów, opróżnić kolejki i pending, ustalić G, wersję praw i ostatni uzgodniony identyfikator audytu. Skopiować lokalnie dane, historię, konfigurację, środowisko i rejestr oraz wykonać dla każdej bazy osobne [Connection.backup](https://docs.python.org/3.13/library/sqlite3.html#sqlite3.Connection.backup) do prywatnego samodzielnego obrazu. Trzy kopie bez bariery nie wyznaczają wspólnej chwili. Kopiowanie samego pliku głównego pomija WAL. Po sprawdzeniu punktu odcięcia zwolnić blokady przed siecią i szyfrowanym Restic.
 
 Włączyć w punkt kopii zatwierdzenia obu katalogów, pokwitowania z dowodami list, historyczne powiązania wersji i dostępne manifesty. Zabronić usunięcia oryginału, pokwitowania i zależności potrzebnych któremukolwiek wyborowi, przypiętej publikacji, chronionej migawce lub otwartej transakcji. Aktywny wybór publiczny chroni także kopię w historii. Przed usunięciem sprawdzić trwałe odwołania, również przy niesprawnym indeksie. Wątpliwość wstrzymuje usuwanie. Od RT4-131 objąć nim również niezmienne wydania tabel z bajtami i lokalne RAW. Wykaz zewnętrznych RAW musi wskazywać, których wejść kopia nie odtwarza. Zweryfikować łańcuch dla wersji bieżącej i opublikowanej, także przy uszkodzonej tabeli.
 

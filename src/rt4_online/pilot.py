@@ -574,9 +574,12 @@ def run(action, options=None):
     if action in ("start", "restart"):
         from .maintenance_config import startup_hint
         startup_hint()
-    values = configuration(quiet=action == "history")
+    values = configuration(quiet=action in ("history", "index"))
     root = Path(values["RT4_ARCHIVE_ROOT"]).expanduser() if values["RT4_ARCHIVE_ROOT"] else None
     state_path = Path(values["RT4_ARCHIVE_STATE"]).expanduser()
+    if action == "index":
+        from .archive_db import operate
+        return operate(options.command, state_path, root)
     if action == "history":
         from .history_cli import run as history
         require_root(root)
@@ -640,10 +643,32 @@ def run(action, options=None):
 
 
 def main(*, prog=None):
+    if sys.argv[1:2] == ["index"]:
+        from .archive_db import DatabaseError, runtime
+        parser = argparse.ArgumentParser(prog=f"{prog or 'rt4-online'} index", allow_abbrev=False,
+                                         description="Manage the inactive archive database. ZIP remains active. "
+                                                     "Use recover to authorize rollback journal recovery.")
+        parser.add_argument("command", choices=["init", "status", "verify", "backup-test", "recover"])
+        options = parser.parse_args(sys.argv[2:])
+        try:
+            result = run("index", options)
+        except (ValueError, OSError, RuntimeError) as exc:
+            code = str(exc) if isinstance(exc, DatabaseError) else "DB_CONFIGURATION"
+            result = dict(status="error", error=code)
+            if code == "DB_RECOVERY_REQUIRED":
+                result["hint"] = "Stop database writers, verify the state directory and run rt4-online index recover."
+            if hasattr(exc, "schema_version"):
+                result["schema_version"] = exc.schema_version
+            if code != "DB_RUNTIME":
+                result.update(runtime())
+        print(json.dumps(result, sort_keys=True))
+        if result["status"] == "error" or (result["status"] == "missing" and options.command != "status"):
+            sys.exit(1)
+        return
     if sys.argv[1:2] == ["history"]:
         from .history_cli import main as history
         return history(prog, run)
-    parser = argparse.ArgumentParser(prog=prog, allow_abbrev=False, description="Manage the integrated RT4 Online pilot on Linux")
+    parser = argparse.ArgumentParser(prog=prog, allow_abbrev=False, description="Manage the integrated RT4 Online pilot on Linux. See index --help for SQLite diagnostics.")
     parser.add_argument("action", nargs="?", default="start",
                         choices=["start", "stop", "restart", "refresh", "status", "logs", "molecule-report", "normalize-molecule", "history",
                                  "setup-astronomy", "check-astronomy", "update-astronomy", "update-leap-seconds"],

@@ -14,6 +14,7 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 
 from . import maintenance_backup as storage, pilot
+from .archive_schema import DatabaseError
 from .maintenance_backup import Failure, require
 from .maintenance_config import DEFAULTS as DEFAULTS
 from .maintenance_config import enabled, options, read, save, settings, storage_settings, uses_storage
@@ -241,7 +242,7 @@ def notify(cfg, report):
 def error_code(exc):
     if isinstance(exc, pilot.PrivateFileError):
         return "ValueError"
-    if isinstance(exc, Failure):
+    if isinstance(exc, (Failure, DatabaseError)):
         return str(exc)
     if isinstance(exc, BlockingIOError) or isinstance(exc.__context__, BlockingIOError):
         return "BUSY"

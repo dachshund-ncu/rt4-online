@@ -17,7 +17,7 @@ from time import monotonic
 from uuid import uuid4
 from zipfile import ZipFile
 
-from . import create_app, pilot
+from . import archive_db, create_app, pilot
 from .archive import SHA256, unique_fields
 from .archive_live import LiveArchive, metadata, publication_lock, refresh, refresh_lock
 from .datasets import load_dataset
@@ -174,6 +174,19 @@ def estimate(folder, permissions, prefix):
     return size
 
 
+def database_source(cfg):
+    """No implicit initialization. Neighbouring databases are separately owned."""
+    with archive_db.diagnostics():
+        state = cfg["state"]
+        if not archive_db.private(state / "db", directory=True):
+            return None, 0
+        path = archive_db.location(state, cfg["root"])
+        info, sides = archive_db.files(path)
+        if not info:
+            return None, 0
+        return path, info.st_size + sides.get("-wal", 0)
+
+
 def capture(cfg, data):
     root, state = cfg["root"], cfg["state"]
     index = state / "index.zip"
@@ -193,7 +206,8 @@ def capture(cfg, data):
         for name in ("index.zip.versions", "index.zip.history"):
             if os.path.lexists(state / name):
                 sources[name] = state / name
-        size = 0
+        database, size = database_source(cfg)
+        extra = {}
         permissions = {}
         for name, path in sources.items():
             require(path.resolve(strict=True) == path and (path.is_dir() or path.is_file()), "UNSAFE_ENTRY")
@@ -201,6 +215,10 @@ def capture(cfg, data):
             permissions[name] = (stat.S_IMODE(info.st_mode), info.st_uid, info.st_gid)
             size += estimate(path, permissions, name) if path.is_dir() else info.st_size
         space(data, cfg, size)
+        if database:
+            extra["archive_database"] = archive_db.backup(database, data / "db")
+            for name, mode in (("db", 0o700), ("db/archive.db", 0o600)):
+                permissions[name] = (mode, os.geteuid(), (data / name).stat().st_gid)
         # An independent local copy. No hard links back to a writer, no remote I/O under flock.
         for name, path in sources.items():
             subprocess.run(["cp", "-a", "--reflink=auto", "--", path, data / name],
@@ -210,7 +228,7 @@ def capture(cfg, data):
     elapsed = round(monotonic() - start, 3)
     entries = inventory(data)
     require(permissions == {k: (v["mode"], v["uid"], v["gid"]) for k, v in entries.items()}, "STAGING_PERMISSIONS")
-    return dict(point_utc=point, lock_seconds=elapsed, root=str(root), entries=entries,
+    return dict(**extra, point_utc=point, lock_seconds=elapsed, root=str(root), entries=entries,
                 overrides={k: os.environ[k] for k in pilot.DEFAULTS if k in os.environ},
                 effective=values, config=str(config), registry=str(sources["transitions.yaml"]),
                 revision=pilot.revision(), python=sys.version, application=version("rt4-online"),
@@ -272,6 +290,8 @@ def content_digest(manifest):
     entries = manifest["entries"].copy()
     entries["index.zip"] = {k: v for k, v in entries["index.zip"].items() if k not in ("sha256", "size")}
     stable["entries"] = entries
+    if "archive_database" in manifest:
+        stable["archive_database"] = archive_db.image_identity(manifest["archive_database"])
     stable["history"] = {k: v for k, v in manifest["history"].items() if k != "history_seconds"}
     return sha256(json.dumps(stable, sort_keys=True).encode()).hexdigest()
 
@@ -325,8 +345,10 @@ def backup(cfg, restic, target, report):
     with TemporaryDirectory(dir=cfg["work"]) as temp:
         stage = Path(temp)
         data = stage / "data"
-        data.mkdir()
+        data.mkdir(mode=0o700)
         manifest = capture(cfg, data)
+        if "archive_database" in manifest:
+            report["archive_database"] = manifest["archive_database"]
         entries = manifest["entries"]
         report["lock_seconds"] = manifest["lock_seconds"]
         # The source locks are closed. Never include SALSA scratch files in the snapshot.
@@ -573,6 +595,12 @@ def validate_restore(stage, scratch):
     data = stage / "data"
     entries = inventory(data)
     require(entries == manifest["entries"], "INVENTORY_MISMATCH")
+    extra = {}
+    if "archive_database" in manifest:
+        expected = archive_db.image_identity(manifest["archive_database"])
+        extra["archive_database"] = archive_db.verify_image(data / "db" / archive_db.NAME, expected)
+    else:
+        require("db" not in entries, "DB_MANIFEST_MISSING")
     config = data / "archive.conf"
     values = pilot.parse_configuration(config, config.read_text(), manifest["overrides"])
     require(values == manifest["effective"] and str(Path(values["RT4_ARCHIVE_ROOT"]).expanduser()) == manifest["root"]
@@ -602,7 +630,7 @@ def validate_restore(stage, scratch):
             os.environ[key] = before
     return dict(point_utc=manifest["point_utc"], files=sum("sha256" in i for i in entries.values()),
                 previous=previous, history_mode="EVIDENCE_ONLY" if previous else "EMPTY",
-                **actual, **samples, **history)
+                **actual, **samples, **history, **extra)
 
 
 def select_snapshot(restic, selected):

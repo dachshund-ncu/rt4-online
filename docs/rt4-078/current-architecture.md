@@ -2,7 +2,7 @@
 
 [Przepływ danych](data-flow.md) · [Pomiary](baseline-performance.md) · [Projekt](schema.md)
 
-Punkt wyjścia [4a7df44](https://github.com/dachshund-ncu/rt4-online/tree/4a7df4471be7144893a5e8f0a8392f9b97d2bf26). Granice odczytu zaktualizowano w [B1](b1.md). Ścieżki modułów poniżej odnoszą się do [src/rt4_online](../../src/rt4_online). To opis kodu i lokalnej próby. Nie ustala wersji na Dachstudzie.
+Punkt wyjścia [4a7df44](https://github.com/dachshund-ncu/rt4-online/tree/4a7df4471be7144893a5e8f0a8392f9b97d2bf26). Granice odczytu zaktualizowano w [B1](b1.md), a infrastrukturę SQLite i kopie w [B2](b2.md). Ścieżki modułów poniżej odnoszą się do [src/rt4_online](../../src/rt4_online). To opis kodu i lokalnej próby. Nie ustala wersji na Dachstudzie.
 
 ## Co odtworzymy po usunięciu indeksu
 
@@ -42,7 +42,8 @@ Punkt wyjścia [4a7df44](https://github.com/dachshund-ncu/rt4-online/tree/4a7df4
 | `archive_replacement`, `archive_rotation` | Podmiana wymaga obu przełączników, jednoznacznego celu włączonego, dokładnego OBJECT, linii, DATE-OBS i MJD oraz oddzielnego potwierdzenia. Oryginały i manifest synchronizowane przed zamianą. Nazwa i flagi zostają. `stats.replacement_transaction` rozstrzyga recovery. Trwała rotacja ma prywatną ścieżkę z osobną autoryzacją, brak publicznego zapisu. |
 | `archive_write.publish_flags` | Zapis listy ma własną ścieżkę pod blokadą publikacji. Porównuje inwentarz pasma, zakres i bajty list, kontroluje powtarzające się nazwy. `stage_index` zmienia wpisy pasma i review, przekopiowuje pozostałe człony przez dekompresję i kompresję. Pending przechowuje wcześniejsze bajty i tryb. `flag_transaction` rozstrzyga commit. |
 | `molecule_write`, `history_cli`, `archive_history` | Kontrola raportu, dowodów, praw i polityki pod blokadami. Wyłącznie jawna normalizacja etykiet z technicznymi sumami i osobną zgodą na konflikt. Wykorzystuje ten sam commit co podmiana. History sprawdza manifest, outcome, historię i aktualny skrót. Bezpośrednie odtworzenie dotyczy kwalifikujących się normalizacji. Pełna podmiana wymaga ponownego przeglądu zweryfikowanego oryginału. Restore tworzy nową wersję. |
-| `maintenance_setup`, `maintenance_backup`, `maintenance_recovery` | Sprawdzenie obecności ZIP, przechwycenie pod dwiema blokadami bez pending, niezależna lokalna kopia FITS, ZIP, historii, konfiguracji, YAML i uv.lock. Odczyt cache, skróty semantyczne, weryfikacja historii i Restic. `restore-test` buduje nowy ZIP izolowanej kopii, porównuje bilans i otwiera próbki. Ręczne odtworzenie do nowego celu nie przełącza usługi. |
+| [archive_db](../../src/rt4_online/archive_db.py), [archive_schema](../../src/rt4_online/archive_schema.py) | Osobne polecenia `index` odczytują stan z pilota. Jawna inicjalizacja tworzy pustą bazę. Brak drogi z SQLite do HTTP lub publikacji FITS. |
+| `maintenance_setup`, `maintenance_backup`, `maintenance_recovery` | Sprawdzenie obecności ZIP, przechwycenie pod dwiema blokadami bez pending, niezależna lokalna kopia FITS, ZIP, historii, konfiguracji, YAML i uv.lock. Opcjonalny obraz `archive.db` przez SQLite Online Backup API pod tymi samymi blokadami. Odczyt cache, skróty semantyczne, weryfikacja historii i Restic. `restore-test` sprawdza samodzielny obraz SQLite, jeśli był częścią kopii, buduje nowy ZIP izolowanej kopii, porównuje bilans i otwiera próbki. Ręczne odtworzenie do nowego celu nie przełącza usługi. |
 
 ## Punkty wejścia i miejsca wymiany
 
