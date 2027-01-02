@@ -579,6 +579,11 @@ def run(action, options=None):
     state_path = Path(values["RT4_ARCHIVE_STATE"]).expanduser()
     if action == "index":
         from .archive_db import operate
+        if options.command in ("build", "compare"):
+            from .archive_shadow import build
+            from .shadow_compare import compare
+            command = build if options.command == "build" else compare
+            return command(state_path, root, options.history_origin)
         return operate(options.command, state_path, root)
     if action == "history":
         from .history_cli import run as history
@@ -648,8 +653,12 @@ def main(*, prog=None):
         parser = argparse.ArgumentParser(prog=f"{prog or 'rt4-online'} index", allow_abbrev=False,
                                          description="Manage the inactive archive database. ZIP remains active. "
                                                      "Use recover to authorize rollback journal recovery.")
-        parser.add_argument("command", choices=["init", "status", "verify", "backup-test", "recover"])
+        parser.add_argument("command", choices=["init", "status", "verify", "backup-test", "recover", "build", "compare"])
+        parser.add_argument("--history-origin", type=Path, help="Original absolute root in relocated history receipts")
+
         options = parser.parse_args(sys.argv[2:])
+        if options.history_origin and (options.command not in ("build", "compare") or not options.history_origin.is_absolute()):
+            parser.error("--history-origin requires build or compare and an absolute original root")
         try:
             result = run("index", options)
         except (ValueError, OSError, RuntimeError) as exc:
@@ -662,7 +671,7 @@ def main(*, prog=None):
             if code != "DB_RUNTIME":
                 result.update(runtime())
         print(json.dumps(result, sort_keys=True))
-        if result["status"] == "error" or (result["status"] == "missing" and options.command != "status"):
+        if result["status"] in ("error", "mismatch") or (result["status"] == "missing" and options.command != "status"):
             sys.exit(1)
         return
     if sys.argv[1:2] == ["history"]:

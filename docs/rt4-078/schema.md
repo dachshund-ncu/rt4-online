@@ -76,6 +76,10 @@ erDiagram
     }
 ```
 
+## Zastosowanie w B3
+
+[Budowa i kontrola](b3.md) używają niezmienionego schematu v1. Wiersze `member` odtwarzają inwentarz bieżącego ZIP i maskę plików. `product_location` wskazuje kopie potwierdzone dla tego inwentarza. Budowa nie wypełnia `approved_product` na podstawie obecności pliku lub listy włączonych ID. Wersje bez manifestu redukcji pozostają bez rekordu `reduction`.
+
 ## Decyzje o zapisie
 
 - **Jedna bieżąca generacja.** Wersja 4 dotyczy prototypu fazy A. B2 nadaje tej samej strukturze produkcyjne `application_id=0x52543441` i `user_version=1`. Pusta baza nie ma generacji. Jedyny wiersz `generation` identyfikuje zawartość całej spójnej migawki. Ma niepowtarzalny token, poprzednika, ewentualny tx, namespace, tożsamość root, czas UTC, skrót rejestru, wersje identyfikacji, widma i dekodera oraz wynik walidacji. Zapisać też wersję aplikacji z `importlib.metadata.version("rt4-online")`, przypiętą rewizję SALSY, wersję audytu, liczby i bilans błędów. Zero wierszy oznacza brak gotowego indeksu. Nie kopiujemy członkostwa przy każdym refresh. Poprzedni token nie pozwala odpytać historii. Starszą naukę odtwarzają oryginały, historia i manifest rewizji. Kreskowana relacja z finding jest logiczna, wszystkie tabele bieżące mają ten sam zakres.

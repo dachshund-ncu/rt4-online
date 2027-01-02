@@ -126,7 +126,7 @@ def live_validation(row):
     return dict(row, reasons=reasons, warnings=[*row.get("warnings", ()), FILENAME_MISMATCH])
 
 
-def scan(directory, stage, previous, registry, migrating, audit=None):
+def scan(directory, stage, previous, registry, migrating, audit=None, *, sidecars_out=None):
     cache = {}
     locations = defaultdict(set)
     labels = defaultdict(Counter)
@@ -188,6 +188,8 @@ def scan(directory, stage, previous, registry, migrating, audit=None):
     auxiliary = {"flags": {record["path"]: record["sha256"] for record, _ in sidecars.values()},
                  "issues": sha256(json.dumps([skipped, issues], sort_keys=True).encode()).hexdigest()}
     candidates = live_flags(entries, sidecars, labels, unsafe, issues)
+    if sidecars_out is not None:
+        sidecars_out.update(sidecars)
     review = {
         "files": rejected, "skipped": skipped, "flag_files": issues,
         "multiple_labels": {k: v for k, v in labels.items() if len(v) > 1},

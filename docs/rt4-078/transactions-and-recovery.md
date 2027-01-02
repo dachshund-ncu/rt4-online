@@ -30,6 +30,10 @@ Rekomenduję lokalny [WAL](https://www.sqlite.org/wal.html) i `synchronous=FULL`
 - Transakcja `BEGIN` i pierwszy SELECT generacji przypinają [migawkę](https://www.sqlite.org/isolation.html). W niej odczytać ograniczenia, podsumowania lub uporządkowaną listę wybranych produktów, SHA i sidecar. Odczytywać kursorem porcjami. Przy wielkim wyborze zapisać tylko tę listę w prywatnym pliku operacji, zamknąć transakcję przed dekodowaniem i transferem. Wymagać kontroli zasobów. Dla kolejnych stron wyboru stosować nieprzejrzysty dla klienta kursor po MJD i ścieżce z tokenem G i wersją praw. Nie ujawniać ścieżki w kursorze. Przy zmianie G zażądać ponownego wyboru.
 - Weryfikować nazwy i SHA przez przypięte deskryptory. Współdzielona blokada publikacji przy pobieraniu dowodów, sprawdzenie pending i krótka ponowna kontrola G, list, wersji i uprawnień po przygotowaniu odpowiedzi. Konflikt odrzuca cały wynik. ZIP pobrania przygotować prywatnie przed wydaniem. Istniejące w pełni odczytane rewizje zachowują skład i oryginalną wersję danych. Dostęp sprawdzać oddzielnie, a przyszłe mutacje nigdy nie zapisują według starej wersji.
 
+## Granica wdrożona w B3
+
+[Pełna budowa](b3.md) korzysta z blokady skanu, sprawdza oba znaczniki pending pod blokadą publikacji i zatwierdza tylko spójny wynik w bazie B2. Ponowienie po przerwaniu wymaga kontroli stanu i w razie `DB_RECOVERY_REQUIRED` jawnego `index recover`. Publikacja plików naukowych i ich odzyskiwanie pozostają przy ZIP. Poniższe procedury dotyczą przyszłych etapów.
+
 ## Algorytm publikacji
 
 1. Uzgodnić kolejność blokad dla WWW, CLI i harmonogramu. Najpierw wspólna brama operacji (wyłączna na czas maintenance/aktywacji), potem dotychczasowy lock skanu dla zadań skanujących, następnie blokada publikacji w stanie pilota i dopiero transakcja SQLite. Nie zmieniać tożsamości zamków po przeniesieniu bazy do db/. Recovery pod blokadą publikacji nie czeka na wcześniejszy lock. Nie wywoływać sieci ani nie czekać na potwierdzenie użytkownika z blokadą. W trybie tylko do odczytu obecność pending kończy próbę.
