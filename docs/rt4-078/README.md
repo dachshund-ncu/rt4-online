@@ -32,9 +32,13 @@ Po prywatnej korekcie opublikowany oryginał zachowuje własne powiązanie z pra
 | Jak odtworzyć drogę od FITS do RAW i tabel? | [Proweniencja, drugi ERD i granice RT4-131](reduction-provenance.md) · [Dane syntetyczne](benchmarks/synthetic.py) |
 | Co przy przerwaniu operacji? | [Blokady, commit, macierz awarii i kopie](transactions-and-recovery.md) · [Aktywacja i powrót](migration-and-rollback.md) |
 
-## B4.5 · przegląd PI
+## B4.5 · [przyjęte przez PI](https://github.com/dachshund-ncu/rt4-online/pull/35) w `9f076ef`
 
-[Materializowane podsumowania](b4.5.md) przenoszą agregację z pierwszego odczytu do pełnej budowy. [Schemat v2](schema.md) wymaga [odbudowy na osobnej kopii](migration-and-rollback.md). [Pomiary B4 i B4.5](results/b4.5.json) wykonano na tych samych drzewach testowych. Zmiana dotyczy tylko jawnie uruchamianego indeksu porównawczego. B5 nadal wymaga osobnej decyzji.
+[Materializowane podsumowania](b4.5.md) przenoszą agregację z pierwszego odczytu do pełnej budowy. [Schemat v2](schema.md) wymaga [odbudowy na osobnej kopii](migration-and-rollback.md). [Pomiary B4 i B4.5](results/b4.5.json) wykonano na tych samych drzewach testowych. Zmiana dotyczy tylko jawnie uruchamianego indeksu porównawczego. Przebiegi B4.5 są punktem odniesienia dla [B5](b5.md).
+
+## B5 · do przeglądu PI
+
+Na izolowanej kopii operator wykonuje `index build`, potem `index refresh` po zmianach w systemie plików. [Instrukcja, zależności i wyniki](b5.md) · [Dane pomiarowe](results/b5.json). Skan obejmuje całe drzewo, dekodowanie i zapis są przyrostowe. Start, timer, zwykłe `refresh` i WWW korzystają nadal z ZIP v2. Koordynacja zmian plików i bazy w B6 wymaga odrębnej decyzji.
 
 ## Granice weryfikacji
 

@@ -37,12 +37,32 @@ def require(condition, code="DB_SHADOW_INVALID"):
         raise DatabaseError(code)
 
 
+def row_hash(row):
+    return sha256(encode(row).encode("ascii")).digest()
+
+
+def table_hash(hashes):
+    """Fixed-width row hashes form a multiset independent of SQL insertion order."""
+    return sha256(b"".join(sorted(hashes))).hexdigest()
+
+
+def projection_hash(tables, history):
+    return key({table: table_hash(rows) for table, rows in tables.items()}, history)
+
+
 class Candidate:
     """Anonymous, private row streams. Keep JSON conversion and FITS work outside BEGIN."""
 
-    def __init__(self, stack, folder):
-        self.streams = {t: stack.enter_context(TemporaryFile(dir=folder)) for t in TABLES}
-        self.hashes = {t: sha256() for t in TABLES}
+    incremental = False
+
+    def __init__(self, stack=None, folder=None):
+        self.streams = {t: stack.enter_context(TemporaryFile(dir=folder)) for t in TABLES} if stack else {}
+        self.hashes = {t: [] for t in TABLES}
+        self.findings = Counter()
+        self.history = {}
+        self.previous_history = {}
+        self.history_decoded = 0
+        self.history_issues = Counter()
         self.counts = Counter()
         self.status = Counter()
         self.masks = {}
@@ -51,7 +71,7 @@ class Candidate:
     def add(self, table, *row):
         line = (encode(row) + "\n").encode()
         self.streams[table].write(line)
-        self.hashes[table].update(line)
+        self.hashes[table].append(sha256(line[:-1]).digest())
         self.counts[table] += 1
 
     def rows(self, table):
@@ -60,10 +80,17 @@ class Candidate:
         return map(json.loads, stream)
 
     def finding(self, kind, reason, details, path=None, dataset=None):
-        self.add("finding", self.counts["finding"] + 1, path, dataset, kind, reason, encode(details))
+        # A new earlier duplicate must not renumber the rest of the review queue.
+        values = (path, dataset, kind, reason, encode(details))
+        ordinal = self.findings[values]
+        self.findings[values] += 1
+        identifier = int(key(values, ordinal)[:15], 16)
+        self.add("finding", identifier, *values)
+        if kind == "location":
+            self.history_issues[reason] += 1
 
     def digest(self):
-        return key({table: h.hexdigest() for table, h in self.hashes.items()})
+        return projection_hash(self.hashes, self.history)
 
 
 def verified_previous(folder, record, scratch, inputs):
@@ -111,7 +138,18 @@ def versions(root, index, cache, out, inputs, scratch):
             old = record["previous"]
             head = cache.get(name, {}).get("row", {})
             try:
-                if (not verified_previous(folder, record, scratch, inputs)
+                # A verification is reusable only for this exact receipt and pinned original.
+                stamp = inputs.versions.get(folder / record["backup"])
+                proof = key(tx.transaction, tx.evidence, record, stamp)
+                if stamp is not None and proof in out.previous_history:
+                    if reader.fingerprint((folder / record["backup"]).lstat()) != stamp:
+                        raise reader.InputChanged
+                    valid = out.previous_history[proof]
+                else:
+                    out.history_decoded += int(stamp is not None)
+                    valid = verified_previous(folder, record, scratch, inputs)
+                out.history[proof] = valid
+                if (not valid
                         or tx.excluded.get(name) == "inconsistent version history"
                         or old["mjd_utc"] != head.get("mjd_utc")
                         or old["header"]["OBJECT"] != head.get("header", {}).get("OBJECT")):
@@ -201,7 +239,7 @@ def project(out, root, index, registry, cache, entries, review, sidecars, flag_s
     if summaries is None:
         by_id = {entry["dataset_id"]: entry for entry in entries}
         summaries = build_summaries(by_id, by_id)
-    times["summaries"] = monotonic() - start
+    times.setdefault("summaries", monotonic() - start)
     members = {}
     for entry in entries:
         validate_entry(entry, live=True)
@@ -238,7 +276,7 @@ def project(out, root, index, registry, cache, entries, review, sidecars, flag_s
             out.finding("review", field, [name, details])
     known = {}
     audit = molecule.rows(cache, entries, lists, review["skipped"], registry)
-    elapsed = 0
+    elapsed = evaluation = 0
     for name, item in cache.items():
         start = monotonic()
         result = next(audit)
@@ -248,7 +286,9 @@ def project(out, root, index, registry, cache, entries, review, sidecars, flag_s
         out.readable |= "mjd_utc" in row
         path = Path(name)
         header = row.get("header", {})
+        start = monotonic()
         decision = registry.classify(row, path.parts[1])
+        evaluation += monotonic() - start
         line = decision.get("identified_transition")
         dataset = members.get(name)
         if dataset:
@@ -284,5 +324,6 @@ def project(out, root, index, registry, cache, entries, review, sidecars, flag_s
                 encode(dict(evidence=item["audit"], diagnosis=diagnostic)), encode(validation), line)
     for skipped in audit:
         out.finding("molecule", skipped["status"], skipped, skipped["path"])
+    times["projection_registry"] = evaluation
     times["molecule"] = elapsed
     require(len(members) == out.status["accepted"] and out.status["rejected"] == len(rejected))

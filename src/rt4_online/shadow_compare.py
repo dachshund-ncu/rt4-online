@@ -3,7 +3,6 @@
 from collections import Counter, defaultdict
 from contextlib import ExitStack
 from io import BytesIO
-from itertools import zip_longest
 import json
 import os
 from pathlib import Path
@@ -18,7 +17,7 @@ from .archive_matching import evidence
 from .archive_summaries import CATALOGUE, build_summaries, unpack
 from .datasets import ViewerError
 from .flags import exclusions
-from .shadow_rows import Candidate, TABLES, key, project, require
+from .shadow_rows import Candidate, TABLES, key, project, require, row_hash, table_hash
 from .transitions import load_registry, published_registry
 
 
@@ -32,6 +31,31 @@ class Checks:
             self.errors[category] += 1
             if len(self.examples[category]) < 4:
                 self.examples[category].append(identifier)
+
+
+def check_rows(db, candidate, table, checks):
+    """Report changed columns by primary key, independent of physical SQL order."""
+    query = f"SELECT * FROM {table}"
+    if table_hash(row_hash(row) for row in db.execute(query)) == table_hash(candidate.hashes[table]):
+        return
+    columns = list(db.execute(f"PRAGMA table_info({table})"))
+    positions = [i for i, *_, pk in columns if pk]
+
+    def identity(row):
+        return tuple(row[i] for i in positions)
+
+    # Only materialize the failing table for diagnostics. Keep paths and data private.
+    stored = {identity(row): row for row in db.execute(query)}
+    for wanted in candidate.rows(table):
+        identifier = identity(wanted)
+        found = stored.pop(identifier, None)
+        if found is None:
+            checks.check(table, False, dict(missing=key(identifier)))
+        elif row_hash(wanted) != row_hash(found):
+            fields = [c[1] for c, a, b in zip(columns, wanted, found, strict=True) if a != b]
+            checks.check(table, False, dict(row=key(identifier), columns=fields))
+    for identifier in stored:
+        checks.check(table, False, dict(unexpected=key(identifier)))
 
 
 def sidecars(root):
@@ -212,11 +236,7 @@ def compare(state, root, origin=None, *, image=None):
             values = shadow.metadata(initial.root_id, registry, candidate, molecule.policy(registry))
             checks.check("generation_evidence", shadow.head(db) == values, "generation")
             for table in TABLES:
-                stored = db.execute(f"SELECT * FROM {table} ORDER BY rowid")
-                for i, (wanted, found) in enumerate(zip_longest(candidate.rows(table), stored), 1):
-                    if wanted is None or tuple(wanted) != found:
-                        checks.check(table, False, dict(row=i, columns=[col[0] for col, a, b in
-                            zip(stored.description, wanted or (), found or ()) if a != b]))
+                check_rows(db, candidate, table, checks)
             for kind, name, _, _ in schema.expected():
                 if kind == "table" and name not in TABLES and name != "generation":
                     checks.check("unmanaged", not db.execute(f"SELECT 1 FROM {name} LIMIT 1").fetchone(), name)

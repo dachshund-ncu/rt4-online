@@ -1,4 +1,4 @@
-"""Operator-only full scans and atomic publication to an initialized B2 index."""
+"""Operator-only scans and atomic publication to an initialized B2 index."""
 
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
@@ -14,7 +14,7 @@ from uuid import uuid4
 from . import archive_db as store, archive_history as history, archive_live as live
 from . import archive_schema as schema, molecule
 from .archive_pilot import InputChanged
-from .shadow_rows import Candidate, NAMESPACE, TABLES, encode, project, require
+from .shadow_rows import Candidate, NAMESPACE, TABLES, encode, project, require, row_hash, table_hash
 from .transitions import IDENTIFICATION_POLICY, load_registry
 
 DECODER = "rt4-live-full-v1"
@@ -83,7 +83,7 @@ def inputs(root, index, origin=None):
 def metadata(root_id, registry, candidate, policy):
     return (NAMESPACE, encode(root_id), registry.digest, IDENTIFICATION_POLICY, live.FULL_BAND,
             DECODER, encode(policy), encode(dict(digest=candidate.digest(), counts=candidate.counts,
-                                                files=candidate.status)))
+                                                files=candidate.status, history=candidate.history, format=2)))
 
 
 def head(db):
@@ -106,10 +106,9 @@ def install(db, candidate):
 def verify_rows(db, candidate):
     """Read back every projected column, including eligibility and rejected evidence."""
     for table in TABLES:
-        digest = sha256()
-        for row in db.execute(f"SELECT * FROM {table} ORDER BY rowid"):
-            digest.update((encode(row) + "\n").encode())
-        require(digest.digest() == candidate.hashes[table].digest(), "DB_SHADOW_" + table.upper())
+        rows = db.execute(f"SELECT * FROM {table}")
+        require(table_hash(row_hash(row) for row in rows) == table_hash(candidate.hashes[table]),
+                "DB_SHADOW_" + table.upper())
     mismatch = db.execute("""
         SELECT 1 FROM member m JOIN physical_file f ON f.path=m.path
         JOIN dataset d USING(dataset_id) JOIN transition t ON d.line_id=t.line_id
@@ -138,7 +137,10 @@ def publish(db, token, candidate, values, times):
             require(candidate.counts["physical_file"], "DB_EMPTY_SCAN")
         if db.execute("SELECT 1 FROM membership LIMIT 1").fetchone():
             require(candidate.status["accepted"] or candidate.readable, "DB_UNREADABLE_SCAN")
-        install(db, candidate)
+        if candidate.incremental:
+            candidate.apply(db)
+        else:
+            install(db, candidate)
         stamp = datetime.now(timezone.utc).isoformat()
         db.execute("INSERT INTO generation VALUES (1,?,?,NULL,?,?,?,?,?,?,?,?,?)",
                    (uuid4().hex, token, stamp, *values))
@@ -151,6 +153,15 @@ def publish(db, token, candidate, values, times):
 
 def build(state, root, origin=None):
     """No ZIP read. Only the generation stamp and pending markers coordinate with live."""
+    return _run(state, root, origin, incremental=False)
+
+
+def refresh(state, root, origin=None):
+    """Incremental projection only. Never bootstrap from an unknown or empty base."""
+    return _run(state, root, origin, incremental=True)
+
+
+def _run(state, root, origin, *, incremental):
     from .pilot import require_root
 
     start = monotonic()
@@ -166,10 +177,25 @@ def build(state, root, origin=None):
             token = store.inspect(path, verify=True)["generation"]
             registry = load_registry()
             policy = molecule.policy(registry)
+            versions = (DECODER, live.FULL_BAND, IDENTIFICATION_POLICY)
             check = monotonic()
             initial = inputs(root, index, origin)
             times["initial_inputs"] = monotonic() - check
-        candidate = Candidate(stack, path.parent)
+        previous, options = {}, {}
+        if incremental:
+            from .archive_delta import Delta, reusable
+            start_cache = monotonic()
+            try:
+                candidate = Delta(path, original, token, initial, policy)
+            except schema.DatabaseError:
+                raise
+            except (ValueError, KeyError, TypeError, AttributeError) as exc:
+                raise schema.DatabaseError("DB_INVALID_BASE") from exc
+            previous = candidate.cache
+            options["reuse"] = reusable
+            times["load_cache"] = monotonic() - start_cache
+        else:
+            candidate = Candidate(stack, path.parent)
         sidecars = {}
         times["capture"] = monotonic() - start
         scan = monotonic()
@@ -177,13 +203,17 @@ def build(state, root, origin=None):
         with TemporaryDirectory(dir=state) as work, stable_inputs(), directory(root) as fd:
             require(live.fingerprint(os.fstat(fd))[:2] == initial.root_id, "DB_STALE")
             cache, entries, review, stats, _, flag_stats = live.scan(
-                fd, Path(work) / "observation.fits", {}, registry, False,
-                sidecars_out=sidecars, observe=scanned.observe)
+                fd, Path(work) / "observation.fits", previous, registry, False,
+                sidecars_out=sidecars, observe=scanned.observe, timings=times, **options)
         require(scanned.digest() == initial.inventory, "DB_STALE")
         times["scan"] = monotonic() - scan
+        times["discovery"] = times["scan"] - times["classification"] - times["decode"]
         scan = monotonic()
+        extra = {}
+        if incremental:
+            extra["summaries"] = candidate.reconcile(cache, entries, flag_stats, stats, times)
         with stable_inputs():
-            project(candidate, root, index, registry, cache, entries, review, sidecars, flag_stats, times, initial)
+            project(candidate, root, index, registry, cache, entries, review, sidecars, flag_stats, times, initial, **extra)
         del cache, entries, review, sidecars, flag_stats
         values = metadata(initial.root_id, registry, candidate, policy)
         times["projection"] = monotonic() - scan
@@ -194,15 +224,21 @@ def build(state, root, origin=None):
             with stable_inputs():
                 require(inputs(root, index, origin) == initial, "DB_STALE")
                 require(molecule.policy(load_registry()) == policy, "DB_STALE")
+                require((DECODER, live.FULL_BAND, IDENTIFICATION_POLICY) == versions, "DB_STALE")
+                live.require_no_pending(index)
             store.location(state, root)
             store.unchanged(path, original)
             times[stage] = monotonic() - check
 
+        planned = not incremental or candidate.base != values
         with live.publication_lock(root, index, readonly=True):
             locked = monotonic()
             recheck("publication_inputs")
-            with store.connection(path, writable=True) as db:
+            with store.connection(path, writable=planned) as db:
                 start_tx = monotonic()
+                store.unchanged(path, original)
+                if incremental:
+                    require(head(db) == candidate.base, "DB_STALE")
                 changed, result = publish(db, token, candidate, values, times)
                 recheck("commit_inputs")
                 commit = monotonic()
@@ -212,6 +248,14 @@ def build(state, root, origin=None):
             require(report["generation"] == result, "DB_STALE")
         times["publication_lock"] = monotonic() - locked
         times["total"] = monotonic() - start
-        return dict(report, integrity="ok", published=changed, base=token, scan=stats, rows=candidate.counts,
+        if incremental:
+            changes = candidate.changes()
+            changes["generation"] = dict(inserted=int(changed), updated=0, deleted=int(changed))
+            report.update(changes=changes, affected=len(candidate.affected), summaries=candidate.recomputed,
+                          history_proofs_removed=len(candidate.proofs - candidate.history.keys()))
+        return dict(report, mode="incremental" if incremental else "full",
+                    history_issues=candidate.history_issues, history_decoded=candidate.history_decoded,
+                    reclassified=stats["fits_files"],
+                    integrity="ok", published=changed, base=token, scan=stats, rows=candidate.counts,
                     files=candidate.status, candidate_bytes=staged, digest=candidate.digest(),
                     seconds={name: round(value, 6) for name, value in times.items()})
