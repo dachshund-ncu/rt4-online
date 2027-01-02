@@ -1,0 +1,435 @@
+{
+  "sqlite": "3.51.2",
+  "python": "3.13.18",
+  "cases": {
+    "small_zip_fixed": {
+      "cold": {
+        "n": 3,
+        "median_ms": 180.9436,
+        "selects": [
+          0
+        ]
+      },
+      "warm": {
+        "n": 15,
+        "median_ms": 0.0161,
+        "selects": [
+          0
+        ]
+      },
+      "fixed": {
+        "n": 15,
+        "median_ms": 0.0166,
+        "selects": [
+          0
+        ]
+      },
+      "peak_kib": 131852
+    },
+    "small_sqlite_fixed": {
+      "cold": {
+        "n": 3,
+        "median_ms": 8.1304,
+        "selects": [
+          2
+        ]
+      },
+      "warm": {
+        "n": 15,
+        "median_ms": 0.9837,
+        "selects": [
+          2
+        ]
+      },
+      "fixed": {
+        "n": 15,
+        "median_ms": 3.3841,
+        "selects": [
+          8
+        ]
+      },
+      "peak_kib": 114400
+    },
+    "full_zip_fixed": {
+      "cold": {
+        "n": 3,
+        "median_ms": 2045.0676,
+        "selects": [
+          0
+        ]
+      },
+      "warm": {
+        "n": 15,
+        "median_ms": 0.016,
+        "selects": [
+          0
+        ]
+      },
+      "fixed": {
+        "n": 15,
+        "median_ms": 0.0176,
+        "selects": [
+          0
+        ]
+      },
+      "peak_kib": 208112
+    },
+    "full_sqlite_fixed": {
+      "cold": {
+        "n": 3,
+        "median_ms": 7.4401,
+        "selects": [
+          2
+        ]
+      },
+      "warm": {
+        "n": 15,
+        "median_ms": 0.9832,
+        "selects": [
+          2
+        ]
+      },
+      "fixed": {
+        "n": 15,
+        "median_ms": 3.0827,
+        "selects": [
+          8
+        ]
+      },
+      "peak_kib": 114332
+    },
+    "full_zip_catalogue": {
+      "cold": {
+        "n": 3,
+        "median_ms": 2063.883,
+        "selects": [
+          0
+        ]
+      },
+      "warm": {
+        "n": 15,
+        "median_ms": 0.0137,
+        "selects": [
+          0
+        ]
+      },
+      "fixed": {
+        "n": 15,
+        "median_ms": 0.0157,
+        "selects": [
+          0
+        ]
+      },
+      "first_page": {
+        "n": 3,
+        "median_ms": 138.6798,
+        "selects": [
+          0
+        ]
+      },
+      "page": {
+        "n": 15,
+        "median_ms": 1.4669,
+        "selects": [
+          0
+        ]
+      },
+      "search": {
+        "n": 15,
+        "median_ms": 0.8284,
+        "selects": [
+          0
+        ]
+      },
+      "large": {
+        "n": 15,
+        "median_ms": 0.015,
+        "selects": [
+          0
+        ]
+      },
+      "download": {
+        "n": 15,
+        "median_ms": 18.8568,
+        "selects": [
+          0
+        ]
+      },
+      "peak_kib": 216500
+    },
+    "full_sqlite_catalogue": {
+      "cold": {
+        "n": 3,
+        "median_ms": 7.4957,
+        "selects": [
+          2
+        ]
+      },
+      "warm": {
+        "n": 15,
+        "median_ms": 1.0111,
+        "selects": [
+          2
+        ]
+      },
+      "fixed": {
+        "n": 15,
+        "median_ms": 3.1401,
+        "selects": [
+          8
+        ]
+      },
+      "first_page": {
+        "n": 3,
+        "median_ms": 1893.245,
+        "selects": [
+          47
+        ]
+      },
+      "page": {
+        "n": 15,
+        "median_ms": 3.4243,
+        "selects": [
+          4
+        ]
+      },
+      "search": {
+        "n": 15,
+        "median_ms": 2.8123,
+        "selects": [
+          5
+        ]
+      },
+      "large": {
+        "n": 15,
+        "median_ms": 133.5179,
+        "selects": [
+          8
+        ]
+      },
+      "download": {
+        "n": 15,
+        "median_ms": 168.7074,
+        "selects": [
+          8
+        ]
+      },
+      "peak_kib": 138108
+    },
+    "full_zip_open": {
+      "cold": {
+        "n": 3,
+        "median_ms": 2063.6949,
+        "selects": [
+          0
+        ]
+      },
+      "warm": {
+        "n": 15,
+        "median_ms": 0.0137,
+        "selects": [
+          0
+        ]
+      },
+      "fixed": {
+        "n": 15,
+        "median_ms": 0.0158,
+        "selects": [
+          0
+        ]
+      },
+      "open": {
+        "n": 3,
+        "median_ms": 7333.3972,
+        "selects": [
+          0
+        ]
+      },
+      "fits_ms": 7313.6288,
+      "session_ms": 17.1745,
+      "peak_kib": 449824
+    },
+    "full_sqlite_open": {
+      "cold": {
+        "n": 3,
+        "median_ms": 7.4518,
+        "selects": [
+          2
+        ]
+      },
+      "warm": {
+        "n": 15,
+        "median_ms": 1.0044,
+        "selects": [
+          2
+        ]
+      },
+      "fixed": {
+        "n": 15,
+        "median_ms": 3.1267,
+        "selects": [
+          8
+        ]
+      },
+      "open": {
+        "n": 3,
+        "median_ms": 7534.5431,
+        "selects": [
+          8
+        ]
+      },
+      "fits_ms": 7349.3454,
+      "session_ms": 20.5595,
+      "peak_kib": 366556
+    }
+  },
+  "plans": {
+    "headers": [
+      "SCAN d USING INDEX sqlite_autoindex_dataset_1",
+      "SEARCH l USING INDEX sqlite_autoindex_dataset_flag_1 (dataset_id=?) LEFT-JOIN",
+      "SEARCH f USING INDEX sqlite_autoindex_flag_list_1 (path=?) LEFT-JOIN",
+      "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "source": [
+      "SEARCH d USING INDEX collection (directory=? AND band_id=? AND line_id=?)",
+      "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "selected": [
+      "SEARCH d USING INDEX sqlite_autoindex_dataset_1 (dataset_id=?)",
+      "LIST SUBQUERY 1",
+      "SCAN json_each VIRTUAL TABLE INDEX 1:",
+      "CREATE BLOOM FILTER",
+      "SEARCH l USING INDEX sqlite_autoindex_dataset_flag_1 (dataset_id=?) LEFT-JOIN",
+      "SEARCH f USING INDEX sqlite_autoindex_flag_list_1 (path=?) LEFT-JOIN",
+      "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "members": [
+      "SEARCH m USING COVERING INDEX sqlite_autoindex_membership_3 (dataset_id=?)",
+      "LIST SUBQUERY 2",
+      "SCAN json_each VIRTUAL TABLE INDEX 1:",
+      "CREATE BLOOM FILTER",
+      "SEARCH f USING INDEX sqlite_autoindex_physical_file_1 (path=?)",
+      "SEARCH l USING INDEX sqlite_autoindex_dataset_flag_1 (dataset_id=?) LEFT-JOIN",
+      "CORRELATED SCALAR SUBQUERY 1",
+      "SEARCH r USING COVERING INDEX flag_match (list_path=? AND basename=?)"
+    ],
+    "history": [
+      "SEARCH l USING INDEX locations_by_dataset (dataset_id=?)",
+      "LIST SUBQUERY 1",
+      "SCAN json_each VIRTUAL TABLE INDEX 1:",
+      "CREATE BLOOM FILTER",
+      "SEARCH p USING INDEX sqlite_autoindex_product_1 (product_id=?)",
+      "USE TEMP B-TREE FOR LAST 2 TERMS OF ORDER BY"
+    ],
+    "digest": [
+      "SEARCH physical_file USING INDEX file_digest (sha256=?)"
+    ],
+    "spectrum": [
+      "SEARCH physical_file USING INDEX file_spectrum (spectral_sha256=?)"
+    ],
+    "replacement": [
+      "SEARCH physical_file USING INDEX replacement_candidates (fits_object=? AND line_id=? AND mjd_utc=?)"
+    ],
+    "review": [
+      "SEARCH finding USING INDEX review_queue (kind=? AND path=?)"
+    ]
+  },
+  "fixture": {
+    "source": "synthetic_sample_data",
+    "small": {
+      "files": 5487,
+      "datasets": 3
+    },
+    "full": {
+      "files": 74255,
+      "datasets": 426
+    }
+  },
+  "concurrency": {
+    "delete": {
+      "sqlite": "3.51.2",
+      "reads_ms": {
+        "zip": {
+          "during": [
+            0.0979,
+            0.1964,
+            0.1174
+          ],
+          "busy": [],
+          "after": [
+            127.2842,
+            115.7834,
+            160.6407
+          ]
+        },
+        "sqlite": {
+          "during": [],
+          "busy": [
+            2002.5494,
+            2002.2499,
+            2002.4713
+          ],
+          "after": [
+            151.6533,
+            138.6112,
+            139.4469
+          ]
+        }
+      }
+    },
+    "wal": {
+      "sqlite": "3.54.1",
+      "reads_ms": {
+        "zip": {
+          "during": [
+            0.1006,
+            0.1226,
+            0.0795
+          ],
+          "busy": [],
+          "after": [
+            102.3902,
+            113.6605,
+            96.4309
+          ]
+        },
+        "sqlite": {
+          "during": [
+            148.2447,
+            136.1476,
+            151.8853
+          ],
+          "busy": [],
+          "after": [
+            128.4624,
+            170.822,
+            134.1512
+          ]
+        }
+      }
+    }
+  },
+  "comparison": {
+    "checks": {
+      "catalogue": 1,
+      "denial": 8,
+      "download": 3,
+      "flag_counts": 3,
+      "open": 3,
+      "restore": 3,
+      "selection": 3
+    },
+    "datasets": 426,
+    "restricted": {
+      "catalogue": 1,
+      "denial": 12,
+      "download": 1,
+      "flag_counts": 1,
+      "open": 1,
+      "restore": 1,
+      "selection": 1
+    },
+    "searches": 6,
+    "status": "equivalent"
+  }
+}

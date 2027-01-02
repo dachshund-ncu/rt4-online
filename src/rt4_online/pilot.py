@@ -579,6 +579,9 @@ def run(action, options=None):
     state_path = Path(values["RT4_ARCHIVE_STATE"]).expanduser()
     if action == "index":
         from .archive_db import operate
+        if options.command == "compare-reads":
+            from .shadow_reads import compare
+            return compare(state_path, root, options.history_origin, options.enable)
         if options.command in ("build", "compare"):
             from .archive_shadow import build
             from .shadow_compare import compare
@@ -653,12 +656,16 @@ def main(*, prog=None):
         parser = argparse.ArgumentParser(prog=f"{prog or 'rt4-online'} index", allow_abbrev=False,
                                          description="Manage the inactive archive database. ZIP remains active. "
                                                      "Use recover to authorize rollback journal recovery.")
-        parser.add_argument("command", choices=["init", "status", "verify", "backup-test", "recover", "build", "compare"])
+        historical = ("build", "compare", "compare-reads")
+        parser.add_argument("command", choices=["init", "status", "verify", "backup-test", "recover", *historical])
+        parser.add_argument("--enable", action="append", help="Limit compare-reads to this live dataset ID (repeatable)")
         parser.add_argument("--history-origin", type=Path, help="Original absolute root in relocated history receipts")
 
         options = parser.parse_args(sys.argv[2:])
-        if options.history_origin and (options.command not in ("build", "compare") or not options.history_origin.is_absolute()):
-            parser.error("--history-origin requires build or compare and an absolute original root")
+        if options.enable and options.command != "compare-reads":
+            parser.error("--enable requires compare-reads")
+        if options.history_origin and (options.command not in historical or not options.history_origin.is_absolute()):
+            parser.error("--history-origin requires build, compare or compare-reads and an absolute original root")
         try:
             result = run("index", options)
         except (ValueError, OSError, RuntimeError) as exc:
@@ -671,7 +678,8 @@ def main(*, prog=None):
             if code != "DB_RUNTIME":
                 result.update(runtime())
         print(json.dumps(result, sort_keys=True))
-        if result["status"] in ("error", "mismatch") or (result["status"] == "missing" and options.command != "status"):
+        if (result["status"] in ("error", "mismatch", "incomparable")
+                or (result["status"] == "missing" and options.command != "status")):
             sys.exit(1)
         return
     if sys.argv[1:2] == ["history"]:

@@ -3,6 +3,7 @@
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+import re
 from types import MappingProxyType
 from typing import Protocol, TypedDict
 
@@ -47,11 +48,21 @@ class CataloguePage:
     filters: dict[str, dict]
 
 
+def matches(text, directory, terms):
+    """Literal search terms from archive.js, with optional G only on the directory."""
+    query = text.strip().lower()
+    label = re.sub(r"^g(?=[0-9])", "", query)
+    return (any(query in value.lower() for value in terms if value)
+            or label in re.sub(r"^[gG]", "", directory or ""))
+
+
 class ArchiveSnapshot(Protocol):
     @property
     def generation(self) -> Generation: ...
 
     def catalogue(self) -> CataloguePage: ...
+
+    def search(self, text="", *, directory=None, band=None, line=None) -> tuple[str, ...]: ...
 
     def select(self, ids: Sequence[str]) -> ApprovedDataset | ArchiveCollection | None:
         """Resolve only these authorized components and their ordered members."""
@@ -72,6 +83,14 @@ class MappingSnapshot:
     def catalogue(self) -> CataloguePage:
         return CataloguePage(MappingProxyType(self._choices), catalogue_sources(self._choices),
                              collection_filters(self._choices))
+
+    def search(self, text="", *, directory=None, band=None, line=None):
+        return tuple(key for key, choice in self._choices.items()
+                     if (directory is None or directory == choice.location[0])
+                     and (band is None or band == choice.location[1])
+                     and (line is None or line == choice.transition_label)
+                     and matches(text, choice.location[0], (choice.source_label, choice.transition_label,
+                                 choice.display_label, *choice.summary.aliases, *choice.summary.catalogue_ids)))
 
     def select(self, ids: Sequence[str]) -> ApprovedDataset | ArchiveCollection | None:
         return select_archive(self._choices, ids)
