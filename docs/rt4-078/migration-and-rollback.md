@@ -2,6 +2,12 @@
 
 **Projekt procedury B do zatwierdzenia.** W [B2](b2.md) dostępne są `index init`, `index status`, `index verify` i `index backup-test`. W [B3](b3.md) działają polecenia budowy i porównania. Aktywacja pozostaje projektem. Nie wykonywać na działającej instalacji. W A nie instalowano usług, harmonogramów, baz ani konfiguracji. Najpierw cała próba na lokalnej, odizolowanej kopii jako użytkownik pilota. Wdrożenie na Dachstudzie wymaga odrębnej decyzji.
 
+## Kontrola przed aktywacją
+
+PI przyjął B3 w `6bd2eb2`. Na ustabilizowanej kopii po `index compare` wykonać [`index compare-reads`](b4.md) dla całej instancji lub z powtarzalnym `--enable ID`. Zapewnić miejsce na zweryfikowaną tymczasową kopię SQLite, wiersze audytu B3 i pobierane pliki. Tylko `equivalent` kończy próbę pomyślnie. Przy `incomparable` uzgodnić oba indeksy z drzewem i konfiguracją na kopii. Przy `mismatch` zachować dowody i wyjaśnić różnicę. Przy `error` usunąć przyczynę zgodnie z [B2](b2.md). Nie powtarzać automatycznie operacji ani nie usuwać dziennika.
+
+Wycofanie B4 polega na niewywoływaniu porównania. WWW, bieżące sesje i wszystkie operacje zapisu pozostają przy poprzednim mechanizmie. Nie usuwać bazy, nie zmieniać schematu ani konfiguracji serwera. Dostępność B4 nie oznacza zgody na B5 lub przełączenie usługi.
+
 ## Stan początkowy
 
 Zachować jeden resolver stanu i konfiguracji z [pilota](../dachstud-pilot.md) dla launchera, modułu, polecenia z wheel, CLI, WWW i timerów. Nie wiązać działania z nazwą checkoutu. Przed aktualizacją zapisać rewizję Online, SALSY, środowisko Python 3.13, wersję SQLite, schemat i polityki ZIP, digest YAML, źródło konfiguracji, root, zakres włączonych ID, właściciela, tryby, sieć, status operacji i liczniki. Trzymać ten rejestr prywatnie. [#1](https://github.com/dachshund-ncu/rt4-docs/issues/1) wymaga zweryfikowania faktycznego inwentarza. Lokalny wynik nie potwierdza stanu serwera.

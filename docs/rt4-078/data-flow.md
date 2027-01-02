@@ -60,6 +60,11 @@ flowchart TD
     Candidate -->|zmiana i zgodność| DB
     DB --> Check["index compare, zgodność z ZIP i B1"]
     Zip --> Check
+    DB -->|tylko na żądanie operatora| Select["B4 · SQLiteIndex, wybór ID i dowodów"]
+    Select --> CompareReads["index compare-reads · lokalne klienty testowe Flask"]
+    Check -->|zgodność B3 na obrazie| CompareReads
+    Live --> CompareReads
+    CompareReads --> ReportB4["raport operatora, bez połączenia z WWW"]
     DB --> Diagnose["index status, verify i backup-test"]
     DB -->|jeśli istnieje| Image["Connection.backup i kontrola obrazu"]
     Image --> Backup

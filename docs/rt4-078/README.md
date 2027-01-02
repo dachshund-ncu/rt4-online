@@ -1,6 +1,6 @@
 # RT4-078 · Indeks archiwum
 
-PI zaakceptował [fazę A](https://github.com/dachshund-ncu/rt4-online/pull/30), [B1](https://github.com/dachshund-ncu/rt4-online/pull/31) i [B2](https://github.com/dachshund-ncu/rt4-online/pull/32). [B1](b1.md) wydziela interfejs odczytu i dowody dla zapisu. [B2](b2.md) dodaje jawną inicjalizację SQLite, weryfikację, kopię i próbę odtworzenia. Jedynym aktywnym indeksem live pozostaje `rt4-live-index-v2`. [B3](b3.md) dodaje pełną budowę równoległego indeksu SQLite z FITS i porównanie z ZIP. Konta, import partnerów i odczyty SQL w aplikacji pozostają w planie.
+PI zaakceptował [fazę A](https://github.com/dachshund-ncu/rt4-online/pull/30), [B1](https://github.com/dachshund-ncu/rt4-online/pull/31), [B2](https://github.com/dachshund-ncu/rt4-online/pull/32) i [B3](https://github.com/dachshund-ncu/rt4-online/pull/33) (`6bd2eb2`). [B1](b1.md) wydziela interfejs odczytu i dowody dla zapisu. [B2](b2.md) dodaje jawną inicjalizację SQLite, weryfikację, kopię i próbę odtworzenia. Jedynym aktywnym indeksem live pozostaje `rt4-live-index-v2`. [B3](b3.md) dodaje pełną budowę równoległego indeksu SQLite z FITS i porównanie z ZIP. [B4](b4.md) udostępnia operatorowi jednorazowe porównanie selektywnych odczytów i zachowania aplikacji. Konta, import partnerów i aktywacja SQL pozostają w planie.
 
 Zakres uzgodnień obejmuje [#79](https://github.com/dachshund-ncu/rt4-docs/issues/79), [#146](https://github.com/dachshund-ncu/rt4-docs/issues/146) i [#150](https://github.com/dachshund-ncu/rt4-docs/issues/150).
 
@@ -8,7 +8,7 @@ Zakres uzgodnień obejmuje [#79](https://github.com/dachshund-ncu/rt4-docs/issue
 
 Na drugiej kopii 74 255 FITS i 426 zbiorów budowa zajęła 211,41 s. Dodanie jednego FITS przez skan kosztowało 15,12 s, w tym 7,42 s audytu MOLECULE i 2,35 s przygotowania ZIP. Niezmieniony refresh trwał 5,45 s bez publikacji. Pierwszy odczyt nowej generacji zatrzymał czytelnika na 1,36 s. Wybór G107 zajmował ok. 8 ms z 5,83 s otwierania. Szczegóły obu przebiegów, pamięć i zapisane bajty są w [raporcie](baseline-performance.md).
 
-Warto sprawdzić, ile zyskamy na odczycie samych potrzebnych wierszy i przyrostowym zapisie. Utrzymać dotychczasową walidację, oryginały, historię oraz rozdział odczytu, zapisu i warunków naukowego użycia. **Nie ma jeszcze porównania wydajności z działającym backendem SQLite.**
+Warto sprawdzić, ile zyskamy na odczycie samych potrzebnych wierszy i przyrostowym zapisie. Utrzymać dotychczasową walidację, oryginały, historię oraz rozdział odczytu, zapisu i warunków naukowego użycia. [Pomiary B4](results/b4.json) porównują odczyty obu indeksów w oddzielnych procesach na tych samych próbkach syntetycznych.
 
 ### Przyjęte zasady PI
 

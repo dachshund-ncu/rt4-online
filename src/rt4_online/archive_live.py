@@ -439,20 +439,24 @@ class ZipEvidence:
             yield FileEvidence(name, item.get("stat"), row)
 
 
+def enabled_ids(enabled, enable_all):
+    if enable_all:
+        if enabled is not None:
+            raise ArchiveConfigError("ARCHIVE_ENABLE_ALL and ARCHIVE_ENABLED are mutually exclusive.")
+        return None
+    else:
+        if (not isinstance(enabled, (list, tuple)) or not enabled
+                or not all(isinstance(key, str) and DATASET_ID.fullmatch(key) for key in enabled)
+                or len(set(enabled)) != len(enabled)):
+            raise ArchiveConfigError("Enable one or more distinct rt4-v1 dataset IDs.")
+        return tuple(enabled)
+
+
 class LiveArchive:
     """Cache enabled choices, swapping the whole mapping on publication."""
 
     def __init__(self, root, index, enabled, *, enable_all=False):
-        if enable_all:
-            if enabled is not None:
-                raise ArchiveConfigError("ARCHIVE_ENABLE_ALL and ARCHIVE_ENABLED are mutually exclusive.")
-            self.enabled = None
-        else:
-            if (not isinstance(enabled, (list, tuple)) or not enabled
-                    or not all(isinstance(key, str) and DATASET_ID.fullmatch(key) for key in enabled)
-                    or len(set(enabled)) != len(enabled)):
-                raise ArchiveConfigError("Enable one or more distinct rt4-v1 dataset IDs.")
-            self.enabled = tuple(enabled)
+        self.enabled = enabled_ids(enabled, enable_all)
         self.lock = Lock()
         self.version = None
         self._validated = {}
