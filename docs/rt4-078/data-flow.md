@@ -56,6 +56,7 @@ Strzałki pokazują zależności, szczegóły blokad i kolejność zatwierdzania
 ```mermaid
 flowchart LR
     Disk["FITS, listy, wersje, manifesty pochodzenia"] --> Prepare["skan i wspólna walidacja"]
+    Proof["Decyzje o wyborze, manifesty redukcji i skróty RAW oraz tabel"] --> Prepare
     Rules["YAML, polityki i SALSA"] --> Prepare
     Prepare --> Delta["prywatny wynik względem G"]
     Delta --> Writer["blokada, kontrola wejść i G, zapis różnicy"]
@@ -66,13 +67,23 @@ flowchart LR
     DB -->|tx i generacja| Recovery["rozliczenie pending"]
     DB --> Read["krótki snapshot G'"]
     Users[("users.db w przyszłości")] -->|wersja polityki i uprawnienia| Read
-    Read --> Meta["dostępne podsumowania i liczniki"]
-    Read --> Set["lista produktów i skróty"]
-    Disk --> Check["kontrola oryginałów i list"]
+    Read --> Access["dostępne produkty z aktualną zgodą"]
+    Access --> Live["zatwierdzony produkt i jedna kopia live"]
+    Live --> Meta["wyszukiwanie, grupy i liczniki"]
+    Live -->|z flagami| Set["lista produktów i skróty"]
+    Live -->|bez wykluczonych| Science["Open, seria i eksport"]
+    Science --> Set
+    Access -->|dokładna wersja i SHA| Exact["odczyt historyczny"]
+    Exact --> Set
+    Access --> Extra["osobna zgoda i kontrola wejść redukcji"]
+    Users --> Extra
+    Disk --> Check["kontrola oryginałów, historii i list"]
     Set --> Check
     Check --> Result["rewizja lub gotowe pobranie"]
     Users -->|ponowna kontrola| Result
     Recovery --> Log[("audit.db w przyszłości")]
 ```
+
+Wskazanie historyczne omija wybór bieżący, zachowuje kontrolę uprawnień i dokładnej wersji. [Dowody redukcji](reduction-provenance.md) są potrzebne do jej powtórzenia. Ich brak nie odbiera dostępu do zachowanego FITS.
 
 Podczas porównania tylko aktywny backend potwierdza zapis. Drugi czyta ten sam ustabilizowany stan. Błąd porównania zatrzymuje przełączenie. Granicą publikacji jest [transakcja aktywnego indeksu](transactions-and-recovery.md).

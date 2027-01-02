@@ -1,12 +1,18 @@
 # RT4-078 · Faza A · Indeks archiwum
 
-**Do przeglądu PI.** [#79](https://github.com/dachshund-ncu/rt4-docs/issues/79) i [#146](https://github.com/dachshund-ncu/rt4-docs/issues/146). Proponuję przejść po akceptacji do porównania SQLite z ZIP na kopii. Produkcja pozostaje przy `rt4-live-index-v2`. Ten PR zawiera dokumentację, prototyp SQL i narzędzia pomiarowe poza aplikacją. Nie przełącza indeksu, nie wdraża kont ani importu partnerów.
+**Do przeglądu PI.** [#79](https://github.com/dachshund-ncu/rt4-docs/issues/79), [#146](https://github.com/dachshund-ncu/rt4-docs/issues/146) i [#150](https://github.com/dachshund-ncu/rt4-docs/issues/150). Proponuję przejść po akceptacji do porównania SQLite z ZIP na kopii. Produkcja pozostaje przy `rt4-live-index-v2`. Ten PR zawiera dokumentację, prototyp SQL i narzędzia pomiarowe poza aplikacją. Nie przełącza indeksu, nie wdraża kont ani importu partnerów.
 
 ## Najważniejsze wyniki
 
 Na drugiej kopii 74 255 FITS i 426 zbiorów budowa zajęła 211,41 s. Dodanie jednego FITS przez skan kosztowało 15,12 s, w tym 7,42 s audytu MOLECULE i 2,35 s przygotowania ZIP. Niezmieniony refresh trwał 5,45 s bez publikacji. Pierwszy odczyt nowej generacji zatrzymał czytelnika na 1,36 s. Wybór G107 zajmował ok. 8 ms z 5,83 s otwierania. Szczegóły obu przebiegów, pamięć i zapisane bajty są w [raporcie](baseline-performance.md).
 
 Warto sprawdzić, ile zyskamy na odczycie samych potrzebnych wierszy i przyrostowym zapisie. Utrzymać dotychczasową walidację, oryginały, historię oraz rozdział odczytu, zapisu i warunków naukowego użycia. **Nie ma jeszcze porównania wydajności z działającym backendem SQLite.**
+
+### Uzupełnienie po przeglądzie
+
+Poprzednie zapytania liczyły dostępne ścieżki, a Open i pobieranie korzystały bezpośrednio z inwentarza. Teraz wybór live wskazuje najwyżej jedną zatwierdzoną wersję pomiaru i jedną kopię. Uprawnienia ograniczają wynik przed liczeniem i analizą. W próbie z dwiema redukcjami liczba punktów spadła z 2 do 1, przy dwóch kopiach z 2 do 1, łącznie z 3 do 1. Równoczesne pomiary RT4, iMet i HartRAO pozostały trzema punktami.
+
+Po prywatnej korekcie opublikowany oryginał zachowuje własne powiązanie z pracą i tabelą A. Jego dokładny odczyt wymaga aktualnego prawa i dostępności. Brak wejść redukcji wyklucza potwierdzenie odtwarzalności. Prototyp rozróżnia wersje tabel pod tą samą nazwą, współdzielone bajty oraz zmiany SALSY i parametrów. Pełne wersjonowanie i powtórzenie redukcji należą do RT4-131.
 
 | Pytanie do przeglądu | Materiał |
 |---|---|
@@ -15,13 +21,28 @@ Warto sprawdzić, ile zyskamy na odczycie samych potrzebnych wierszy i przyrosto
 | Co mierzymy na kopii? | [Metoda i wyniki](baseline-performance.md) · [Skrypt pomiarowy](benchmarks/zip_baseline.py) · [Wyniki ZIP](results/zip.jsonl) |
 | Jak odpytać indeks? | [ERD i uzasadnienie](schema.md) · [DDL](schema.sql) · [SQL](queries.sql) · [Wiersze i EXPLAIN](results/queries.json) |
 | Jak rozróżnić równoczesne obserwacje i wersje? | [RT4, iMet i HartRAO](multi-observatory.md) · [Polityka, publikacje i macierz](access-policy.md) |
+| Jak odtworzyć drogę od FITS do RAW i tabel? | [Proweniencja, drugi ERD i granice RT4-131](reduction-provenance.md) · [Dane syntetyczne](benchmarks/synthetic.py) |
 | Co przy przerwaniu operacji? | [Blokady, commit, macierz awarii i kopie](transactions-and-recovery.md) · [Aktywacja i powrót](migration-and-rollback.md) |
 
 ## Granice weryfikacji
 
-Przeprowadzono dwa przebiegi ZIP na niezależnych kopiach lokalnych oraz próby z publicznymi plikami z `sample_data/`. Do wyników z archiwum trafiły tylko statystyki. Prototyp SQLite działa na siedmiu sztucznych epokach trzech instrumentów w pamięci. Skrypt `python docs/rt4-078/benchmarks/validate.py` odtwarza zapytania, macierz i plany bez zależności zewnętrznych. Osobno wykonano DDL na pustym pliku i sprawdzono po ponownym otwarciu integralność oraz klucze obce. [Instrukcja odtworzenia](baseline-performance.md#odtworzenie).
+[Walidator](benchmarks/validate.py) wykonuje całą próbę w pamięci i w pustym pliku tymczasowym, porównuje wiersze i plany, a następnie ponownie otwiera plik tylko do odczytu. Wystarczy Python z `sqlite3` obsługującym `STRICT` i JSON. Przykład z katalogu repozytorium dla tej samej wersji SQLite co zapisany raport (3.51.2) pozwala również porównać wynik bajt po bajcie.
 
-Zestaw poniżej przeszedł na Pythonie 3.13 w środowisku uv.lock. **612 testów** obejmuje dotychczasowy kod. `pip check` nie wykazał niespełnionych zależności. Nie jest to pełny odbiór aplikacji. Nie przeprowadzano migracji, prób awarii przyszłego backendu, rzeczywistego restore Restic, uruchomienia partnerów ani wdrożenia na Dachstudzie.
+```bash
+python -B docs/rt4-078/benchmarks/validate.py | cmp - docs/rt4-078/results/queries.json
+```
+
+| Próby syntetyczne | Sprawdzony wynik w obu trybach |
+|---|---|
+| A–F | Jedna decyzja, jedna kopia, trzy instrumenty, brak podstawienia przy braku decyzji lub wersji. Dokładna publikacja nadal dostępna przy prywatnej korekcie |
+| G–J | Siedem profili odczytu, flagi, cofnięcia po przywróceniu samego indeksu, eksport mieszany i ponowny import |
+| K–N | Dwa RAW i dwie tabele na wykonanie, zmiana A na B oraz osobno zmiana SALSY albo parametru. Praca zachowuje A |
+| O–S | Historia nieznana, X w K, brak lub zły skrót, cztery wydania z trzema zestawami bajtów, osobne zgody na wejścia |
+| SQL | 29 zapytań z planami, 26 odrzuconych operacji. `integrity_check` zwraca `ok`, `foreign_key_check` zero naruszeń |
+
+Wszystkie stany weryfikacji są symulowane. Próba nie zapisuje prawdziwych artefaktów ani nie wykonuje redukcji. Plany mogą się zmienić wraz z biblioteką. Wcześniejsze dwa przebiegi ZIP na niezależnych kopiach i próby z publicznymi plikami `sample_data/` pozostają bez zmian. [Metoda odtworzenia pomiarów ZIP](baseline-performance.md#odtworzenie).
+
+W pierwotnej fazie A zestaw poniżej przeszedł na Pythonie 3.13 w środowisku uv.lock. **612 testów** obejmuje dotychczasowy kod. `pip check` nie wykazał niespełnionych zależności. Nie jest to pełny odbiór aplikacji. Nie przeprowadzano migracji, prób awarii przyszłego backendu, rzeczywistego restore Restic, uruchomienia partnerów ani wdrożenia na Dachstudzie.
 
 ```bash
 uv run --offline --locked python -m pytest -q tests/test_archive*.py \

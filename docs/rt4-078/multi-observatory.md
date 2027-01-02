@@ -12,7 +12,7 @@ Cel [#146](https://github.com/dachshund-ncu/rt4-docs/issues/146) i [#25](https:/
 
 **Propozycja dla historycznego RT4.** Ustalić trwały identyfikator kolekcji niezależny od bezwzględnego root. W braku źródłowego numeru użyć klucza zastępczego z namespace, pierwotnej ścieżki i SHA pierwszego potwierdzonego oryginału. Pierwszą wersję i ciągłość ustalać z bieżącego pliku oraz zweryfikowanego łańcucha `.versions`. Każda nowa wersja dziedziczy pomiar wyłącznie przez zatwierdzoną relację. Podmiana poza protokołem, nieciągła historia, zmiana nazwy lub brak dowodu oznaczają nowego kandydata bez odziedziczonych praw. Nie scalać na podstawie samego czasu. Identyczne bajty pod inną ścieżką zgłosić do rozstrzygnięcia.
 
-Źródłem stałych kluczy partnerów i korekt tożsamości będzie zatwierdzony manifest pochodzenia danych obok wersji poza discovery, w kopii naukowej. Zapisywać mapowanie, dowód dostawcy, źródło kalibracji i wersję schematu manifestu. Dla RT4 bez wyjątków wystarcza reguła deterministyczna i istniejące dowody. Manifest nie prowadzi drugiego dziennika operacji. Brak trwałego dowodu przy odbudowie blokuje przypisanie uprawnień. Dla starych obserwacji wpisać RT4 tylko przy potwierdzonym pochodzeniu archiwum. Można pozostawić NULL konfiguracji, zespołu, projektu, fizycznego źródła lub kalibracji. Bez pewnego teleskopu zachować plik w ocenie albo nadać odrębną, jawną przestrzeń nierozpoznanych pomiarów. Żadna nieznana wartość nie uzasadnia wspólnej analizy.
+Źródłem stałych kluczy partnerów i korekt tożsamości będzie zatwierdzony manifest pochodzenia danych obok wersji poza discovery, w kopii naukowej. Zapisywać mapowanie, dowód dostawcy, źródło kalibracji i wersję schematu manifestu. Dla RT4 bez wyjątków odzyskujemy ID z reguły i istniejących dowodów. Pierwszy wybór wymaga zatwierdzenia zamkniętego wykazu wersji i ich kopii. Manifest nie prowadzi drugiego dziennika operacji. Brak trwałego dowodu przy odbudowie blokuje przypisanie uprawnień. Dla starych obserwacji wpisać RT4 tylko przy potwierdzonym pochodzeniu archiwum. Można pozostawić NULL konfiguracji, zespołu, projektu, fizycznego źródła lub kalibracji. Bez pewnego teleskopu zachować plik w ocenie albo nadać odrębną, jawną przestrzeń nierozpoznanych pomiarów. Żadna nieznana wartość nie uzasadnia wspólnej analizy.
 
 Obserwatorium opisuje miejsce, teleskop instrument, a `receiver` jego konfigurację w danym okresie. Pasmo katalogowe nie ustala rzeczywistego odbiornika. Projekt zleca obserwacje, odpowiedzialny zespół określa zasady użycia. `source` wymaga dowodu powiązania fizycznego. Katalog, alias, FITS OBJECT i współrzędne punktowania są oddzielnymi przesłankami. Docelowy wybór Cep A musi korzystać z zatwierdzonych asocjacji.
 
@@ -22,6 +22,20 @@ Obserwatorium opisuje miejsce, teleskop instrument, a `receiver` jego konfigurac
 2. Ta sama para dostawcy i instrumentu, ten sam klucz wersji i SHA oznaczają idempotentne ponowienie. Bez nowej generacji, flag lub grantów. Inny skrót przy tym samym kluczu wersji to konflikt. Identyczne widmo lub MJD są sygnałem do przeglądu. Dwa instrumenty na tej samej linii i epoce to odrębne pomiary.
 3. Dla poprawki wybrać dotychczasowy pomiar, potwierdzić nową wersję i zachować poprzednią. Dwie równoległe redukcje nie mogą podwoić punktu. W widoku domyślnym wybrać jeden zatwierdzony produkt, pozostałe wskazać przez wersję. Przy remisie wstrzymać wybór. Nie przenosić automatycznie publikacji ani jawnych grantów. Nowa epoka dostaje własny status.
 4. Najpierw porównać bieżące ID `rt4-v1-…`, skład i kolejność z ZIP. Zbiór naukowy z kilku instrumentów będzie jawną listą pomiarów i produktów z wielu namespace. Nie zmieniamy historycznego klucza RT4 ani zasady wspólnego katalogu dla zwykłego Open.
+
+## Wybór bieżący i przypięty
+
+Kontekstem domyślnym jest jedna generacja live dla wszystkich zbiorów. Inny profil dostępu może zawęzić wynik. Nie może sam zmienić wersji naukowej. Wskazanie kopii pochodzi z zatwierdzonego wykazu, wraz z zakresem flag. Sprzeczne flagi na kopiach lub brak ciągłości wymagają oceny. Po utracie wskazanej kopii można przypisać inną wyłącznie po ponownej kontroli produktu, SHA, zakresu i flag.
+
+W publikacji lub zamkniętej rewizji przypinamy uporządkowaną listę ID obserwacji, instrumentów, produktów i wersji, sumy oraz stan flag i parametry analizy. Jawne porównanie redukcji może wskazać dwa produkty jednego pomiaru. Nie liczymy ich jako dwóch niezależnych epok. Zachowujemy [pochodzenie redukcji](reduction-provenance.md) i oddzielnie weryfikujemy aktualne prawo do każdego wkładu.
+
+| Próba na R1 u właściciela | Wiersze dozwolonych ścieżek przed poprawką | Domyślne punkty po poprawce |
+|---|---:|---:|
+| Dwie dostępne wersje | 2 | 1 |
+| Dwie kopie jednej wersji | 2 | 1 |
+| Dwie kopie v1 i jedna v2 | 3 | 1 |
+
+[Pomiar](results/queries.json) odtwarza poprzednie złączenie na tych samych sztucznych danych. W nowej wersji nawet dwie tabele i dwa RAW na redukcję nie zwiększają liczby punktów. Po wycofaniu decyzji lub odrzuceniu sprzecznych zatwierdzeń otrzymujemy zero domyślnych punktów R1. Identyczny ponowny import pozostawia wcześniejszy wybór. W próbie podmiany v2 dostaje zatwierdzenie, lecz pozostaje prywatna. R1-v1 dostępna przez Paper nadal wskazuje wykonanie z tabelą A. Rollback odtwarza wybór v1 w nowej generacji, z aktualną polityką.
 
 ## Przeliczenia i pochodzenie punktu
 
@@ -47,6 +61,7 @@ W [queries.sql](queries.sql) ustawiono `source=cep`, `line=CH3OH 6668`, `telesco
 | `telescope` | J1 |
 | `common_line` | HartRAO 1, RT4 2, iMet 1 |
 | `simultaneous` | H1–J1, H1–R1, R1–J1. Tu dokładnie równe syntetyczne MJD UTC oznaczają ten sam środek. W danych partnerów wymagać zgodnych definicji, tolerancji lub przecięcia przedziałów |
-| `series` | Cztery uporządkowane wiersze z parametrami produktu, czasem, kalibracją, informacją o publikacji i kontakcie. Są to wejścia do analizy, nie zmierzone amplitudy |
+| `series` | Cztery uporządkowane wejścia z czasem, wersją produktu i stanem kalibracji. W próbie R2 jest w K, R1 w Jy. Bez przeliczenia prezentować osobno |
+| `export` | Te same ID, dodatkowo wersje oprogramowania, kontakt, cytowania i zasady użycia. SQL nie wylicza amplitud |
 
 Teraz potrzebne są stabilne klucze, możliwość zachowania braków i pochodzenia, natywne konwencje oraz zgodność RT4. Dostawy partnerów, publiczne łączenie instrumentów, przeliczenia i notebooki wymagają odrębnych uzgodnień i testów.

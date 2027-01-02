@@ -13,6 +13,13 @@ Każdy krok to odrębna propozycja PR. B1–B5 mają działać przy nadal aktywn
 | B7 po B6 | Integracja start/stop/status, scheduler, CLI `index`, warianty Restic, `maintenance_recovery` i kontrolowany powrót | Mieszana wersja drzewa i indeksu, utrata cofnięć | Na kopii przejść ZIP → SQLite → ZIP po nowych danych i edycjach. Restore-test dla obu formatów, restart podczas przełączenia i awaria kopii. Nowsze role i audit pozostają | Uzgodnić znacznik, wybrać ostatni sprawdzony komplet przed wznowieniem ruchu |
 | B8 po B7 | Powtórzyć [benchmark](baseline-performance.md) i audyt UX, udokumentować koszty, wyjątki i rekomendację w docs | Zysk tylko w syntetycznych planach lub kosztem poprawności | Ten sam stan i próbki, czasy i rozrzut, RAM, bajty, rozmiar z WAL, p95/p99, pierwszy odczyt, odzyskanie. Zgoda PI na wyniki i dopiero potem osobny PR aktywacji | Pozostać przy ZIP i wyłączyć shadow |
 
+## Próby dotyczące wersji i polityki
+
+- **B1–B3.** Oddzielić inwentarz fizyczny od zatwierdzonego wyboru i dokładnego odczytu wersji. Na kopii odtworzyć przypisania RT4 z dowodów, a dla danych syntetycznych także zatwierdzenia, kopie i [relacje redukcji](reduction-provenance.md). Zweryfikować brak domyślnego punktu przy konflikcie, odrębne pomiary równoczesne i jawne braki dawnych manifestów.
+- **B4–B5.** Zachować ograniczenia instancji na wszystkich drogach. Powtarzać próby A–J z atrapą polityki, także przed stronicowaniem i agregacją oraz po zmianach flag. Na dozwolonym materiale porównać zakresy wyników i koszt zapytań. Nie uruchamiać prywatnych dostaw na podstawie prób SQL.
+- **B6–B7.** Przećwiczyć przerwanie między trwałym zapisem manifestu i zmianą indeksu, przejście kopii do historii, odmowę po cofnięciu grantu oraz rollback do wcześniejszego wyboru bez utraty późniejszych publikacji. Sprawdzić dostęp do poprawnego FITS przy brakujących wejściach i odmowę przy braku dokładnej wersji.
+- **Osobno RT4-131.** Przypadki K–S w A testują projekt relacji. W [#150](https://github.com/dachshund-ncu/rt4-docs/issues/150) wdrożyć wymianę manifestów i utrwalenie bajtów, wykonać rzeczywiste redukcje A i B, powtórzyć po odbudowie i porównać widma. Uzgodnić odtwarzalne środowisko, tolerancje, retencję oraz test kopii. Nie wymagać tych prac do rozpoczęcia B.
+
 ## Kontrakt porównawczy
 
 - Identyfikować inwentarz po względnych ścieżkach i SHA, z osobną kontrolą stat. Porównać komplet wobec pełnego skanu, utracone, dodatkowe i zmienione wiersze z przyczyną. Nie porównywać bajtów skompresowanego indeksu, czasu wygenerowania ani losowych UUID dwóch niezależnych workspace. W jednej rewizji wymagać stabilnego mapowania ID, w dwóch porównać je po pochodzeniu i kolejności.

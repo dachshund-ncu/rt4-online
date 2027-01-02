@@ -1,532 +1,1346 @@
 {
   "sqlite": "3.51.2",
+  "duplicates": {
+    "versions": {
+      "before": 2,
+      "after": 1
+    },
+    "copies": {
+      "before": 2,
+      "after": 1
+    },
+    "combined": {
+      "before": 3,
+      "after": 1
+    }
+  },
   "visibility": {
-    "guest": [
-      "R1"
+    "guest": {
+      "visible": [
+        "R1"
+      ],
+      "datasets": [
+        "RT4"
+      ],
+      "opened": [
+        "R1"
+      ],
+      "downloaded": 1,
+      "coauthorship": false
+    },
+    "a": {
+      "visible": [
+        "R1",
+        "R2"
+      ],
+      "datasets": [
+        "RT4"
+      ],
+      "opened": [
+        "R1",
+        "R2"
+      ],
+      "downloaded": 2,
+      "coauthorship": true
+    },
+    "b": {
+      "visible": [
+        "H1",
+        "J1",
+        "R1",
+        "H2",
+        "J2"
+      ],
+      "datasets": [
+        "HartRAO",
+        "RT4",
+        "iMet"
+      ],
+      "opened": [
+        "H1",
+        "J1",
+        "R1",
+        "J2"
+      ],
+      "downloaded": 5,
+      "coauthorship": true
+    },
+    "partner": {
+      "visible": [
+        "H1",
+        "R1"
+      ],
+      "datasets": [
+        "HartRAO",
+        "RT4"
+      ],
+      "opened": [
+        "H1",
+        "R1"
+      ],
+      "downloaded": 2,
+      "coauthorship": true
+    },
+    "external": {
+      "visible": [
+        "R1",
+        "R2"
+      ],
+      "datasets": [
+        "RT4"
+      ],
+      "opened": [
+        "R1",
+        "R2"
+      ],
+      "downloaded": 2,
+      "coauthorship": true
+    },
+    "former": {
+      "visible": [
+        "R1"
+      ],
+      "datasets": [
+        "RT4"
+      ],
+      "opened": [
+        "R1"
+      ],
+      "downloaded": 1,
+      "coauthorship": false
+    },
+    "member": {
+      "visible": [
+        "H1",
+        "J1",
+        "R1",
+        "R2"
+      ],
+      "datasets": [
+        "HartRAO",
+        "RT4",
+        "iMet"
+      ],
+      "opened": [
+        "H1",
+        "J1",
+        "R1",
+        "R2"
+      ],
+      "downloaded": 4,
+      "coauthorship": true
+    }
+  },
+  "provenance": {
+    "availability_and_readiness": {
+      "missing": {
+        "fits_available": 1,
+        "ready_to_rerun": 0
+      },
+      "mismatch": {
+        "fits_available": 1,
+        "ready_to_rerun": 0
+      },
+      "unverified": {
+        "fits_available": 1,
+        "ready_to_rerun": 0
+      }
+    },
+    "salsa_change": [
+      "software"
     ],
-    "a": [
-      "R1",
-      "R2"
+    "parameter_change": [
+      "parameter/order"
     ],
-    "b": [
-      "H1",
-      "J1",
-      "R1",
-      "H2",
-      "J2"
+    "artifacts": 3,
+    "versions": 4
+  },
+  "rollback": {
+    "private_default": "R1-v2",
+    "published": {
+      "obs_id": "R1",
+      "telescope_id": "RT4",
+      "product_id": "R1-v1",
+      "version_key": "v1",
+      "sha256": "984895ba56311f689c91ef5d4f0dc6a3d12cdd657538aacc15bee5b4f15b3cbd",
+      "reduction_id": "run-R1-v1",
+      "calibration_state": "applied"
+    },
+    "calibration": [
+      "A",
+      "D"
     ],
-    "partner": [
-      "H1",
-      "R1"
-    ],
-    "external": [
-      "R1",
-      "R2"
-    ],
-    "former": [
-      "R1"
-    ],
-    "member": [
-      "H1",
-      "J1",
-      "R1",
-      "R2"
+    "restored": "R1-v1",
+    "revoked_users": [
+      "external",
+      "member",
+      "partner"
     ]
   },
+  "rejected": [
+    "embargo",
+    "predecessor",
+    "file_identity",
+    "membership",
+    "approval",
+    "duplicate_default",
+    "wrong_copy",
+    "two_copies",
+    "dataset",
+    "history_and_live",
+    "product_identity",
+    "raw_identity",
+    "bad_digest",
+    "artifact",
+    "version",
+    "interval",
+    "calendar",
+    "configuration",
+    "output",
+    "missing_applied",
+    "manifest",
+    "raw_order",
+    "raw_range",
+    "applied_only",
+    "calibration_usage",
+    "unknown_run"
+  ],
+  "checks": {
+    "main": {
+      "integrity_check": "ok",
+      "foreign_key_check": []
+    },
+    "policy": {
+      "integrity_check": "ok",
+      "foreign_key_check": []
+    }
+  },
   "results": {
-    "generation": [
-      [
-        "g1",
-        "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-        "{}"
-      ]
-    ],
-    "alias": [
-      [
-        "cep"
-      ]
+    "discovery": [
+      {
+        "dataset_id": "HartRAO",
+        "fits_object": "cepa",
+        "band_id": "M",
+        "line_id": "CH3OH 6668"
+      },
+      {
+        "dataset_id": "RT4",
+        "fits_object": "cepa",
+        "band_id": "M",
+        "line_id": "CH3OH 6668"
+      },
+      {
+        "dataset_id": "iMet",
+        "fits_object": "cepa",
+        "band_id": "M",
+        "line_id": "CH3OH 6668"
+      }
     ],
     "groups": [
-      [
-        "HartRAO",
-        "cepa"
-      ],
-      [
-        "RT4",
-        "cepa"
-      ],
-      [
-        "iMet",
-        "cepa"
-      ]
+      {
+        "dataset_id": "HartRAO",
+        "fits_object": "cepa"
+      },
+      {
+        "dataset_id": "RT4",
+        "fits_object": "cepa"
+      },
+      {
+        "dataset_id": "iMet",
+        "fits_object": "cepa"
+      }
     ],
-    "open": [
-      [
-        "HartRAO/H1.fits",
-        60000.0,
-        "H1-v1",
-        "40f4df9bc60f84349d222767cd2ea3f04551de4c1e0cbf4fcb51f821777df5bf"
-      ]
+    "search": [
+      {
+        "source_id": "cep",
+        "name": "Cep A"
+      }
     ],
-    "downloads": [
-      [
-        "HartRAO/H1.fits",
-        60000.0,
-        "H1.fits",
-        "40f4df9bc60f84349d222767cd2ea3f04551de4c1e0cbf4fcb51f821777df5bf",
-        0,
-        "sidecar"
-      ],
-      [
-        "RT4/R1.fits",
-        60000.0,
-        "R1.fits",
-        "984895ba56311f689c91ef5d4f0dc6a3d12cdd657538aacc15bee5b4f15b3cbd",
-        0,
-        null
-      ],
-      [
-        "RT4/R2.fits",
-        60001.0,
-        "R2.fits",
-        "913e546153240f5b0df34e24f7f9d212749fcae965448d1e4a67fca732b9b346",
-        0,
-        null
-      ],
-      [
-        "HartRAO/H2.fits",
-        60002.0,
-        "H2.fits",
-        "d5a5b07ce1b69c95a0a26c4e6733e9757f1be8dae55a5ca7612baea72af99fed",
-        1,
-        "sidecar"
-      ],
-      [
-        "RT4/R3.fits",
-        60004.0,
-        "R3.fits",
-        "894b4b406d98487e4af2c92117ecc20a17297d74d5627162aaa788c65f47714a",
-        0,
-        null
-      ]
+    "alias": [
+      {
+        "source_id": "cep",
+        "label": "Cep A"
+      }
     ],
-    "duplicate": [
-      [
-        "RT4/R1.fits",
-        "R1-v1"
-      ]
-    ],
-    "replacement": [
-      [
-        "RT4/R1.fits",
-        "984895ba56311f689c91ef5d4f0dc6a3d12cdd657538aacc15bee5b4f15b3cbd"
-      ],
-      [
-        "iMet/J1.fits",
-        "73158da823c861d055b86dff291fe895852563b3dfd981d604d1524e40bf055e"
-      ],
-      [
-        "HartRAO/H1.fits",
-        "40f4df9bc60f84349d222767cd2ea3f04551de4c1e0cbf4fcb51f821777df5bf"
-      ]
-    ],
-    "review": [
-      [
-        "unknown",
-        null
-      ]
-    ],
-    "by_source": [
-      [
-        "H1"
-      ],
-      [
-        "J1"
-      ],
-      [
-        "R1"
-      ],
-      [
-        "R2"
-      ]
-    ],
-    "without_hartrao": [
-      [
-        "J1"
-      ],
-      [
-        "R1"
-      ],
-      [
-        "R2"
-      ]
-    ],
-    "telescope": [
-      [
-        "J1"
-      ]
-    ],
-    "common_line": [
-      [
-        "HartRAO",
-        1
-      ],
-      [
-        "RT4",
-        2
-      ],
-      [
-        "iMet",
-        1
-      ]
-    ],
-    "simultaneous": [
-      [
-        "H1",
-        "J1"
-      ],
-      [
-        "H1",
-        "R1"
-      ],
-      [
-        "R1",
-        "J1"
-      ]
-    ],
-    "series": [
-      [
-        "H1",
-        60000.0,
-        "HartRAO",
-        "C",
-        "H1-v1",
-        "40f4df9bc60f84349d222767cd2ea3f04551de4c1e0cbf4fcb51f821777df5bf",
-        "cal-1",
-        "Jy",
-        "60000",
-        "UTC",
-        "mid",
-        "CH3OH 6668",
-        6668518000.0,
-        "radio LSRK",
-        "demo",
-        "{}",
-        "B",
-        "B@example.invalid",
-        null,
-        1
-      ],
-      [
-        "J1",
-        60000.0,
-        "iMet",
-        "C",
-        "J1-v1",
-        "73158da823c861d055b86dff291fe895852563b3dfd981d604d1524e40bf055e",
-        "cal-1",
-        "Jy",
-        "60000",
-        "UTC",
-        "mid",
-        "CH3OH 6668",
-        6668518000.0,
-        "radio LSRK",
-        "demo",
-        "{}",
-        "B",
-        "B@example.invalid",
-        null,
-        1
-      ],
-      [
-        "R1",
-        60000.0,
-        "RT4",
-        "C",
-        "R1-v1",
-        "984895ba56311f689c91ef5d4f0dc6a3d12cdd657538aacc15bee5b4f15b3cbd",
-        "cal-1",
-        "Jy",
-        "60000",
-        "UTC",
-        "mid",
-        "CH3OH 6668",
-        6668518000.0,
-        "radio LSRK",
-        "demo",
-        "{}",
-        "A",
-        "A@example.invalid",
-        "Paper",
-        0
-      ],
-      [
-        "R2",
-        60001.0,
-        "RT4",
-        "C",
-        "R2-v1",
-        "913e546153240f5b0df34e24f7f9d212749fcae965448d1e4a67fca732b9b346",
-        "cal-1",
-        "Jy",
-        "60001",
-        "UTC",
-        "mid",
-        "CH3OH 6668",
-        6668518000.0,
-        "radio LSRK",
-        "demo",
-        "{}",
-        "A",
-        "A@example.invalid",
-        null,
-        1
-      ]
-    ],
-    "export": [
-      [
-        4,
-        1
-      ]
+    "metadata": [
+      {
+        "obs_id": "R1",
+        "telescope_id": "RT4",
+        "dataset_id": "RT4",
+        "fits_object": "cepa",
+        "line_id": "CH3OH 6668",
+        "mjd_utc": 60000.0,
+        "product_id": "R1-v1",
+        "version_key": "v1",
+        "sha256": "984895ba56311f689c91ef5d4f0dc6a3d12cdd657538aacc15bee5b4f15b3cbd",
+        "native_unit": "Jy",
+        "excluded": 0
+      }
     ],
     "counts": [
-      [
-        "HartRAO",
-        1,
-        1
-      ],
-      [
-        "RT4",
-        2,
-        2
-      ],
-      [
-        "iMet",
-        1,
-        1
-      ]
+      {
+        "dataset_id": "HartRAO",
+        "originals": 1,
+        "to_open": 1
+      },
+      {
+        "dataset_id": "RT4",
+        "originals": 2,
+        "to_open": 2
+      },
+      {
+        "dataset_id": "iMet",
+        "originals": 1,
+        "to_open": 1
+      }
+    ],
+    "open": [
+      {
+        "obs_id": "H1",
+        "product_id": "H1-v1",
+        "sha256": "40f4df9bc60f84349d222767cd2ea3f04551de4c1e0cbf4fcb51f821777df5bf",
+        "mjd_utc": 60000.0
+      }
+    ],
+    "downloads": [
+      {
+        "obs_id": "H1",
+        "product_id": "H1-v1",
+        "sha256": "40f4df9bc60f84349d222767cd2ea3f04551de4c1e0cbf4fcb51f821777df5bf",
+        "excluded": 0
+      },
+      {
+        "obs_id": "R1",
+        "product_id": "R1-v1",
+        "sha256": "984895ba56311f689c91ef5d4f0dc6a3d12cdd657538aacc15bee5b4f15b3cbd",
+        "excluded": 0
+      },
+      {
+        "obs_id": "J1",
+        "product_id": "J1-v1",
+        "sha256": "73158da823c861d055b86dff291fe895852563b3dfd981d604d1524e40bf055e",
+        "excluded": 0
+      },
+      {
+        "obs_id": "R2",
+        "product_id": "R2-v1",
+        "sha256": "913e546153240f5b0df34e24f7f9d212749fcae965448d1e4a67fca732b9b346",
+        "excluded": 0
+      }
+    ],
+    "direct_fits": [
+      {
+        "product_id": "R1-v1",
+        "sha256": "984895ba56311f689c91ef5d4f0dc6a3d12cdd657538aacc15bee5b4f15b3cbd"
+      }
+    ],
+    "historical": [
+      {
+        "obs_id": "R1",
+        "telescope_id": "RT4",
+        "product_id": "R1-v1",
+        "version_key": "v1",
+        "sha256": "984895ba56311f689c91ef5d4f0dc6a3d12cdd657538aacc15bee5b4f15b3cbd",
+        "reduction_id": "run-R1-v1",
+        "calibration_state": "applied"
+      }
+    ],
+    "by_source": [
+      {
+        "obs_id": "H1"
+      },
+      {
+        "obs_id": "J1"
+      },
+      {
+        "obs_id": "R1"
+      },
+      {
+        "obs_id": "R2"
+      }
+    ],
+    "without_hartrao": [
+      {
+        "obs_id": "J1"
+      },
+      {
+        "obs_id": "R1"
+      },
+      {
+        "obs_id": "R2"
+      }
+    ],
+    "telescope": [
+      {
+        "obs_id": "J1"
+      }
+    ],
+    "common_line": [
+      {
+        "telescope_id": "HartRAO",
+        "points": 1
+      },
+      {
+        "telescope_id": "RT4",
+        "points": 2
+      },
+      {
+        "telescope_id": "iMet",
+        "points": 1
+      }
+    ],
+    "simultaneous": [
+      {
+        "first_obs": "H1",
+        "second_obs": "J1"
+      },
+      {
+        "first_obs": "H1",
+        "second_obs": "R1"
+      },
+      {
+        "first_obs": "R1",
+        "second_obs": "J1"
+      }
+    ],
+    "series": [
+      {
+        "obs_id": "H1",
+        "mjd_utc": 60000.0,
+        "telescope_id": "HartRAO",
+        "config_id": "C",
+        "product_id": "H1-v1",
+        "version_key": "v1",
+        "sha256": "40f4df9bc60f84349d222767cd2ea3f04551de4c1e0cbf4fcb51f821777df5bf",
+        "time_original": "60000",
+        "time_scale": "UTC",
+        "epoch_reference": "mid",
+        "line_id": "CH3OH 6668",
+        "native_unit": "Jy",
+        "reduction_rest_hz": 6668518000.0,
+        "axis_convention": "radio LSRK",
+        "reduction_id": null,
+        "salsa_version": null,
+        "calibration_state": "unknown",
+        "owner": "B",
+        "contact": "B@example.invalid",
+        "citations": "[]",
+        "needs_coauthorship": 1
+      },
+      {
+        "obs_id": "J1",
+        "mjd_utc": 60000.0,
+        "telescope_id": "iMet",
+        "config_id": "C",
+        "product_id": "J1-v1",
+        "version_key": "v1",
+        "sha256": "73158da823c861d055b86dff291fe895852563b3dfd981d604d1524e40bf055e",
+        "time_original": "60000",
+        "time_scale": "UTC",
+        "epoch_reference": "mid",
+        "line_id": "CH3OH 6668",
+        "native_unit": "Jy",
+        "reduction_rest_hz": 6668518000.0,
+        "axis_convention": "radio LSRK",
+        "reduction_id": null,
+        "salsa_version": null,
+        "calibration_state": "unknown",
+        "owner": "B",
+        "contact": "B@example.invalid",
+        "citations": "[]",
+        "needs_coauthorship": 1
+      },
+      {
+        "obs_id": "R1",
+        "mjd_utc": 60000.0,
+        "telescope_id": "RT4",
+        "config_id": "C",
+        "product_id": "R1-v1",
+        "version_key": "v1",
+        "sha256": "984895ba56311f689c91ef5d4f0dc6a3d12cdd657538aacc15bee5b4f15b3cbd",
+        "time_original": "60000",
+        "time_scale": "UTC",
+        "epoch_reference": "mid",
+        "line_id": "CH3OH 6668",
+        "native_unit": "Jy",
+        "reduction_rest_hz": 6668518000.0,
+        "axis_convention": "radio LSRK",
+        "reduction_id": "run-R1-v1",
+        "salsa_version": "demo-1",
+        "calibration_state": "applied",
+        "owner": "A",
+        "contact": "A@example.invalid",
+        "citations": "[{\"paper\":\"Paper\",\"doi\":\"10.0000/example\"}]",
+        "needs_coauthorship": 0
+      },
+      {
+        "obs_id": "R2",
+        "mjd_utc": 60001.0,
+        "telescope_id": "RT4",
+        "config_id": "C",
+        "product_id": "R2-v1",
+        "version_key": "v1",
+        "sha256": "913e546153240f5b0df34e24f7f9d212749fcae965448d1e4a67fca732b9b346",
+        "time_original": "60001",
+        "time_scale": "UTC",
+        "epoch_reference": "mid",
+        "line_id": "CH3OH 6668",
+        "native_unit": "K",
+        "reduction_rest_hz": 6668518000.0,
+        "axis_convention": "radio LSRK",
+        "reduction_id": "run-R2-v1",
+        "salsa_version": "demo-1",
+        "calibration_state": "skipped",
+        "owner": "A",
+        "contact": "A@example.invalid",
+        "citations": "[]",
+        "needs_coauthorship": 1
+      }
+    ],
+    "export": [
+      {
+        "obs_id": "H1",
+        "product_id": "H1-v1",
+        "version_key": "v1",
+        "sha256": "40f4df9bc60f84349d222767cd2ea3f04551de4c1e0cbf4fcb51f821777df5bf",
+        "source_id": "cep",
+        "telescope_id": "HartRAO",
+        "config_id": "C",
+        "project_id": "P",
+        "line_id": "CH3OH 6668",
+        "mjd_utc": 60000.0,
+        "time_original": "60000",
+        "time_format": "MJD",
+        "time_scale": "UTC",
+        "epoch_reference": "mid",
+        "excluded": 0,
+        "native_unit": "Jy",
+        "reduction_rest_hz": 6668518000.0,
+        "axis_convention": "radio LSRK",
+        "reduction_id": null,
+        "salsa_version": null,
+        "application": null,
+        "application_version": null,
+        "calibration_state": "unknown",
+        "owner": "B",
+        "contact": "B@example.invalid",
+        "citations": "[]",
+        "needs_coauthorship": 1
+      },
+      {
+        "obs_id": "J1",
+        "product_id": "J1-v1",
+        "version_key": "v1",
+        "sha256": "73158da823c861d055b86dff291fe895852563b3dfd981d604d1524e40bf055e",
+        "source_id": "cep",
+        "telescope_id": "iMet",
+        "config_id": "C",
+        "project_id": "P",
+        "line_id": "CH3OH 6668",
+        "mjd_utc": 60000.0,
+        "time_original": "60000",
+        "time_format": "MJD",
+        "time_scale": "UTC",
+        "epoch_reference": "mid",
+        "excluded": 0,
+        "native_unit": "Jy",
+        "reduction_rest_hz": 6668518000.0,
+        "axis_convention": "radio LSRK",
+        "reduction_id": null,
+        "salsa_version": null,
+        "application": null,
+        "application_version": null,
+        "calibration_state": "unknown",
+        "owner": "B",
+        "contact": "B@example.invalid",
+        "citations": "[]",
+        "needs_coauthorship": 1
+      },
+      {
+        "obs_id": "R1",
+        "product_id": "R1-v1",
+        "version_key": "v1",
+        "sha256": "984895ba56311f689c91ef5d4f0dc6a3d12cdd657538aacc15bee5b4f15b3cbd",
+        "source_id": "cep",
+        "telescope_id": "RT4",
+        "config_id": "C",
+        "project_id": "P",
+        "line_id": "CH3OH 6668",
+        "mjd_utc": 60000.0,
+        "time_original": "60000",
+        "time_format": "MJD",
+        "time_scale": "UTC",
+        "epoch_reference": "mid",
+        "excluded": 0,
+        "native_unit": "Jy",
+        "reduction_rest_hz": 6668518000.0,
+        "axis_convention": "radio LSRK",
+        "reduction_id": "run-R1-v1",
+        "salsa_version": "demo-1",
+        "application": "SSDDR Online",
+        "application_version": "demo-1",
+        "calibration_state": "applied",
+        "owner": "A",
+        "contact": "A@example.invalid",
+        "citations": "[{\"paper\":\"Paper\",\"doi\":\"10.0000/example\"}]",
+        "needs_coauthorship": 0
+      },
+      {
+        "obs_id": "R2",
+        "product_id": "R2-v1",
+        "version_key": "v1",
+        "sha256": "913e546153240f5b0df34e24f7f9d212749fcae965448d1e4a67fca732b9b346",
+        "source_id": "cep",
+        "telescope_id": "RT4",
+        "config_id": "C",
+        "project_id": "P",
+        "line_id": "CH3OH 6668",
+        "mjd_utc": 60001.0,
+        "time_original": "60001",
+        "time_format": "MJD",
+        "time_scale": "UTC",
+        "epoch_reference": "mid",
+        "excluded": 0,
+        "native_unit": "K",
+        "reduction_rest_hz": 6668518000.0,
+        "axis_convention": "radio LSRK",
+        "reduction_id": "run-R2-v1",
+        "salsa_version": "demo-1",
+        "application": "SSDDR Online",
+        "application_version": "demo-1",
+        "calibration_state": "skipped",
+        "owner": "A",
+        "contact": "A@example.invalid",
+        "citations": "[]",
+        "needs_coauthorship": 1
+      }
+    ],
+    "raw_access": [],
+    "calibration_access": [],
+    "generation": [
+      {
+        "token": "g1",
+        "registry_digest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "validation_json": "{}"
+      }
+    ],
+    "duplicate": [
+      {
+        "path": "RT4/R1.fits",
+        "product_id": "R1-v1"
+      },
+      {
+        "path": "RT4/extra.fits",
+        "product_id": "R1-v1"
+      }
+    ],
+    "replacement": [
+      {
+        "path": "HartRAO/H1.fits",
+        "sha256": "40f4df9bc60f84349d222767cd2ea3f04551de4c1e0cbf4fcb51f821777df5bf"
+      },
+      {
+        "path": "RT4/R1.fits",
+        "sha256": "984895ba56311f689c91ef5d4f0dc6a3d12cdd657538aacc15bee5b4f15b3cbd"
+      },
+      {
+        "path": "RT4/extra.fits",
+        "sha256": "984895ba56311f689c91ef5d4f0dc6a3d12cdd657538aacc15bee5b4f15b3cbd"
+      },
+      {
+        "path": "RT4/private.fits",
+        "sha256": "28dc7eb5d655e596a9a08705f81cfba0f0bc40df3cf24f3c70d994ea1926d559"
+      },
+      {
+        "path": "iMet/J1.fits",
+        "sha256": "73158da823c861d055b86dff291fe895852563b3dfd981d604d1524e40bf055e"
+      }
+    ],
+    "review": [
+      {
+        "reason": "unknown",
+        "path": null
+      }
+    ],
+    "raw_inputs": [
+      {
+        "reduction_id": "run-R1-v1",
+        "ordinal": 1,
+        "role": "signal",
+        "scans_json": "[1,2]",
+        "raw_id": "on",
+        "sha256": "d3c0af46429aea77e211f94867f6107bbfa838578815a6b91a9d9ee1aeeb26fa",
+        "status": "verified"
+      },
+      {
+        "reduction_id": "run-R1-v1",
+        "ordinal": 2,
+        "role": "reference",
+        "scans_json": "[3]",
+        "raw_id": "off",
+        "sha256": "137a982974f3bfe2670a04da390cd6ac07517fbc864ad2a562937a1c52eae48e",
+        "status": "verified"
+      }
+    ],
+    "calibration_inputs": [
+      {
+        "reduction_id": "run-R1-v1",
+        "ordinal": 1,
+        "role": "gain",
+        "table_id": "gain",
+        "calibration_id": "A",
+        "version_key": "A",
+        "sha256": "559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd",
+        "filename": "gain.dat",
+        "valid_from_utc": "2023-01-01T00:00:00Z",
+        "valid_until_utc": "2024-01-01T00:00:00Z",
+        "status": "verified"
+      },
+      {
+        "reduction_id": "run-R1-v1",
+        "ordinal": 2,
+        "role": "correction",
+        "table_id": "correction",
+        "calibration_id": "D",
+        "version_key": "D",
+        "sha256": "3f39d5c348e5b79d06e842c114e6cc571583bbf44e4b0ebfda1a01ec05745d43",
+        "filename": "correction.dat",
+        "valid_from_utc": "2023-01-01T00:00:00Z",
+        "valid_until_utc": "2024-01-01T00:00:00Z",
+        "status": "verified"
+      }
+    ],
+    "artifact_products": [
+      {
+        "product_id": "R1-v1",
+        "output_sha256": "984895ba56311f689c91ef5d4f0dc6a3d12cdd657538aacc15bee5b4f15b3cbd"
+      }
+    ],
+    "published_dependencies": [
+      {
+        "paper_id": "Paper",
+        "doi": "10.0000/example",
+        "extent": "full",
+        "product_id": "R1-v1",
+        "version_key": "v1",
+        "sha256": "984895ba56311f689c91ef5d4f0dc6a3d12cdd657538aacc15bee5b4f15b3cbd"
+      }
+    ],
+    "differences": [
+      {
+        "field": "calibration/1",
+        "original": "[\"gain\",\"A\",\"559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd\"]",
+        "revised": "[\"gain\",\"B\",\"df7e70e5021544f4834bbee64a9e3789febc4be81470df629cad6ddb03320a5c\"]"
+      }
+    ],
+    "reproducibility": [
+      {
+        "product_id": "R1-v1",
+        "fits_available": 1,
+        "reduction_id": "run-R1-v1",
+        "manifest_version": 1,
+        "manifest_status": "verified",
+        "environment_verified": 1,
+        "calibration_state": "applied",
+        "raw_count": 2,
+        "calibration_count": 2,
+        "verified_raw": 2,
+        "verified_calibration": 2,
+        "ready_to_rerun": 1
+      }
     ]
   },
   "plans": {
-    "generation": [
-      "SEARCH generation USING INTEGER PRIMARY KEY (rowid=?)"
-    ],
-    "alias": [
-      "SEARCH alias USING COVERING INDEX alias_search (search_key=?)"
+    "discovery": [
+      "SEARCH c USING INTEGER PRIMARY KEY (rowid=?)",
+      "SCAN b",
+      "SEARCH o USING INDEX sqlite_autoindex_observation_1 (obs_id=?)",
+      "SEARCH p USING INDEX sqlite_autoindex_product_3 (obs_id=? AND product_id=?)",
+      "CORRELATED SCALAR SUBQUERY 5",
+      "SEARCH pp USING COVERING INDEX products_in_papers (product_id=? AND approved=? AND extent=?)",
+      "CORRELATED SCALAR SUBQUERY 6",
+      "SEARCH g USING INDEX sqlite_autoindex_permission_1 (actor=? AND product_id=?)",
+      "CORRELATED SCALAR SUBQUERY 7",
+      "SEARCH u USING INDEX sqlite_autoindex_membership_1 (actor=?)",
+      "SEARCH l USING INDEX sqlite_autoindex_product_location_1 (product_id=?)",
+      "SEARCH e USING COVERING INDEX sqlite_autoindex_enabled_dataset_1 (dataset_id=?)",
+      "SEARCH l USING INDEX sqlite_autoindex_product_location_1 (product_id=?)",
+      "SEARCH m USING INDEX sqlite_autoindex_membership_1 (path=?)",
+      "SEARCH f USING COVERING INDEX sqlite_autoindex_physical_file_2 (path=? AND product_id=?)",
+      "SEARCH s USING INDEX sqlite_autoindex_approved_product_1 (obs_id=?)",
+      "SEARCH t USING COVERING INDEX sqlite_autoindex_responsible_1 (team_id=?)",
+      "SEARCH d USING INDEX sqlite_autoindex_dataset_1 (dataset_id=?)",
+      "USE TEMP B-TREE FOR DISTINCT",
+      "USE TEMP B-TREE FOR ORDER BY"
     ],
     "groups": [
-      "SEARCH dataset USING INDEX collection (directory=? AND band_id=? AND line_id=?)"
+      "SEARCH c USING INTEGER PRIMARY KEY (rowid=?)",
+      "SEARCH d USING COVERING INDEX collection (directory=?)",
+      "SEARCH d USING INDEX sqlite_autoindex_dataset_1 (dataset_id=?)",
+      "SEARCH e USING COVERING INDEX sqlite_autoindex_enabled_dataset_1 (dataset_id=?)",
+      "SEARCH l USING COVERING INDEX locations_by_dataset (dataset_id=?)",
+      "SEARCH b USING INDEX sqlite_autoindex_binding_1 (product_id=?)",
+      "SEARCH p USING INDEX sqlite_autoindex_product_4 (product_id=? AND sha256=?)",
+      "CORRELATED SCALAR SUBQUERY 5",
+      "SEARCH pp USING COVERING INDEX products_in_papers (product_id=? AND approved=? AND extent=?)",
+      "CORRELATED SCALAR SUBQUERY 6",
+      "SEARCH g USING INDEX sqlite_autoindex_permission_1 (actor=? AND product_id=?)",
+      "CORRELATED SCALAR SUBQUERY 7",
+      "SEARCH u USING INDEX sqlite_autoindex_membership_1 (actor=?)",
+      "SEARCH l USING INDEX sqlite_autoindex_product_location_1 (product_id=?)",
+      "SEARCH m USING INDEX sqlite_autoindex_membership_1 (path=?)",
+      "SEARCH f USING COVERING INDEX sqlite_autoindex_physical_file_2 (path=? AND product_id=?)",
+      "SEARCH s USING INDEX sqlite_autoindex_approved_product_1 (obs_id=?)",
+      "SEARCH o USING INDEX sqlite_autoindex_observation_1 (obs_id=?)",
+      "SEARCH t USING COVERING INDEX sqlite_autoindex_responsible_1 (team_id=?)",
+      "USE TEMP B-TREE FOR DISTINCT",
+      "USE TEMP B-TREE FOR ORDER BY"
     ],
-    "open": [
-      "SEARCH m USING COVERING INDEX sqlite_autoindex_membership_2 (dataset_id=?)",
-      "SEARCH f USING INDEX sqlite_autoindex_physical_file_1 (path=?)",
+    "search": [
+      "SEARCH c USING INTEGER PRIMARY KEY (rowid=?)",
+      "SCAN b",
+      "SEARCH o USING INDEX sqlite_autoindex_observation_1 (obs_id=?)",
+      "SEARCH p USING INDEX sqlite_autoindex_product_3 (obs_id=? AND product_id=?)",
+      "CORRELATED SCALAR SUBQUERY 5",
+      "SEARCH pp USING COVERING INDEX products_in_papers (product_id=? AND approved=? AND extent=?)",
+      "CORRELATED SCALAR SUBQUERY 6",
+      "SEARCH g USING INDEX sqlite_autoindex_permission_1 (actor=? AND product_id=?)",
+      "CORRELATED SCALAR SUBQUERY 7",
+      "SEARCH u USING INDEX sqlite_autoindex_membership_1 (actor=?)",
+      "SEARCH s USING INDEX sqlite_autoindex_source_1 (source_id=?)",
+      "SEARCH l USING INDEX sqlite_autoindex_product_location_1 (product_id=?)",
+      "SEARCH e USING COVERING INDEX sqlite_autoindex_enabled_dataset_1 (dataset_id=?)",
+      "SEARCH s USING INDEX sqlite_autoindex_approved_product_1 (obs_id=?)",
+      "SEARCH l USING INDEX sqlite_autoindex_product_location_1 (product_id=?)",
+      "SEARCH m USING INDEX sqlite_autoindex_membership_1 (path=?)",
+      "SEARCH f USING COVERING INDEX sqlite_autoindex_physical_file_2 (path=? AND product_id=?)",
+      "SEARCH t USING COVERING INDEX sqlite_autoindex_responsible_1 (team_id=?)",
+      "SEARCH d USING COVERING INDEX sqlite_autoindex_dataset_1 (dataset_id=?)",
+      "USE TEMP B-TREE FOR DISTINCT",
+      "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "alias": [
+      "SEARCH c USING INTEGER PRIMARY KEY (rowid=?)",
+      "SEARCH a USING INDEX alias_search (search_key=?)",
+      "SEARCH b USING INDEX sqlite_autoindex_binding_1 (product_id=?)",
+      "SEARCH p USING INDEX sqlite_autoindex_product_4 (product_id=? AND sha256=?)",
+      "CORRELATED SCALAR SUBQUERY 5",
+      "SEARCH pp USING COVERING INDEX products_in_papers (product_id=? AND approved=? AND extent=?)",
+      "CORRELATED SCALAR SUBQUERY 6",
+      "SEARCH g USING INDEX sqlite_autoindex_permission_1 (actor=? AND product_id=?)",
+      "CORRELATED SCALAR SUBQUERY 7",
+      "SEARCH u USING INDEX sqlite_autoindex_membership_1 (actor=?)",
+      "SEARCH s USING INDEX sqlite_autoindex_approved_product_1 (obs_id=?)",
+      "SEARCH o USING INDEX sqlite_autoindex_observation_1 (obs_id=?)",
+      "SEARCH l USING INDEX sqlite_autoindex_product_location_1 (product_id=?)",
+      "SEARCH e USING COVERING INDEX sqlite_autoindex_enabled_dataset_1 (dataset_id=?)",
+      "SEARCH l USING INDEX sqlite_autoindex_product_location_1 (product_id=?)",
+      "SEARCH m USING INDEX sqlite_autoindex_membership_1 (path=?)",
+      "SEARCH f USING COVERING INDEX sqlite_autoindex_physical_file_2 (path=? AND product_id=?)",
+      "SEARCH t USING COVERING INDEX sqlite_autoindex_responsible_1 (team_id=?)",
+      "SEARCH d USING COVERING INDEX sqlite_autoindex_dataset_flag_1 (dataset_id=?) LEFT-JOIN",
+      "SEARCH d USING COVERING INDEX sqlite_autoindex_dataset_1 (dataset_id=?)",
+      "USE TEMP B-TREE FOR DISTINCT"
+    ],
+    "metadata": [
+      "SEARCH s USING INDEX sqlite_autoindex_approved_product_1 (obs_id=?)",
+      "SEARCH b USING INDEX sqlite_autoindex_binding_1 (product_id=?)",
+      "SEARCH p USING INDEX sqlite_autoindex_product_4 (product_id=? AND sha256=?)",
+      "SEARCH l USING INDEX sqlite_autoindex_product_location_1 (product_id=?)",
+      "SEARCH f USING INDEX sqlite_autoindex_physical_file_2 (path=? AND product_id=?)",
+      "SEARCH l USING INDEX sqlite_autoindex_product_location_1 (product_id=?)",
+      "SEARCH e USING COVERING INDEX sqlite_autoindex_enabled_dataset_1 (dataset_id=?)",
+      "SEARCH o USING INDEX sqlite_autoindex_observation_1 (obs_id=?)",
+      "SEARCH c USING INTEGER PRIMARY KEY (rowid=?)",
+      "CORRELATED SCALAR SUBQUERY 5",
+      "SEARCH pp USING COVERING INDEX products_in_papers (product_id=? AND approved=? AND extent=?)",
+      "CORRELATED SCALAR SUBQUERY 6",
+      "SEARCH g USING INDEX sqlite_autoindex_permission_1 (actor=? AND product_id=?)",
+      "CORRELATED SCALAR SUBQUERY 7",
+      "SEARCH u USING INDEX sqlite_autoindex_membership_1 (actor=?)",
+      "SEARCH t USING COVERING INDEX sqlite_autoindex_responsible_1 (team_id=?)",
+      "SEARCH d USING INDEX sqlite_autoindex_dataset_1 (dataset_id=?)",
+      "SEARCH m USING INDEX sqlite_autoindex_membership_1 (path=?)",
       "SEARCH d USING INDEX sqlite_autoindex_dataset_flag_1 (dataset_id=?) LEFT-JOIN",
-      "CORRELATED SCALAR SUBQUERY 3",
+      "CORRELATED SCALAR SUBQUERY 9",
       "SEARCH r USING COVERING INDEX flag_match (list_path=? AND basename=?)"
     ],
-    "downloads": [
-      "SEARCH m USING COVERING INDEX sqlite_autoindex_membership_2 (dataset_id=?)",
-      "SEARCH f USING INDEX sqlite_autoindex_physical_file_1 (path=?)",
+    "counts": [
+      "SEARCH c USING INTEGER PRIMARY KEY (rowid=?)",
+      "SCAN b",
+      "SEARCH o USING INDEX sqlite_autoindex_observation_1 (obs_id=?)",
+      "SEARCH p USING INDEX sqlite_autoindex_product_3 (obs_id=? AND product_id=?)",
+      "CORRELATED SCALAR SUBQUERY 5",
+      "SEARCH pp USING COVERING INDEX products_in_papers (product_id=? AND approved=? AND extent=?)",
+      "CORRELATED SCALAR SUBQUERY 6",
+      "SEARCH g USING INDEX sqlite_autoindex_permission_1 (actor=? AND product_id=?)",
+      "CORRELATED SCALAR SUBQUERY 7",
+      "SEARCH u USING INDEX sqlite_autoindex_membership_1 (actor=?)",
+      "SEARCH s USING INDEX sqlite_autoindex_approved_product_1 (obs_id=?)",
+      "SEARCH l USING INDEX sqlite_autoindex_product_location_1 (product_id=?)",
+      "SEARCH l USING INDEX sqlite_autoindex_product_location_1 (product_id=?)",
+      "SEARCH m USING INDEX sqlite_autoindex_membership_1 (path=?)",
+      "SEARCH e USING COVERING INDEX sqlite_autoindex_enabled_dataset_1 (dataset_id=?)",
+      "SEARCH f USING INDEX sqlite_autoindex_physical_file_2 (path=? AND product_id=?)",
+      "SEARCH t USING COVERING INDEX sqlite_autoindex_responsible_1 (team_id=?)",
       "SEARCH d USING INDEX sqlite_autoindex_dataset_flag_1 (dataset_id=?) LEFT-JOIN",
-      "CORRELATED SCALAR SUBQUERY 3",
+      "SEARCH d USING COVERING INDEX sqlite_autoindex_dataset_1 (dataset_id=?)",
+      "USE TEMP B-TREE FOR GROUP BY",
+      "CORRELATED SCALAR SUBQUERY 9",
+      "SEARCH r USING COVERING INDEX flag_match (list_path=? AND basename=?)"
+    ],
+    "open": [
+      "SEARCH e USING COVERING INDEX sqlite_autoindex_enabled_dataset_1 (dataset_id=?)",
+      "SEARCH c USING INTEGER PRIMARY KEY (rowid=?)",
+      "SEARCH d USING COVERING INDEX sqlite_autoindex_dataset_1 (dataset_id=?)",
+      "SEARCH l USING COVERING INDEX locations_by_dataset (dataset_id=?)",
+      "SEARCH b USING INDEX sqlite_autoindex_binding_1 (product_id=?)",
+      "SEARCH p USING INDEX sqlite_autoindex_product_4 (product_id=? AND sha256=?)",
+      "CORRELATED SCALAR SUBQUERY 5",
+      "SEARCH pp USING COVERING INDEX products_in_papers (product_id=? AND approved=? AND extent=?)",
+      "CORRELATED SCALAR SUBQUERY 6",
+      "SEARCH g USING INDEX sqlite_autoindex_permission_1 (actor=? AND product_id=?)",
+      "CORRELATED SCALAR SUBQUERY 7",
+      "SEARCH u USING INDEX sqlite_autoindex_membership_1 (actor=?)",
+      "SEARCH o USING INDEX sqlite_autoindex_observation_1 (obs_id=?)",
+      "SEARCH s USING INDEX sqlite_autoindex_approved_product_1 (obs_id=?)",
+      "SEARCH l USING INDEX sqlite_autoindex_product_location_1 (product_id=?)",
+      "SEARCH m USING INDEX sqlite_autoindex_membership_1 (path=?)",
+      "SEARCH f USING INDEX sqlite_autoindex_physical_file_2 (path=? AND product_id=?)",
+      "SEARCH t USING COVERING INDEX sqlite_autoindex_responsible_1 (team_id=?)",
+      "SEARCH d USING INDEX sqlite_autoindex_dataset_flag_1 (dataset_id=?) LEFT-JOIN",
+      "CORRELATED SCALAR SUBQUERY 9",
+      "SEARCH r USING COVERING INDEX flag_match (list_path=? AND basename=?)",
+      "SEARCH l USING INDEX sqlite_autoindex_product_location_1 (product_id=?)",
+      "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "downloads": [
+      "SEARCH c USING INTEGER PRIMARY KEY (rowid=?)",
+      "SEARCH e USING COVERING INDEX sqlite_autoindex_enabled_dataset_1 (dataset_id=?)",
+      "SEARCH d USING COVERING INDEX sqlite_autoindex_dataset_1 (dataset_id=?)",
+      "SEARCH l USING COVERING INDEX locations_by_dataset (dataset_id=?)",
+      "SEARCH b USING INDEX sqlite_autoindex_binding_1 (product_id=?)",
+      "SEARCH p USING INDEX sqlite_autoindex_product_4 (product_id=? AND sha256=?)",
+      "CORRELATED SCALAR SUBQUERY 5",
+      "SEARCH pp USING COVERING INDEX products_in_papers (product_id=? AND approved=? AND extent=?)",
+      "CORRELATED SCALAR SUBQUERY 6",
+      "SEARCH g USING INDEX sqlite_autoindex_permission_1 (actor=? AND product_id=?)",
+      "CORRELATED SCALAR SUBQUERY 7",
+      "SEARCH u USING INDEX sqlite_autoindex_membership_1 (actor=?)",
+      "SEARCH l USING INDEX sqlite_autoindex_product_location_1 (product_id=?)",
+      "SEARCH m USING INDEX sqlite_autoindex_membership_1 (path=?)",
+      "SEARCH f USING INDEX sqlite_autoindex_physical_file_2 (path=? AND product_id=?)",
+      "SEARCH o USING INDEX sqlite_autoindex_observation_1 (obs_id=?)",
+      "SEARCH t USING COVERING INDEX sqlite_autoindex_responsible_1 (team_id=?)",
+      "SEARCH s USING INDEX sqlite_autoindex_approved_product_1 (obs_id=?)",
+      "SEARCH d USING INDEX sqlite_autoindex_dataset_flag_1 (dataset_id=?) LEFT-JOIN",
+      "SEARCH l USING INDEX sqlite_autoindex_product_location_1 (product_id=?)",
+      "CORRELATED SCALAR SUBQUERY 9",
       "SEARCH r USING COVERING INDEX flag_match (list_path=? AND basename=?)",
       "USE TEMP B-TREE FOR ORDER BY"
     ],
-    "duplicate": [
-      "SEARCH physical_file USING INDEX file_digest (sha256=?)"
-    ],
-    "replacement": [
-      "SEARCH physical_file USING INDEX replacement_candidates (fits_object=? AND line_id=? AND mjd_utc=?)"
-    ],
-    "review": [
-      "SEARCH finding USING INDEX review_queue (kind=?)"
-    ],
-    "by_source": [
-      "MATERIALIZE papers",
-      "SCAN b",
-      "SEARCH p USING COVERING INDEX sqlite_autoindex_publication_1 (paper_id=?)",
-      "USE TEMP B-TREE FOR GROUP BY",
-      "SEARCH c USING INTEGER PRIMARY KEY (rowid=?)",
-      "SEARCH o USING INDEX source_time (source_id=?)",
-      "SEARCH p USING COVERING INDEX sqlite_autoindex_product_3 (obs_id=?)",
+    "direct_fits": [
       "SEARCH b USING INDEX sqlite_autoindex_binding_1 (product_id=?)",
+      "SEARCH o USING INDEX sqlite_autoindex_observation_1 (obs_id=?)",
+      "SEARCH p USING INDEX sqlite_autoindex_product_2 (obs_id=? AND version_key=?)",
       "SEARCH t USING COVERING INDEX sqlite_autoindex_responsible_1 (team_id=?)",
-      "SEARCH f USING INDEX file_product (product_id=?)",
-      "SEARCH m USING INDEX sqlite_autoindex_membership_1 (path=?)",
-      "SEARCH d USING COVERING INDEX sqlite_autoindex_dataset_1 (dataset_id=?)",
-      "SEARCH a USING AUTOMATIC COVERING INDEX (product_id=?) LEFT-JOIN",
+      "SEARCH c USING INTEGER PRIMARY KEY (rowid=?)",
+      "CORRELATED SCALAR SUBQUERY 4",
+      "SEARCH pp USING COVERING INDEX products_in_papers (product_id=? AND approved=? AND extent=?)",
+      "CORRELATED SCALAR SUBQUERY 5",
+      "SEARCH g USING INDEX sqlite_autoindex_permission_1 (actor=? AND product_id=?)",
+      "CORRELATED SCALAR SUBQUERY 6",
+      "SEARCH u USING INDEX sqlite_autoindex_membership_1 (actor=?)",
+      "SEARCH l USING INDEX sqlite_autoindex_product_location_1 (product_id=?)",
+      "SEARCH e USING COVERING INDEX sqlite_autoindex_enabled_dataset_1 (dataset_id=?)"
+    ],
+    "historical": [
+      "SEARCH b USING INDEX sqlite_autoindex_binding_1 (product_id=?)",
+      "CORRELATED SCALAR SUBQUERY 1",
+      "SEARCH pp USING INDEX sqlite_autoindex_published_product_1 (paper_id=? AND product_id=?)",
+      "SEARCH o USING INDEX sqlite_autoindex_observation_1 (obs_id=?)",
+      "SEARCH p USING INDEX sqlite_autoindex_product_3 (obs_id=? AND product_id=?)",
+      "SEARCH t USING COVERING INDEX sqlite_autoindex_responsible_1 (team_id=?)",
+      "SEARCH c USING INTEGER PRIMARY KEY (rowid=?)",
+      "CORRELATED SCALAR SUBQUERY 5",
+      "SEARCH pp USING COVERING INDEX products_in_papers (product_id=? AND approved=? AND extent=?)",
       "CORRELATED SCALAR SUBQUERY 6",
       "SEARCH g USING INDEX sqlite_autoindex_permission_1 (actor=? AND product_id=?)",
       "CORRELATED SCALAR SUBQUERY 7",
       "SEARCH u USING INDEX sqlite_autoindex_membership_1 (actor=?)",
+      "SEARCH l USING INDEX sqlite_autoindex_product_location_1 (product_id=?)",
+      "SEARCH e USING COVERING INDEX sqlite_autoindex_enabled_dataset_1 (dataset_id=?)",
+      "SEARCH reduction USING INDEX sqlite_autoindex_reduction_2 (product_id=?) LEFT-JOIN"
+    ],
+    "by_source": [
+      "SEARCH c USING INTEGER PRIMARY KEY (rowid=?)",
+      "SEARCH o USING INDEX source_time (source_id=?)",
+      "SEARCH s USING INDEX sqlite_autoindex_approved_product_1 (obs_id=?)",
+      "SEARCH p USING INDEX sqlite_autoindex_product_3 (obs_id=? AND product_id=?)",
+      "SEARCH l USING INDEX sqlite_autoindex_product_location_1 (product_id=?)",
+      "SEARCH b USING INDEX sqlite_autoindex_binding_1 (product_id=?)",
+      "CORRELATED SCALAR SUBQUERY 5",
+      "SEARCH pp USING COVERING INDEX products_in_papers (product_id=? AND approved=? AND extent=?)",
+      "CORRELATED SCALAR SUBQUERY 6",
+      "SEARCH g USING INDEX sqlite_autoindex_permission_1 (actor=? AND product_id=?)",
+      "CORRELATED SCALAR SUBQUERY 7",
+      "SEARCH u USING INDEX sqlite_autoindex_membership_1 (actor=?)",
+      "SEARCH m USING INDEX sqlite_autoindex_membership_1 (path=?)",
+      "SEARCH f USING COVERING INDEX sqlite_autoindex_physical_file_2 (path=? AND product_id=?)",
+      "SEARCH l USING INDEX sqlite_autoindex_product_location_1 (product_id=?)",
+      "SEARCH t USING COVERING INDEX sqlite_autoindex_responsible_1 (team_id=?)",
+      "SEARCH e USING COVERING INDEX sqlite_autoindex_enabled_dataset_1 (dataset_id=?)",
+      "SEARCH d USING COVERING INDEX sqlite_autoindex_dataset_1 (dataset_id=?)",
       "USE TEMP B-TREE FOR ORDER BY"
     ],
     "without_hartrao": [
-      "MATERIALIZE papers",
-      "SCAN b",
-      "SEARCH p USING COVERING INDEX sqlite_autoindex_publication_1 (paper_id=?)",
-      "USE TEMP B-TREE FOR GROUP BY",
       "SEARCH c USING INTEGER PRIMARY KEY (rowid=?)",
       "SEARCH o USING INDEX source_time (source_id=?)",
-      "SEARCH p USING COVERING INDEX sqlite_autoindex_product_3 (obs_id=?)",
+      "SEARCH s USING INDEX sqlite_autoindex_approved_product_1 (obs_id=?)",
+      "SEARCH p USING INDEX sqlite_autoindex_product_3 (obs_id=? AND product_id=?)",
+      "SEARCH l USING INDEX sqlite_autoindex_product_location_1 (product_id=?)",
       "SEARCH b USING INDEX sqlite_autoindex_binding_1 (product_id=?)",
-      "SEARCH t USING COVERING INDEX sqlite_autoindex_responsible_1 (team_id=?)",
-      "SEARCH f USING INDEX file_product (product_id=?)",
-      "SEARCH m USING INDEX sqlite_autoindex_membership_1 (path=?)",
-      "SEARCH d USING COVERING INDEX sqlite_autoindex_dataset_1 (dataset_id=?)",
-      "SEARCH a USING AUTOMATIC COVERING INDEX (product_id=?) LEFT-JOIN",
+      "CORRELATED SCALAR SUBQUERY 5",
+      "SEARCH pp USING COVERING INDEX products_in_papers (product_id=? AND approved=? AND extent=?)",
       "CORRELATED SCALAR SUBQUERY 6",
       "SEARCH g USING INDEX sqlite_autoindex_permission_1 (actor=? AND product_id=?)",
       "CORRELATED SCALAR SUBQUERY 7",
       "SEARCH u USING INDEX sqlite_autoindex_membership_1 (actor=?)",
+      "SEARCH m USING INDEX sqlite_autoindex_membership_1 (path=?)",
+      "SEARCH f USING COVERING INDEX sqlite_autoindex_physical_file_2 (path=? AND product_id=?)",
+      "SEARCH l USING INDEX sqlite_autoindex_product_location_1 (product_id=?)",
+      "SEARCH t USING COVERING INDEX sqlite_autoindex_responsible_1 (team_id=?)",
+      "SEARCH e USING COVERING INDEX sqlite_autoindex_enabled_dataset_1 (dataset_id=?)",
+      "SEARCH d USING COVERING INDEX sqlite_autoindex_dataset_1 (dataset_id=?)",
       "USE TEMP B-TREE FOR ORDER BY"
     ],
     "telescope": [
-      "MATERIALIZE papers",
-      "SCAN b",
-      "SEARCH p USING COVERING INDEX sqlite_autoindex_publication_1 (paper_id=?)",
-      "USE TEMP B-TREE FOR GROUP BY",
       "SEARCH c USING INTEGER PRIMARY KEY (rowid=?)",
       "SEARCH o USING INDEX sqlite_autoindex_observation_2 (telescope_id=?)",
-      "SEARCH p USING COVERING INDEX sqlite_autoindex_product_3 (obs_id=?)",
+      "SEARCH s USING INDEX sqlite_autoindex_approved_product_1 (obs_id=?)",
+      "SEARCH p USING INDEX sqlite_autoindex_product_3 (obs_id=? AND product_id=?)",
       "SEARCH b USING INDEX sqlite_autoindex_binding_1 (product_id=?)",
-      "SEARCH t USING COVERING INDEX sqlite_autoindex_responsible_1 (team_id=?)",
-      "SEARCH f USING INDEX file_product (product_id=?)",
-      "SEARCH m USING INDEX sqlite_autoindex_membership_1 (path=?)",
-      "SEARCH d USING COVERING INDEX sqlite_autoindex_dataset_1 (dataset_id=?)",
-      "SEARCH a USING AUTOMATIC COVERING INDEX (product_id=?) LEFT-JOIN",
+      "CORRELATED SCALAR SUBQUERY 5",
+      "SEARCH pp USING COVERING INDEX products_in_papers (product_id=? AND approved=? AND extent=?)",
       "CORRELATED SCALAR SUBQUERY 6",
       "SEARCH g USING INDEX sqlite_autoindex_permission_1 (actor=? AND product_id=?)",
       "CORRELATED SCALAR SUBQUERY 7",
       "SEARCH u USING INDEX sqlite_autoindex_membership_1 (actor=?)",
+      "SEARCH l USING INDEX sqlite_autoindex_product_location_1 (product_id=?)",
+      "SEARCH m USING INDEX sqlite_autoindex_membership_1 (path=?)",
+      "SEARCH f USING COVERING INDEX sqlite_autoindex_physical_file_2 (path=? AND product_id=?)",
+      "SEARCH l USING INDEX sqlite_autoindex_product_location_1 (product_id=?)",
+      "SEARCH e USING COVERING INDEX sqlite_autoindex_enabled_dataset_1 (dataset_id=?)",
+      "SEARCH t USING COVERING INDEX sqlite_autoindex_responsible_1 (team_id=?)",
+      "SEARCH d USING COVERING INDEX sqlite_autoindex_dataset_1 (dataset_id=?)",
       "USE TEMP B-TREE FOR ORDER BY"
     ],
     "common_line": [
-      "MATERIALIZE papers",
-      "SCAN b",
-      "SEARCH p USING COVERING INDEX sqlite_autoindex_publication_1 (paper_id=?)",
-      "USE TEMP B-TREE FOR GROUP BY",
       "SEARCH c USING INTEGER PRIMARY KEY (rowid=?)",
       "SEARCH o USING INDEX source_time (source_id=?)",
-      "SEARCH p USING COVERING INDEX sqlite_autoindex_product_3 (obs_id=?)",
+      "SEARCH s USING INDEX sqlite_autoindex_approved_product_1 (obs_id=?)",
+      "SEARCH p USING INDEX sqlite_autoindex_product_3 (obs_id=? AND product_id=?)",
+      "SEARCH l USING INDEX sqlite_autoindex_product_location_1 (product_id=?)",
       "SEARCH b USING INDEX sqlite_autoindex_binding_1 (product_id=?)",
-      "SEARCH t USING COVERING INDEX sqlite_autoindex_responsible_1 (team_id=?)",
-      "SEARCH f USING INDEX file_product (product_id=?)",
-      "SEARCH m USING INDEX sqlite_autoindex_membership_1 (path=?)",
-      "SEARCH d USING INDEX sqlite_autoindex_dataset_1 (dataset_id=?)",
-      "SEARCH d USING COVERING INDEX sqlite_autoindex_dataset_flag_1 (dataset_id=?) LEFT-JOIN",
-      "SEARCH a USING AUTOMATIC COVERING INDEX (product_id=?) LEFT-JOIN",
       "CORRELATED SCALAR SUBQUERY 6",
-      "SEARCH g USING INDEX sqlite_autoindex_permission_1 (actor=? AND product_id=?)",
-      "CORRELATED SCALAR SUBQUERY 7",
-      "SEARCH u USING INDEX sqlite_autoindex_membership_1 (actor=?)",
-      "USE TEMP B-TREE FOR GROUP BY"
-    ],
-    "simultaneous": [
-      "MATERIALIZE papers",
-      "SCAN b",
-      "SEARCH p USING COVERING INDEX sqlite_autoindex_publication_1 (paper_id=?)",
-      "USE TEMP B-TREE FOR GROUP BY",
-      "MATERIALIZE papers",
-      "SCAN b",
-      "SEARCH p USING COVERING INDEX sqlite_autoindex_publication_1 (paper_id=?)",
-      "USE TEMP B-TREE FOR GROUP BY",
-      "SEARCH c USING INTEGER PRIMARY KEY (rowid=?)",
-      "SEARCH o USING INDEX source_time (source_id=?)",
-      "SEARCH p USING COVERING INDEX sqlite_autoindex_product_3 (obs_id=?)",
-      "SEARCH b USING INDEX sqlite_autoindex_binding_1 (product_id=?)",
-      "SEARCH t USING COVERING INDEX sqlite_autoindex_responsible_1 (team_id=?)",
-      "SEARCH f USING INDEX file_product (product_id=?)",
-      "SEARCH m USING INDEX sqlite_autoindex_membership_1 (path=?)",
-      "SEARCH d USING INDEX sqlite_autoindex_dataset_1 (dataset_id=?)",
-      "SEARCH a USING AUTOMATIC COVERING INDEX (product_id=?) LEFT-JOIN",
+      "SEARCH pp USING COVERING INDEX products_in_papers (product_id=? AND approved=? AND extent=?)",
       "CORRELATED SCALAR SUBQUERY 7",
       "SEARCH g USING INDEX sqlite_autoindex_permission_1 (actor=? AND product_id=?)",
       "CORRELATED SCALAR SUBQUERY 8",
       "SEARCH u USING INDEX sqlite_autoindex_membership_1 (actor=?)",
-      "BLOOM FILTER ON m (mjd_utc=?)",
-      "SEARCH m USING AUTOMATIC COVERING INDEX (mjd_utc=?)",
-      "SEARCH f USING INDEX sqlite_autoindex_physical_file_1 (path=?)",
-      "SEARCH d USING INDEX sqlite_autoindex_dataset_1 (dataset_id=?)",
-      "SEARCH p USING INDEX sqlite_autoindex_product_1 (product_id=?)",
-      "SEARCH o USING INDEX sqlite_autoindex_observation_1 (obs_id=?)",
-      "SEARCH b USING INDEX sqlite_autoindex_binding_1 (product_id=?)",
+      "SEARCH l USING INDEX sqlite_autoindex_product_location_1 (product_id=?)",
+      "SEARCH e USING COVERING INDEX sqlite_autoindex_enabled_dataset_1 (dataset_id=?)",
+      "SEARCH m USING INDEX sqlite_autoindex_membership_1 (path=?)",
+      "SEARCH f USING INDEX sqlite_autoindex_physical_file_2 (path=? AND product_id=?)",
       "SEARCH t USING COVERING INDEX sqlite_autoindex_responsible_1 (team_id=?)",
+      "SEARCH d USING INDEX sqlite_autoindex_dataset_flag_1 (dataset_id=?) LEFT-JOIN",
+      "CORRELATED SCALAR SUBQUERY 10",
+      "SEARCH r USING COVERING INDEX flag_match (list_path=? AND basename=?)",
+      "SEARCH d USING INDEX sqlite_autoindex_dataset_1 (dataset_id=?)",
+      "SEARCH reduction USING INDEX sqlite_autoindex_reduction_2 (product_id=?) LEFT-JOIN",
+      "USE TEMP B-TREE FOR GROUP BY"
+    ],
+    "simultaneous": [
       "SEARCH c USING INTEGER PRIMARY KEY (rowid=?)",
-      "SEARCH a USING AUTOMATIC COVERING INDEX (product_id=?) LEFT-JOIN",
-      "CORRELATED SCALAR SUBQUERY 13",
+      "SEARCH c USING INTEGER PRIMARY KEY (rowid=?)",
+      "SEARCH o USING INDEX source_time (source_id=?)",
+      "SEARCH s USING INDEX sqlite_autoindex_approved_product_1 (obs_id=?)",
+      "SEARCH p USING INDEX sqlite_autoindex_product_3 (obs_id=? AND product_id=?)",
+      "SEARCH l USING INDEX sqlite_autoindex_product_location_1 (product_id=?)",
+      "SEARCH b USING INDEX sqlite_autoindex_binding_1 (product_id=?)",
+      "CORRELATED SCALAR SUBQUERY 7",
+      "SEARCH pp USING COVERING INDEX products_in_papers (product_id=? AND approved=? AND extent=?)",
+      "CORRELATED SCALAR SUBQUERY 8",
       "SEARCH g USING INDEX sqlite_autoindex_permission_1 (actor=? AND product_id=?)",
-      "CORRELATED SCALAR SUBQUERY 14",
+      "CORRELATED SCALAR SUBQUERY 9",
       "SEARCH u USING INDEX sqlite_autoindex_membership_1 (actor=?)",
+      "SEARCH l USING INDEX sqlite_autoindex_product_location_1 (product_id=?)",
+      "SEARCH e USING COVERING INDEX sqlite_autoindex_enabled_dataset_1 (dataset_id=?)",
+      "SEARCH m USING INDEX sqlite_autoindex_membership_1 (path=?)",
+      "SEARCH f USING INDEX sqlite_autoindex_physical_file_2 (path=? AND product_id=?)",
+      "SEARCH t USING COVERING INDEX sqlite_autoindex_responsible_1 (team_id=?)",
+      "SEARCH d USING INDEX sqlite_autoindex_dataset_flag_1 (dataset_id=?) LEFT-JOIN",
+      "CORRELATED SCALAR SUBQUERY 11",
+      "SEARCH r USING COVERING INDEX flag_match (list_path=? AND basename=?)",
+      "SEARCH d USING INDEX sqlite_autoindex_dataset_1 (dataset_id=?)",
+      "SEARCH o USING INDEX source_time (source_id=?)",
+      "SEARCH s USING INDEX sqlite_autoindex_approved_product_1 (obs_id=?)",
+      "SEARCH p USING INDEX sqlite_autoindex_product_3 (obs_id=? AND product_id=?)",
+      "SEARCH b USING INDEX sqlite_autoindex_binding_1 (product_id=?)",
+      "CORRELATED SCALAR SUBQUERY 20",
+      "SEARCH pp USING COVERING INDEX products_in_papers (product_id=? AND approved=? AND extent=?)",
+      "CORRELATED SCALAR SUBQUERY 21",
+      "SEARCH g USING INDEX sqlite_autoindex_permission_1 (actor=? AND product_id=?)",
+      "CORRELATED SCALAR SUBQUERY 22",
+      "SEARCH u USING INDEX sqlite_autoindex_membership_1 (actor=?)",
+      "SEARCH l USING INDEX sqlite_autoindex_product_location_1 (product_id=?)",
+      "SEARCH m USING INDEX sqlite_autoindex_membership_1 (path=?)",
+      "SEARCH f USING INDEX sqlite_autoindex_physical_file_2 (path=? AND product_id=?)",
+      "SEARCH l USING INDEX sqlite_autoindex_product_location_1 (product_id=?)",
+      "SEARCH e USING COVERING INDEX sqlite_autoindex_enabled_dataset_1 (dataset_id=?)",
+      "SEARCH t USING COVERING INDEX sqlite_autoindex_responsible_1 (team_id=?)",
+      "SEARCH d USING INDEX sqlite_autoindex_dataset_flag_1 (dataset_id=?) LEFT-JOIN",
+      "CORRELATED SCALAR SUBQUERY 24",
+      "SEARCH r USING COVERING INDEX flag_match (list_path=? AND basename=?)",
+      "SEARCH d USING INDEX sqlite_autoindex_dataset_1 (dataset_id=?)",
       "USE TEMP B-TREE FOR ORDER BY"
     ],
     "series": [
-      "MATERIALIZE papers",
-      "SCAN b",
-      "SEARCH p USING COVERING INDEX sqlite_autoindex_publication_1 (paper_id=?)",
-      "USE TEMP B-TREE FOR GROUP BY",
       "SEARCH c USING INTEGER PRIMARY KEY (rowid=?)",
       "SEARCH o USING INDEX source_time (source_id=?)",
-      "SEARCH p USING INDEX sqlite_autoindex_product_3 (obs_id=?)",
+      "SEARCH s USING INDEX sqlite_autoindex_approved_product_1 (obs_id=?)",
+      "SEARCH p USING INDEX sqlite_autoindex_product_3 (obs_id=? AND product_id=?)",
+      "SEARCH l USING INDEX sqlite_autoindex_product_location_1 (product_id=?)",
       "SEARCH b USING INDEX sqlite_autoindex_binding_1 (product_id=?)",
-      "SEARCH t USING INDEX sqlite_autoindex_responsible_1 (team_id=?)",
-      "SEARCH f USING INDEX file_product (product_id=?)",
+      "CORRELATED SCALAR SUBQUERY 6",
+      "SEARCH pp USING COVERING INDEX products_in_papers (product_id=? AND approved=? AND extent=?)",
+      "CORRELATED SCALAR SUBQUERY 7",
+      "SEARCH g USING INDEX sqlite_autoindex_permission_1 (actor=? AND product_id=?)",
+      "CORRELATED SCALAR SUBQUERY 8",
+      "SEARCH u USING INDEX sqlite_autoindex_membership_1 (actor=?)",
+      "SEARCH l USING INDEX sqlite_autoindex_product_location_1 (product_id=?)",
+      "SEARCH e USING COVERING INDEX sqlite_autoindex_enabled_dataset_1 (dataset_id=?)",
       "SEARCH m USING INDEX sqlite_autoindex_membership_1 (path=?)",
+      "SEARCH f USING INDEX sqlite_autoindex_physical_file_2 (path=? AND product_id=?)",
+      "SEARCH t USING INDEX sqlite_autoindex_responsible_1 (team_id=?)",
       "SEARCH d USING INDEX sqlite_autoindex_dataset_flag_1 (dataset_id=?) LEFT-JOIN",
-      "CORRELATED SCALAR SUBQUERY 4",
+      "CORRELATED SCALAR SUBQUERY 10",
       "SEARCH r USING COVERING INDEX flag_match (list_path=? AND basename=?)",
       "SEARCH d USING INDEX sqlite_autoindex_dataset_1 (dataset_id=?)",
-      "SEARCH a USING AUTOMATIC COVERING INDEX (product_id=?) LEFT-JOIN",
-      "CORRELATED SCALAR SUBQUERY 6",
-      "SEARCH g USING INDEX sqlite_autoindex_permission_1 (actor=? AND product_id=?)",
-      "CORRELATED SCALAR SUBQUERY 7",
-      "SEARCH u USING INDEX sqlite_autoindex_membership_1 (actor=?)",
+      "SEARCH reduction USING INDEX sqlite_autoindex_reduction_2 (product_id=?) LEFT-JOIN",
+      "CORRELATED SCALAR SUBQUERY 12",
+      "CO-ROUTINE (subquery-13)",
+      "SEARCH pp USING INDEX products_in_papers (product_id=? AND approved=? AND extent=?)",
+      "SEARCH p USING INDEX sqlite_autoindex_publication_1 (paper_id=?)",
+      "USE TEMP B-TREE FOR ORDER BY",
+      "SCAN (subquery-13)",
+      "CORRELATED SCALAR SUBQUERY 14",
+      "SEARCH pp USING COVERING INDEX products_in_papers (product_id=? AND approved=? AND extent=?)",
       "USE TEMP B-TREE FOR ORDER BY"
     ],
     "export": [
-      "MATERIALIZE papers",
-      "SCAN b",
-      "SEARCH p USING COVERING INDEX sqlite_autoindex_publication_1 (paper_id=?)",
-      "USE TEMP B-TREE FOR GROUP BY",
       "SEARCH c USING INTEGER PRIMARY KEY (rowid=?)",
       "SEARCH o USING INDEX source_time (source_id=?)",
-      "SEARCH p USING COVERING INDEX sqlite_autoindex_product_3 (obs_id=?)",
+      "SEARCH s USING INDEX sqlite_autoindex_approved_product_1 (obs_id=?)",
+      "SEARCH p USING INDEX sqlite_autoindex_product_3 (obs_id=? AND product_id=?)",
+      "SEARCH l USING INDEX sqlite_autoindex_product_location_1 (product_id=?)",
       "SEARCH b USING INDEX sqlite_autoindex_binding_1 (product_id=?)",
-      "SEARCH t USING COVERING INDEX sqlite_autoindex_responsible_1 (team_id=?)",
-      "SEARCH f USING INDEX file_product (product_id=?)",
-      "SEARCH m USING INDEX sqlite_autoindex_membership_1 (path=?)",
-      "SEARCH d USING INDEX sqlite_autoindex_dataset_1 (dataset_id=?)",
-      "SEARCH d USING INDEX sqlite_autoindex_dataset_flag_1 (dataset_id=?) LEFT-JOIN",
-      "CORRELATED SCALAR SUBQUERY 4",
-      "SEARCH r USING COVERING INDEX flag_match (list_path=? AND basename=?)",
-      "SEARCH a USING AUTOMATIC COVERING INDEX (product_id=?) LEFT-JOIN",
       "CORRELATED SCALAR SUBQUERY 6",
-      "SEARCH g USING INDEX sqlite_autoindex_permission_1 (actor=? AND product_id=?)",
+      "SEARCH pp USING COVERING INDEX products_in_papers (product_id=? AND approved=? AND extent=?)",
       "CORRELATED SCALAR SUBQUERY 7",
-      "SEARCH u USING INDEX sqlite_autoindex_membership_1 (actor=?)"
-    ],
-    "counts": [
-      "MATERIALIZE papers",
-      "SCAN b",
-      "SEARCH p USING COVERING INDEX sqlite_autoindex_publication_1 (paper_id=?)",
-      "USE TEMP B-TREE FOR GROUP BY",
-      "SEARCH c USING INTEGER PRIMARY KEY (rowid=?)",
-      "SCAN m USING COVERING INDEX sqlite_autoindex_membership_2",
-      "SEARCH f USING INDEX sqlite_autoindex_physical_file_1 (path=?)",
-      "SEARCH b USING INDEX sqlite_autoindex_binding_1 (product_id=?)",
-      "SEARCH p USING COVERING INDEX sqlite_autoindex_product_3 (obs_id=? AND product_id=?)",
+      "SEARCH g USING INDEX sqlite_autoindex_permission_1 (actor=? AND product_id=?)",
+      "CORRELATED SCALAR SUBQUERY 8",
+      "SEARCH u USING INDEX sqlite_autoindex_membership_1 (actor=?)",
+      "SEARCH l USING INDEX sqlite_autoindex_product_location_1 (product_id=?)",
+      "SEARCH e USING COVERING INDEX sqlite_autoindex_enabled_dataset_1 (dataset_id=?)",
+      "SEARCH m USING INDEX sqlite_autoindex_membership_1 (path=?)",
+      "SEARCH f USING INDEX sqlite_autoindex_physical_file_2 (path=? AND product_id=?)",
+      "SEARCH t USING INDEX sqlite_autoindex_responsible_1 (team_id=?)",
       "SEARCH d USING INDEX sqlite_autoindex_dataset_flag_1 (dataset_id=?) LEFT-JOIN",
-      "SEARCH d USING COVERING INDEX sqlite_autoindex_dataset_1 (dataset_id=?)",
-      "SEARCH t USING COVERING INDEX sqlite_autoindex_responsible_1 (team_id=?)",
+      "CORRELATED SCALAR SUBQUERY 10",
+      "SEARCH r USING COVERING INDEX flag_match (list_path=? AND basename=?)",
+      "SEARCH d USING INDEX sqlite_autoindex_dataset_1 (dataset_id=?)",
+      "SEARCH reduction USING INDEX sqlite_autoindex_reduction_2 (product_id=?) LEFT-JOIN",
+      "CORRELATED SCALAR SUBQUERY 10",
+      "SEARCH r USING COVERING INDEX flag_match (list_path=? AND basename=?)",
+      "CORRELATED SCALAR SUBQUERY 12",
+      "CO-ROUTINE (subquery-13)",
+      "SEARCH pp USING INDEX products_in_papers (product_id=? AND approved=? AND extent=?)",
+      "SEARCH p USING INDEX sqlite_autoindex_publication_1 (paper_id=?)",
+      "USE TEMP B-TREE FOR ORDER BY",
+      "SCAN (subquery-13)",
+      "CORRELATED SCALAR SUBQUERY 14",
+      "SEARCH pp USING COVERING INDEX products_in_papers (product_id=? AND approved=? AND extent=?)",
+      "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "raw_access": [
+      "SEARCH b USING INDEX sqlite_autoindex_binding_1 (product_id=?)",
       "SEARCH o USING INDEX sqlite_autoindex_observation_1 (obs_id=?)",
-      "SEARCH a USING AUTOMATIC COVERING INDEX (product_id=?) LEFT-JOIN",
+      "SEARCH p USING INDEX sqlite_autoindex_product_2 (obs_id=? AND version_key=?)",
+      "SEARCH reduction USING INDEX sqlite_autoindex_reduction_2 (product_id=?)",
+      "SEARCH c USING INTEGER PRIMARY KEY (rowid=?)",
+      "SEARCH t USING COVERING INDEX sqlite_autoindex_responsible_1 (team_id=?)",
+      "SEARCH c USING INTEGER PRIMARY KEY (rowid=?)",
+      "CORRELATED SCALAR SUBQUERY 5",
+      "SEARCH pp USING COVERING INDEX products_in_papers (product_id=? AND approved=? AND extent=?)",
       "CORRELATED SCALAR SUBQUERY 6",
       "SEARCH g USING INDEX sqlite_autoindex_permission_1 (actor=? AND product_id=?)",
       "CORRELATED SCALAR SUBQUERY 7",
       "SEARCH u USING INDEX sqlite_autoindex_membership_1 (actor=?)",
-      "CORRELATED SCALAR SUBQUERY 4",
-      "SEARCH r USING COVERING INDEX flag_match (list_path=? AND basename=?)"
+      "SEARCH i USING INDEX sqlite_autoindex_input_permission_1 (actor=? AND product_id=? AND kind=?)",
+      "SEARCH a USING INDEX sqlite_autoindex_raw_input_1 (raw_id=?)",
+      "SEARCH l USING INDEX sqlite_autoindex_product_location_1 (product_id=?)",
+      "SEARCH e USING COVERING INDEX sqlite_autoindex_enabled_dataset_1 (dataset_id=?)",
+      "SEARCH u USING INDEX sqlite_autoindex_reduction_raw_1 (reduction_id=?)"
+    ],
+    "calibration_access": [
+      "SEARCH b USING INDEX sqlite_autoindex_binding_1 (product_id=?)",
+      "SEARCH o USING INDEX sqlite_autoindex_observation_1 (obs_id=?)",
+      "SEARCH p USING INDEX sqlite_autoindex_product_2 (obs_id=? AND version_key=?)",
+      "SEARCH reduction USING INDEX sqlite_autoindex_reduction_2 (product_id=?)",
+      "SEARCH c USING INTEGER PRIMARY KEY (rowid=?)",
+      "SEARCH t USING COVERING INDEX sqlite_autoindex_responsible_1 (team_id=?)",
+      "SEARCH c USING INTEGER PRIMARY KEY (rowid=?)",
+      "CORRELATED SCALAR SUBQUERY 5",
+      "SEARCH pp USING COVERING INDEX products_in_papers (product_id=? AND approved=? AND extent=?)",
+      "CORRELATED SCALAR SUBQUERY 6",
+      "SEARCH g USING INDEX sqlite_autoindex_permission_1 (actor=? AND product_id=?)",
+      "CORRELATED SCALAR SUBQUERY 7",
+      "SEARCH u USING INDEX sqlite_autoindex_membership_1 (actor=?)",
+      "SEARCH i USING INDEX sqlite_autoindex_input_permission_1 (actor=? AND product_id=? AND kind=?)",
+      "SEARCH a USING INDEX sqlite_autoindex_calibration_artifact_1 (sha256=?)",
+      "SEARCH l USING INDEX sqlite_autoindex_product_location_1 (product_id=?)",
+      "SEARCH e USING COVERING INDEX sqlite_autoindex_enabled_dataset_1 (dataset_id=?)",
+      "SEARCH v USING COVERING INDEX artifact_versions (sha256=? AND calibration_id=?)",
+      "SEARCH u USING COVERING INDEX calibration_usage (calibration_id=? AND reduction_id=?)"
+    ],
+    "generation": [
+      "SEARCH generation USING INTEGER PRIMARY KEY (rowid=?)"
+    ],
+    "duplicate": [
+      "SEARCH physical_file USING INDEX file_digest (sha256=?)",
+      "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "replacement": [
+      "SEARCH physical_file USING INDEX replacement_candidates (fits_object=? AND line_id=? AND mjd_utc=?)",
+      "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "review": [
+      "SEARCH finding USING INDEX review_queue (kind=?)"
+    ],
+    "raw_inputs": [
+      "SEARCH r USING INDEX sqlite_autoindex_reduction_2 (product_id=?)",
+      "SEARCH u USING INDEX sqlite_autoindex_reduction_raw_1 (reduction_id=?)",
+      "SEARCH a USING INDEX sqlite_autoindex_raw_input_1 (raw_id=?)"
+    ],
+    "calibration_inputs": [
+      "SEARCH r USING INDEX sqlite_autoindex_reduction_2 (product_id=?)",
+      "SEARCH u USING INDEX sqlite_autoindex_reduction_calibration_1 (reduction_id=?)",
+      "SEARCH v USING INDEX sqlite_autoindex_calibration_version_1 (calibration_id=?)",
+      "SEARCH a USING INDEX sqlite_autoindex_calibration_artifact_1 (sha256=?)"
+    ],
+    "artifact_products": [
+      "SEARCH v USING COVERING INDEX artifact_versions (sha256=?)",
+      "SEARCH u USING COVERING INDEX calibration_usage (calibration_id=?)",
+      "SEARCH r USING INDEX sqlite_autoindex_reduction_1 (reduction_id=?)",
+      "USE TEMP B-TREE FOR DISTINCT",
+      "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "published_dependencies": [
+      "SEARCH u USING COVERING INDEX calibration_usage (calibration_id=?)",
+      "SEARCH r USING INDEX sqlite_autoindex_reduction_1 (reduction_id=?)",
+      "SEARCH p USING INDEX sqlite_autoindex_product_1 (product_id=?)",
+      "SEARCH b USING INDEX sqlite_autoindex_binding_1 (product_id=?)",
+      "SEARCH o USING INDEX sqlite_autoindex_observation_1 (obs_id=?)",
+      "SEARCH pp USING INDEX products_in_papers (product_id=? AND approved=?)",
+      "SEARCH p USING INDEX sqlite_autoindex_publication_1 (paper_id=?)",
+      "USE TEMP B-TREE FOR DISTINCT",
+      "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "differences": [
+      "CO-ROUTINE k",
+      "MATERIALIZE facts",
+      "COMPOUND QUERY",
+      "LEFT-MOST SUBQUERY",
+      "MULTI-INDEX OR",
+      "INDEX 1",
+      "SEARCH reduction USING INDEX sqlite_autoindex_reduction_2 (product_id=?)",
+      "INDEX 2",
+      "SEARCH reduction USING INDEX sqlite_autoindex_reduction_2 (product_id=?)",
+      "UNION ALL",
+      "MULTI-INDEX OR",
+      "INDEX 1",
+      "SEARCH reduction USING INDEX sqlite_autoindex_reduction_2 (product_id=?)",
+      "INDEX 2",
+      "SEARCH reduction USING INDEX sqlite_autoindex_reduction_2 (product_id=?)",
+      "UNION ALL",
+      "MULTI-INDEX OR",
+      "INDEX 1",
+      "SEARCH reduction USING INDEX sqlite_autoindex_reduction_2 (product_id=?)",
+      "INDEX 2",
+      "SEARCH reduction USING INDEX sqlite_autoindex_reduction_2 (product_id=?)",
+      "UNION ALL",
+      "MULTI-INDEX OR",
+      "INDEX 1",
+      "SEARCH reduction USING INDEX sqlite_autoindex_reduction_2 (product_id=?)",
+      "INDEX 2",
+      "SEARCH reduction USING INDEX sqlite_autoindex_reduction_2 (product_id=?)",
+      "SCAN j VIRTUAL TABLE INDEX 1:",
+      "UNION ALL",
+      "MULTI-INDEX OR",
+      "INDEX 1",
+      "SEARCH reduction USING INDEX sqlite_autoindex_reduction_2 (product_id=?)",
+      "INDEX 2",
+      "SEARCH reduction USING INDEX sqlite_autoindex_reduction_2 (product_id=?)",
+      "SEARCH u USING INDEX sqlite_autoindex_reduction_calibration_1 (reduction_id=?)",
+      "SEARCH v USING INDEX sqlite_autoindex_calibration_version_1 (calibration_id=?)",
+      "SCAN facts",
+      "SCALAR SUBQUERY 8",
+      "MULTI-INDEX OR",
+      "INDEX 1",
+      "SEARCH reduction USING INDEX sqlite_autoindex_reduction_2 (product_id=?)",
+      "INDEX 2",
+      "SEARCH reduction USING INDEX sqlite_autoindex_reduction_2 (product_id=?)",
+      "USE TEMP B-TREE FOR DISTINCT",
+      "SCAN k",
+      "SCALAR SUBQUERY 8",
+      "MULTI-INDEX OR",
+      "INDEX 1",
+      "SEARCH reduction USING INDEX sqlite_autoindex_reduction_2 (product_id=?)",
+      "INDEX 2",
+      "SEARCH reduction USING INDEX sqlite_autoindex_reduction_2 (product_id=?)",
+      "BLOOM FILTER ON l (side=? AND field=?)",
+      "SEARCH l USING AUTOMATIC PARTIAL COVERING INDEX (side=? AND field=?) LEFT-JOIN",
+      "BLOOM FILTER ON r (side=? AND field=?)",
+      "SEARCH r USING AUTOMATIC PARTIAL COVERING INDEX (side=? AND field=?) LEFT-JOIN",
+      "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "reproducibility": [
+      "SEARCH p USING COVERING INDEX sqlite_autoindex_product_4 (product_id=? AND sha256=?)",
+      "SEARCH l USING COVERING INDEX sqlite_autoindex_product_location_1 (product_id=?) LEFT-JOIN",
+      "SEARCH r USING INDEX sqlite_autoindex_reduction_2 (product_id=?) LEFT-JOIN",
+      "CORRELATED SCALAR SUBQUERY 1",
+      "SEARCH u USING INDEX sqlite_autoindex_reduction_raw_1 (reduction_id=?)",
+      "SEARCH a USING INDEX sqlite_autoindex_raw_input_1 (raw_id=?)",
+      "CORRELATED SCALAR SUBQUERY 2",
+      "SEARCH u USING INDEX sqlite_autoindex_reduction_calibration_1 (reduction_id=?)",
+      "SEARCH v USING INDEX sqlite_autoindex_calibration_version_1 (calibration_id=?)",
+      "SEARCH a USING INDEX sqlite_autoindex_calibration_artifact_1 (sha256=?)",
+      "CORRELATED SCALAR SUBQUERY 1",
+      "SEARCH u USING INDEX sqlite_autoindex_reduction_raw_1 (reduction_id=?)",
+      "SEARCH a USING INDEX sqlite_autoindex_raw_input_1 (raw_id=?)",
+      "CORRELATED SCALAR SUBQUERY 2",
+      "SEARCH u USING INDEX sqlite_autoindex_reduction_calibration_1 (reduction_id=?)",
+      "SEARCH v USING INDEX sqlite_autoindex_calibration_version_1 (calibration_id=?)",
+      "SEARCH a USING INDEX sqlite_autoindex_calibration_artifact_1 (sha256=?)"
     ]
-  }
+  },
+  "reopened": {
+    "integrity_check": "ok",
+    "foreign_key_check": []
+  },
+  "validated": [
+    "memory",
+    "empty_file"
+  ]
 }
