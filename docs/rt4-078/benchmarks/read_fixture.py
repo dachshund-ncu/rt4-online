@@ -9,7 +9,7 @@ import sys
 from rt4_online import archive_db, archive_live, archive_shadow
 
 
-def prepare(work, full):
+def fixtures(work, full, *, wide=False):
     sys.path.insert(0, str(Path("tests").resolve()))
     from test_archive_collections import variant
 
@@ -22,6 +22,8 @@ def prepare(work, full):
     if full:
         rest = 73996 - sum(sizes)
         sizes.extend(rest // 423 + (i < rest % 423) for i in range(423))
+    elif wide:
+        sizes = [4] + [5480 // 425 + (i < 5480 % 425) for i in range(425)]
     for i, count in enumerate(sizes):
         source = {1: "107.29+5.64", 2: "109.871+2.114"}.get(i, f"20.{i:03}+1.1")
         band = root / source / "m_band"
@@ -33,6 +35,11 @@ def prepare(work, full):
             (band / "flagged_obs.dat").write_text("0.fits\n0.fits\n")
         if i < 259:
             (band / "bad.fits").write_bytes(b"not fits")
+    return root, state
+
+
+def prepare(work, full):
+    root, state = fixtures(work, full)
     archive_db.initialize(state, root)
     archive_live.refresh(root, state / "index.zip")
     print(archive_shadow.build(state, root)["files"], file=sys.stderr)

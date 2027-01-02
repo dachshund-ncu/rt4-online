@@ -1,6 +1,6 @@
 # RT4-078 · Indeks archiwum
 
-PI zaakceptował [fazę A](https://github.com/dachshund-ncu/rt4-online/pull/30), [B1](https://github.com/dachshund-ncu/rt4-online/pull/31), [B2](https://github.com/dachshund-ncu/rt4-online/pull/32) i [B3](https://github.com/dachshund-ncu/rt4-online/pull/33) (`6bd2eb2`). [B1](b1.md) wydziela interfejs odczytu i dowody dla zapisu. [B2](b2.md) dodaje jawną inicjalizację SQLite, weryfikację, kopię i próbę odtworzenia. Jedynym aktywnym indeksem live pozostaje `rt4-live-index-v2`. [B3](b3.md) dodaje pełną budowę równoległego indeksu SQLite z FITS i porównanie z ZIP. [B4](b4.md) udostępnia operatorowi jednorazowe porównanie selektywnych odczytów i zachowania aplikacji. Konta, import partnerów i aktywacja SQL pozostają w planie.
+PI zaakceptował [fazę A](https://github.com/dachshund-ncu/rt4-online/pull/30), [B1](https://github.com/dachshund-ncu/rt4-online/pull/31), [B2](https://github.com/dachshund-ncu/rt4-online/pull/32) i [B3](https://github.com/dachshund-ncu/rt4-online/pull/33) (`6bd2eb2`). PI przyjął również [B4](https://github.com/dachshund-ncu/rt4-online/pull/34) w `4e53de3`. [B1](b1.md) wydziela interfejs odczytu i dowody dla zapisu. [B2](b2.md) dodaje jawną inicjalizację SQLite, weryfikację, kopię i próbę odtworzenia. Jedynym aktywnym indeksem live pozostaje `rt4-live-index-v2`. [B3](b3.md) dodaje pełną budowę równoległego indeksu SQLite z FITS i porównanie z ZIP. [B4](b4.md) udostępnia operatorowi jednorazowe porównanie selektywnych odczytów i zachowania aplikacji. Konta, import partnerów i aktywacja SQL pozostają w planie.
 
 Zakres uzgodnień obejmuje [#79](https://github.com/dachshund-ncu/rt4-docs/issues/79), [#146](https://github.com/dachshund-ncu/rt4-docs/issues/146) i [#150](https://github.com/dachshund-ncu/rt4-docs/issues/150).
 
@@ -31,6 +31,10 @@ Po prywatnej korekcie opublikowany oryginał zachowuje własne powiązanie z pra
 | Jak rozróżnić równoczesne obserwacje i wersje? | [RT4, iMet i HartRAO](multi-observatory.md) · [Polityka, publikacje i macierz](access-policy.md) |
 | Jak odtworzyć drogę od FITS do RAW i tabel? | [Proweniencja, drugi ERD i granice RT4-131](reduction-provenance.md) · [Dane syntetyczne](benchmarks/synthetic.py) |
 | Co przy przerwaniu operacji? | [Blokady, commit, macierz awarii i kopie](transactions-and-recovery.md) · [Aktywacja i powrót](migration-and-rollback.md) |
+
+## B4.5 · przegląd PI
+
+[Materializowane podsumowania](b4.5.md) przenoszą agregację z pierwszego odczytu do pełnej budowy. [Schemat v2](schema.md) wymaga [odbudowy na osobnej kopii](migration-and-rollback.md). [Pomiary B4 i B4.5](results/b4.5.json) wykonano na tych samych drzewach testowych. Zmiana dotyczy tylko jawnie uruchamianego indeksu porównawczego. B5 nadal wymaga osobnej decyzji.
 
 ## Granice weryfikacji
 

@@ -6,12 +6,12 @@ from pathlib import Path
 import sqlite3
 
 APPLICATION_ID = 0x52543441  # RT4A
-VERSION = 1
+VERSION = 2
 
 
 @cache
-def ddl():
-    return Path(__file__).with_name("archive_schema_v1.sql").read_text(encoding="utf-8")
+def ddl(version=VERSION):
+    return Path(__file__).with_name(f"archive_schema_v{version}.sql").read_text(encoding="utf-8")
 
 
 class DatabaseError(ValueError):
@@ -38,11 +38,12 @@ def objects(db):
 
 
 @cache
-def expected():
+def expected(version=VERSION):
     # Compare SQL as stored by this runtime, including constraints, triggers and views.
     with closing(sqlite3.connect(":memory:")) as template:
         template.execute("PRAGMA foreign_keys=ON")
-        template.executescript(ddl())
+        for step in range(1, version + 1):
+            template.executescript(ddl(step))
         return objects(template)
 
 
@@ -54,7 +55,7 @@ def identity(db, version=VERSION, schema=None):
         error = DatabaseError("DB_UNSUPPORTED_VERSION")
         error.schema_version = actual
         raise error
-    if objects(db) != (expected() if schema is None else schema):
+    if objects(db) != (expected(version) if schema is None else schema):
         raise DatabaseError("DB_SCHEMA")
 
 
@@ -95,7 +96,7 @@ def statements(script):
 
 
 def migrate(db, source, target, changes, schema):
-    """Apply one trusted adjacent step. Only the fresh 0 -> 1 step ships in B2."""
+    """Apply one trusted adjacent step. Only initialize calls this on fresh private staging images."""
     with transaction(db, write=True):
         if source:
             identity(db, source)
