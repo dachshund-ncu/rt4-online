@@ -54,7 +54,12 @@ flowchart TD
     Versions --> Backup
     Past --> Backup
     Zip --> Backup
+    Init["index init"] --> DB["db/archive.db bez indeksowania FITS"]
+    DB --> Diagnose["index status, verify i backup-test"]
+    DB -->|jeśli istnieje| Image["Connection.backup i kontrola obrazu"]
+    Image --> Backup
     Backup --> Test["izolowane restore-test i nowy ZIP"]
+    Test -->|obraz B2| VerifyDB["schemat, generacja, integralność i klucze obce"]
 ```
 
 Strzałki pokazują zależności, szczegóły blokad i kolejność zatwierdzania podaje [audyt](current-architecture.md). Dwa typy pending osłaniają operacje na drzewie. Raport MOLECULE jest osobnym wynikiem pilota. ZIP pobrany przez użytkownika nie bierze udziału w publikacji indeksu.

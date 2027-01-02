@@ -1,6 +1,6 @@
 # Publikacja, awarie i odzyskiwanie
 
-Propozycja do oceny. Nie wykonano migracji, odtwarzania Restic ani prób awarii SQLite. [Obecne punkty zatwierdzenia](current-architecture.md) i [procedura przełączenia](migration-and-rollback.md) dotyczą różnych etapów.
+W [B2](b2.md) wdrożono inicjalizację, transakcje schematu, diagnostykę i kopię SQLite z odtworzeniem w izolacji. Procedury publikacji archiwum naukowego przez SQLite pozostają projektem. [Obecne punkty zatwierdzenia](current-architecture.md) i [procedura przełączenia](migration-and-rollback.md) dotyczą różnych etapów.
 
 ## Własność i trwałość
 
@@ -79,7 +79,7 @@ Rozszerzyć format istniejących pending o backend, schemat, oczekiwane G i plan
 
 ## Wspólny punkt kopii
 
-Rozszerzyć [#41](https://github.com/dachshund-ncu/rt4-docs/issues/41) według [#120](https://github.com/dachshund-ncu/rt4-docs/issues/120) od wdrożenia każdej bazy. Przez wspólną bramę wstrzymać pisarzy wszystkich komponentów, opróżnić kolejki i pending, ustalić G, wersję praw i ostatni uzgodniony identyfikator audytu. Skopiować lokalnie dane, historię, konfigurację, środowisko i rejestr oraz wykonać dla każdej bazy osobne [Connection.backup](https://docs.python.org/3.13/library/sqlite3.html#sqlite3.Connection.backup) do prywatnego samodzielnego obrazu. Trzy kopie bez bariery nie wyznaczają wspólnej chwili. Kopiowanie samego pliku głównego pomija WAL. Po sprawdzeniu punktu odcięcia zwolnić blokady przed siecią i szyfrowanym Restic.
+B2 obejmuje obecnie wyłącznie `archive.db`. Dla następnych baz rozszerzyć [#41](https://github.com/dachshund-ncu/rt4-docs/issues/41) według [#120](https://github.com/dachshund-ncu/rt4-docs/issues/120) od wdrożenia każdej bazy. Przez wspólną bramę wstrzymać pisarzy wszystkich komponentów, opróżnić kolejki i pending, ustalić G, wersję praw i ostatni uzgodniony identyfikator audytu. Skopiować lokalnie dane, historię, konfigurację, środowisko i rejestr oraz wykonać dla każdej bazy osobne [Connection.backup](https://docs.python.org/3.13/library/sqlite3.html#sqlite3.Connection.backup) do prywatnego samodzielnego obrazu. Trzy kopie bez bariery nie wyznaczają wspólnej chwili. Kopiowanie samego pliku głównego pomija WAL. Po sprawdzeniu punktu odcięcia zwolnić blokady przed siecią i szyfrowanym Restic.
 
 Włączyć w punkt kopii zatwierdzenia obu katalogów, pokwitowania z dowodami list, historyczne powiązania wersji i dostępne manifesty. Zabronić usunięcia oryginału, pokwitowania i zależności potrzebnych któremukolwiek wyborowi, przypiętej publikacji, chronionej migawce lub otwartej transakcji. Aktywny wybór publiczny chroni także kopię w historii. Przed usunięciem sprawdzić trwałe odwołania, również przy niesprawnym indeksie. Wątpliwość wstrzymuje usuwanie. Od RT4-131 objąć nim również niezmienne wydania tabel z bajtami i lokalne RAW. Wykaz zewnętrznych RAW musi wskazywać, których wejść kopia nie odtwarza. Zweryfikować łańcuch dla wersji bieżącej i opublikowanej, także przy uszkodzonej tabeli.
 

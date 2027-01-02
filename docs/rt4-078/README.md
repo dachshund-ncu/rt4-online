@@ -1,6 +1,6 @@
 # RT4-078 · Indeks archiwum
 
-Faza A została przyjęta w [PR #30](https://github.com/dachshund-ncu/rt4-online/pull/30). [Raport B1](b1.md) opisuje wydzielony interfejs odczytu, dowody dla zapisu i porównanie z wersją po scaleniu. Aktywny indeks live pozostaje przy `rt4-live-index-v2`. SQLite, konta i import partnerów pozostają w planie.
+PI zaakceptował [fazę A](https://github.com/dachshund-ncu/rt4-online/pull/30) i [B1](https://github.com/dachshund-ncu/rt4-online/pull/31). [B1](b1.md) wydziela interfejs odczytu i dowody dla zapisu. [B2](b2.md) dodaje jawną inicjalizację SQLite, weryfikację, kopię i próbę odtworzenia. Jedynym aktywnym indeksem live pozostaje `rt4-live-index-v2`. Budowa indeksu SQLite z FITS, konta i import partnerów pozostają w planie.
 
 Zakres uzgodnień obejmuje [#79](https://github.com/dachshund-ncu/rt4-docs/issues/79), [#146](https://github.com/dachshund-ncu/rt4-docs/issues/146) i [#150](https://github.com/dachshund-ncu/rt4-docs/issues/150).
 
