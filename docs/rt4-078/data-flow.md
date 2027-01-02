@@ -1,0 +1,97 @@
+# Przepływ danych i granice publikacji
+
+## Dzisiaj
+
+```mermaid
+flowchart TD
+    CLI["start_archive.sh / pilot / scheduler"] --> Refresh["archive_live.refresh_locked"]
+    Direct["rt4-archive-refresh"] --> Refresh
+    Tree["FITS i flagged_obs.dat"] --> Scan["walk, stat i skan list"]
+    Zip["index.zip v2"] -->|cache.json| Scan
+    Refresh --> Scan
+    Scan -->|zmiana lub brak dowodu| Decode["archive_pilot i SALSA"]
+    Scan -->|ponowne użycie| Evidence["dowody i karty"]
+    Decode --> Evidence
+    YAML["transitions.yaml"] --> Rules["Registry.classify"]
+    Evidence --> Rules
+    Rules --> Groups["OBJECT i linia, lokalizacje, listy, review"]
+    Groups -->|zmiana| Build["cały ZIP w katalogu prywatnym"]
+    Build --> Verify["verify_inputs i kontrola bazy"]
+    Verify -->|replace i fsync| Zip
+    Groups -->|snapshot pilota| Audit["MOLECULE po sukcesie refresh"]
+    Audit --> Report["manifest, CSV i wskaźnik"]
+    Report --> Normalize["normalize-molecule / history"]
+    Zip --> Live["LiveArchive.snapshot"]
+    Live --> Page["katalog i filtr w przeglądarce"]
+    Page --> Pick["select_archive"]
+    Pick --> Viewer["Open, sesja, RT4B i eksport naukowy"]
+    Pick --> Download["Download FITS lub ZIP z flagami"]
+    Tree --> Viewer
+    Tree --> Download
+    Viewer -->|jawne Apply| Flags["archive_write.stage_index"]
+    Zip --> Flags
+    Flags -->|lista i nowy ZIP| Zip
+    SSDDR["SSDDR lub upload FITS"] --> Review["staging i przegląd"]
+    Zip -->|Inventory| Review
+    Past["index.zip.history"] --> Review
+    Review --> Add["import przez linki"]
+    Review --> Swap["wersjonowana podmiana"]
+    Normalize --> Swap
+    Add --> Tree
+    Swap --> Tree
+    Swap --> Versions["index.zip.versions"]
+    Add --> Refresh
+    Swap --> Refresh
+    Tree --> Backup["maintenance_backup i Restic"]
+    Versions --> Backup
+    Past --> Backup
+    Zip --> Backup
+    Backup --> Test["izolowane restore-test i nowy ZIP"]
+```
+
+Strzałki pokazują zależności, szczegóły blokad i kolejność zatwierdzania podaje [audyt](current-architecture.md). Dwa typy pending osłaniają operacje na drzewie. Raport MOLECULE jest osobnym wynikiem pilota. ZIP pobrany przez użytkownika nie bierze udziału w publikacji indeksu.
+
+## Po akceptacji projektu
+
+```mermaid
+flowchart LR
+    Disk["FITS, listy, wersje, manifesty pochodzenia"] --> Prepare["skan i wspólna walidacja"]
+    Proof["Decyzje o wyborze, manifesty redukcji i skróty RAW oraz tabel"] --> Prepare
+    Rules["YAML, polityki i SALSA"] --> Prepare
+    Prepare --> Delta["prywatny wynik względem G"]
+    Delta --> Writer["blokada, kontrola wejść i G, zapis różnicy"]
+    Mutate["zatwierdzona operacja"] --> Journal["istniejący pending + tx"]
+    Journal --> Disk
+    Journal --> Writer
+    Writer -->|jeden COMMIT| DB[("archive.db z G'")]
+    DB -->|tx i generacja| Recovery["rozliczenie pending"]
+    DB --> Read["krótki snapshot G'"]
+    Users[("users.db w przyszłości")] -->|dostęp publiczny, M2O i wyjątki| Read
+    Read --> Access["dostępne produkty z aktualną zgodą"]
+    Access --> Select["wybór osobno dla każdego pomiaru"]
+    Public["decyzja publiczna i prawo publiczne"] --> Select
+    Internal["decyzja wewnętrzna i grant badacza"] --> Select
+    Select --> Live["jedna zweryfikowana kopia"]
+    Live -->|aktywna| Sidecar["członkostwo i nazwa pliku"]
+    Live -->|historyczna| Receipt["pierwotny zbiór, czas i nazwa"]
+    Sidecar --> Match["nazwa w bieżącej liście zbioru"]
+    Receipt --> Match
+    Match --> Visible["dopuszczone pozycje"]
+    Visible --> Meta["wyszukiwanie, grupy i liczniki"]
+    Visible -->|z flagami| Set["lista produktów i skróty"]
+    Visible -->|bez wykluczonych| Science["Open, seria i eksport"]
+    Science --> Set
+    Access -->|dokładna wersja i SHA| Exact["odczyt historyczny"]
+    Exact --> Set
+    Access --> Extra["osobna zgoda i kontrola wejść redukcji"]
+    Users --> Extra
+    Disk --> Check["kontrola oryginałów, historii i list"]
+    Set --> Check
+    Check --> Result["rewizja lub gotowe pobranie"]
+    Users -->|ponowna kontrola| Result
+    Recovery --> Log[("audit.db w przyszłości")]
+```
+
+Produkt z historii może pozostać domyślną pozycją katalogu. Tylko jawne żądanie dokładnej wersji omija [wybór katalogowy](access-policy.md), zachowując kontrolę praw i sumy. [Dowody redukcji](reduction-provenance.md) są potrzebne do jej powtórzenia. Ich brak nie odbiera dostępu do zachowanego FITS.
+
+Podczas porównania tylko aktywny backend potwierdza zapis. Drugi czyta ten sam ustabilizowany stan. Błąd porównania zatrzymuje przełączenie. Granicą publikacji jest [transakcja aktywnego indeksu](transactions-and-recovery.md).
