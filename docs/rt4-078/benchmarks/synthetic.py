@@ -36,7 +36,8 @@ def live_file(db, key, dataset, day, name, inode, *, line=LINE, frequency=666851
                (path, name, dataset, inode, digest(key), key, day, frequency, line))
     db.execute("INSERT INTO membership VALUES (?,?,?)", (dataset, path, day))
     if serve:
-        db.execute("INSERT INTO product_location VALUES (?,?,?,NULL)", (key, dataset, path))
+        db.execute("""INSERT INTO product_location(product_id,dataset_id,live_path,status)
+                      VALUES (?,?,?,'verified')""", (key, dataset, path))
 
 
 def seed(db):
@@ -64,13 +65,15 @@ def seed(db):
                    (obs, telescope, "scan-" + obs[1:], owner, str(day), day))
         product(db, key, unit="K" if obs == "R2" else "Jy")
         live_file(db, key, telescope, day, obs + ".fits", n)
-        db.execute("INSERT INTO approved_product VALUES (?,?,?)", (obs, key, "decision-" + key))
-        db.execute("INSERT INTO alias VALUES (?,'Cep A','cepa')", (key,))
+        db.execute("INSERT INTO approved_product VALUES (?,'internal',?,?)", (obs, key, "internal-" + key))
+        if obs == "R1":
+            db.execute("INSERT INTO approved_product VALUES ('R1','public','R1-v1','public-R1-v1')")
+        db.execute("INSERT INTO alias VALUES (?,'Cep A','cepa',1)", (key,))
         if scope:
             db.execute("INSERT INTO policy.binding VALUES (?,'v1',?,?,?,?,?,?,?,?,0)",
                        (key, digest(key), obs, telescope, owner, scope, project, group, release))
     db.execute("UPDATE observation SET config_id=NULL WHERE obs_id='R3'")
-    db.execute("INSERT INTO alias VALUES ('H2-v1','Hidden alias','hidden')")
+    db.execute("INSERT INTO alias VALUES ('H2-v1','Hidden alias','hidden',0)")
     db.execute("INSERT INTO flag_list VALUES ('sidecar',?,'[]')", (digest("flags"),))
     db.execute("INSERT INTO dataset_flag VALUES ('HartRAO','sidecar')")
     db.executescript("""
@@ -90,7 +93,7 @@ def seed(db):
         ('X1','RT4','scan-X','CX','P','A','hidden','60005','MJD','UTC','mid',60,1,60005,'fixture')""")
     product(db, "X1-v1", unit="K", frequency=12178000000)
     live_file(db, "X1-v1", "RT4-X", 60005, "X1.fits", 10, line=X_LINE, frequency=12178000000)
-    db.execute("INSERT INTO approved_product VALUES ('X1','X1-v1','decision-X1')")
+    db.execute("INSERT INTO approved_product VALUES ('X1','internal','X1-v1','decision-X1')")
     db.execute("INSERT INTO enabled_dataset SELECT dataset_id FROM dataset")
 
 
@@ -101,9 +104,12 @@ def private_version(db, version, predecessor, *, live=False):
         (?,?,?,'R1','RT4','A','team',NULL,NULL,NULL,0)""", (key, version, digest(key)))
     if live:
         live_file(db, key, "RT4", 60000, "private.fits", 20)
-        db.execute("INSERT INTO alias VALUES (?,'Recalibrated','private')", (key,))
+        db.execute("INSERT INTO alias VALUES (?,'Cep A','cepa',1)", (key,))
+        db.execute("INSERT INTO alias VALUES (?,'Recalibrated','private',0)", (key,))
     else:
-        db.execute("INSERT INTO product_location VALUES (?,'RT4',NULL,?)", (key, "receipt-" + key))
+        db.execute("""INSERT INTO product_location(product_id,dataset_id,history_ref,history_order_key,
+                   history_mjd_utc,history_excluded,status) VALUES (?,'RT4',?,?,60000,0,'verified')""",
+                   (key, "receipt-" + key, "RT4/" + key + ".fits"))
 
 
 def register_artifact(db, key):
@@ -138,11 +144,38 @@ def provenance(db):
         db.execute("""INSERT INTO calibration_version VALUES
             (?,?,?,?,?,'fixture','2026-01-01T00:00:00Z','2023-01-01T00:00:00Z','2024-01-01T00:00:00Z')""",
                    (version, table, version, digest(artifact), table + ".dat"))
-    private_version(db, "v3", "R1-v2")
-    private_version(db, "v4", "R1-v3")
     reduction(db, "R1-v1", "A")
-    reduction(db, "R1-v2", "B")
-    reduction(db, "R1-v3", "B", salsa="demo-2")
-    reduction(db, "R1-v4", "B", order=3)
     reduction(db, "R2-v1", None, state="skipped")
     reduction(db, "X1-v1", None, state="not_applicable")
+
+
+def recalibrate(db):
+    private_version(db, "v2", "R1-v1", live=True)
+    reduction(db, "R1-v2", "B")
+
+
+def variants(db):
+    private_version(db, "v3", "R1-v2")
+    private_version(db, "v4", "R1-v3")
+    reduction(db, "R1-v3", "B", salsa="demo-2")
+    reduction(db, "R1-v4", "B", order=3)
+
+
+def replace(db):
+    # Synthetic receipt from the original membership, before reusing its basename.
+    db.execute("""UPDATE product_location SET
+                  (history_order_key,history_mjd_utc,history_excluded)=
+                      (SELECT path,mjd_utc,excluded FROM member WHERE path=live_path),
+                  live_path=NULL,history_ref='receipt-old' WHERE product_id='R1-v1'""")
+    db.execute("DELETE FROM product_location WHERE product_id='R1-v2'")
+    db.execute("DELETE FROM membership WHERE path='RT4/private.fits'")
+    db.execute("DELETE FROM physical_file WHERE path='RT4/private.fits'")
+    db.execute("UPDATE physical_file SET product_id='R1-v2',sha256=? WHERE path='RT4/R1.fits'", (digest("R1-v2"),))
+    db.execute("""INSERT INTO product_location(product_id,dataset_id,live_path,status)
+                  VALUES ('R1-v2','RT4','RT4/R1.fits','verified')""")
+
+
+def approve_internal(db):
+    db.execute("""UPDATE approved_product SET product_id='R1-v2',decision_ref='internal-R1-v2'
+                  WHERE obs_id='R1' AND catalogue='internal'""")
+    db.execute("UPDATE generation SET parent_token=token,token='g2'")

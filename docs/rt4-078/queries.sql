@@ -13,25 +13,28 @@ WHERE s.name=:name ORDER BY s.source_id;
 
 -- name: alias
 SELECT DISTINCT v.source_id, a.label FROM visible v JOIN alias a USING (product_id)
-WHERE a.search_key=:alias AND v.source_id IS NOT NULL ORDER BY v.source_id, a.label;
+WHERE a.search_key=:alias AND v.source_id IS NOT NULL
+  AND (a.public_label=1 OR v.catalogue='internal') ORDER BY v.source_id, a.label;
 
 -- name: metadata
 SELECT obs_id, telescope_id, dataset_id, fits_object, line_id, mjd_utc, product_id,
-       version_key, sha256, native_unit, excluded FROM visible WHERE obs_id=:obs;
+       version_key, sha256, catalogue, decision_ref, native_unit, excluded FROM visible WHERE obs_id=:obs;
 
 -- name: counts
 SELECT dataset_id, count(*) AS originals, sum(1-excluded) AS to_open
 FROM visible GROUP BY dataset_id ORDER BY dataset_id;
 
 -- name: open
-SELECT v.obs_id, v.product_id, v.sha256, v.mjd_utc
+SELECT v.obs_id, v.product_id, v.version_key, v.sha256, r.reduction_id, v.catalogue, v.decision_ref, v.mjd_utc
 FROM visible v JOIN product_location l USING (product_id)
-WHERE v.dataset_id=:dataset AND NOT v.excluded ORDER BY v.mjd_utc, l.live_path;
+LEFT JOIN verified_reduction r USING (product_id)
+WHERE v.dataset_id=:dataset AND NOT v.excluded ORDER BY v.mjd_utc, coalesce(l.live_path,l.history_order_key), v.obs_id;
 
 -- name: downloads
-SELECT v.obs_id, v.product_id, v.sha256, v.excluded
+SELECT v.obs_id, v.product_id, v.version_key, v.sha256, r.reduction_id, v.catalogue, v.decision_ref, v.excluded
 FROM visible v JOIN product_location l USING (product_id)
-WHERE v.dataset_id IN (:dataset,:second,:third) ORDER BY v.mjd_utc, l.live_path;
+LEFT JOIN verified_reduction r USING (product_id)
+WHERE v.dataset_id IN (:dataset,:second,:third) ORDER BY v.mjd_utc, coalesce(l.live_path,l.history_order_key), v.obs_id;
 
 -- Exact handles are revalidated before streaming. Return no storage locators.
 -- name: direct_fits
@@ -61,20 +64,28 @@ SELECT telescope_id, count(*) AS points FROM scientific_point
 WHERE source_id=:source AND line_id=:line GROUP BY telescope_id ORDER BY telescope_id;
 
 -- name: simultaneous
-WITH selected AS (SELECT obs_id, telescope_id, mjd_utc FROM scientific_point
-                  WHERE source_id=:source AND line_id=:line)
-SELECT l.obs_id AS first_obs, r.obs_id AS second_obs FROM selected l JOIN selected r
+WITH selected AS (
+    SELECT obs_id, telescope_id, mjd_utc, product_id, sha256, reduction_id, catalogue, decision_ref
+    FROM scientific_point WHERE source_id=:source AND line_id=:line
+)
+SELECT l.obs_id AS first_obs, r.obs_id AS second_obs,
+       l.product_id AS first_product, r.product_id AS second_product,
+       l.sha256 AS first_sha256, r.sha256 AS second_sha256,
+       l.reduction_id AS first_reduction, r.reduction_id AS second_reduction,
+       l.catalogue AS first_catalogue, r.catalogue AS second_catalogue,
+       l.decision_ref AS first_decision, r.decision_ref AS second_decision
+FROM selected l JOIN selected r
 ON l.mjd_utc=r.mjd_utc AND l.telescope_id<r.telescope_id ORDER BY l.obs_id, r.obs_id;
 
 -- name: series
-SELECT obs_id, mjd_utc, telescope_id, config_id, product_id, version_key, sha256,
+SELECT obs_id, catalogue, decision_ref, mjd_utc, telescope_id, config_id, product_id, version_key, sha256,
        time_original, time_scale, epoch_reference, line_id, native_unit, reduction_rest_hz,
        axis_convention, reduction_id, salsa_version, calibration_state, owner, contact,
        citations, needs_coauthorship
 FROM scientific_point WHERE source_id=:source AND line_id=:line ORDER BY mjd_utc, obs_id;
 
 -- name: export
-SELECT obs_id, product_id, version_key, sha256, source_id, telescope_id, config_id, project_id,
+SELECT obs_id, catalogue, decision_ref, product_id, version_key, sha256, source_id, telescope_id, config_id, project_id,
        line_id, mjd_utc, time_original, time_format, time_scale, epoch_reference, excluded,
        native_unit, reduction_rest_hz, axis_convention, reduction_id, salsa_version,
        application, application_version, calibration_state, owner, contact, citations, needs_coauthorship
@@ -153,7 +164,7 @@ WHERE (SELECT count(*) FROM runs)=2 AND l.value IS NOT r.value ORDER BY k.field;
 
 -- name: reproducibility
 WITH evidence AS (
-    SELECT p.product_id, l.product_id IS NOT NULL AS fits_available,
+    SELECT p.product_id, coalesce(l.status='verified',0) AS fits_available,
            r.reduction_id, r.manifest_version, r.manifest_status, r.environment_verified,
            coalesce(r.calibration_state,'unknown') AS calibration_state,
            r.raw_count, r.calibration_count,

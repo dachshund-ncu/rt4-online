@@ -2,13 +2,18 @@
 
 **Rekomendacja fazy A** — dopuścić po przeglądzie budowę i porównanie drugiego indeksu na kopii. Zachować ZIP jako aktywny aż do odrębnego odbioru B. Pomiar samego ZIP nie wykazuje przewagi SQLite.
 
+## Zatwierdzone przez PI
+
+**Niezależne domyślne produkty publiczne i wewnętrzne.** Dla jednego pomiaru każdy z dwóch katalogów może wskazać najwyżej jeden produkt. Prywatna korekta ani koniec embarga nie zmieniają zatwierdzenia publicznego. Do chwili osobnej decyzji dostępna v1 pozostaje w zwykłym katalogu także po przeniesieniu do historii. Każdy odczyt wymaga aktualnych praw. [Macierz i przebieg A–E](access-policy.md).
+
 ## Przed rozpoczęciem B
 
 | Decyzja | Proponuję | Skutek lub koszt |
 |---|---|---|
 | Granica projektu | Standardowe sqlite3, jeden bieżący obraz, małe transakcje różnicowe, jawny token generacji | Czytelnik nie odtworzy dawnego stanu po samym numerze G. Potrzeba wersji produktu, oryginałów i manifestu selekcji |
 | Klucze dla RT4 | Pozostawić dotychczasowe ID zbiorów i UUID sesji. Zatwierdzić namespace kolekcji oraz klucz zastępczy z pierwszego oryginału i ścieżki | Brak ciągłości wymaga decyzji człowieka. Uzgodnić obsługę przeniesień, historycznych wyjątków i g45p47/g45p47a poza zmianą silnika |
-| Wybór naukowy | Jeden zatwierdzony produkt na obserwację w całej generacji live, jedna wskazana kopia. Zatwierdzić pierwszy wykaz RT4 oraz sposób utrwalania i cofania decyzji | Brak decyzji i sprzeczne flagi wymagają oceny. Prywatna korekta może usunąć punkt z katalogu gościa. Pozostaje jawne pobranie dostępnej opublikowanej wersji według aktualnych praw |
+| Wykonanie decyzji katalogowej | Uzgodnić pierwszy wykaz obu katalogów RT4, osoby zatwierdzające i rozstrzyganie konfliktów. W trybie badawczym preferować wewnętrzny produkt z odrębnym prawem, w pozostałych przypadkach niezależnie zatwierdzony publiczny | W serii mogą wystąpić różne konteksty. Zapisywać skuteczny wybór dla każdego punktu. Uzgodnić retencję oryginałów potrzebnych obu katalogom |
+| Flagi wersji | Zachować flagę oryginału w chwili podmiany, bieżącą listę stosować do aktywnego produktu | PI określi, kiedy późniejsza ocena całej obserwacji ma dotyczyć również starszych wersji i kto zatwierdza taką korektę. Przypięte wyniki zachowują własne maski |
 | Dowody redukcji | Przyjąć [rozdzielenie produktu, wykonania, wejść i wersji tabel](reduction-provenance.md), manifesty poza indeksem, jawny stan nieznany dla starszych danych | Można zachować dostęp do oryginału bez deklaracji odtwarzalności. B nie wymaga wdrożenia magazynu tabel ani zmian w reduktorach |
 | Spójność zapisu | WAL z FULL po potwierdzeniu poprawki, jeden punkt commit, rozszerzenie obecnych pending i historii, blokada niejednoznacznego odzyskania | Koszt checkpointów i dodatkowej przestrzeni. Dla brakującego dowodu tx potrzebny operator. Zweryfikować lokalny SSD, wersję SQLite i obsługę fsync z administratorem |
 | Własność polityki | Trwałe zgody, publikacje, kontakty, członkostwa i wyjątki w users.db, zdarzenia w audit.db. Bez czwartej bazy | Zmiany polityki wpływają na kopie kont. Po awarii wymagają sprawdzenia późniejszych cofnięć |
@@ -16,12 +21,12 @@
 
 ## Do rozstrzygnięcia w RT4-131
 
-PI zatwierdził odrębny zakres [#150](https://github.com/dachshund-ncu/rt4-docs/issues/150). Przed B wystarczy uzgodnić granice powyższego modelu. Do RT4-131 odłożyć format i wersjonowanie manifestu wymienianego z SALSĄ i obiema wersjami SSDDR, reguły identyfikacji skanów, adres i retencję artefaktów, odpowiedzialność za zdalne RAW, odtwarzanie środowiska oraz tolerancje porównania powtórzonych redukcji. Potwierdzić sposób udostępniania dozwolonych szczegółów w #146 i #147. Obecna zasada dla X z #114 pozostaje w mocy.
+PI zatwierdził odrębny zakres [#150](https://github.com/dachshund-ncu/rt4-docs/issues/150), katalogi `metvar_archive/calibration/` i `metvar_archive/provenance/reductions/` oraz identyfikację treści pełnym SHA-256. Przed B wystarczy uzgodnić granice powyższego modelu. Do RT4-131 odłożyć format i wersjonowanie manifestu wymienianego z SALSĄ i obiema wersjami SSDDR, reguły identyfikacji skanów, okres retencji artefaktów, odpowiedzialność za zdalne RAW, odtwarzanie środowiska oraz tolerancje porównania powtórzonych redukcji. Potwierdzić sposób udostępniania dozwolonych szczegółów w #146 i #147. Obecna zasada dla X z #114 pozostaje w mocy.
 
 ## Przed uruchomieniem lub współdzieleniem
 
 - Z administratorem uzgodnić okno bez pisarzy, dostępność lokalnego woluminu, zapas na historię, WAL i odbudowę, retencję, dopuszczalną utratę danych i czas odtworzenia. Potwierdzić właściciela, 0700/0600, odbiorcę alarmów oraz zachowanie po braku miejsca lub utracie montowania.
 - Zatwierdzić listę dotychczasowych publicznych wersji i zasady wyjątków. Z zespołami ustalić zakres M2O, terminy i warunki embargo, osoby uprawnione do zatwierdzania oraz kontakty do uzgodnień współautorstwa. Odczyt i użycie naukowe pozostają oddzielne.
-- Uzgodnić propozycję objęcia **całego widma opublikowanej epoki** dostępem publicznym. Osobno określić sposób traktowania późniejszych redukcji. Bez zatwierdzenia nie przenosić publikacji na inne kanały, produkty, instrumenty lub epoki.
+- Uzgodnić propozycję objęcia **całego widma opublikowanej epoki** dostępem publicznym. Osobno zatwierdzać zakres publicznego odczytu kolejnych redukcji. Bez zatwierdzenia nie przenosić publikacji na inne kanały, produkty, instrumenty lub epoki.
 - W #25 zweryfikować pola, identyfikatory dostawców, niepewności, definicje czasu, REST, polaryzacje i kalibracje na danych kontrolnych. Nie otwierać prywatnych dostaw przed serwerową kontrolą wszystkich ścieżek w #65/#146.
 - Po B8 podjąć osobną decyzję o domyślnym silniku. Wymagać braku niewyjaśnionych rozbieżności, zgodności praw i nauki, udanego recovery, zweryfikowanej kopii oraz powrotu do świeżego ZIP po zmianach. Zgoda na architekturę nie upoważnia do aktywacji ani wdrożenia.

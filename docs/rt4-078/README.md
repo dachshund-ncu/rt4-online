@@ -8,9 +8,11 @@ Na drugiej kopii 74 255 FITS i 426 zbiorów budowa zajęła 211,41 s. Dodanie je
 
 Warto sprawdzić, ile zyskamy na odczycie samych potrzebnych wierszy i przyrostowym zapisie. Utrzymać dotychczasową walidację, oryginały, historię oraz rozdział odczytu, zapisu i warunków naukowego użycia. **Nie ma jeszcze porównania wydajności z działającym backendem SQLite.**
 
-### Uzupełnienie po przeglądzie
+### Decyzja PI o dwóch katalogach
 
-Poprzednie zapytania liczyły dostępne ścieżki, a Open i pobieranie korzystały bezpośrednio z inwentarza. Teraz wybór live wskazuje najwyżej jedną zatwierdzoną wersję pomiaru i jedną kopię. Uprawnienia ograniczają wynik przed liczeniem i analizą. W próbie z dwiema redukcjami liczba punktów spadła z 2 do 1, przy dwóch kopiach z 2 do 1, łącznie z 3 do 1. Równoczesne pomiary RT4, iMet i HartRAO pozostały trzema punktami.
+Dla każdej obserwacji zatwierdzamy niezależnie wersję publiczną i wewnętrzną. Po prywatnej podmianie gość nadal znajduje R1-v1, otwiera ją i eksportuje z historii. Właściciel może wybrać wewnętrzną R1-v2 albo jawnie odtworzyć wybór publiczny. Upływ embarga na v2 sam nie zmienia katalogu. Po promocji v2 praca Paper nadal wskazuje oryginał v1. [Macierz wyboru i etapy A–E](access-policy.md).
+
+Każdy wynik zawiera najwyżej jeden punkt na pomiar. Uprawnienia ograniczają wynik przed liczeniem i analizą. W próbie z dwiema redukcjami liczba punktów spadła z 2 do 1, przy dwóch kopiach z 2 do 1, łącznie z 3 do 1. Równoczesne pomiary RT4, iMet i HartRAO pozostały trzema punktami.
 
 Po prywatnej korekcie opublikowany oryginał zachowuje własne powiązanie z pracą i tabelą A. Jego dokładny odczyt wymaga aktualnego prawa i dostępności. Brak wejść redukcji wyklucza potwierdzenie odtwarzalności. Prototyp rozróżnia wersje tabel pod tą samą nazwą, współdzielone bajty oraz zmiany SALSY i parametrów. Pełne wersjonowanie i powtórzenie redukcji należą do RT4-131.
 
@@ -34,11 +36,12 @@ python -B docs/rt4-078/benchmarks/validate.py | cmp - docs/rt4-078/results/queri
 
 | Próby syntetyczne | Sprawdzony wynik w obu trybach |
 |---|---|
-| A–F | Jedna decyzja, jedna kopia, trzy instrumenty, brak podstawienia przy braku decyzji lub wersji. Dokładna publikacja nadal dostępna przy prywatnej korekcie |
-| G–J | Siedem profili odczytu, flagi, cofnięcia po przywróceniu samego indeksu, eksport mieszany i ponowny import |
-| K–N | Dwa RAW i dwie tabele na wykonanie, zmiana A na B oraz osobno zmiana SALSY albo parametru. Praca zachowuje A |
-| O–S | Historia nieznana, X w K, brak lub zły skrót, cztery wydania z trzema zestawami bajtów, osobne zgody na wejścia |
-| SQL | 29 zapytań z planami, 26 odrzuconych operacji. `integrity_check` zwraca `ok`, `foreign_key_check` zero naruszeń |
+| A–F, dwa katalogi | Oba wskazania na v1, potem prywatna v2, v1 w historii. Ten sam publiczny wynik przed i po podmianie, jawny wybór publiczny właściciela |
+| G–M, dwa katalogi | Osiem profili odczytu, skład mieszany, promocja, publikacja, cofnięcia i brak lub uszkodzenie kopii |
+| N–Q, dwa katalogi | Kopie i wspólne zatwierdzenia bez duplikatów, cytowania i warunki użycia na wersję, odbudowa, rollback i ograniczenia kluczy |
+| K–N, redukcje | Dwa RAW i dwie tabele na wykonanie, zmiana A na B oraz osobno zmiana SALSY albo parametru. Praca zachowuje A |
+| O–S, redukcje | Historia nieznana, X w K, brak lub zły skrót, cztery wydania z trzema zestawami bajtów, osobne zgody na wejścia |
+| SQL | 29 zapytań z planami, 29 odrzuconych operacji. `integrity_check` zwraca `ok`, `foreign_key_check` zero naruszeń |
 
 Wszystkie stany weryfikacji są symulowane. Próba nie zapisuje prawdziwych artefaktów ani nie wykonuje redukcji. Plany mogą się zmienić wraz z biblioteką. Wcześniejsze dwa przebiegi ZIP na niezależnych kopiach i próby z publicznymi plikami `sample_data/` pozostają bez zmian. [Metoda odtworzenia pomiarów ZIP](baseline-performance.md#odtworzenie).
 

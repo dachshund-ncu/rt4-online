@@ -1,7 +1,7 @@
 -- Phase A, empty disposable database only. One current image, no spectral arrays.
 PRAGMA foreign_keys = ON;
 BEGIN;
-PRAGMA user_version = 2;
+PRAGMA user_version = 3;
 
 CREATE TABLE registry (
     digest TEXT PRIMARY KEY NOT NULL CHECK (length(digest) = 64),
@@ -102,11 +102,13 @@ CREATE TABLE product (
 CREATE TRIGGER product_identity BEFORE UPDATE OF product_id, obs_id, version_key, sha256 ON product
 BEGIN SELECT RAISE(ABORT, 'immutable product identity'); END;
 
--- One live selection context for the entire generation, across all datasets.
+-- Independent decisions across datasets. Neither row grants read access.
 CREATE TABLE approved_product (
-    obs_id TEXT PRIMARY KEY NOT NULL,
+    obs_id TEXT NOT NULL,
+    catalogue TEXT NOT NULL CHECK (catalogue IN ('public','internal')),
     product_id TEXT NOT NULL,
     decision_ref TEXT NOT NULL CHECK (length(trim(decision_ref)) > 0),
+    PRIMARY KEY (obs_id, catalogue),
     FOREIGN KEY (obs_id, product_id) REFERENCES product(obs_id, product_id)
 ) STRICT;
 -- A private alias on the same physical source must not affect public search.
@@ -114,6 +116,7 @@ CREATE TABLE alias (
     product_id TEXT NOT NULL REFERENCES product,
     label TEXT NOT NULL,
     search_key TEXT NOT NULL,
+    public_label INTEGER NOT NULL DEFAULT 0 CHECK (public_label IN (0,1)),
     PRIMARY KEY (product_id, label)
 );
 CREATE INDEX alias_search ON alias(search_key, product_id);
@@ -293,7 +296,14 @@ CREATE TABLE product_location (
     dataset_id TEXT NOT NULL REFERENCES dataset,
     live_path TEXT UNIQUE,
     history_ref TEXT UNIQUE CHECK (length(trim(history_ref)) > 0),
+    history_order_key TEXT,
+    history_mjd_utc REAL,
+    history_excluded INTEGER CHECK (history_excluded IN (0,1)),
+    status TEXT NOT NULL DEFAULT 'unverified' CHECK (status IN ('verified','missing','mismatch','unverified')),
     CHECK ((live_path IS NULL) <> (history_ref IS NULL)),
+    CHECK ((history_ref IS NULL) = (history_order_key IS NULL)),
+    CHECK ((history_ref IS NULL) = (history_mjd_utc IS NULL)),
+    CHECK ((history_ref IS NULL) = (history_excluded IS NULL)),
     FOREIGN KEY (live_path, product_id) REFERENCES physical_file(path, product_id),
     FOREIGN KEY (dataset_id, live_path) REFERENCES membership(dataset_id, path)
 ) STRICT;
@@ -308,6 +318,17 @@ CREATE VIEW member AS
                    WHERE r.list_path = d.list_path AND r.basename = f.basename) AS excluded
     FROM membership m JOIN physical_file f ON f.path = m.path
     LEFT JOIN dataset_flag d ON d.dataset_id = m.dataset_id;
+
+-- The receipt freezes the original membership, tie-break key and flag at replacement.
+-- History never borrows metadata or flags from the new occupant of the same path.
+CREATE VIEW catalogue_member AS
+    SELECT l.product_id, l.dataset_id,
+           coalesce(m.mjd_utc, l.history_mjd_utc) AS mjd_utc,
+           CASE WHEN l.history_ref IS NOT NULL THEN l.history_excluded
+                ELSE (SELECT excluded FROM member WHERE path=l.live_path) END AS excluded
+    FROM product_location l
+    LEFT JOIN membership m ON m.path=l.live_path AND m.dataset_id=l.dataset_id
+    WHERE l.status='verified' AND (m.path IS NOT NULL OR l.history_ref IS NOT NULL);
 
 -- May concern skipped paths, absent lists, rejected rows or withheld groups.
 CREATE TABLE finding (

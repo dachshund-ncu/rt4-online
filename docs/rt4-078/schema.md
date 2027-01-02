@@ -1,6 +1,6 @@
 # Model relacyjny indeksu
 
-[DDL v2](schema.sql) · [Zapytania z parametrami](queries.sql) · [Wyniki i pełne plany](results/queries.json) · [Uruchomienie](README.md#granice-weryfikacji)
+[DDL v3](schema.sql) · [Zapytania z parametrami](queries.sql) · [Wyniki i pełne plany](results/queries.json) · [Uruchomienie](README.md#granice-weryfikacji)
 
 Prototyp działa w pustej bazie przez standardowy `sqlite3`. Nie czyta pilota ani FITS. Wybieramy SQL z parametrami, bez ORM, serwera i zewnętrznych rozszerzeń. Wymagamy obsługi tabel `STRICT` i funkcji JSON. Przed B sprawdzić te możliwości na docelowej bibliotece. Kontrola transakcji, `Connection.backup` i plany są dostępne w bibliotece standardowej. Koszt to ręczne odwzorowanie wyników i jawna obsługa wersji bibliotek systemowych.
 
@@ -18,8 +18,8 @@ erDiagram
     SOURCE o|--o{ OBSERVATION : "potwierdzenie"
     OBSERVATION ||--o{ PRODUCT : "wersje redukcji"
     PRODUCT o|--o{ PRODUCT : "supersedes"
-    OBSERVATION ||--o| APPROVED_PRODUCT : "jeden wybór live"
-    PRODUCT ||--o| APPROVED_PRODUCT : "ta sama obserwacja"
+    OBSERVATION ||--o{ APPROVED_PRODUCT : "do dwóch katalogów"
+    PRODUCT ||--o{ APPROVED_PRODUCT : "ta sama obserwacja"
     PRODUCT ||--o| REDUCTION : "dowód pochodzenia"
     PRODUCT ||--o| PRODUCT_LOCATION : "zweryfikowana kopia"
     DATASET ||--o{ PRODUCT_LOCATION : "zakres udostępnienia"
@@ -47,6 +47,21 @@ erDiagram
         text version_key
         text sha256
     }
+    APPROVED_PRODUCT {
+        text obs_id PK, FK
+        text catalogue PK
+        text product_id FK
+        text decision_ref
+    }
+    PRODUCT_LOCATION {
+        text product_id PK, FK
+        text dataset_id FK
+        text live_path FK
+        text history_ref
+        text status
+        real history_mjd_utc
+        int history_excluded
+    }
     PHYSICAL_FILE {
         text path PK
         text product_id FK
@@ -63,7 +78,7 @@ erDiagram
 
 ## Decyzje o zapisie
 
-- **Jedna bieżąca generacja.** `PRAGMA user_version=2` opisuje DDL. Jedyny wiersz `generation` identyfikuje zawartość całej spójnej migawki. Ma niepowtarzalny token, poprzednika, ewentualny tx, namespace, tożsamość root, czas UTC, skrót rejestru, wersje identyfikacji, widma i dekodera oraz wynik walidacji. Zapisać też wersję aplikacji z `importlib.metadata.version("rt4-online")`, przypiętą rewizję SALSY, wersję audytu, liczby i bilans błędów. Zero wierszy oznacza brak gotowego indeksu. Nie kopiujemy członkostwa przy każdym refresh. Poprzedni token nie pozwala odpytać historii. Starszą naukę odtwarzają oryginały, historia i manifest rewizji. Kreskowana relacja z finding jest logiczna, wszystkie tabele bieżące mają ten sam zakres.
+- **Jedna bieżąca generacja.** `PRAGMA user_version=3` opisuje DDL. Jedyny wiersz `generation` identyfikuje zawartość całej spójnej migawki. Ma niepowtarzalny token, poprzednika, ewentualny tx, namespace, tożsamość root, czas UTC, skrót rejestru, wersje identyfikacji, widma i dekodera oraz wynik walidacji. Zapisać też wersję aplikacji z `importlib.metadata.version("rt4-online")`, przypiętą rewizję SALSY, wersję audytu, liczby i bilans błędów. Zero wierszy oznacza brak gotowego indeksu. Nie kopiujemy członkostwa przy każdym refresh. Poprzedni token nie pozwala odpytać historii. Starszą naukę odtwarzają oryginały, historia i manifest rewizji. Kreskowana relacja z finding jest logiczna, wszystkie tabele bieżące mają ten sam zakres.
 - **Dowody.** `physical_file` obejmuje też odrzucenia. Kluczem kopii jest ścieżka w jednym root. Stat to pięć liczb bez utraty ns, SHA dotyczy bajtów. Przy braku odczytu dopuszczamy NULL. Zapisywać wybrane karty obu HDU i uporządkowane wystąpienia kart audytu z komentarzami, duplikatami, typami, ostrzeżeniami i kompresją. Zachować źródłowe wartości, błędy dekodera i wyprowadzoną linię oddzielnie. Pełny nagłówek pozostaje w oryginale. `finding` przyjmuje również brakujące ścieżki, konflikty folderów, wstrzymane klucze i błędy list bez sztucznego FK do opublikowanego zbioru. Bez widm, próbek, RAW, FITS BLOB i pickle.
 - **Reguły.** `registry.document_json` przechowuje zwalidowany dokument kanoniczny o wskazanym skrócie. `transition` jest jego bieżącą projekcją do filtrowania. Jeden katalog pasma może obsługiwać kilka linii. `settings_json` zachowuje m.in. podzbiory dyskretne i legacy. Nie powtarzać klasyfikatora w SQL. Całą projekcję i wszystkie zależne decyzje walidować przy zmianie zasad. Zmiana samego dekodera może wymagać ponownego odczytu dowodów. Zachować oddzielne metadane zatwierdzonego strojenia.
 - **Tożsamość.** `observation` wiąże pomiar z instrumentem i przestrzenią dostawcy. `product` przechowuje wersję, natywne konwencje i skrót. [Dalszy diagram i uzasadnienie siedmiu relacji](reduction-provenance.md) prowadzą od tego produktu do wykonania, RAW i faktycznych wersji tabel. Złożony FK odrzuca poprzednika z innego pomiaru, drugi chroni parę produkt–skrót w pliku. Unikalność samej sumy nie jest wymagana. Historia transakcji pozostaje na dysku. [Zasady wieloinstrumentalne](multi-observatory.md) obejmują rekonstrukcję kluczy i braki.
@@ -76,20 +91,27 @@ erDiagram
 
 W pierwszym prototypie `member` miał po jednym wierszu na ścieżkę. Dołączenie produktu i praw odczytu pozostawiało wszystkie jego kopie i wszystkie dostępne redukcje. Dwie różne decyzje rozwiązują ten problem.
 
-1. `approved_product` ma PK `obs_id` w obrębie całej generacji live, również po połączeniu wielu zbiorów. Złożony FK wymaga produktu tego samego pomiaru. `decision_ref` wskazuje zatwierdzenie w trwałym manifeście. Brak decyzji daje zero wierszy. Konflikt decyzji odrzucać jako całość, przed zapisem lub przez wycofanie całej operacji. Po zgłoszeniu do oceny można opublikować grupę bez wyboru. Nie wybierać według czasu, tekstu, kolejności odczytu, `rowid`, `MAX` ani samego `supersedes`.
-2. `product_location` ma PK `product_id` i dokładnie jeden rodzaj wskazania. Dla aktywnego produktu para ścieżka–produkt musi istnieć w `physical_file`, a para zbiór–ścieżka w `membership`. To uzasadnia dodatkowe unikalne indeksy złożone. Inne kopie pozostają w inwentarzu. Dla wersji archiwalnej `history_ref` identyfikuje pozycję zweryfikowanego manifestu historii. Zachować jej zbiór jako zakres kontroli dostępu. Przy braku potwierdzonego egzemplarza nie wstawiać lokalizacji. Oryginał w historii nie trafia do wyboru live.
+1. `approved_product` ma PK `(obs_id, catalogue)`. `CHECK` dopuszcza `public` i `internal`, a złożony FK wymaga produktu tego samego pomiaru. `decision_ref` wskazuje zatwierdzenie w trwałym manifeście. Oba wpisy mogą wskazać jedną wersję bez powielania plików lub redukcji. W jednym katalogu nie wolno rozstrzygać konfliktu czasem, tekstem, kolejnością, `rowid`, `MAX` ani `supersedes`. Wycofać sprzeczną operację i przekazać ją do oceny.
+2. `product_location` ma PK `product_id` i dokładnie jeden rodzaj wskazania. Para aktywna ścieżka–produkt musi istnieć w `physical_file`, a para zbiór–ścieżka w `membership`. Inne kopie pozostają w inwentarzu. Dla historii `history_ref` wskazuje pozycję zweryfikowanego manifestu. `CHECK` wymaga wtedy zachowanego klucza porządku, MJD UTC i wykluczenia. Stan początkowy lokalizacji to `unverified`.
+3. [Polityka](access-policy.md) wyznacza `selection`. Warunki dla obu katalogów są rozłączne. Ścieżka publiczna wymaga prawa publicznego. W trybie wewnętrznym pomija ona pomiar, gdy istnieje uprawnione wskazanie wewnętrzne. `visible` dopuszcza tylko włączone zbiory i zweryfikowane członkostwo. `scientific_point` pomija wykluczone, dołącza najwyżej jedną redukcję i osobno zbiera cytowania. `historical` sprawdza dokładną wersję bez wyboru katalogowego.
 
-`visible` wymaga obu wskazań, aktywnej ścieżki i bieżącej zgody na ten sam produkt. `scientific_point` pomija flagi archiwalne, dołącza co najwyżej jedną redukcję i osobno zbiera cytowania. Zapytanie `historical` weryfikuje pełną tożsamość bez wyboru live. [Polityka](access-policy.md) wyjaśnia oba przypadki. Tylko aplikacja może zweryfikować same dokumenty, unikalność decyzji w materiale źródłowym, zgodność kopii z flagami i SHA, kompletność manifestów oraz tożsamość z innych baz. Niedozwolone jest pomijanie konfliktów w imporcie zatwierdzeń.
+## Kopia historyczna w zwykłym katalogu
+
+`catalogue_member` odczytuje przypisanie do zbioru z `product_location`. Dla pliku aktywnego korzysta z `membership` oraz `member.excluded`. Przy podmianie zachowujemy w potwierdzeniu oryginalny zbiór, MJD, wewnętrzny klucz sortowania przy równym czasie i flagę starej wersji. Po przeniesieniu jej do historii odczyt nie wymaga żadnego aktywnego pliku tej wersji. Nie zaglądamy do pliku, który obecnie nosi tę samą nazwę.
+
+Zachować w indeksie także zbiory obsługiwane wyłącznie z historii. ID, namespace, OBJECT, linia, pasmo i przypisanie katalogowe wynikają z potwierdzonego składu. Zachować te dowody w manifeście. Zmiana ich znaczenia wymaga osobnego uzgodnienia, bez nadpisywania metadanych publicznych danymi nowej redukcji. Czas pierwotny i instrument pochodzą z obserwacji, jednostka, oś, aliasy, warunki użycia i redukcja z wybranej wersji. Aplikacja weryfikuje tożsamość, stan polityki z drugiej bazy, manifest, zgodność kopii z SHA produktu, zakres flag i klasyfikację również przy odbudowie. Niepewna lokalizacja nie bierze udziału w odczycie.
+
+**Propozycja flag do akceptacji PI.** Na żywo zachować dokładne dopasowanie nazwy w zakresie listy. Przy przeniesieniu do historii zamrozić wynik dla wersji z dowodem listy. Nowa wersja początkowo korzysta z zachowanej listy aktywnej zgodnie z kontraktem podmiany. Późniejsze zmiany tej listy dotyczą tylko aktywnego członkostwa. Zmiana oceny historycznej wymaga osobnego, wersjonowanego rozstrzygnięcia. Dwa katalogi wskazujące ten sam produkt widzą tę samą flagę. Flaga usuwa punkt z Open, serii i eksportu naukowego, zachowując pozycję w katalogu i pobieranie oryginału dla uprawnionych. W publikacji utrwalić stan flag z chwili analizy.
 
 ## Co robi planista
 
-[Wyniki](results/queries.json) obejmują 29 poleceń `EXPLAIN QUERY PLAN` i wiersze z ośmiu sztucznych obserwacji. Kontekst odczytu to członek M2O. Sekcja `INTERNAL ONLY` obejmuje pełny inwentarz i zależności, bez ograniczeń odbiorcy. Plany nie mierzą kosztu działającego backendu.
+[Wyniki](results/queries.json) obejmują 29 poleceń `EXPLAIN QUERY PLAN` i wiersze z ośmiu sztucznych obserwacji. Kontekst planów to członek M2O w trybie wewnętrznym w etapie B. W etapie C dodatkowo zapisano wyniki publiczne i porównano je z etapem A. Sekcja `INTERNAL ONLY` obejmuje pełny inwentarz i zależności, bez ograniczeń odbiorcy. Plany nie mierzą kosztu działającego backendu.
 
 | Nazwa w queries.sql | Istotny krok | Wniosek |
 |---|---|---|
-| discovery, groups | `SCAN b` przy pełnym przeglądzie, `collection` i `locations_by_dataset` dla grup | Ograniczony katalog wymaga sprawdzenia praw. DISTINCT i kolejność zużywają pamięć tymczasową |
+| discovery, groups | `SCAN l USING INDEX locations_by_dataset` przy pełnym przeglądzie, `collection` i `locations_by_dataset` dla grup | Ograniczony katalog wymaga sprawdzenia praw. DISTINCT i kolejność zużywają pamięć tymczasową |
 | alias, by_source | `alias_search` i `source_time` | Dostępność każdej nazwy i obserwacji zależy od wybranej wersji |
-| open, downloads | `locations_by_dataset`, `flag_match` i `USE TEMP B-TREE FOR ORDER BY` | Dostęp po ID zbioru, zachowana kolejność MJD i ścieżki. Przywracanie flag w sesji wymaga także wierszy wykluczonych |
+| open, downloads | `locations_by_dataset`, `flag_match` i `USE TEMP B-TREE FOR ORDER BY` | Dostęp po ID zbioru, porządek według MJD, pierwotnej ścieżki i ID obserwacji. Przywracanie flag w sesji wymaga także wierszy wykluczonych |
 | series, export | `source_time`, PK wyboru, indeks `products_in_papers` | Publikacje i zgody nie mnożą wierszy. Cykl odczytu sprawdza prawo przed wydaniem |
 | generation, duplicate, replacement, review | `INTEGER PRIMARY KEY`, `file_digest`, `replacement_candidates` i `review_queue` | Wewnętrzny filtr celu zwraca trzy równoczesne ścieżki, po dodaniu kopii i korekty pięć. Do wyboru potrzeba instrumentu i wersji |
 | raw_inputs, calibration_inputs, reproducibility | Unikalny indeks produktu w `reduction`, PK list po ID wykonania i pozycji | Osobne odczyty wejść. Porównać koszt powtórzonych podzapytań z walidacją całych manifestów |

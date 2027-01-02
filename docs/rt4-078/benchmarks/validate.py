@@ -1,4 +1,4 @@
-"""Run Phase A synthetic selection, authorization and provenance regressions A–S."""
+"""Run Phase A catalogue, policy and provenance regressions on synthetic inputs."""
 
 from contextlib import closing
 import json
@@ -7,7 +7,10 @@ import re
 import sqlite3
 from tempfile import TemporaryDirectory
 
-from synthetic import LINE, TELESCOPE, digest, live_file, private_version, provenance, register_artifact, seed
+from synthetic import (
+    LINE, TELESCOPE, approve_internal, digest, live_file, provenance, recalibrate,
+    register_artifact, replace, seed, variants,
+)
 
 HERE = Path(__file__).resolve().parent
 DOC = HERE.parent
@@ -23,8 +26,8 @@ def exact(key):
     return dict(product=key, digest=digest(key))
 
 
-def actor(db, user):
-    db.execute("UPDATE context SET actor=?", (user,))
+def actor(db, user, catalogue="internal"):
+    db.execute("UPDATE context SET actor=?, catalogue=?", (user, catalogue if user else "public"))
 
 
 def rejected(db, statement):
@@ -42,9 +45,13 @@ def constraints(db):
         "file_identity": "UPDATE physical_file SET product_id='J1-v1' WHERE product_id='R1-v1'",
         "membership": "INSERT INTO membership SELECT * FROM membership LIMIT 1",
         "approval": "UPDATE approved_product SET product_id='J1-v1' WHERE obs_id='R1'",
-        "duplicate_default": "INSERT INTO approved_product VALUES ('R1','R1-v2','other')",
+        "duplicate_internal": "INSERT INTO approved_product VALUES ('R1','internal','R1-v2','other')",
+        "duplicate_public": "INSERT INTO approved_product VALUES ('R1','public','R1-v2','other')",
+        "invalid_catalogue": "INSERT INTO approved_product VALUES ('R1','auto','R1-v2','other')",
+        "missing_receipt": "UPDATE product_location SET history_excluded=NULL WHERE product_id='R1-v3'",
         "wrong_copy": "UPDATE product_location SET live_path='RT4/extra.fits' WHERE product_id='R1-v2'",
-        "two_copies": "INSERT INTO product_location VALUES ('R1-v1','RT4','RT4/extra.fits',NULL)",
+        "two_copies": """INSERT INTO product_location(product_id,dataset_id,live_path)
+                         VALUES ('R1-v1','RT4','RT4/extra.fits')""",
         "dataset": "UPDATE product_location SET dataset_id='iMet' WHERE product_id='R1-v1'",
         "history_and_live": "UPDATE product_location SET history_ref='tx' WHERE product_id='R1-v1'",
         "product_identity": "UPDATE product SET version_key='changed' WHERE product_id='R1-v1'",
@@ -93,10 +100,10 @@ def duplicates(db, query):
     copies = compare(2)
     db.execute("ROLLBACK TO copy_only")
     db.execute("RELEASE copy_only")
-    private_version(db, "v2", "R1-v1", live=True)
+    recalibrate(db)
     versions = compare(2)
     copy()
-    provenance(db)
+    variants(db)
     combined = compare(3)
     assert len(query("duplicate")) == 2
     assert len(query("replacement")) == 5
@@ -107,7 +114,7 @@ def duplicates(db, query):
 
 def matrix(db, query):
     results = {}
-    for user, expected in [(None, "R1"), ("a", "R1 R2"), ("b", "H1 J1 R1 H2 J2"),
+    for user, expected in [(None, "R1"), ("ordinary", "R1"), ("a", "R1 R2"), ("b", "H1 J1 R1 H2 J2"),
                            ("partner", "H1 R1"), ("external", "R1 R2"), ("former", "R1"),
                            ("member", "H1 J1 R1 R2")]:
         actor(db, user)
@@ -175,7 +182,7 @@ def selection(db, query):
     db.execute("RELEASE unavailable")
     db.execute("SAVEPOINT missing")
     db.execute("DELETE FROM approved_product WHERE obs_id='R1'")
-    rejected(db, "INSERT INTO approved_product VALUES ('R1','R1-v1','d1'),('R1','R1-v2','d2')")
+    rejected(db, "INSERT INTO approved_product VALUES ('R1','internal','R1-v1','d1'),('R1','internal','R1-v2','d2')")
     assert [r["obs_id"] for r in query("series")] == ["R2"]
     assert not query("metadata") and query("historical")
     db.execute("ROLLBACK TO missing")
@@ -272,39 +279,204 @@ def evidence(db, query):
                 parameter_change=diff("R1-v2", "R1-v4"), artifacts=artifacts, versions=versions)
 
 
-def rollback(db, query):
+def public_snapshot(db, query):
+    actor(db, None)
+    data = {k: query(k, dataset="RT4") for k in (
+        "discovery", "groups", "search", "alias", "metadata", "counts", "open", "direct_fits",
+        "downloads", "series", "export", "common_line", "by_source", "historical",
+    )}
+    assert all(len(rows) == 1 for rows in data.values())
+    assert not query("discovery", offset=1) and not query("alias", alias="private")
+    assert not query("metadata", obs="R2") and not query("direct_fits", **exact("R1-v2"))
+    for name in ("open", "downloads", "metadata", "series", "export"):
+        row, = data[name]
+        assert row["catalogue"] == "public" and row["decision_ref"] == "public-R1-v1"
+        assert row["product_id"] == "R1-v1" and row["sha256"] == digest("R1-v1")
+    for secret in ("R1-v2", "internal-", "receipt-old", ".fits", "history_ref", "private", "order_key"):
+        assert secret not in json.dumps(data)
+    return data
+
+
+def approve_public(db, obs, key, decision):
+    # Demonstration of the writer-side eligibility check. Readers check it again.
+    result = db.execute("""INSERT INTO approved_product(obs_id,catalogue,product_id,decision_ref)
+        SELECT obs_id,'public',product_id,? FROM rights JOIN catalogue_member USING (product_id)
+        WHERE obs_id=? AND product_id=? AND public_ok
+        ON CONFLICT(obs_id,catalogue) DO UPDATE SET
+            product_id=excluded.product_id, decision_ref=excluded.decision_ref""",
+                        (decision, obs, key))
+    return result.rowcount == 1
+
+
+def selected(db, query, user, catalogue="internal"):
+    actor(db, user, catalogue)
+    rows = query("series")
+    assert len({r["obs_id"] for r in rows}) == len(rows)
+    return [r["product_id"] for r in rows]
+
+
+def stage(db, query, public, internal):
+    decisions = dict(db.execute("SELECT catalogue,product_id FROM approved_product WHERE obs_id='R1'"))
+    assert decisions == dict(public=public, internal=internal)
+    for user, mode, key in [(None, "public", public), ("ordinary", "internal", public),
+                            ("a", "internal", internal), ("a", "public", public)]:
+        assert selected(db, query, user, mode)[0] == key
+        for operation in ("metadata", "open", "downloads", "export"):
+            rows = query(operation, dataset="RT4")
+            chosen, = [r for r in rows if r["obs_id"] == "R1"]
+            assert chosen["product_id"] == key and chosen["sha256"] == digest(key)
+            if operation != "metadata":
+                assert chosen["reduction_id"] == "run-" + key
+        assert query("alias") == [dict(source_id="cep", label="Cep A")]
+        if mode == "public" or user == "ordinary":
+            assert not query("alias", alias="private")
+        row = query("export")[0]
+        scope = "internal" if user == "a" and mode == "internal" else "public"
+        assert row["catalogue"] == scope and row["decision_ref"] == scope + "-" + key
+        assert row["reduction_id"] == "run-" + key and row["sha256"] == digest(key)
+        assert row["needs_coauthorship"] == (key == "R1-v2")
+        assert json.loads(row["citations"]) == ([{"paper": "Paper", "doi": "10.0000/example"}]
+                                               if key == "R1-v1" else [])
+        reference = dict(product=row["product_id"], digest=row["sha256"])
+        assert not query("raw_access", **reference) and not query("calibration_access", **reference)
+        # Resolve dependencies internally from this exact result, never via another default.
+        assert [r["raw_id"] for r in query("raw_inputs", **reference)] == ["on", "off"]
+        assert [r["calibration_id"] for r in query("calibration_inputs", **reference)] == [
+            "A" if key == "R1-v1" else "B", "D"]
+    return decisions
+
+
+def history_checks(db, query, baseline):
+    assert public_snapshot(db, query) == baseline
+    assert not db.execute("SELECT 1 FROM physical_file WHERE product_id='R1-v1'").fetchall()
+    assert query("duplicate", digest=digest("R1-v2")) == [dict(path="RT4/R1.fits", product_id="R1-v2")]
+    assert not approve_public(db, "R1", "R1-v2", "public-R1-v2")
+    # Stale/invalid public approval is withheld even if this caller owns the private version.
+    db.execute("SAVEPOINT invalid")
+    db.execute("UPDATE approved_product SET product_id='R1-v2' WHERE obs_id='R1' AND catalogue='public'")
+    for user in (None, "a"):
+        assert not selected(db, query, user, "public") and query("historical")
+    db.execute("ROLLBACK TO invalid")
+    db.execute("RELEASE invalid")
+
+    for key in ("R1-v1", "R1-v2"):
+        for status in ("missing", "mismatch", "unverified"):
+            db.execute("UPDATE product_location SET status=? WHERE product_id=?", (status, key))
+            user = None if key == "R1-v1" else "a"
+            assert key not in selected(db, query, user)
+            assert not query("metadata") and not query("direct_fits", **exact(key))
+            assert not query("reproducibility", **exact(key))[0]["fits_available"]
+            if user is None:
+                assert not query("historical") and not query("discovery")
+                assert query("published_dependencies")[0]["product_id"] == key
+            else:
+                assert public_snapshot(db, query) == baseline
+        db.execute("UPDATE product_location SET status='verified' WHERE product_id=?", (key,))
+
+    # Current sidecar and frozen historical flag are independent in both directions.
+    db.execute("SAVEPOINT flags")
+    db.execute("INSERT INTO dataset_flag VALUES ('RT4','sidecar')")
+    db.execute("INSERT INTO flag_record VALUES ('sidecar',4,'R1.fits')")
+    assert public_snapshot(db, query) == baseline
+    assert selected(db, query, "a") == ["R2-v1"]
+    assert query("downloads")[0]["excluded"] and query("direct_fits", **exact("R1-v2"))
+    db.execute("DELETE FROM flag_record WHERE ordinal=4")
+    db.execute("UPDATE product_location SET history_excluded=1 WHERE product_id='R1-v1'")
+    assert selected(db, query, "a") == ["R1-v2", "R2-v1"]
+    assert not selected(db, query, None) and not query("open", dataset="RT4")
+    assert query("downloads")[0]["excluded"] and query("direct_fits")
+    assert query("counts") == [dict(dataset_id="RT4", originals=1, to_open=0)]
+    db.execute("ROLLBACK TO flags")
+    db.execute("RELEASE flags")
+
+
+def rebuild(db):
+    # Replay synthetic source facts and decisions into an empty index. Never copy policy.
+    with closing(sqlite3.connect(":memory:")) as fresh:
+        fresh.executescript((DOC / "schema.sql").read_text())
+        fresh.executescript((HERE / "policy-fixture.sql").read_text())
+        seed(fresh)
+        provenance(fresh)
+        recalibrate(fresh)
+        variants(fresh)
+        replace(fresh)
+        approve_internal(fresh)
+        fresh.execute("UPDATE generation SET parent_token=token,token='rebuilt'")
+        fresh.commit()
+        check(fresh, "main")
+        db.commit()
+        fresh.backup(db)
+
+
+def lifecycle(db, query, baseline, stages):
+    db.execute("DELETE FROM membership WHERE path='RT4/extra.fits'")
+    db.execute("DELETE FROM physical_file WHERE path='RT4/extra.fits'")
+    replace(db)
+    assert selected(db, query, "a")[0] == "R1-v1"
+    approve_internal(db)
+    stages["C"] = stage(db, query, "R1-v1", "R1-v2")
+    history_checks(db, query, baseline)
+    stages["C_public"] = public_snapshot(db, query)
+    assert selected(db, query, "a")[0] == "R1-v2" and query("alias", alias="private")
+    assert selected(db, query, "a", "public") == ["R1-v1"] and not query("alias", alias="private")
+    actor(db, "a")
+    stages["C_owner_export"] = query("export")[0]
+    stages["C_series"] = {
+        user or "guest": selected(db, query, user) for user in (None, "ordinary", "a", "partner", "member")
+    }
+    assert stages["C_series"]["member"] == ["H1-v1", "J1-v1", "R1-v1", "R2-v1"]
+    assert [r["catalogue"] for r in query("export")] == ["internal", "internal", "public", "internal"]
+    pairs = query("simultaneous")
+    assert len(pairs) == 3
+    assert pairs[1]["second_product"] == "R1-v1" and pairs[1]["second_reduction"] == "run-R1-v1"
+    assert pairs[1]["second_catalogue"] == "public" and pairs[1]["first_catalogue"] == "internal"
+    assert selected(db, query, "member", "public") == ["R1-v1"]
+    assert selected(db, query, "partner") == ["H1-v1", "R1-v1"]
+    db.execute("INSERT INTO policy.permission VALUES ('partner','R1-v2',0)")
+    stages["C_series"]["partner_with_grant"] = selected(db, query, "partner")
+    assert stages["C_series"]["partner_with_grant"] == ["H1-v1", "R1-v2"]
+    db.execute("UPDATE policy.permission SET revoked=1 WHERE actor='partner'")
+    assert selected(db, query, "partner") == ["H1-v1", "R1-v1"]
+    assert not query("historical", **exact("R1-v2"), version="v2", paper=None)
+    stages["C_series"]["partner_revoked"] = selected(db, query, "partner")
+    rebuild(db)
+    assert selected(db, query, "partner") == ["H1-v1", "R1-v1"]
+    assert not query("direct_fits", **exact("R1-v2"))
+    assert public_snapshot(db, query) == baseline
+    stages["rebuilt"] = stage(db, query, "R1-v1", "R1-v2")
+    db.execute("UPDATE policy.binding SET release_utc='2027-06-01T00:00:00Z' WHERE product_id='R1-v2'")
+    db.execute("UPDATE context SET now_utc='2027-06-01T00:00:00Z'")
+    stages["D"] = stage(db, query, "R1-v1", "R1-v2")
+    actor(db, None)
+    assert query("direct_fits", **exact("R1-v2"))
+    assert approve_public(db, "R1", "R1-v2", "public-R1-v2")
+    stages["E"] = stage(db, query, "R1-v2", "R1-v2")
+    assert query("historical") == baseline["historical"]
+    assert not query("historical", **exact("R1-v2"), version="v2")
+    db.execute("UPDATE policy.binding SET release_utc=NULL WHERE product_id='R1-v2'")
+    assert not selected(db, query, None) and not query("downloads") and query("historical")
+    assert not query("alias") and not query("counts") and not query("metadata")
+    assert not query("direct_fits", **exact("R1-v2"))
+    assert selected(db, query, "a")[0] == "R1-v2"
+    assert approve_public(db, "R1", "R1-v1", "reconfirmed-v1")
+    db.execute("DELETE FROM approved_product WHERE obs_id='R1' AND catalogue='internal'")
+    assert selected(db, query, "a")[0] == "R1-v1"  # public-only approval
+    assert query("metadata")[0]["decision_ref"] == "reconfirmed-v1"
+
+
+def rollback(db, query, baseline, stages):
     # Take only the scientific image. Current attached policy survives the restore.
     db.commit()
     with closing(sqlite3.connect(":memory:")) as original:
         db.backup(original)
+        lifecycle(db, query, baseline, stages)
         db.execute("UPDATE policy.membership SET revoked=1 WHERE actor IN ('member','partner')")
         actor(db, "member")
         assert query("by_source") == [{"obs_id": "R1"}]
         db.execute("INSERT INTO policy.permission VALUES ('member','R2-v1',0)")
         assert query("by_source") == [{"obs_id": "R1"}, {"obs_id": "R2"}]
         db.execute("UPDATE policy.permission SET revoked=1 WHERE actor IN ('external','member')")
-        db.commit()
-
-        # The replacement keeps the original basename. The previous bytes move to history.
-        db.execute("UPDATE product_location SET live_path=NULL,history_ref='receipt-old' WHERE product_id='R1-v1'")
-        db.execute("DELETE FROM product_location WHERE product_id='R1-v2'")
-        db.execute("DELETE FROM membership WHERE path='RT4/private.fits'")
-        db.execute("DELETE FROM physical_file WHERE path='RT4/private.fits'")
-        db.execute("UPDATE physical_file SET product_id='R1-v2',sha256=? WHERE path='RT4/R1.fits'", (digest("R1-v2"),))
-        db.execute("INSERT INTO product_location VALUES ('R1-v2','RT4','RT4/R1.fits',NULL)")
-        db.execute("UPDATE approved_product SET product_id='R1-v2',decision_ref='new' WHERE obs_id='R1'")
-        db.execute("UPDATE generation SET parent_token=token,token='g2'")
-        actor(db, "a")
-        assert query("metadata")[0]["product_id"] == "R1-v2" and query("alias", alias="private")
-        assert query("series")[0]["product_id"] == "R1-v2"
-        assert query("export")[0]["needs_coauthorship"] == 1
-        assert query("export")[0]["citations"] == "[]"
         actor(db, None)
-        assert not any(query(k) for k in ("discovery", "groups", "search", "alias", "metadata", "counts",
-                                          "downloads", "series", "export", "common_line", "simultaneous"))
-        assert not query("open", dataset="RT4") and not query("alias", alias="private")
-        assert not query("direct_fits", **exact("R1-v2"))
-        assert not query("historical", **exact("R1-v2"), version="v2", paper=None)
         published, = query("historical")
         assert published["product_id"] == "R1-v1" and query("direct_fits")
         reference = dict(product=published["product_id"], digest=published["sha256"])
@@ -327,15 +499,23 @@ def rollback(db, query):
         assert query("published_dependencies")[0]["product_id"] == "R1-v1"
         assert not query("reproducibility")[0]["fits_available"]
         db.commit()
+        # Reconcile the older scientific snapshot with the latest public decision
+        # before serving it. The fixture stands in for the independent decision manifest.
+        original.execute("""UPDATE approved_product SET decision_ref='reconfirmed-v1'
+                            WHERE obs_id='R1' AND catalogue='public' AND product_id='R1-v1'""")
+        assert original.execute("SELECT changes()").fetchone()[0] == 1
+        original.commit()
         original.backup(db)
-    db.execute("UPDATE generation SET parent_token='g2',token='g3'")
+    db.execute("UPDATE generation SET parent_token='rebuilt',token='g3'")
     for user in ("external", "member", "partner", None):
         actor(db, user)
         assert query("by_source") == [{"obs_id": "R1"}]
+        assert query("metadata")[0]["decision_ref"] == "reconfirmed-v1"
         assert query("historical") == [published] and not query("direct_fits", **exact("R2-v1"))
+        assert not query("direct_fits", **exact("R1-v2"))
         assert [r["product_id"] for r in query("downloads")] == ["R1-v1"]
     assert query("calibration_inputs")[0]["calibration_id"] == "A"
-    return dict(private_default="R1-v2", published=published, calibration=[r["calibration_id"] for r in used],
+    return dict(internal_before="R1-v2", published=published, calibration=[r["calibration_id"] for r in used],
                 restored=query("metadata")[0]["product_id"],
                 revoked_users=["external", "member", "partner"])
 
@@ -343,6 +523,9 @@ def rollback(db, query):
 def policy_changes(db, query):
     actor(db, None)
     db.execute("UPDATE context SET now_utc='2028-01-01T00:00:00Z'")
+    assert [r["obs_id"] for r in query("export")] == ["R1"]
+    assert query("direct_fits", **exact("J2-v1"))
+    assert approve_public(db, "J2", "J2-v1", "public-J2-v1")
     assert [r["obs_id"] for r in query("export")] == ["R1", "J2"]
     assert query("export")[1]["needs_coauthorship"]
     db.execute("UPDATE policy.published_product SET extent='interval'")
@@ -355,6 +538,8 @@ def policy_changes(db, query):
         db.execute("ROLLBACK TO binding")
         db.execute("RELEASE binding")
     db.execute("UPDATE policy.binding SET scope='public' WHERE obs_id='H2'")
+    assert not query("metadata", obs="H2")
+    assert approve_public(db, "H2", "H2-v1", "public-H2-v1")
     assert [r["obs_id"] for r in query("by_source")] == ["R1", "H2", "J2"]
     assert len(query("export")) == 2 and query("direct_fits", **exact("H2-v1"))
 
@@ -370,15 +555,20 @@ def validate(db):
     db.executescript((DOC / "schema.sql").read_text())
     db.executescript((HERE / "policy-fixture.sql").read_text())
     seed(db)
+    provenance(db)
 
     def query(operation, **params):
         return [dict(row) for row in db.execute(SQL[operation], ARGS | params)]
 
-    assert db.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert db.execute("PRAGMA user_version").fetchone()[0] == 3
     assert db.execute("PRAGMA foreign_keys").fetchone()[0] == 1
     assert len(query("replacement")) == 3 and len(query("duplicate")) == 1
     assert query("generation")[0]["token"] == "g1" and len(query("review")) == 1
+    baseline = public_snapshot(db, query)
+    stages = {"A": stage(db, query, "R1-v1", "R1-v1")}
     counts = duplicates(db, query)
+    stages["B"] = stage(db, query, "R1-v1", "R1-v1")
+    assert public_snapshot(db, query) == baseline
     invalid = constraints(db)
     visibility = matrix(db, query)
     results = {name: query(name) for name in SQL}
@@ -391,12 +581,12 @@ def validate(db):
     plans = {name: [r[3] for r in db.execute("EXPLAIN QUERY PLAN " + sql, ARGS)] for name, sql in SQL.items()}
     selection(db, query)
     proof = evidence(db, query)
-    restore = rollback(db, query)
+    restore = rollback(db, query, baseline, stages)
     policy_changes(db, query)
     db.commit()
     checks = {name: check(db, name) for name in ("main", "policy")}
-    return dict(sqlite=sqlite3.sqlite_version, duplicates=counts, visibility=visibility, provenance=proof,
-                rollback=restore, rejected=invalid, checks=checks, results=results, plans=plans)
+    return dict(sqlite=sqlite3.sqlite_version, lifecycle=stages, duplicates=counts, visibility=visibility,
+                provenance=proof, rollback=restore, rejected=invalid, checks=checks, results=results, plans=plans)
 
 
 if __name__ == "__main__":

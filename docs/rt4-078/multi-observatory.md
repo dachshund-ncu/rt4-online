@@ -20,12 +20,12 @@ Obserwatorium opisuje miejsce, teleskop instrument, a `receiver` jego konfigurac
 
 1. Zweryfikować manifest, dostawcę, instrument, wersję i oryginalne bajty poza aktywnym drzewem. Odnaleźć wszystkie dopasowania włącznie z review i flagami. Dla RT4 zachować dzisiejszą ścisłą kontrolę importu i jawny wybór celu.
 2. Ta sama para dostawcy i instrumentu, ten sam klucz wersji i SHA oznaczają idempotentne ponowienie. Bez nowej generacji, flag lub grantów. Inny skrót przy tym samym kluczu wersji to konflikt. Identyczne widmo lub MJD są sygnałem do przeglądu. Dwa instrumenty na tej samej linii i epoce to odrębne pomiary.
-3. Dla poprawki wybrać dotychczasowy pomiar, potwierdzić nową wersję i zachować poprzednią. Dwie równoległe redukcje nie mogą podwoić punktu. W widoku domyślnym wybrać jeden zatwierdzony produkt, pozostałe wskazać przez wersję. Przy remisie wstrzymać wybór. Nie przenosić automatycznie publikacji ani jawnych grantów. Nowa epoka dostaje własny status.
+3. Dla poprawki wybrać dotychczasowy pomiar, potwierdzić nową wersję i zachować poprzednią. Dwie równoległe redukcje nie mogą podwoić punktu. Zatwierdzenia publiczne i wewnętrzne wydawać niezależnie. Konflikt w jednym katalogu wstrzymuje jego wybór. Nie przenosić automatycznie publikacji ani jawnych grantów. Nowa epoka dostaje własny status.
 4. Najpierw porównać bieżące ID `rt4-v1-…`, skład i kolejność z ZIP. Zbiór naukowy z kilku instrumentów będzie jawną listą pomiarów i produktów z wielu namespace. Nie zmieniamy historycznego klucza RT4 ani zasady wspólnego katalogu dla zwykłego Open.
 
 ## Wybór bieżący i przypięty
 
-Kontekstem domyślnym jest jedna generacja live dla wszystkich zbiorów. Inny profil dostępu może zawęzić wynik. Nie może sam zmienić wersji naukowej. Wskazanie kopii pochodzi z zatwierdzonego wykazu, wraz z zakresem flag. Sprzeczne flagi na kopiach lub brak ciągłości wymagają oceny. Po utracie wskazanej kopii można przypisać inną wyłącznie po ponownej kontroli produktu, SHA, zakresu i flag.
+W obrębie jednej generacji obowiązują [dwa katalogi](access-policy.md). Dla każdego pomiaru wybieramy najwyżej jeden produkt zgodnie z żądaniem i prawami. W połączonej serii różne punkty mogą pochodzić z różnych katalogów. Wskazanie kopii pochodzi z zatwierdzonego wykazu, wraz z zakresem flag. Sprzeczne flagi na kopiach lub brak ciągłości wymagają oceny. Po utracie wskazanej kopii można przypisać inną wyłącznie po ponownej kontroli produktu, SHA, zakresu i flag.
 
 W publikacji lub zamkniętej rewizji przypinamy uporządkowaną listę ID obserwacji, instrumentów, produktów i wersji, sumy oraz stan flag i parametry analizy. Jawne porównanie redukcji może wskazać dwa produkty jednego pomiaru. Nie liczymy ich jako dwóch niezależnych epok. Zachowujemy [pochodzenie redukcji](reduction-provenance.md) i oddzielnie weryfikujemy aktualne prawo do każdego wkładu.
 
@@ -35,7 +35,7 @@ W publikacji lub zamkniętej rewizji przypinamy uporządkowaną listę ID obserw
 | Dwie kopie jednej wersji | 2 | 1 |
 | Dwie kopie v1 i jedna v2 | 3 | 1 |
 
-[Pomiar](results/queries.json) odtwarza poprzednie złączenie na tych samych sztucznych danych. W nowej wersji nawet dwie tabele i dwa RAW na redukcję nie zwiększają liczby punktów. Po wycofaniu decyzji lub odrzuceniu sprzecznych zatwierdzeń otrzymujemy zero domyślnych punktów R1. Identyczny ponowny import pozostawia wcześniejszy wybór. W próbie podmiany v2 dostaje zatwierdzenie, lecz pozostaje prywatna. R1-v1 dostępna przez Paper nadal wskazuje wykonanie z tabelą A. Rollback odtwarza wybór v1 w nowej generacji, z aktualną polityką.
+[Pomiar](results/queries.json) odtwarza poprzednie złączenie na tych samych sztucznych danych. W nowej wersji nawet dwie tabele i dwa RAW na redukcję nie zwiększają liczby punktów. Bez zatwierdzenia w obu katalogach otrzymujemy zero domyślnych punktów R1. Identyczny ponowny import pozostawia wcześniejszy wybór. Po podmianie właściciel wybiera wewnętrzną R1-v2 z tabelą B. Gość nadal otrzymuje R1-v1 z A w zwykłej serii. Po promocji v2 Paper nadal wskazuje v1. Rollback odtwarza wybór v1 w nowej generacji, z aktualną polityką.
 
 ## Przeliczenia i pochodzenie punktu
 

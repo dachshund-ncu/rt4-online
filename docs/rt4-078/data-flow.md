@@ -68,10 +68,17 @@ flowchart LR
     DB --> Read["krótki snapshot G'"]
     Users[("users.db w przyszłości")] -->|wersja polityki i uprawnienia| Read
     Read --> Access["dostępne produkty z aktualną zgodą"]
-    Access --> Live["zatwierdzony produkt i jedna kopia live"]
-    Live --> Meta["wyszukiwanie, grupy i liczniki"]
-    Live -->|z flagami| Set["lista produktów i skróty"]
-    Live -->|bez wykluczonych| Science["Open, seria i eksport"]
+    Access --> Select["wybór osobno dla każdego pomiaru"]
+    Public["decyzja publiczna i prawo publiczne"] --> Select
+    Internal["decyzja wewnętrzna i grant badacza"] --> Select
+    Select --> Live["jedna zweryfikowana kopia"]
+    Live -->|aktywna| Sidecar["członkostwo i bieżąca flaga"]
+    Live -->|historyczna| Receipt["zachowany skład, czas i flaga"]
+    Sidecar --> Visible["dopuszczone pozycje"]
+    Receipt --> Visible
+    Visible --> Meta["wyszukiwanie, grupy i liczniki"]
+    Visible -->|z flagami| Set["lista produktów i skróty"]
+    Visible -->|bez wykluczonych| Science["Open, seria i eksport"]
     Science --> Set
     Access -->|dokładna wersja i SHA| Exact["odczyt historyczny"]
     Exact --> Set
@@ -84,6 +91,6 @@ flowchart LR
     Recovery --> Log[("audit.db w przyszłości")]
 ```
 
-Wskazanie historyczne omija wybór bieżący, zachowuje kontrolę uprawnień i dokładnej wersji. [Dowody redukcji](reduction-provenance.md) są potrzebne do jej powtórzenia. Ich brak nie odbiera dostępu do zachowanego FITS.
+Produkt z historii może pozostać domyślną pozycją katalogu. Tylko jawne żądanie dokładnej wersji omija [wybór katalogowy](access-policy.md), zachowując kontrolę praw i sumy. [Dowody redukcji](reduction-provenance.md) są potrzebne do jej powtórzenia. Ich brak nie odbiera dostępu do zachowanego FITS.
 
 Podczas porównania tylko aktywny backend potwierdza zapis. Drugi czyta ten sam ustabilizowany stan. Błąd porównania zatrzymuje przełączenie. Granicą publikacji jest [transakcja aktywnego indeksu](transactions-and-recovery.md).
