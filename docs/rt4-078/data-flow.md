@@ -54,7 +54,12 @@ flowchart TD
     Versions --> Backup
     Past --> Backup
     Zip --> Backup
-    Init["index init"] --> DB["db/archive.db bez indeksowania FITS"]
+    Init["index init"] --> DB["db/archive.db v1"]
+    Tree --> Full["index build, pełny skan bez cache"]
+    Full --> Candidate["Wiersze tymczasowe, kontrola wejść i generacji"]
+    Candidate -->|zmiana i zgodność| DB
+    DB --> Check["index compare, zgodność z ZIP i B1"]
+    Zip --> Check
     DB --> Diagnose["index status, verify i backup-test"]
     DB -->|jeśli istnieje| Image["Connection.backup i kontrola obrazu"]
     Image --> Backup

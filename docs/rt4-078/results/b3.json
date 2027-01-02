@@ -1,0 +1,399 @@
+{
+  "cases": {
+    "backup": {
+      "backup_seconds": 2.30602,
+      "index_bytes": 330002432,
+      "integrity": "ok",
+      "peak_kib": 649728,
+      "probes": {
+        "cache_inflate": 0.09798,
+        "cache_json": 0.673065,
+        "verify": 0.797222,
+        "walk": 1.067
+      },
+      "restore_verify_seconds": 1.871430405000865,
+      "scans": [],
+      "schema_version": 1,
+      "sqlite": "3.51.2",
+      "wall": 31.173984,
+      "wchar": 839424860,
+      "write_bytes": 840429568
+    },
+    "reconstructed": {
+      "candidate_bytes": 179418948,
+      "files": {
+        "accepted": 73996,
+        "rejected": 259
+      },
+      "index_bytes": 330002432,
+      "integrity": "ok",
+      "journal": "delete",
+      "peak_kib": 496208,
+      "probes": {
+        "classify_group": 0.397521,
+        "decode_live": 200.95638,
+        "flags": 1.533013,
+        "header_cards": 28.949885,
+        "journal_bytes_before_commit": 235224,
+        "scan": 207.401122,
+        "walk": 1.574742
+      },
+      "published": true,
+      "rows": {
+        "alias": 73996,
+        "band": 16,
+        "dataset": 426,
+        "dataset_flag": 190,
+        "finding": 2908,
+        "flag_list": 152,
+        "flag_record": 361,
+        "membership": 73996,
+        "observation": 73996,
+        "observatory": 1,
+        "physical_file": 74255,
+        "product": 73996,
+        "product_location": 73996,
+        "registry": 1,
+        "telescope": 1,
+        "transition": 16
+      },
+      "scans": [
+        {
+          "candidate_files": 73996,
+          "datasets": 426,
+          "fits_files": 74255,
+          "reused": 0,
+          "review_files": 259,
+          "scanned": 74255
+        }
+      ],
+      "schema_version": 1,
+      "seconds": {
+        "capture": 0.923924,
+        "commit": 0.08871,
+        "flag_records": 0.00284,
+        "insert_with_indexes": 7.157112,
+        "molecule": 4.013896,
+        "projection": 11.463162,
+        "scan": 207.401432,
+        "total": 233.427162,
+        "transaction": 12.746292,
+        "verify": 4.573071
+      },
+      "sqlite": "3.51.2",
+      "synchronous": "EXTRA",
+      "wal_bytes": 0,
+      "wall": 233.450781,
+      "wchar": 5905992420,
+      "write_bytes": 2640654336
+    },
+    "relocated": {
+      "candidate_bytes": 179418948,
+      "files": {
+        "accepted": 73996,
+        "rejected": 259
+      },
+      "index_bytes": 330043392,
+      "integrity": "ok",
+      "journal": "wal",
+      "peak_kib": 496580,
+      "probes": {
+        "classify_group": 0.366498,
+        "decode_live": 234.807415,
+        "flags": 1.414588,
+        "header_cards": 30.221727,
+        "journal_bytes_before_commit": 331470792,
+        "scan": 241.940745,
+        "walk": 1.586453
+      },
+      "published": true,
+      "rows": {
+        "alias": 73996,
+        "band": 16,
+        "dataset": 426,
+        "dataset_flag": 190,
+        "finding": 2908,
+        "flag_list": 152,
+        "flag_record": 361,
+        "membership": 73996,
+        "observation": 73996,
+        "observatory": 1,
+        "physical_file": 74255,
+        "product": 73996,
+        "product_location": 73996,
+        "registry": 1,
+        "telescope": 1,
+        "transition": 16
+      },
+      "scans": [
+        {
+          "candidate_files": 73996,
+          "datasets": 426,
+          "fits_files": 74255,
+          "reused": 0,
+          "review_files": 259,
+          "scanned": 74255
+        }
+      ],
+      "schema_version": 1,
+      "seconds": {
+        "capture": 0.807815,
+        "commit": 0.626478,
+        "flag_records": 0.00269,
+        "insert_with_indexes": 7.857611,
+        "molecule": 3.617871,
+        "projection": 10.156301,
+        "scan": 241.94105,
+        "total": 267.765522,
+        "transaction": 14.095832,
+        "verify": 4.866604
+      },
+      "sqlite": "3.54.1",
+      "synchronous": "FULL",
+      "wal_bytes": 0,
+      "wall": 267.787127,
+      "wchar": 6227469084,
+      "write_bytes": 2973609984
+    },
+    "sqlite": {
+      "candidate_bytes": 179418948,
+      "files": {
+        "accepted": 73996,
+        "rejected": 259
+      },
+      "index_bytes": 330002432,
+      "integrity": "ok",
+      "journal": "delete",
+      "peak_kib": 496492,
+      "probes": {
+        "classify_group": 0.422229,
+        "decode_live": 210.524873,
+        "flags": 1.626327,
+        "header_cards": 29.53935,
+        "journal_bytes_before_commit": 235224,
+        "scan": 217.446946,
+        "walk": 1.674458
+      },
+      "published": true,
+      "rows": {
+        "alias": 73996,
+        "band": 16,
+        "dataset": 426,
+        "dataset_flag": 190,
+        "finding": 2908,
+        "flag_list": 152,
+        "flag_record": 361,
+        "membership": 73996,
+        "observation": 73996,
+        "observatory": 1,
+        "physical_file": 74255,
+        "product": 73996,
+        "product_location": 73996,
+        "registry": 1,
+        "telescope": 1,
+        "transition": 16
+      },
+      "scans": [
+        {
+          "candidate_files": 73996,
+          "datasets": 426,
+          "fits_files": 74255,
+          "reused": 0,
+          "review_files": 259,
+          "scanned": 74255
+        }
+      ],
+      "schema_version": 1,
+      "seconds": {
+        "capture": 0.919605,
+        "commit": 0.164983,
+        "flag_records": 0.003169,
+        "insert_with_indexes": 8.187273,
+        "molecule": 4.428296,
+        "projection": 12.265284,
+        "scan": 217.447265,
+        "total": 245.448696,
+        "transaction": 13.904351,
+        "verify": 4.631094
+      },
+      "sqlite": "3.51.2",
+      "synchronous": "EXTRA",
+      "wal_bytes": 0,
+      "wall": 245.474943,
+      "wchar": 5905992420,
+      "write_bytes": 2640531456
+    },
+    "unchanged": {
+      "candidate_bytes": 179418948,
+      "files": {
+        "accepted": 73996,
+        "rejected": 259
+      },
+      "index_bytes": 330002432,
+      "integrity": "ok",
+      "journal": "delete",
+      "peak_kib": 496664,
+      "probes": {
+        "classify_group": 0.487211,
+        "decode_live": 220.221382,
+        "flags": 1.790104,
+        "header_cards": 30.059863,
+        "journal_bytes_before_commit": 0,
+        "scan": 227.915488,
+        "walk": 1.82781
+      },
+      "published": false,
+      "rows": {
+        "alias": 73996,
+        "band": 16,
+        "dataset": 426,
+        "dataset_flag": 190,
+        "finding": 2908,
+        "flag_list": 152,
+        "flag_record": 361,
+        "membership": 73996,
+        "observation": 73996,
+        "observatory": 1,
+        "physical_file": 74255,
+        "product": 73996,
+        "product_location": 73996,
+        "registry": 1,
+        "telescope": 1,
+        "transition": 16
+      },
+      "scans": [
+        {
+          "candidate_files": 73996,
+          "datasets": 426,
+          "fits_files": 74255,
+          "reused": 0,
+          "review_files": 259,
+          "scanned": 74255
+        }
+      ],
+      "schema_version": 1,
+      "seconds": {
+        "capture": 2.799946,
+        "commit": 0.000482,
+        "flag_records": 0.003023,
+        "molecule": 4.746464,
+        "projection": 13.154705,
+        "scan": 227.915795,
+        "total": 250.479984,
+        "transaction": 5.627578,
+        "verify": 4.696438
+      },
+      "sqlite": "3.51.2",
+      "synchronous": "EXTRA",
+      "wal_bytes": 0,
+      "wall": 250.505868,
+      "wchar": 2104419588,
+      "write_bytes": 2310410240
+    },
+    "zip": {
+      "index_bytes": 20319379,
+      "peak_kib": 623780,
+      "probes": {
+        "classify_group": 0.390273,
+        "commit_zip": 0.001255,
+        "decode_live": 215.004007,
+        "flags": 1.55503,
+        "header_cards": 29.118725,
+        "molecule": 7.438695,
+        "scan": 221.578964,
+        "stage_zip": 2.232328,
+        "verify": 0.787644,
+        "walk": 1.095594,
+        "zip_bytes": 20319379
+      },
+      "scans": [
+        {
+          "added": 74255,
+          "candidate_files": 73996,
+          "datasets": 426,
+          "fits_files": 74255,
+          "flag_changes": {
+            "added": 152,
+            "modified": 0,
+            "removed": 0
+          },
+          "modified": 0,
+          "molecule": "generated",
+          "published": true,
+          "reused": 0,
+          "review_files": 259,
+          "scanned": 74255
+        }
+      ],
+      "wall": 232.181723,
+      "wchar": 2076114370,
+      "write_bytes": 2282270720
+    }
+  },
+  "compare": {
+    "mismatch_count": 0,
+    "samples": {
+      "G107": {
+        "datasets": 2,
+        "excluded": 1,
+        "members": 3612
+      },
+      "S1": {
+        "datasets": 2,
+        "excluded": 8,
+        "members": 1868
+      }
+    },
+    "seconds": 27.328204,
+    "selection": {
+      "excluded": 330,
+      "included": 73666
+    },
+    "status": "equivalent"
+  },
+  "python": "3.13.18",
+  "reconstructed": {
+    "mismatch_count": 0,
+    "samples": {
+      "G107": {
+        "datasets": 2,
+        "excluded": 1,
+        "members": 3612
+      },
+      "S1": {
+        "datasets": 2,
+        "excluded": 8,
+        "members": 1868
+      }
+    },
+    "seconds": 25.637128,
+    "selection": {
+      "excluded": 330,
+      "included": 73666
+    },
+    "status": "equivalent"
+  },
+  "restored": {
+    "mismatch_count": 0,
+    "samples": {
+      "G107": {
+        "datasets": 2,
+        "excluded": 1,
+        "members": 3612
+      },
+      "S1": {
+        "datasets": 2,
+        "excluded": 8,
+        "members": 1868
+      }
+    },
+    "seconds": 26.920175,
+    "selection": {
+      "excluded": 330,
+      "included": 73666
+    },
+    "status": "equivalent"
+  },
+  "same_tables_after_reconstruction": true,
+  "same_token_on_repeat": true
+}
