@@ -175,20 +175,35 @@ def diagnose(cards, registry, band):
     )
 
 
-def rows(cache, entries, flags, skipped, registry, **_):
-    members = {r["path"]: e["dataset_id"] for e in entries for r in e["observations"]}
-    identities = Counter()
-    for name, item in cache.items():
+def identities(cache, registry):
+    counts = Counter()
+    for item in cache.values():
         row = item["row"]
         header = row.get("header", {})
         if "mjd_utc" in row:
-            identities[header.get("OBJECT"), registry.resolve(header).transition, row["mjd_utc"]] += 1
+            counts[header.get("OBJECT"), registry.resolve(header).transition, row["mjd_utc"]] += 1
+    return counts
+
+
+def rows(cache, entries, flags, skipped, registry, **_):
+    yield from _rows(cache, entries, flags, skipped, registry)
+
+
+def _rows(cache, entries, flags, skipped, registry, *, reuse=None):
+    """The shadow projection alone can consume a compact verified diagnosis."""
+    members = {r["path"]: e["dataset_id"] for e in entries for r in e["observations"]}
+    counts = identities(cache, registry)
     for name, item in cache.items():
         row, evidence = item["row"], item["audit"] or {}
         cards = evidence.get("cards", [])
         header = row.get("header", {})
         path = Path(name)
         band = path.parts[1]
+        if reuse is not None:
+            diagnosis = reuse(name, item, members.get(name), counts)
+            if diagnosis is not None:
+                yield dict(path=name, **diagnosis)
+                continue
         decision = diagnose(cards, registry, band)
         reasons = row["reasons"]
         label_failure = decision["status"] in ("MISSING", "OTHER_TRANSITION", "LABEL_CONFLICT") and (
@@ -206,7 +221,7 @@ def rows(cache, entries, flags, skipped, registry, **_):
         block = decision["block"]
         if not block and name not in members:
             block = "Not published in the live archive"
-        if not block and identities[key] > 1:
+        if not block and counts[key] > 1:
             block = "Ambiguous archive identity"
         if evidence.get("compressed"):
             block = "Compressed container"

@@ -46,8 +46,18 @@ def table_hash(hashes):
     return sha256(b"".join(sorted(hashes))).hexdigest()
 
 
-def projection_hash(tables, history):
-    return key({table: table_hash(rows) for table, rows in tables.items()}, history)
+class Partitions:
+    """Bind every projected column to its source directory, independent of insertion order."""
+
+    def __init__(self):
+        self.rows = defaultdict(lambda: defaultdict(list))
+
+    def record(self, source, table, digest):
+        self.rows[source][table].append(digest)
+
+    def digests(self):
+        return {source: key({t: table_hash(v) for t, v in rows.items()})
+                for source, rows in self.rows.items()}
 
 
 class Candidate:
@@ -58,20 +68,32 @@ class Candidate:
     def __init__(self, stack=None, folder=None):
         self.streams = {t: stack.enter_context(TemporaryFile(dir=folder)) for t in TABLES} if stack else {}
         self.hashes = {t: [] for t in TABLES}
+        self.parts = Partitions()
+        self.source = ""
+        self.unlocated = {}
+        self.retained = {}
         self.findings = Counter()
+        self.first = {}
         self.history = {}
         self.previous_history = {}
         self.history_decoded = 0
         self.history_issues = Counter()
+        self.review_counts = defaultdict(Counter)
         self.counts = Counter()
         self.status = Counter()
         self.masks = {}
-        self.readable = False
+        self.readable = 0
+        self.incomplete = set()
 
     def add(self, table, *row):
         line = (encode(row) + "\n").encode()
         self.streams[table].write(line)
-        self.hashes[table].append(sha256(line[:-1]).digest())
+        self.record(table, sha256(line[:-1]).digest())
+
+    def record(self, table, digest):
+        self.parts.record(self.source, table, digest)
+        if not self.incremental:
+            self.hashes[table].append(digest)
         self.counts[table] += 1
 
     def rows(self, table):
@@ -85,12 +107,21 @@ class Candidate:
         ordinal = self.findings[values]
         self.findings[values] += 1
         identifier = int(key(values, ordinal)[:15], 16)
+        prior = self.source
+        if path:
+            self.source = path.partition("/")[0]
+        else:
+            self.unlocated[str(identifier)] = self.source
         self.add("finding", identifier, *values)
+        self.source = prior
         if kind == "location":
             self.history_issues[reason] += 1
 
     def digest(self):
-        return projection_hash(self.hashes, self.history)
+        return key(self.partitions(), self.history)
+
+    def partitions(self):
+        return self.retained | self.parts.digests()
 
 
 def verified_previous(folder, record, scratch, inputs):
@@ -208,6 +239,7 @@ def flags(out, sidecars, stats):
     parsed = {}
     for folder, (record, raw) in sorted(sidecars.items()):
         name = record["path"]
+        out.source = name.partition("/")[0]
         out.add("flag_list", name, record["sha256"], encode(stats[name]))
         try:
             records = list(flag_records(BytesIO(raw)))
@@ -222,6 +254,13 @@ def flags(out, sidecars, stats):
 
 
 def project(out, root, index, registry, cache, entries, review, sidecars, flag_stats, times, inputs, *, summaries=None):
+    if getattr(out, "unchanged", False):
+        # Even cached originals must still be the files observed at capture.
+        for path, stamp in inputs.versions.items():
+            if reader.fingerprint(path.lstat()) != stamp:
+                raise reader.InputChanged
+        times["molecule"] = 0.0
+        return
     out.add("registry", registry.digest, encode(registry.document()))
     out.add("observatory", "NCU", "Piwnice")
     out.add("telescope", "RT4", "NCU", "RT4")
@@ -233,6 +272,7 @@ def project(out, root, index, registry, cache, entries, review, sidecars, flag_s
     start = monotonic()
     lists = flags(out, sidecars, flag_stats)
     times["flag_records"] = monotonic() - start
+    out.source = ""
     with TemporaryDirectory(dir=index.parent) as work:
         chains = versions(root, index, cache, out, inputs, Path(work) / "previous.fits")
     start = monotonic()
@@ -251,6 +291,7 @@ def project(out, root, index, registry, cache, entries, review, sidecars, flag_s
         require(item.count == len(entry["observations"]), "DB_SUMMARY_INVALID")
         digest, values = pack(dataset, item)
         require(unpack((dataset, label, line, folder, band, digest, *values)) == item, "DB_SUMMARY_INVALID")
+        out.source = folder
         out.add("dataset", dataset, NAMESPACE, label, line, folder, band, digest)
         out.add("dataset_summary", *values)
         if "flag_file" in entry:
@@ -267,23 +308,37 @@ def project(out, root, index, registry, cache, entries, review, sidecars, flag_s
         require(excluded == entry.get("excluded_count", 0) == item.excluded_count, "DB_FLAG_MASK")
         out.masks[dataset] = excluded
 
+    out.source = ""
     rejected = {row["path"]: row["reasons"] for row in review["files"]}
+    withheld = set()
     for kind, field in (("skipped", "skipped"), ("flag", "flag_files")):
         for record in review[field]:
+            # Ambiguous list reports name a group of paths within one
+            # source, without designating any one of them as authoritative.
+            folders = {p.partition("/")[0] for p in record.get("paths", ())}
+            out.source = record.get("path", "").partition("/")[0]
+            if not out.source and len(folders) == 1:
+                out.source = folders.pop()
+            out.review_counts[out.source]["skipped_entries" if kind == "skipped" else "flag_review_items"] += 1
             out.finding(kind, record["reason"], record, record.get("path"), record.get("dataset_id"))
     for field in ("multiple_labels", "multiple_locations"):
         for name, details in sorted(review[field].items()):
+            out.source = name.partition("/")[0] if field == "multiple_labels" else details[0]
             out.finding("review", field, [name, details])
-    known = {}
-    audit = molecule.rows(cache, entries, lists, review["skipped"], registry)
-    elapsed = evaluation = 0
+    known = out.first
+    start = monotonic()
+    reuse = out.audit_reuse(cache, registry, rejected, flag_stats) if out.incremental else None
+    audit = molecule._rows(cache, entries, lists, review["skipped"], registry, reuse=reuse)
+    elapsed = monotonic() - start
+    evaluation = 0
     for name, item in cache.items():
         start = monotonic()
         result = next(audit)
         elapsed += monotonic() - start
         require(result["path"] == name)
+        out.source = name.partition("/")[0]
         row = item["row"]
-        out.readable |= "mjd_utc" in row
+        out.readable += "mjd_utc" in row
         path = Path(name)
         header = row.get("header", {})
         start = monotonic()
@@ -296,15 +351,20 @@ def project(out, root, index, registry, cache, entries, review, sidecars, flag_s
             status = "accepted"
         else:
             status = "rejected" if name in rejected else "withheld"
+            if status == "withheld" and (header["OBJECT"], line) not in withheld:
+                withheld.add((header["OBJECT"], line))
+                out.review_counts[out.source]["withheld_datasets"] += 1
             out.finding("review", status, rejected.get(name, []), name)
         out.status[status] += 1
         for reason in decision.get("warnings", ()):
             out.finding("warning", reason, {}, name, dataset)
         digest = row.get("sha256")
         if digest:
-            if digest in known:
+            if digest in known and known[digest] != name:
                 out.finding("review", "identical_bytes", {"other": known[digest]}, name)
             known.setdefault(digest, name)
+        else:
+            out.incomplete.add(out.source)
         product = None
         if dataset or (name in chains and not row["reasons"]):
             product = products(out, name, row, dataset, chains.get(name, ()))

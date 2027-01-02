@@ -124,17 +124,16 @@ def live_validation(row):
 
 def discovery(directory, observe=None):
     """Use one ordered walk and the same fingerprints for scanning and verification."""
-    for path, kind, value in walk(directory, descend=layout, strict=True):
+    for path, kind, value in walk(directory, descend=layout, strict=True, stamped=True):
         if kind == "directory" or (kind == "auxiliary" and path.name != FLAG_FILENAME):
             continue
         name = path.as_posix()
         if kind == "error":
             stamp = value
         else:
+            value, info = value
             supported = supported_path(path, name)
-            stamp = None
-            if supported or observe is not None:
-                stamp = fingerprint(os.stat(path.name, dir_fd=value, follow_symlinks=False))
+            stamp = fingerprint(info) if supported or observe is not None else None
             if not supported:
                 kind, value = "unsupported", "Unsupported path or outside a source band"
         if observe is not None:
@@ -143,7 +142,7 @@ def discovery(directory, observe=None):
 
 
 def scan(directory, stage, previous, registry, migrating, audit=None, *, sidecars_out=None,
-         observe=None, reuse=None, timings=None):
+         observe=None, reuse=None, timings=None, delta=None):
     cache = {}
     locations = defaultdict(set)
     labels = defaultdict(Counter)
@@ -170,6 +169,8 @@ def scan(directory, stage, previous, registry, migrating, audit=None, *, sidecar
                 issues.append({"path": name, "reason": str(exc)})
             continue
 
+        if delta is not None and not delta.includes(name):
+            continue
         row = (reuse(previous.get(name), before) if reuse is not None
                else cached_row(previous.get(name), before, migrating))
         if row is not None:
@@ -189,6 +190,12 @@ def scan(directory, stage, previous, registry, migrating, audit=None, *, sidecar
                 raise ArchiveConfigError(f"File changed during refresh: {name}")
         row = live_validation(row)
         cache[name] = {"stat": before, "row": row, "audit": evidence}
+
+    if delta is not None:
+        reused += delta.expand(cache, skipped, issues, sidecars, unsafe, flag_stats)
+    for name, item in cache.items():
+        path = Path(name)
+        row = item["row"]
         label = row.get("header", {}).get("OBJECT")
         if has_text(label):
             locations[label].add(path.parts[0])

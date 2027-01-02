@@ -419,4 +419,16 @@ def operate(action, state, root):
                 report = verify_image(folder / NAME, image_identity(result))
                 report.update(backup_seconds=result["backup_seconds"], standalone=True)
                 return report
-        return inspect(path, verify=action == "verify")
+        if action == "verify":
+            from . import archive_shadow as shadow, shadow_validation as validation
+            report = inspect(path, verify=True)
+            if report.get("generation"):
+                with connection(path) as db:
+                    if schema.generation(db)["generation"] != report["generation"]:
+                        raise DatabaseError("DB_STALE")
+                    head = shadow.head(db)
+                    if head[0] == shadow.NAMESPACE or db.execute("SELECT 1 FROM physical_file LIMIT 1").fetchone():
+                        validation.verify(db, validation.evidence(head))
+                        report["projection"] = "verified"
+            return report
+        return inspect(path)

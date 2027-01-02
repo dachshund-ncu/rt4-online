@@ -52,6 +52,12 @@ Odczyt przypina token w tej samej transakcji co kontrola sierot i złączenie ka
 
 Po przerwaniu sprawdzić `index status`, zastosować procedurę B2 dla gorącego dziennika, potem `index verify` i powtórzyć `index refresh`. Utrata odpowiedzi po COMMIT pozostawia nową generację. Powtórzenie przy niezmienionych wejściach zachowuje jej token. `DB_BUSY` może oznaczać zajęty skan, publikację albo oczekiwanie SQLite, np. na długiego czytelnika w DELETE. Zwolnić zasób przed kolejną próbą. Po `DB_NO_SPACE` zapewnić miejsce także na dziennik i kontrolną kopię. Zastany pending rozlicza mechanizm ZIP.
 
+## Zmiany w B5.5
+
+[Selektywny skan](b5.5.md) zachowuje dzierżawę skanu i dwie bramki publikacji. Pierwsza przypina token i politykę. Wykaz początkowy, sprawdzenie obrazu, skan, przygotowanie i kolejny wykaz poprzedzają drugą bramkę. W transakcji sprawdzamy ponownie nagłówek, tożsamość i stan plików bazy. Przed COMMIT obowiązują ponowna kontrola całego drzewa, historii, ZIP, polityk, pending i weryfikacja wszystkich wierszy objętych zmianą wraz z maskami i składem. SQLite wymusza odroczone FK przy zatwierdzeniu. Pełne `integrity_check` i `foreign_key_check` pozostają w `index verify`, pełnej budowie i przy braku wiarygodnego potwierdzenia podstawy.
+
+Po COMMIT może zabraknąć pomocniczego pliku `db/archive.db.verified`. Przerwany zapis, inny obraz, niepusty WAL lub dziennik wyłączają skrót. Oczekiwać `validation=full` lub odmowy, np. `DB_RECOVERY_REQUIRED`. Po awarii sprawdzić token i dzienniki, wykonać odzyskiwanie B2 w razie potrzeby, `index verify`, `index refresh` i porównania. Zachować materiały diagnostyczne przy `DB_INVALID_BASE` i `DB_INVALID_DELTA`. Nie kopiować potwierdzenia z innego stanu, nie usuwać dzienników ręcznie.
+
 ## Projekt algorytmu publikacji w następnych etapach
 
 1. Uzgodnić kolejność blokad dla WWW, CLI i harmonogramu. Najpierw wspólna brama operacji (wyłączna na czas maintenance/aktywacji), potem dotychczasowy lock skanu dla zadań skanujących, następnie blokada publikacji w stanie pilota i dopiero transakcja SQLite. Nie zmieniać tożsamości zamków po przeniesieniu bazy do db/. Recovery pod blokadą publikacji nie czeka na wcześniejszy lock. Nie wywoływać sieci ani nie czekać na potwierdzenie użytkownika z blokadą. W trybie tylko do odczytu obecność pending kończy próbę.
