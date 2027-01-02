@@ -22,7 +22,7 @@ from ncu_salsa_rt4.spectral_axis import FULL_BAND
 from .archive import (ArchiveConfigError, FILENAME_MISMATCH, FLAG_FILENAME, SOURCE,
                       approved_dataset, band_folder, has_text, validate_entry)
 from .archive_index import FileEvidence, Generation, MappingSnapshot, WriteEvidence
-from .archive_pilot import (associate_flags, cached_source_frames, dataset_id, group_observations,
+from .archive_pilot import (associate_flags, cached_source_frames, dataset_id, fingerprint, group_observations,
                             read_observation, read_sidecar, walk)
 from .transitions import IDENTIFICATION_POLICY, load_registry, published_registry, valid_sub_cat
 
@@ -43,10 +43,6 @@ def paths(root, index):
     if index.is_relative_to(root) or index.is_symlink() or (index.exists() and not index.is_file()):
         raise ArchiveConfigError("Use a regular index file outside the archive root.")
     return root, index
-
-
-def fingerprint(info):
-    return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
 
 
 def layout(path):
@@ -126,7 +122,27 @@ def live_validation(row):
     return dict(row, reasons=reasons, warnings=[*row.get("warnings", ()), FILENAME_MISMATCH])
 
 
-def scan(directory, stage, previous, registry, migrating, audit=None, *, sidecars_out=None):
+def discovery(directory, observe=None):
+    """Use one ordered walk and the same fingerprints for scanning and verification."""
+    for path, kind, value in walk(directory, descend=layout, strict=True):
+        if kind == "directory" or (kind == "auxiliary" and path.name != FLAG_FILENAME):
+            continue
+        name = path.as_posix()
+        if kind == "error":
+            stamp = value
+        else:
+            supported = supported_path(path, name)
+            stamp = None
+            if supported or observe is not None:
+                stamp = fingerprint(os.stat(path.name, dir_fd=value, follow_symlinks=False))
+            if not supported:
+                kind, value = "unsupported", "Unsupported path or outside a source band"
+        if observe is not None:
+            observe(name, kind, stamp)
+        yield path, kind, value, stamp
+
+
+def scan(directory, stage, previous, registry, migrating, audit=None, *, sidecars_out=None, observe=None):
     cache = {}
     locations = defaultdict(set)
     labels = defaultdict(Counter)
@@ -135,28 +151,23 @@ def scan(directory, stage, previous, registry, migrating, audit=None, *, sidecar
     flag_stats = {}
     reused = frame_checks = 0
 
-    for path, kind, value in walk(directory, descend=layout, strict=True):
+    for path, kind, value, before in discovery(directory, observe):
         name = path.as_posix()
-        if kind == "error":
+        if kind in ("error", "unsupported"):
             skipped.append({"path": name, "reason": value})
-            if path.name == FLAG_FILENAME:
+            if kind == "error" and path.name == FLAG_FILENAME:
                 unsafe.add(path.parent)
             continue
-        if kind == "directory" or (kind == "auxiliary" and path.name != FLAG_FILENAME):
-            continue
-        if not supported_path(path, name):
-            skipped.append({"path": name, "reason": "Unsupported path or outside a source band"})
-            continue
+        options = {"expected": before} if observe is not None else {}
         if kind == "auxiliary":
-            flag_stats[name] = fingerprint(os.stat(path.name, dir_fd=value, follow_symlinks=False))
+            flag_stats[name] = before
             try:
-                sidecars[path.parent] = read_sidecar(value, path)
+                sidecars[path.parent] = read_sidecar(value, path, **options)
             except (PermissionError, ValueError) as exc:
                 unsafe.add(path.parent)
                 issues.append({"path": name, "reason": str(exc)})
             continue
 
-        before = fingerprint(os.stat(path.name, dir_fd=value, follow_symlinks=False))
         row = cached_row(previous.get(name), before, migrating)
         if row is not None:
             reused += 1
@@ -165,7 +176,7 @@ def scan(directory, stage, previous, registry, migrating, audit=None, *, sidecar
                 row = cached_source_frames(value, path, stage, row)
                 frame_checks += 1
         else:
-            row = read_observation(value, path, stage, strict=True)
+            row = read_observation(value, path, stage, strict=True, **options)
             evidence = row.pop("_audit", None)
             if before != fingerprint(os.stat(path.name, dir_fd=value, follow_symlinks=False)):
                 raise ArchiveConfigError(f"File changed during refresh: {name}")
@@ -311,14 +322,12 @@ def changes(current, previous):
 def verify_inputs(directory, cache, flag_stats):
     """Catch removals, transfers and late additions while staging a changed ZIP."""
     seen = 0
-    for path, kind, fd in walk(directory, descend=layout, strict=True):
-        if kind != "fits" and not (kind == "auxiliary" and path.name == FLAG_FILENAME):
+    for path, kind, _, stamp in discovery(directory):
+        if kind in ("error", "unsupported"):
             continue
         name = path.as_posix()
-        if not supported_path(path, name):
-            continue
         expected = flag_stats.get(name) if kind == "auxiliary" else cache.get(name, {}).get("stat")
-        if expected != fingerprint(os.stat(path.name, dir_fd=fd, follow_symlinks=False)):
+        if expected != stamp:
             raise ArchiveConfigError(f"File changed during refresh: {name}")
         seen += 1
     if seen != len(cache) + len(flag_stats):

@@ -39,6 +39,10 @@ PROVENANCE = {
 }
 
 
+class InputChanged(OSError):
+    """A strict walk or a pinned descriptor detected concurrent modification."""
+
+
 def walk(directory, relative=Path(), *, descend=None, strict=False):
     """Open children relative to a pinned directory, never dereference a link."""
     try:
@@ -77,18 +81,28 @@ def walk(directory, relative=Path(), *, descend=None, strict=False):
                 raise
             yield path, "error", exc.strerror
     if strict and os.fstat(directory).st_mtime_ns != started:
-        raise OSError(f"Directory changed during refresh: {relative}")
+        raise InputChanged(f"Directory changed during refresh: {relative}")
 
 
 class UploadFormatError(ValueError):
     """A safe, actionable explanation for the review table."""
 
 
-def stage_file(directory, name, stage, row, limit=None):
+def fingerprint(info):
+    return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
+
+
+def check_input(info, expected):
+    if expected is not None and fingerprint(info) != expected:
+        raise InputChanged
+
+
+def stage_file(directory, name, stage, row, limit=None, *, expected=None):
     """Hash original bytes and give CFITSIO only a private, literal path."""
     fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
     with os.fdopen(fd, "rb") as source:
         before = os.fstat(fd)
+        check_input(before, expected)
         if not stat.S_ISREG(before.st_mode):
             raise ValueError("File type changed during scan")
         digest = sha256()
@@ -97,6 +111,7 @@ def stage_file(directory, name, stage, row, limit=None):
                 digest.update(block)
                 target.write(block)
         after = os.fstat(fd)
+        check_input(after, expected)
         if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
             raise ValueError("File changed during scan")
     row.update(size_bytes=before.st_size, sha256=digest.hexdigest())
@@ -270,7 +285,7 @@ def _valid_extensions(hdus):
                     for i, field in enumerate(_TUNING_LAYOUT, 1)))
 
 
-def read_observation(directory, path, stage, *, strict=False, upload_limit=None):
+def read_observation(directory, path, stage, *, strict=False, upload_limit=None, expected=None):
     row = {"path": path.as_posix(), "reasons": []}
     match = NAME.fullmatch(path.name)
     prefix = match[1] if match else None
@@ -278,6 +293,8 @@ def read_observation(directory, path, stage, *, strict=False, upload_limit=None)
         row["filename_label"] = prefix
     try:
         options = {"limit": upload_limit} if upload_limit else {}
+        if expected is not None:
+            options["expected"] = expected
         staged = stage_file(directory, path.name, stage, row, **options)
         if upload_limit:
             with staged.open("rb") as stream:
@@ -321,6 +338,8 @@ def read_observation(directory, path, stage, *, strict=False, upload_limit=None)
         metadata = record.metadata
         row["mjd_utc"] = float(metadata.mjd)
         row["reasons"].extend(header_issues(row["header"], row.get("primary", {}), metadata, prefix))
+    except InputChanged:
+        raise
     except UploadFormatError as exc:
         row["reasons"].append(str(exc))
     except FitsLoadError as exc:
@@ -355,10 +374,11 @@ def dataset(label, line, rows):
     }
 
 
-def read_sidecar(directory, path):
+def read_sidecar(directory, path, *, expected=None):
     fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
     with os.fdopen(fd, "rb") as stream:
         before = os.fstat(fd)
+        check_input(before, expected)
         if not stat.S_ISREG(before.st_mode):
             raise ValueError("Flag file is not a regular file")
         raw = stream.read(MAX_FLAG_BYTES + 1)
@@ -369,6 +389,7 @@ def read_sidecar(directory, path):
             digest.update(block)
         size = stream.tell()
         after = os.fstat(fd)
+        check_input(after, expected)
     if before.st_size != size or before.st_mtime_ns != after.st_mtime_ns:
         raise ValueError("Flag file changed during scan")
     return {"path": path.as_posix(), "size_bytes": size, "sha256": digest.hexdigest()}, raw

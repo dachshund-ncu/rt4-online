@@ -32,7 +32,11 @@ Rekomenduję lokalny [WAL](https://www.sqlite.org/wal.html) i `synchronous=FULL`
 
 ## Granica wdrożona w B3
 
-[Pełna budowa](b3.md) korzysta z blokady skanu, sprawdza oba znaczniki pending pod blokadą publikacji i zatwierdza tylko spójny wynik w bazie B2. Ponowienie po przerwaniu wymaga kontroli stanu i w razie `DB_RECOVERY_REQUIRED` jawnego `index recover`. Publikacja plików naukowych i ich odzyskiwanie pozostają przy ZIP. Poniższe procedury dotyczą przyszłych etapów.
+[Pełna budowa](b3.md#zgodność-skanu-z-wejściami) trzyma blokadę skanu i dwukrotnie pod blokadą publikacji sprawdza oba znaczniki pending. Pierwsza sekcja ustala podstawę. Skan przekazuje do SHA-256 te same ścieżki i odciski, których używa przy odczycie FITS i list flag, wraz z pominięciami. Kontrola obejmuje też tożsamość otwartego katalogu. Zgodność pierwszego i ostatniego stanu drzewa nie wystarcza, bo wpis mógł istnieć tylko w trakcie skanu.
+
+Po zgodnym skanie i przygotowaniu wierszy druga sekcja sprawdza wejścia przed otwarciem transakcji i ponownie przed COMMIT. Porównuje również historię, rejestr, politykę, stat ZIP i tożsamość bazy. W transakcji sprawdza token podstawy. Rozbieżność dowodów daje `DB_STALE`. Przed zapisem odrzucamy kandydata, a w transakcji wykonujemy ROLLBACK. Nigdy nie usuwamy poprzedniej generacji poza transakcją. Baza bez generacji pozostaje pusta. Po ustabilizowaniu wejść operator może powtórzyć `index build`. Sama odmowa `DB_STALE` nie wymaga naprawy.
+
+Po przerwaniu procesu sprawdzić stan i w razie `DB_RECOVERY_REQUIRED` jawnie wywołać `index recover`. Publikacja plików naukowych i ich odzyskiwanie pozostają przy ZIP. Zewnętrzni pisarze muszą współdzielić blokady albo powstrzymać się od zmian podczas budowy. Kontrola ścieżek nie izoluje drzewa na czas transakcji SQLite. Poniższe procedury dotyczą przyszłych etapów.
 
 ## Algorytm publikacji
 

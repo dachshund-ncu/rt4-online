@@ -65,14 +65,23 @@ class Candidate:
         return key({table: h.hexdigest() for table, h in self.hashes.items()})
 
 
-def verified_previous(folder, record, scratch):
+def verified_previous(folder, record, scratch, inputs):
     """Check receipt, original bytes and independent SALSA metadata before linking IDs."""
     old = record["previous"]
     backup = folder / record["backup"]
+    expected = inputs.versions.get(backup)
+    try:
+        actual = reader.fingerprint(backup.lstat())
+    except FileNotFoundError:
+        actual = None
+    if actual != expected:
+        raise reader.InputChanged
+    if expected is None:
+        return False
     private_file(backup)
     fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        row = reader.read_observation(fd, Path(backup.name), scratch, strict=True)
+        row = reader.read_observation(fd, Path(backup.name), scratch, strict=True, expected=expected)
     finally:
         os.close(fd)
     if row["reasons"] or any(row.get(k) != old[k] for k in ("sha256", "size_bytes", "mjd_utc")):
@@ -84,11 +93,11 @@ def verified_previous(folder, record, scratch):
     return all(old["header"].get(k) == row["header"].get(k) for k in ("OBJECT", "DATE-OBS", "FREQ"))
 
 
-def versions(root, index, cache, out, origin, scratch):
+def versions(root, index, cache, out, inputs, scratch):
     """Only inherit a measurement through a complete verified chain of committed receipts."""
     chains = defaultdict(list)
     invalid = set()
-    for tx in reversed(history.discover(origin or root, index)):
+    for tx in reversed(inputs.transactions):
         if tx.outcome != "committed":
             out.finding("location", tx.outcome, {"transaction": tx.transaction})
             if tx.outcome in ("invalid", "incomplete"):
@@ -101,12 +110,15 @@ def versions(root, index, cache, out, origin, scratch):
             old = record["previous"]
             head = cache.get(name, {}).get("row", {})
             try:
-                if (not verified_previous(folder, record, scratch)
+                if (not verified_previous(folder, record, scratch, inputs)
                         or tx.excluded.get(name) == "inconsistent version history"
                         or old["mjd_utc"] != head.get("mjd_utc")
                         or old["header"]["OBJECT"] != head.get("header", {}).get("OBJECT")):
                     invalid.add(name)
-            except (ValueError, FileNotFoundError, PermissionError):
+            except FileNotFoundError as exc:
+                # A stable missing original was already accounted for at capture.
+                raise reader.InputChanged from exc
+            except (ValueError, PermissionError):
                 invalid.add(name)
             chains[name].append((tx.transaction, record, tx.evidence[0][1]))
     for name in list(chains):
@@ -170,7 +182,7 @@ def flags(out, sidecars, stats):
     return parsed
 
 
-def project(out, root, index, registry, cache, entries, review, sidecars, flag_stats, times, origin=None):
+def project(out, root, index, registry, cache, entries, review, sidecars, flag_stats, times, inputs):
     out.add("registry", registry.digest, encode(registry.document()))
     out.add("observatory", "NCU", "Piwnice")
     out.add("telescope", "RT4", "NCU", "RT4")
@@ -183,7 +195,7 @@ def project(out, root, index, registry, cache, entries, review, sidecars, flag_s
     lists = flags(out, sidecars, flag_stats)
     times["flag_records"] = monotonic() - start
     with TemporaryDirectory(dir=index.parent) as work:
-        chains = versions(root, index, cache, out, origin, Path(work) / "previous.fits")
+        chains = versions(root, index, cache, out, inputs, Path(work) / "previous.fits")
     members = {}
     for entry in entries:
         validate_entry(entry, live=True)

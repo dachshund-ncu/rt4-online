@@ -1,5 +1,6 @@
 """Full shadow scans only in disposable roots, including native process crash recovery."""
 
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -158,11 +159,15 @@ def test_history(tree, app, tmp_path):
     assert rows(second, "SELECT count(*) FROM finding WHERE reason='unverified_history'") == [(1,)]
 
 
-@pytest.mark.parametrize("stage", ["flag", "file", "yaml", "late", "generation", "failed"])
+@pytest.mark.parametrize("stage", ["flag", "file", "yaml", "invalid_yaml", "late", "generation", "failed"])
 def test_stale_and_rollback(site, stage, monkeypatch):
     state, root, band = site
     path = state / "db/archive.db"
     prior = shadow.build(state, root)
+    snapshot = committed(state)
+    index = state / "index.zip"
+    live.refresh(root, index)
+    zip_bytes = index.read_bytes()
     original = shadow.project
     install = shadow.install
     flag = band / "flagged_obs.dat"
@@ -176,6 +181,8 @@ def test_stale_and_rollback(site, stage, monkeypatch):
             shutil.copyfile(SAMPLES[3], band / "extra.fits")
         if stage == "yaml":
             registry_path().write_text(registry_path().read_text() + "\n# late edit")
+        if stage == "invalid_yaml":
+            registry_path().write_text("[")
         if stage == "generation":
             with store.connection(path, writable=True) as db:
                 db.execute("UPDATE generation SET token='newer'")
@@ -187,12 +194,23 @@ def test_stale_and_rollback(site, stage, monkeypatch):
         if stage == "failed":
             db.execute("UPDATE physical_file SET fits_object='broken'")
 
+    policy = registry_path().read_bytes()
     monkeypatch.setattr(shadow, "project", change_during_scan)
     monkeypatch.setattr(shadow, "install", change_during_write)
     with pytest.raises(DatabaseError, match="DB_STALE|DB_SHADOW"):
         shadow.build(state, root)
     assert store.inspect(path, verify=True)["generation"] == ("newer" if stage == "generation" else prior["generation"])
     assert rows(state, "SELECT count(*) FROM flag_record") == [(0,)]
+    if stage == "generation":
+        snapshot["generation"] = committed(state)["generation"]
+    assert committed(state) == snapshot
+    assert index.read_bytes() == zip_bytes
+    if stage == "invalid_yaml":
+        registry_path().write_bytes(policy)
+    monkeypatch.setattr(shadow, "project", original)
+    monkeypatch.setattr(shadow, "install", install)
+    assert shadow.build(state, root)["published"]
+    reference(state, root)
 
 
 def test_lease_and_pending(site):
@@ -395,3 +413,291 @@ def test_stale_zip_flags_explained(site):
     shadow.build(state, root)
     assert compare(state, root)["mismatches"] == {"flag_digests": 1}
     reference(state, root)
+
+
+def committed(state):
+    with store.connection(state / "db/archive.db") as db:
+        assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+        assert not db.execute("PRAGMA foreign_key_check").fetchall()
+        return {name: db.execute(f"SELECT * FROM {name} ORDER BY rowid").fetchall()
+                for name in ("generation", *shadow.TABLES)}
+
+
+@pytest.mark.parametrize("case", [
+    "addition", "removal", "replacement", "rejected", "empty", "flag", "no_flag", "other_flag",
+    "unmatched", "malformed", "unreadable", "unsafe", "ambiguous", "unsupported", "skipped",
+])
+def test_transient_scan(site, tmp_path, monkeypatch, case):
+    state, root, band = site
+    index = state / "index.zip"
+    flag = band / "flagged_obs.dat"
+    if case in ("addition", "empty"):
+        (band / "1.fits").unlink()
+    if case in ("no_flag", "other_flag", "ambiguous"):
+        flag.write_text("0.fits\n0.fits\n")
+    if case == "ambiguous":
+        (band / "nested").mkdir()
+        (band / "1.fits").rename(band / "nested/1.fits")
+    if case in ("flag", "no_flag", "other_flag"):
+        amended(band, "other.fits", OBJECT="alias")
+    nested = band / "members"
+    if case in ("no_flag", "other_flag", "removal", "replacement"):
+        nested.mkdir()
+        # The files unaffected by the swap must retain their original fingerprints.
+        for item in band.glob("*.fits"):
+            if case in ("no_flag", "other_flag") or item.name == "1.fits":
+                item.rename(nested / item.name)
+    live.refresh(root, index)
+    neighbor = state / "db/users.db"
+    neighbor.write_bytes(b"untouched")
+    if case != "empty":
+        shadow.build(state, root)
+    prior = committed(state)
+    before = index.read_bytes(), index.stat().st_ctime_ns, neighbor.stat().st_ctime_ns
+    initial = shadow.inputs(root, index)
+    original = live.scan
+
+    def transient(directory, *args, **kwargs):
+        # Swap the containing directory so the original files retain even ctime.
+        parked = tmp_path / "parked"
+        if case in ("removal", "replacement"):
+            nested.rename(parked)
+        if case in ("no_flag", "other_flag"):
+            band.rename(parked)
+            band.mkdir()
+            (parked / nested.name).rename(nested)
+        extra = None
+        try:
+            if case in ("addition", "empty"):
+                shutil.copyfile(SAMPLES[2], band / "ghost.fits")
+            elif case == "replacement":
+                nested.mkdir()
+                shutil.copy2(parked / "1.fits", nested / "1.fits")
+            elif case == "rejected":
+                (band / "bad.fits").write_bytes(b"not fits")
+            elif case == "malformed":
+                flag.write_bytes(b"\xff")
+            elif case == "unreadable":
+                flag.touch(mode=0)
+            elif case == "unsafe":
+                flag.symlink_to("0.fits")
+            elif case == "ambiguous":
+                (band / "nested/flagged_obs.dat").write_text("1.fits\n")
+            elif case in ("unsupported", "skipped"):
+                extra = band.parent / "outside.fits"
+                if case == "unsupported":
+                    extra.write_bytes(b"outside")
+                else:
+                    extra.symlink_to("missing")
+            elif case in ("flag", "unmatched", "other_flag"):
+                flag.write_text({"flag": "0.fits\n0.fits\n", "unmatched": "missing.fits\n",
+                                 "other_flag": "1.fits\n1.fits\n"}[case])
+            result = original(directory, *args, **kwargs)
+            cache, entries, _, stats, _, stamps = result
+            if case in ("unsupported", "skipped"):
+                assert stats["skipped_entries"] == 1
+            if case == "removal":
+                assert len(cache) == 1
+            if case == "no_flag":
+                assert not stamps
+            if case == "other_flag":
+                assert list(stamps) == [str(flag.relative_to(root))]
+            if case in ("addition", "empty"):
+                assert len(cache) == 2 and stats["candidate_files"] == 2
+            if case in ("malformed", "unreadable", "unsafe", "ambiguous"):
+                assert stats["withheld_datasets"] == 1
+            if case == "flag":
+                assert sorted(entry.get("excluded_count", 0) for entry in entries) == [0, 1]
+            if case == "rejected":
+                assert stats["review_files"] == 1
+        finally:
+            if extra:
+                extra.unlink()
+            elif case in ("removal", "replacement"):
+                if nested.exists():
+                    nested.rename(tmp_path / "scanned")
+                parked.rename(nested)
+            elif case in ("no_flag", "other_flag"):
+                nested.rename(parked / nested.name)
+                band.rename(tmp_path / "scanned")
+                parked.rename(band)
+            elif case in ("addition", "empty"):
+                (band / "ghost.fits").unlink()
+            elif case == "rejected":
+                (band / "bad.fits").unlink()
+            elif case == "ambiguous":
+                (band / "nested/flagged_obs.dat").unlink()
+            else:
+                flag.unlink()
+        assert shadow.inputs(root, index) == initial
+        if case in ("unsafe", "unsupported", "skipped"):
+            live.verify_inputs(directory, cache, stamps)  # ZIP ignores skipped entries.
+        else:
+            with pytest.raises(live.ArchiveConfigError, match="changed during refresh"):
+                live.verify_inputs(directory, cache, stamps)
+        return result
+
+    with monkeypatch.context() as patch:
+        if case == "unreadable" and os.geteuid() == 0:
+            def denied(*args, **kwargs):
+                raise PermissionError("Unreadable test sidecar")
+            patch.setattr(live, "read_sidecar", denied)
+        patch.setattr(live, "scan", transient)
+        with pytest.raises(DatabaseError, match="DB_STALE"):
+            shadow.build(state, root)
+    assert committed(state) == prior
+    assert (index.read_bytes(), index.stat().st_ctime_ns, neighbor.stat().st_ctime_ns) == before
+    assert neighbor.read_bytes() == b"untouched"
+    assert not any(p.is_dir() for p in state.iterdir() if p.name != "db")
+    stable = shadow.build(state, root)
+    assert stable["published"] == (case == "empty")
+    assert not compare(state, root)["mismatches"]
+    repeat = shadow.build(state, root)
+    assert not repeat["published"] and repeat["generation"] == stable["generation"]
+
+
+@pytest.mark.parametrize("filename", ["0.fits", "flagged_obs.dat"])
+def test_opened_descriptor_matches_discovery(site, tmp_path, monkeypatch, filename):
+    state, root, band = site
+    (band / "flagged_obs.dat").write_text("0.fits\n")
+    alternate = tmp_path / "alternate"
+    alternate.mkdir()
+    shutil.copy2(band / filename, alternate / filename)
+    first = shadow.build(state, root)
+    prior = committed(state)
+    method = "read_sidecar" if filename == "flagged_obs.dat" else "read_observation"
+    read = getattr(live, method)
+
+    def substituted(directory, path, *args, **kwargs):
+        if path.name == filename:
+            with shadow.directory(alternate) as other:
+                return read(other, path, *args, **kwargs)
+        return read(directory, path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(live, method, substituted)
+        with pytest.raises(DatabaseError, match="DB_STALE"):
+            shadow.build(state, root)
+    assert committed(state) == prior
+    assert shadow.build(state, root)["generation"] == first["generation"]
+
+
+@pytest.mark.parametrize("case", ["manifest", "original"])
+def test_transient_history(tree, app, tmp_path, monkeypatch, case):
+    root, index, band = tree
+    state = index.parent
+    store.initialize(state, root)
+    user = Client(app)
+    item = user.add(change(tmp_path, sample=True), "a.fits")
+    assert user.review()[0]["flagged"]
+    assert user.confirm(item, confirm="replace").status_code == 200
+    first = shadow.build(state, root)
+    prior = committed(state)
+    versions = state / "index.zip.versions"
+    folder, = versions.iterdir()
+    parked = tmp_path / "parked"
+    target = folder / "manifest.json" if case == "manifest" else next(folder.glob("*.fits"))
+    original = shadow.history.discover if case == "manifest" else shadow.project
+
+    def transient(*args):
+        if (tmp_path / "transient").exists():
+            return original(*args)
+        folder.rename(parked)
+        shutil.copytree(parked, folder)
+        try:
+            target.write_bytes(b"corrupt")
+            return original(*args)
+        finally:
+            folder.rename(tmp_path / "transient")
+            parked.rename(folder)
+
+    with monkeypatch.context() as patch:
+        if case == "manifest":
+            patch.setattr(shadow.history, "discover", transient)
+        else:
+            patch.setattr(shadow, "project", transient)
+        with pytest.raises(DatabaseError, match="DB_STALE"):
+            shadow.build(state, root)
+    assert committed(state) == prior
+    assert shadow.build(state, root)["generation"] == first["generation"]
+    assert compare(state, root)["status"] == "equivalent"
+
+
+def test_transient_root_with_identical_entries(site, tmp_path, monkeypatch):
+    state, root, band = site
+    first = shadow.build(state, root)
+    prior = committed(state)
+    directory = shadow.directory
+    source = band.parent
+    parked = tmp_path / "parked"
+
+    @contextmanager
+    def substitute(path):
+        # Swap only for the scan, preserving the inode of every scientific input.
+        root.rename(parked)
+        root.mkdir()
+        (parked / source.name).rename(source)
+        try:
+            with directory(path) as fd:
+                yield fd
+        finally:
+            source.rename(parked / source.name)
+            root.rmdir()
+            parked.rename(root)
+
+    with monkeypatch.context() as patch:
+        opens = iter((directory, substitute, directory, directory))
+        patch.setattr(shadow, "directory", lambda path: next(opens)(path))
+        with pytest.raises(DatabaseError, match="DB_STALE"):
+            shadow.build(state, root)
+    assert committed(state) == prior
+    assert shadow.build(state, root)["generation"] == first["generation"]
+
+
+def test_transient_registry_classification(site, monkeypatch):
+    state, root, band = site
+    first = shadow.build(state, root)
+    prior = committed(state)
+    rules = registry_path()
+    original = rules.read_bytes()
+    load = shadow.load_registry
+
+    def temporary_registry():
+        patch.setattr(shadow, "load_registry", load)
+        try:
+            rules.write_bytes(original.replace(b"6652518000", b"6652518001"))
+            return load()
+        finally:
+            rules.write_bytes(original)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(shadow, "load_registry", temporary_registry)
+        with pytest.raises(DatabaseError, match="DB_STALE"):
+            shadow.build(state, root)
+    assert committed(state) == prior
+    assert shadow.build(state, root)["generation"] == first["generation"]
+
+
+@pytest.mark.parametrize("change", ["file", "directory"])
+def test_concurrent_change_during_decode(site, monkeypatch, change):
+    state, root, band = site
+    shadow.build(state, root)
+    prior = committed(state)
+    read = live.read_observation
+
+    def writing(*args, **kwargs):
+        row = read(*args, **kwargs)
+        if change == "file":
+            shutil.copyfile(SAMPLES[2], root / row["path"])
+        else:
+            (band / "late.fits").write_bytes(b"late")
+            info = band.stat()
+            os.utime(band, ns=(info.st_atime_ns, info.st_mtime_ns + 1_000_000_000))
+        return row
+
+    with monkeypatch.context() as patch:
+        patch.setattr(live, "read_observation", writing)
+        with pytest.raises(DatabaseError, match="DB_STALE"):
+            shadow.build(state, root)
+    assert committed(state) == prior
+    assert shadow.build(state, root)["published"]

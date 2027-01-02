@@ -142,7 +142,7 @@ def compare(state, root, origin=None, *, image=None):
         require(store.private(index), "DB_ZIP_MISSING")
         stack.enter_context(live.refresh_lock(index))
         with live.publication_lock(root, index, readonly=True):
-            initial = shadow.inputs(root, index)
+            initial = shadow.inputs(root, index, origin)
             stream = stack.enter_context(os.fdopen(os.open(index, os.O_RDONLY | os.O_NOFOLLOW), "rb"))
             db = stack.enter_context(store.connection(path))
             generation = schema.generation(db)["generation"]
@@ -194,9 +194,10 @@ def compare(state, root, origin=None, *, image=None):
                 expected = registry.classify(cache[name]["row"], name.split("/")[1])
                 checks.check("review", dict(row, reasons=expected["reasons"]) == expected, key(name))
             candidate = Candidate(stack, path.parent)
-            project(candidate, root, index, registry, cache, entries, review, source, stamps, {}, origin)
+            with shadow.stable_inputs():
+                project(candidate, root, index, registry, cache, entries, review, source, stamps, {}, initial)
             del cache, entries
-            values = shadow.metadata(initial[0], registry, candidate, molecule.policy(registry))
+            values = shadow.metadata(initial.root_id, registry, candidate, molecule.policy(registry))
             checks.check("generation_evidence", shadow.head(db) == values, "generation")
             for table in TABLES:
                 stored = db.execute(f"SELECT * FROM {table} ORDER BY rowid")
@@ -210,7 +211,7 @@ def compare(state, root, origin=None, *, image=None):
         except (BadZipFile, KeyError, TypeError, json.JSONDecodeError) as exc:
             raise store.DatabaseError("DB_COMPARISON_INPUT") from exc
         with live.publication_lock(root, index, readonly=True):
-            require(initial == shadow.inputs(root, index), "DB_STALE")
+            require(initial == shadow.inputs(root, index, origin), "DB_STALE")
         return dict(status="mismatch" if checks.errors else "equivalent", generation=generation,
                     mismatch_count=sum(checks.errors.values()), mismatches=checks.errors, examples=checks.examples,
                     rows=candidate.counts, files=candidate.status, selection=counts, samples=samples,
