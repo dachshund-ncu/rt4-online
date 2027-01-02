@@ -646,14 +646,17 @@ def main(*, prog=None):
     if sys.argv[1:2] == ["index"]:
         from .archive_db import DatabaseError, runtime
         parser = argparse.ArgumentParser(prog=f"{prog or 'rt4-online'} index", allow_abbrev=False,
-                                         description="Inspect the inactive archive database. ZIP remains active.")
-        parser.add_argument("command", choices=["init", "status", "verify", "backup-test"])
+                                         description="Manage the inactive archive database. ZIP remains active. "
+                                                     "Use recover to authorize rollback journal recovery.")
+        parser.add_argument("command", choices=["init", "status", "verify", "backup-test", "recover"])
         options = parser.parse_args(sys.argv[2:])
         try:
             result = run("index", options)
         except (ValueError, OSError, RuntimeError) as exc:
             code = str(exc) if isinstance(exc, DatabaseError) else "DB_CONFIGURATION"
             result = dict(status="error", error=code)
+            if code == "DB_RECOVERY_REQUIRED":
+                result["hint"] = "Stop database writers, verify the state directory and run rt4-online index recover."
             if hasattr(exc, "schema_version"):
                 result["schema_version"] = exc.schema_version
             if code != "DB_RUNTIME":

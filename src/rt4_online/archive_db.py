@@ -5,6 +5,7 @@ import errno
 from functools import cache
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import stat
 from tempfile import TemporaryDirectory
@@ -50,7 +51,10 @@ def diagnostics():
     try:
         yield
     except sqlite3.Error as exc:
-        code = getattr(exc, "sqlite_errorcode", 0) & 255
+        extended = getattr(exc, "sqlite_errorcode", 0)
+        if extended == sqlite3.SQLITE_READONLY_ROLLBACK:
+            raise DatabaseError("DB_RECOVERY_REQUIRED") from exc
+        code = extended & 255
         reason = {sqlite3.SQLITE_BUSY: "DB_BUSY", sqlite3.SQLITE_LOCKED: "DB_BUSY",
                   sqlite3.SQLITE_FULL: "DB_NO_SPACE", sqlite3.SQLITE_READONLY: "DB_READ_ONLY",
                   sqlite3.SQLITE_NOTADB: "DB_CORRUPT", sqlite3.SQLITE_CORRUPT: "DB_CORRUPT",
@@ -132,7 +136,7 @@ def configure_journal(db, journal):
 
 
 @contextmanager
-def _open(path, *, writable=False, fresh=False):
+def _open(path, *, writable=False, fresh=False, recovery=None):
     before, sides = files(path)
     if before is None:
         raise DatabaseError("DB_MISSING")
@@ -145,16 +149,23 @@ def _open(path, *, writable=False, fresh=False):
     with closing(sqlite3.connect(f"{path.as_uri()}?mode={mode}", uri=True, timeout=TIMEOUT,
                                  isolation_level=None)) as db:
         unchanged(path, before)
+        if recovery is not None and _recovery_pair(path) != recovery:
+            raise DatabaseError("DB_CHANGED")
         db.execute("PRAGMA foreign_keys=ON")
         db.execute("PRAGMA temp_store=MEMORY")
         db.execute("PRAGMA trusted_schema=OFF")
-        if not writable:
+        query_only = not writable or recovery is not None
+        if query_only:
             db.execute("PRAGMA query_only=ON")
         if (db.execute("PRAGMA foreign_keys").fetchone() != (1,)
                 or db.execute("PRAGMA temp_store").fetchone() != (2,)
-                or (not writable and db.execute("PRAGMA query_only").fetchone() != (1,))):
+                or (query_only and db.execute("PRAGMA query_only").fetchone() != (1,))):
             raise DatabaseError("DB_RUNTIME")
+        if recovery is not None:
+            db.execute("PRAGMA synchronous=EXTRA")
         journal = db.execute("PRAGMA journal_mode").fetchone()[0]
+        if recovery is not None and journal != "delete":
+            raise DatabaseError("DB_JOURNAL")
         if journal == "wal" and not capable:
             raise DatabaseError("DB_WAL_UNSUPPORTED")
         if journal not in ("delete", "wal"):
@@ -200,6 +211,89 @@ def inspect(path, *, verify=False):
                           integrity="ok" if verify else "unchecked")
         result["inspection_seconds"] = round(monotonic() - start, 6)
         return result
+
+
+def _stamp(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _recovery_pair(path):
+    """Pin both names across the read-only probe, rehearsal and final SQLite open."""
+    main, sides = files(path)
+    if not main or set(sides) != {"-journal"}:
+        raise DatabaseError("DB_CHANGED")
+    journal = private(path.with_name(NAME + "-journal"))
+    if not journal:
+        raise DatabaseError("DB_CHANGED")
+    return _stamp(main), _stamp(journal)
+
+
+def _native_rollback(path, pair):
+    # The first pager read lets SQLite take its locks and replay the journal.
+    # No DDL, DML, manual journal operations or fallback to mode=rwc.
+    with _open(path, writable=True, recovery=pair) as db, transaction(db):
+        schema.identity(db)
+        schema.integrity(db)
+        return schema.generation(db)
+
+
+def _rehearse(path, pair):
+    """Prove the committed identity on a disposable pair before touching the source."""
+    with TemporaryDirectory(dir=path.parent, prefix=".archive-recovery-") as work:
+        for name, stamp in zip((NAME, NAME + "-journal"), pair, strict=True):
+            target = Path(work) / name
+            fd = os.open(path.parent / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as src:
+                if _stamp(os.fstat(fd)) != stamp:
+                    raise DatabaseError("DB_CHANGED")
+                out = os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+                with os.fdopen(out, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+                if _stamp(os.fstat(fd)) != stamp:
+                    raise DatabaseError("DB_CHANGED")
+        probe = Path(work) / NAME
+        return _native_rollback(probe, _recovery_pair(probe))
+
+
+def recover(state, root):
+    """Explicit operator action under the same nonblocking barrier as initialization."""
+    from .pilot import require_root
+
+    start = monotonic()
+    with diagnostics():
+        require_root(root)
+        path = location(state, root)
+        main, _ = files(path)
+        if not main:
+            raise DatabaseError("DB_MISSING")
+        with publication_lock(root, state / "index.zip", readonly=True):
+            unchanged(path, main)
+            _, sides = files(path)
+            pair = _recovery_pair(path) if set(sides) == {"-journal"} else None
+            try:
+                report = inspect(path, verify=True)
+            except DatabaseError as exc:
+                if str(exc) != "DB_RECOVERY_REQUIRED":
+                    raise
+            else:
+                unchanged(path, main)
+                return dict(report, recovered=False, recovery_seconds=round(monotonic() - start, 6))
+
+            if not pair or _recovery_pair(path) != pair:
+                raise DatabaseError("DB_CHANGED")
+            if os.statvfs(path).f_flag & os.ST_RDONLY:
+                raise DatabaseError("DB_READ_ONLY")
+            expected = _rehearse(path, pair)
+            location(state, root)
+            if _recovery_pair(path) != pair:
+                raise DatabaseError("DB_CHANGED")
+            if _native_rollback(path, pair) != expected:
+                raise DatabaseError("DB_IMAGE_MISMATCH")
+            unchanged(path, main)
+            report = inspect(path, verify=True)
+            if image_identity(report) != dict(expected, schema_version=schema.VERSION):
+                raise DatabaseError("DB_IMAGE_MISMATCH")
+            return dict(report, recovered=True, recovery_seconds=round(monotonic() - start, 6))
 
 
 def initialize(state, root):
@@ -299,6 +393,8 @@ def backup(path, directory):
 
 
 def operate(action, state, root):
+    if action == "recover":
+        return recover(state, root)
     if action == "init":
         return initialize(state, root)
     with diagnostics():

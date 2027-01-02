@@ -14,6 +14,10 @@ Wszystkie procesy korzystają z jednego resolvera pilota dla `$RT4_ARCHIVE_STATE
 
 W każdej bazie własny `user_version` i minimalna obsługiwana wersja czytnika. Nie otwierać nieznanej nowszej wersji do zapisu. Migracja przy wyłączonych pisarzach i zamkniętych uchwytach po poprawnej kopii, w transakcji z testami integralności i wersją zmienianą razem z DDL. Przy zmianie niekompatybilnej indeks zbudować obok i sprawdzić. Dla baz trwałych wymagane jawne migracje kolejnych wersji i osobny plan odzyskania. Brak pliku nie może niejawnie utworzyć pustych kont lub audytu. Używać `mode=rw` dla istniejącej bazy i odrębnej inicjalizacji.
 
+## Wycofanie przerwanej transakcji SQLite w B2
+
+W trybie DELETE SQLite może wymagać zapisu przed odczytem tożsamości schematu. `SQLITE_READONLY_ROLLBACK` daje `DB_RECOVERY_REQUIRED`. Po wstrzymaniu pisarzy zastosować [procedurę operatora B2](b2.md#procedura-operatora). Tylko jawne `index recover` zezwala na tę operację. Pod blokadą publikacji SQLite najpierw wycofuje transakcję na prywatnej kopii pary plików. Zgodność schematu i integralność po próbie warunkują dopuszczenie oryginału. Po przerwaniu można powtórzyć polecenie. Dzienniki obsługuje wyłącznie SQLite. Nie zmieniono procedur ZIP, flag ani importu.
+
 ## Dziennik SQLite i połączenia
 
 Rekomenduję lokalny [WAL](https://www.sqlite.org/wal.html) i `synchronous=FULL`. Migawki odczytu mogą trwać podczas publikacji przez jednego pisarza. Cena to checkpoint, dodatkowe pliki i ograniczenie do jednego hosta. [Tryb rollback](https://www.sqlite.org/isolation.html) upraszcza obsługę obrazów offline, ale końcowy zapis może czekać na czytelników. Porównać w B także DELETE z `synchronous=EXTRA`. [Trwałość synchronizacji](https://www.sqlite.org/pragma.html#pragma_synchronous) ma znaczenie nawet w indeksie pochodnym, bo ostatni commit rozstrzyga los oryginałów.

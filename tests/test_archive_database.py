@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import sqlite3
 import stat
 import subprocess
@@ -439,3 +440,323 @@ def test_failed_backup_is_not_legacy(local, monkeypatch):
     with pytest.raises(DatabaseError, match="DB_CORRUPT"):
         storage.capture(local.cfg, local.work)
     assert not (local.work / "db").exists()
+
+
+@pytest.fixture
+def rollback_db(site, monkeypatch):
+    # Exercise the supported fallback even on a WAL-capable build.
+    monkeypatch.setattr(store, "wal_fixed", lambda _: False)
+    info = store.initialize(*site)
+    assert (info["journal"], info["synchronous"]) == ("delete", "EXTRA")
+    path = store.location(*site)
+    with store.connection(path, writable=True) as db:
+        publish(db)
+        db.execute("INSERT INTO registry VALUES (?, ?)", ("b" * 64, b"x" * 4_000_000))
+    return path
+
+
+def interrupt_write(path, kind="migration", *, wal=False):
+    before = path.read_bytes()
+    code = """
+import os, sys
+from pathlib import Path
+from rt4_online import archive_db as store
+
+def changes():
+    yield "CREATE TABLE disposable (id INTEGER PRIMARY KEY)"
+    yield "DELETE FROM generation"
+    yield "UPDATE registry SET document_json=randomblob(4000000) WHERE digest='" + 'b'*64 + "'"
+    os._exit(74)
+
+with store._open(Path(sys.argv[1]), writable=True) as db:
+    db.execute("PRAGMA cache_size=16")
+    if sys.argv[2] == "migration":
+        store.schema.migrate(db, 1, 2, changes(), ())
+    else:
+        db.execute("BEGIN IMMEDIATE")
+        if sys.argv[2] == "foreign":
+            db.execute("UPDATE payload SET data=randomblob(4000000)")
+        else:
+            db.execute("UPDATE registry SET document_json=randomblob(4000000) WHERE digest=?", ("b" * 64,))
+        os._exit(74)
+"""
+    child = subprocess.run([sys.executable, "-c", code, path, kind], timeout=20)
+    assert child.returncode == 74
+    if wal:
+        assert path.with_suffix(".db-wal").stat().st_size > 3_000_000
+        return
+    assert path.read_bytes() != before  # Dirty pages actually reached the main file.
+    journal = path.with_suffix(".db-journal")
+    assert journal.stat().st_size > 3_000_000
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        with pytest.raises(sqlite3.OperationalError) as error:
+            db.execute("PRAGMA user_version")
+        assert error.value.sqlite_errorcode == sqlite3.SQLITE_READONLY_ROLLBACK
+    return journal
+
+
+def test_hot_migration(rollback_db, site, tmp_path):
+    path = rollback_db
+    journal = interrupt_write(path)
+    damaged = path.read_bytes(), journal.read_bytes()
+
+    def write():
+        with store.connection(path, writable=True):
+            pytest.fail("Only explicit operator recovery may write")
+
+    for fn in (lambda: store.inspect(path, verify=True), write, lambda: store.initialize(*site),
+               lambda: store.operate("backup-test", *site)):
+        with pytest.raises(DatabaseError, match="DB_RECOVERY_REQUIRED"):
+            fn()
+    assert (path.read_bytes(), journal.read_bytes()) == damaged
+    report = store.operate("recover", *site)
+    assert report["recovered"] and report["generation"] == "g1"
+    assert report["integrity"] == "ok" and report["schema_version"] == 1
+    assert not journal.exists()
+    healthy = path.read_bytes()
+    assert not store.operate("recover", *site)["recovered"]
+    assert store.initialize(*site)["generation"] == "g1" and path.read_bytes() == healthy
+    with store.connection(path, writable=True) as db:
+        db.execute("INSERT INTO observatory VALUES ('retry', 'after recovery')")
+    assert store.operate("backup-test", *site)["generation"] == "g1"
+    folder = tmp_path / "snapshot"
+    image = store.backup(path, folder)
+    assert store.verify_image(folder / path.name, store.image_identity(image))["generation"] == "g1"
+    for target in (path, folder / path.name):
+        with store.connection(target) as db:
+            assert db.execute("SELECT name FROM observatory WHERE site_id='retry'").fetchone() == ("after recovery",)
+            assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+            assert not db.execute("PRAGMA foreign_key_check").fetchall()
+            assert db.execute("PRAGMA user_version").fetchone() == (1,)
+            assert not db.execute("SELECT 1 FROM sqlite_schema WHERE name='disposable'").fetchall()
+            assert db.execute("SELECT document_json FROM registry WHERE digest=?",
+                              ("b" * 64,)).fetchone() == (b"x" * 4_000_000,)
+    ddl = "CREATE TABLE disposable (id INTEGER PRIMARY KEY)"
+    target = tuple(sorted((*schema.expected(), ("table", "disposable", "disposable", ddl))))
+    with store._open(path, writable=True) as db:
+        schema.migrate(db, 1, 2, [ddl], target)
+        schema.identity(db, 2, target)
+        assert schema.generation(db)["generation"] == "g1"
+
+
+def test_hot_write_cli(rollback_db, site, tmp_path):
+    state, root = site
+    path = rollback_db
+    neighbours = [path.with_name(name) for name in ("users.db", "audit.db")]
+    for item in neighbours:
+        item.write_bytes(os.urandom(64))
+    before = [(item.read_bytes(), item.stat().st_mtime_ns) for item in neighbours]
+    journal = interrupt_write(path, "write")
+    env = dict(os.environ, HOME=str(tmp_path), RT4_ARCHIVE_STATE=str(state), RT4_ARCHIVE_ROOT=str(root))
+
+    def command(action, code):
+        result = subprocess.run([sys.executable, "-m", "rt4_online", "index", action],
+                                cwd=tmp_path, env=env, capture_output=True, text=True, timeout=15)
+        assert result.returncode == code and str(tmp_path) not in result.stdout, result
+        return json.loads(result.stdout)
+
+    for name in ("status", "verify"):
+        info = command(name, 1)
+        assert info["error"] == "DB_RECOVERY_REQUIRED" and "index recover" in info["hint"]
+        assert journal.exists()
+    assert command("recover", 0)["recovered"]
+    assert command("verify", 0)["generation"] == "g1"
+    assert command("backup-test", 0)["standalone"]
+    assert [(item.read_bytes(), item.stat().st_mtime_ns) for item in neighbours] == before
+
+
+@pytest.mark.parametrize("problem,reason", [
+    ("foreign", "DB_IDENTITY"), ("future", "DB_UNSUPPORTED_VERSION"), ("schema", "DB_SCHEMA"),
+    ("corrupt", "DB_CORRUPT"), ("fk", "DB_FOREIGN_KEYS"),
+])
+def test_rehearsal_refuses_invalid_committed_image(site, rollback_db, problem, reason):
+    path = rollback_db
+    if problem == "foreign":
+        path.unlink()
+        store.create_empty(path)
+    with closing(sqlite3.connect(path, isolation_level=None)) as db:
+        db.execute("PRAGMA foreign_keys=OFF")
+        if problem == "foreign":
+            db.execute("PRAGMA user_version=1")
+            db.execute("CREATE TABLE payload (data BLOB)")
+            db.execute("INSERT INTO payload VALUES (zeroblob(4000000))")
+        elif problem == "future":
+            db.execute("PRAGMA user_version=42")
+        elif problem == "schema":
+            db.execute("DROP INDEX flag_match")
+        elif problem == "fk":
+            db.execute("INSERT INTO telescope VALUES ('id','missing','name')")
+        else:
+            page = db.execute("SELECT rootpage FROM sqlite_schema WHERE name='finding'").fetchone()[0]
+            size = db.execute("PRAGMA page_size").fetchone()[0]
+    if problem == "corrupt":
+        with path.open("r+b") as f:
+            f.seek((page - 1) * size)
+            f.write(b"\xff")
+    journal = interrupt_write(path, "foreign" if problem == "foreign" else "write")
+    before = path.read_bytes(), journal.read_bytes()
+    with pytest.raises(DatabaseError, match=reason):
+        store.recover(*site)
+    assert (path.read_bytes(), journal.read_bytes()) == before
+    assert not list(path.parent.glob(".archive-recovery-*"))
+
+
+def test_recovery_ignores_active_journal_and_bounds_busy(rollback_db, site, monkeypatch):
+    path = rollback_db
+    monkeypatch.setattr(store, "TIMEOUT", 0.1)
+    with store.connection(path, writable=True) as db:
+        db.execute("UPDATE generation SET token='writing'")
+        journal = path.with_suffix(".db-journal")
+        assert journal.exists()
+        report = store.recover(*site)
+        assert report["generation"] == "g1" and not report["recovered"] and journal.exists()
+        db.execute("PRAGMA cache_size=16")
+        db.execute("UPDATE registry SET document_json=randomblob(4000000) WHERE digest=?", ("b" * 64,))
+        start = monotonic()
+        with pytest.raises(DatabaseError, match="DB_BUSY"):
+            store.recover(*site)
+        assert 0.07 <= monotonic() - start < 1 and journal.exists()
+    assert store.inspect(path, verify=True)["generation"] == "writing"
+
+
+def test_recovery_race(rollback_db, site):
+    interrupt_write(rollback_db, "write")
+
+    def attempt(_):
+        try:
+            return store.recover(*site)["recovered"]
+        except DatabaseError as exc:
+            assert str(exc) == "DB_BUSY"
+            return False
+
+    with ThreadPoolExecutor(4) as pool:
+        assert sum(pool.map(attempt, range(4))) == 1
+    assert store.inspect(rollback_db, verify=True)["generation"] == "g1"
+
+
+@pytest.mark.parametrize("target", ["main", "journal"])
+def test_swapped_during_recovery(rollback_db, site, monkeypatch, target):
+    path = rollback_db
+    journal = interrupt_write(path)
+    before = path.read_bytes(), journal.read_bytes()
+    original = store.sqlite3.connect
+
+    def swap(name, **kwargs):
+        db = original(name, **kwargs)
+        if name == path.as_uri() + "?mode=rw":
+            victim = path if target == "main" else journal
+            copy = victim.with_suffix(".replacement")
+            shutil.copy(victim, copy)
+            os.replace(copy, victim)
+        return db
+
+    monkeypatch.setattr(store.sqlite3, "connect", swap)
+    with pytest.raises(DatabaseError, match="DB_CHANGED"):
+        store.recover(*site)
+    assert (path.read_bytes(), journal.read_bytes()) == before
+
+
+def test_recovery_storage_and_access(rollback_db, site, monkeypatch):
+    path = rollback_db
+    journal = interrupt_write(path)
+    before = path.read_bytes(), journal.read_bytes()
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "geteuid", lambda: os.getuid() + 1)
+        with pytest.raises(DatabaseError, match="DB_OWNER"):
+            store.recover(*site)
+    journal.chmod(0o644)
+    with pytest.raises(DatabaseError, match="DB_PERMISSIONS"):
+        store.recover(*site)
+    journal.chmod(0o600)
+    with monkeypatch.context() as patch:
+        def readonly(*args, **kwargs):
+            raise OSError(errno.EROFS, "read-only mount")
+
+        patch.setattr(store, "TemporaryDirectory", readonly)
+        with pytest.raises(DatabaseError, match="DB_READ_ONLY"):
+            store.recover(*site)
+    assert (path.read_bytes(), journal.read_bytes()) == before
+    path.rename(path.with_suffix(".away"))
+    with pytest.raises(DatabaseError, match="DB_ORPHAN_JOURNAL"):
+        store.recover(*site)
+
+
+def test_plain_readonly_is_not_recovery(rollback_db, site, monkeypatch):
+    def readonly(*args, **kwargs):
+        with store.diagnostics():
+            with closing(sqlite3.connect(rollback_db.as_uri() + "?mode=ro", uri=True)) as db:
+                db.execute("DELETE FROM generation")
+
+    monkeypatch.setattr(store, "inspect", readonly)
+    with pytest.raises(DatabaseError, match="^DB_READ_ONLY$") as exc:
+        store.recover(*site)
+    assert exc.value.__cause__.sqlite_errorcode == sqlite3.SQLITE_READONLY
+
+
+def test_interrupted_recovery_retry(rollback_db, site):
+    journal = interrupt_write(rollback_db)
+    damaged = rollback_db.read_bytes()
+    code = """
+import resource, signal, sys
+from pathlib import Path
+from rt4_online import archive_db as store
+original = store._native_rollback
+def interrupt(path, pair):
+    if path == Path(sys.argv[1]) / 'db/archive.db':
+        # Let the pager restore early pages. The first write past 2 MB
+        # terminates this child inside SQLite, while its journal is still hot.
+        signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        resource.setrlimit(resource.RLIMIT_FSIZE, (2000000, 2000000))
+    return original(path, pair)
+store._native_rollback = interrupt
+store.recover(*map(Path, sys.argv[1:]))
+"""
+    child = subprocess.run([sys.executable, "-c", code, *site], timeout=20)
+    assert child.returncode == -signal.SIGXFSZ and journal.exists()
+    assert rollback_db.read_bytes() != damaged
+    assert store.recover(*site)["generation"] == "g1"
+    with store.connection(rollback_db) as db:
+        assert db.execute("SELECT document_json FROM registry WHERE digest=?",
+                          ("b" * 64,)).fetchone() == (b"x" * 4_000_000,)
+
+
+def test_failed_recovery_does_not_block_zip(local):
+    store.initialize(local.state, local.root)
+    path = store.location(local.state, local.root)
+    path.write_bytes(b"corrupt")
+    with pytest.raises(DatabaseError, match="DB_CORRUPT"):
+        store.recover(local.state, local.root)
+    app = create_app(config={"ARCHIVE_ROOT": local.root, "ARCHIVE_INDEX": local.index,
+                             "ARCHIVE_ENABLE_ALL": True})
+    assert app.test_client().get("/archive").status_code == 200
+    assert path.read_bytes() == b"corrupt"
+
+
+def test_large_wal_interruption(database, site):
+    if not store.runtime()["wal_supported"]:
+        pytest.skip("Linked SQLite lacks a verified WAL-reset fix")
+    with store.connection(database, writable=True) as db:
+        publish(db)
+        db.execute("INSERT INTO registry VALUES (?, ?)", ("b" * 64, b"x" * 4_000_000))
+    interrupt_write(database, wal=True)
+    report = store.recover(*site)
+    assert (report["journal"], report["synchronous"]) == ("wal", "FULL")
+    assert report["generation"] == "g1" and not report["recovered"]
+    with store.connection(database, writable=True) as db:
+        assert db.execute("SELECT document_json FROM registry WHERE digest=?",
+                          ("b" * 64,)).fetchone() == (b"x" * 4_000_000,)
+    assert store.operate("backup-test", *site)["generation"] == "g1"
+
+
+def test_recovery_respects_publication_barrier(rollback_db, site):
+    state, root = site
+    journal = interrupt_write(rollback_db)
+    before = rollback_db.read_bytes(), journal.read_bytes()
+    with store.publication_lock(root, state / "index.zip", readonly=True):
+        with pytest.raises(DatabaseError, match="DB_BUSY"):
+            store.recover(*site)
+    (state / "index.zip.import-pending").write_bytes(b"pending")
+    with pytest.raises(ValueError, match="Pending archive transaction"):
+        store.recover(*site)
+    assert (rollback_db.read_bytes(), journal.read_bytes()) == before
